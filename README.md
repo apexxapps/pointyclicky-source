@@ -49,7 +49,6 @@ apps show on their Licences page, and Android's own additions (Oboe) in
   Integrity (`android/gradle/libs.versions.toml`). They are Google's, under Google's
   own terms, and are not part of this source: Gradle fetches them from Google's Maven
   repository when you build. All of our code that uses them is here, under the GPL.
-  If ScummVM's copyright holders ask us to change how the Play build uses them, we will.
 - **The online service.** The game list and box art, NudgeAI's hints, hint books,
   downloads of the freeware games, ratings and purchase checks come from a
   separate online service run by the studio. It is not part of the apps, and its
