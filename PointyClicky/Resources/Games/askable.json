@@ -1,0 +1,3137 @@
+{
+"aliases": {
+"atlantis": "fate of atlantis fota indy indiana",
+"comi": "mi3 curse",
+"dw": "discworld 1",
+"dw2": "discworld 2",
+"ft": "full throttle",
+"gk1": "gabriel knight 1",
+"monkey": "mi1 mi monkey island 1",
+"monkey2": "mi2 monkey island 2",
+"queen": "fotaq",
+"samnmax": "sam and max",
+"simon1": "simon 1",
+"simon2": "simon 2",
+"sky": "bass",
+"sword1": "broken sword 1 bs1",
+"sword2": "broken sword 2 bs2",
+"tentacle": "dott",
+"tlj": "longest journey"
+},
+"games": [
+{
+"also": "bond 007 stealth affair",
+"game": "os",
+"id": "os",
+"title": "007: James Bond - The Stealth Affair"
+},
+{
+"also": "7th guest 2 eleventh hour",
+"game": "11h",
+"id": "11h",
+"title": "The 11th Hour: The Sequel to The 7th Guest"
+},
+{
+"game": "ritter",
+"id": "ritter",
+"title": "1½ Ritter: Auf der Suche nach der hinreißenden Herzelinde"
+},
+{
+"game": "solgamer",
+"id": "solgamer",
+"title": "21 Solitaire"
+},
+{
+"also": "three skulls",
+"game": "toltecs",
+"id": "toltecs",
+"title": "3 Skulls of the Toltecs"
+},
+{
+"game": "goldenwake",
+"id": "goldenwake",
+"title": "A Golden Wake"
+},
+{
+"game": "sof2",
+"id": "sof2",
+"title": "A Stroke of Fate: Operation Bunker"
+},
+{
+"game": "sof1",
+"id": "sof1",
+"title": "A Stroke of Fate: Operation Valkyrie"
+},
+{
+"game": "atw",
+"id": "atw",
+"title": "Above The Waves"
+},
+{
+"game": "actualdest",
+"id": "actualdest",
+"title": "Actual Destination"
+},
+{
+"game": "adibou1",
+"id": "adibou1",
+"title": "Adibou 1"
+},
+{
+"game": "adibou2",
+"id": "adibou2",
+"title": "Adibou 2"
+},
+{
+"game": "adrift",
+"id": "adrift",
+"title": "ADRIFT Interactive Fiction games"
+},
+{
+"game": "shveik",
+"id": "shveik",
+"title": "The Adventures of the Good Soldier Schweik"
+},
+{
+"also": "willy beamish",
+"game": "beamish",
+"id": "beamish",
+"title": "The Adventures of Willy Beamish"
+},
+{
+"game": "advsys",
+"id": "advsys",
+"title": "AdvSys Interactive Fiction games"
+},
+{
+"game": "tortoise",
+"id": "tortoise",
+"title": "Aesop's Fables: The Tortoise and the Hare"
+},
+{
+"game": "agt",
+"id": "agt",
+"title": "AGT Interactive Fiction games"
+},
+{
+"game": "alan",
+"id": "alan",
+"title": "Alan 2 & 3 Interactive Fiction games"
+},
+{
+"game": "alavi",
+"id": "alavi",
+"title": "Alavi Detective - Murder of Miss Rojan"
+},
+{
+"game": "pelrock",
+"id": "pelrock",
+"title": "Alfred Pelrock: En Busca de un Sueño"
+},
+{
+"game": "alice",
+"id": "alice",
+"title": "Alice: An Interactive Museum"
+},
+{
+"game": "alimardan2",
+"id": "alimardan2",
+"title": "Alimardan Meets Merlin"
+},
+{
+"game": "alimardan1",
+"id": "alimardan1",
+"title": "Alimardan's Mischief"
+},
+{
+"game": "alone",
+"id": "alone",
+"title": "Alone, Under Strange Night"
+},
+{
+"game": "alphapolaris",
+"id": "alphapolaris",
+"title": "Alpha Polaris"
+},
+{
+"game": "amazon",
+"id": "amazon",
+"title": "Amazon: Guardians of Eden"
+},
+{
+"game": "amerzone",
+"id": "amerzone",
+"title": "Amerzone: The Explorer's Legacy"
+},
+{
+"game": "theancientmark1",
+"id": "theancientmark1",
+"title": "The Ancient Mark - Episode 1"
+},
+{
+"game": "apeodyssey",
+"id": "apeodyssey",
+"title": "Ape Odyssey 2001"
+},
+{
+"game": "apeiron",
+"id": "apeiron",
+"title": "Apeiron"
+},
+{
+"game": "archetype",
+"id": "archetype",
+"title": "Archetype Interactive Fiction games"
+},
+{
+"game": "artofmurder1",
+"id": "artofmurder1",
+"title": "Art of Murder: FBI Confidential"
+},
+{
+"game": "arthurbday",
+"id": "arthurbday",
+"title": "Arthur's Birthday"
+},
+{
+"game": "ashinaredwitch",
+"id": "ashinaredwitch",
+"title": "Ashina: The Red Witch"
+},
+{
+"game": "astrochicken",
+"id": "astrochicken",
+"title": "Astro Chicken"
+},
+{
+"game": "awakening",
+"id": "awakening",
+"title": "Awakening: Burning Ashes"
+},
+{
+"game": "baseball",
+"id": "baseball",
+"title": "Backyard Baseball"
+},
+{
+"game": "baseball2001",
+"id": "baseball2001",
+"title": "Backyard Baseball 2001"
+},
+{
+"game": "baseball2003",
+"id": "baseball2003",
+"title": "Backyard Baseball 2003"
+},
+{
+"game": "basketball",
+"id": "basketball",
+"title": "Backyard Basketball"
+},
+{
+"game": "football",
+"id": "football",
+"title": "Backyard Football"
+},
+{
+"game": "football2002",
+"id": "football2002",
+"title": "Backyard Football 2002"
+},
+{
+"game": "soccer",
+"id": "soccer",
+"title": "Backyard Soccer"
+},
+{
+"game": "soccer2004",
+"id": "soccer2004",
+"title": "Backyard Soccer 2004"
+},
+{
+"game": "soccermls",
+"id": "soccermls",
+"title": "Backyard Soccer MLS Edition"
+},
+{
+"game": "barrowhilldp",
+"id": "barrowhilldp",
+"title": "Barrow Hill: The Dark Path"
+},
+{
+"game": "basisoctavus",
+"id": "basisoctavus",
+"title": "Basis Octavus"
+},
+{
+"game": "brstorm",
+"id": "brstorm",
+"title": "Bear Stormin'"
+},
+{
+"game": "bearfight",
+"id": "bearfight",
+"title": "The Berenstain Bears Get in a Fight"
+},
+{
+"game": "beardark",
+"id": "beardark",
+"title": "The Berenstain Bears In The Dark"
+},
+{
+"game": "betterd",
+"id": "betterd",
+"title": "The Better Dead Ratification"
+},
+{
+"game": "bthreshold",
+"id": "bthreshold",
+"title": "Beyond the Threshold"
+},
+{
+"game": "bickadoodle",
+"id": "bickadoodle",
+"title": "Bickadoodle"
+},
+{
+"game": "thinker1",
+"id": "thinker1",
+"title": "Big Thinkers! 1st Grade"
+},
+{
+"game": "thinkerk",
+"id": "thinkerk",
+"title": "Big Thinkers! Kindergarten"
+},
+{
+"game": "bc",
+"id": "bc",
+"title": "The Black Cauldron"
+},
+{
+"game": "blackwell3",
+"id": "blackwell3",
+"title": "The Blackwell Convergence"
+},
+{
+"game": "blackwell4",
+"id": "blackwell4",
+"title": "The Blackwell Deception"
+},
+{
+"game": "blackwell5",
+"id": "blackwell5",
+"title": "The Blackwell Epiphany"
+},
+{
+"game": "blackwell1",
+"id": "blackwell1",
+"title": "The Blackwell Legacy"
+},
+{
+"game": "blackwell2",
+"id": "blackwell2",
+"title": "Blackwell Unbound"
+},
+{
+"game": "dragons",
+"id": "dragons",
+"title": "Blazing Dragons"
+},
+{
+"game": "blueforce",
+"id": "blueforce",
+"title": "Blue Force"
+},
+{
+"game": "blues123time",
+"id": "blues123time",
+"title": "Blue's 123 Time Activities"
+},
+{
+"game": "bluesabctime",
+"id": "bluesabctime",
+"title": "Blue's ABC Time Activities"
+},
+{
+"game": "arttime",
+"id": "arttime",
+"title": "Blue's Clues: Blue's Art Time Activities"
+},
+{
+"game": "bluesbirthday",
+"id": "bluesbirthday",
+"title": "Blue's Clues: Blue's Birthday Adventure"
+},
+{
+"game": "readtime",
+"id": "readtime",
+"title": "Blue's Reading Time Activities"
+},
+{
+"game": "bluestreasurehunt",
+"id": "bluestreasurehunt",
+"title": "Blue's Treasure Hunt"
+},
+{
+"game": "bookofgron",
+"id": "bookofgron",
+"title": "Book of Gron Part One"
+},
+{
+"game": "bookmania",
+"id": "bookmania",
+"title": "Bookmania"
+},
+{
+"game": "agustin",
+"id": "agustin",
+"title": "Boredom of Agustin Cordes"
+},
+{
+"game": "thebox",
+"id": "thebox",
+"title": "The Box"
+},
+{
+"game": "sword25",
+"id": "sword25",
+"title": "Broken Sword 2.5: The Return of the Templars"
+},
+{
+"also": "bud tucker",
+"game": "tucker",
+"id": "tucker",
+"title": "Bud Tucker in Double Trouble"
+},
+{
+"game": "lochness",
+"id": "lochness",
+"title": "The Cameron Files: The Secret at Loch Ness"
+},
+{
+"game": "carolreed10",
+"id": "carolreed10",
+"title": "Carol Reed 10 - Bosch's Damnation"
+},
+{
+"game": "carolreed11",
+"id": "carolreed11",
+"title": "Carol Reed 11 - Shades Of Black"
+},
+{
+"game": "carolreed12",
+"id": "carolreed12",
+"title": "Carol Reed 12 - Profound Red"
+},
+{
+"game": "carolreed13",
+"id": "carolreed13",
+"title": "Carol Reed 13 - The Birdwatcher"
+},
+{
+"game": "carolreed14",
+"id": "carolreed14",
+"title": "Carol Reed 14 - The Fall Of April"
+},
+{
+"game": "carolreed15",
+"id": "carolreed15",
+"title": "Carol Reed 15 - Geospots"
+},
+{
+"game": "carolreed16",
+"id": "carolreed16",
+"title": "Carol Reed 16 - Quarantine Diary"
+},
+{
+"game": "carolreed4",
+"id": "carolreed4",
+"title": "Carol Reed 4 - East Side Story"
+},
+{
+"game": "carolreed5",
+"id": "carolreed5",
+"title": "Carol Reed 5 - The Colour of Murder"
+},
+{
+"game": "carolreed6",
+"id": "carolreed6",
+"title": "Carol Reed 6 - Black Circle"
+},
+{
+"game": "carolreed7",
+"id": "carolreed7",
+"title": "Carol Reed 7 - Blue Madonna"
+},
+{
+"game": "carolreed8",
+"id": "carolreed8",
+"title": "Carol Reed 8 - Amber's Blood"
+},
+{
+"game": "carolreed9",
+"id": "carolreed9",
+"title": "Carol Reed 9 - Cold Case Summer"
+},
+{
+"game": "carnival",
+"id": "carnival",
+"title": "Cartoon Carnival"
+},
+{
+"game": "castlemaster",
+"id": "castlemaster",
+"title": "Castle Master"
+},
+{
+"game": "castlebrain",
+"id": "castlebrain",
+"title": "Castle of Dr. Brain"
+},
+{
+"game": "chamber",
+"id": "chamber",
+"title": "Chamber of the Sci-Mutant Priestess"
+},
+{
+"game": "chaos",
+"id": "chaos",
+"title": "Chaos"
+},
+{
+"also": "chewy escape",
+"game": "chewy",
+"id": "chewy",
+"title": "Chewy: Esc from F5"
+},
+{
+"game": "chivalry",
+"id": "chivalry",
+"title": "Chivalry is Not Dead"
+},
+{
+"game": "chopsuey",
+"id": "chopsuey",
+"title": "Chop Suey"
+},
+{
+"game": "clandestiny",
+"id": "clandestiny",
+"title": "Clandestiny"
+},
+{
+"game": "classicalcats",
+"id": "classicalcats",
+"title": "Classical Cats"
+},
+{
+"game": "aventuradecine",
+"id": "aventuradecine",
+"title": "Clever & Smart - A Movie Adventure"
+},
+{
+"game": "iceman",
+"id": "iceman",
+"title": "Code-Name: Iceman"
+},
+{
+"game": "colapso",
+"id": "colapso",
+"title": "Colapso: Episode 1"
+},
+{
+"game": "colorsoncanvas",
+"id": "colorsoncanvas",
+"title": "Colors on Canvas"
+},
+{
+"game": "camelot",
+"id": "camelot",
+"title": "Conquests of Camelot: The Search for the Grail"
+},
+{
+"game": "conspiracao",
+"id": "conspiracao",
+"title": "Conspiração Dumont"
+},
+{
+"game": "corrosion",
+"id": "corrosion",
+"title": "Corrosion: Cold Winter Waiting"
+},
+{
+"game": "corruption",
+"id": "corruption",
+"title": "Corruption"
+},
+{
+"game": "cpatrol",
+"id": "cpatrol",
+"title": "Crime Patrol"
+},
+{
+"game": "dwars",
+"id": "dwars",
+"title": "Crime Patrol 2: Drug Wars"
+},
+{
+"game": "crimsoncrown",
+"id": "crimsoncrown",
+"title": "The Crimson Crown: Further Adventures in Transylvania"
+},
+{
+"game": "crousti",
+"id": "crousti",
+"title": "Croustibat"
+},
+{
+"game": "remorse",
+"id": "remorse",
+"title": "Crusader: No Remorse"
+},
+{
+"game": "cubert",
+"id": "cubert",
+"title": "Cubert Badbone, P.I."
+},
+{
+"game": "cutemachine",
+"id": "cutemachine",
+"title": "The Cute Machine"
+},
+{
+"game": "danewguys2",
+"id": "danewguys2",
+"title": "Da New Guys: Day of the Jackass"
+},
+{
+"game": "daniel",
+"id": "daniel",
+"title": "Daniel in the Lions' Den"
+},
+{
+"game": "darby",
+"id": "darby",
+"title": "Darby the Dragon"
+},
+{
+"game": "darkeye",
+"id": "darkeye",
+"title": "The Dark Eye"
+},
+{
+"game": "darkfallls",
+"id": "darkfallls",
+"title": "Dark Fall: Lost Souls"
+},
+{
+"game": "darkseed",
+"id": "darkseed",
+"title": "Dark Seed"
+},
+{
+"game": "darkside",
+"id": "darkside",
+"title": "Dark Side"
+},
+{
+"game": "deadcity",
+"id": "deadcity",
+"title": "Dead City"
+},
+{
+"game": "erinmyers",
+"id": "erinmyers",
+"title": "The Death of Erin Myers"
+},
+{
+"also": "deja vu 1",
+"game": "deja_vu",
+"id": "deja_vu",
+"title": "Deja Vu: A Nightmare Comes True!!"
+},
+{
+"game": "dreaming",
+"id": "dreaming",
+"title": "Des Reves Elastiques Avec Mille Insectes Nommes Georges"
+},
+{
+"game": "devilincapital",
+"id": "devilincapital",
+"title": "Devil In The Capital"
+},
+{
+"game": "dfafadventure",
+"id": "dfafadventure",
+"title": "DFAF Adventure"
+},
+{
+"game": "dirtysplit",
+"id": "dirtysplit",
+"title": "Dirty Split"
+},
+{
+"game": "dogncat",
+"id": "dogncat",
+"title": "Dog-n-cat: In the footsteps of unprecedented beasts"
+},
+{
+"game": "dogncat2",
+"id": "dogncat2",
+"title": "Dog-n-cat: Island of Dr Rattardy"
+},
+{
+"game": "ddp",
+"id": "ddp",
+"title": "Donald Duck's Playground"
+},
+{
+"game": "drbohus",
+"id": "drbohus",
+"title": "Dr. Bohus"
+},
+{
+"game": "drdoylemotch",
+"id": "drdoylemotch",
+"title": "Dr. Doyle - Mystery Of The Cloche Hat"
+},
+{
+"game": "seussabc",
+"id": "seussabc",
+"title": "Dr. Seuss's ABC"
+},
+{
+"game": "dracula2",
+"id": "dracula2",
+"title": "Dracula 2: The Last Sanctuary"
+},
+{
+"game": "dracula1",
+"id": "dracula1",
+"title": "Dracula: Resurrection"
+},
+{
+"game": "draci",
+"id": "draci",
+"title": "Dragon History"
+},
+{
+"game": "dragonsphere",
+"id": "dragonsphere",
+"title": "Dragonsphere"
+},
+{
+"game": "dreamcat",
+"id": "dreamcat",
+"title": "Dreamcat"
+},
+{
+"game": "dreams",
+"id": "dreams",
+"title": "Dreams"
+},
+{
+"game": "dreamswitchhouse",
+"id": "dreamswitchhouse",
+"title": "Dreams in the Witch House"
+},
+{
+"game": "dreamscape",
+"id": "dreamscape",
+"title": "Dreamscape"
+},
+{
+"game": "driller",
+"id": "freescape_driller",
+"title": "Driller"
+},
+{
+"game": "driller",
+"id": "wintermute_driller",
+"title": "The Driller Incident"
+},
+{
+"game": "drascula",
+"id": "drascula",
+"title": "Dráscula: The Vampire Strikes Back"
+},
+{
+"game": "duckman",
+"id": "duckman",
+"title": "Duckman: The Graphic Adventures of a Private Dick"
+},
+{
+"game": "dm",
+"id": "dm",
+"title": "Dungeon Master"
+},
+{
+"also": "deja vu 2",
+"game": "deja_vu2",
+"id": "deja_vu2",
+"title": "Déjà Vu II: Lost in Las Vegas"
+},
+{
+"game": "eem1",
+"id": "eem1",
+"title": "Eagle Eye Mysteries"
+},
+{
+"game": "eem2",
+"id": "eem2",
+"title": "Eagle Eye Mysteries In London"
+},
+{
+"game": "easternmind",
+"id": "easternmind",
+"title": "Eastern Mind"
+},
+{
+"game": "8squares",
+"id": "8squares",
+"title": "Eight Squares in The Garden"
+},
+{
+"game": "barbapoca1",
+"id": "barbapoca1",
+"title": "El Engaño de Barbapoca: Capítulo 1 - Esta Pizza Está de Muerte"
+},
+{
+"game": "barbapoca2",
+"id": "barbapoca2",
+"title": "El Engaño de Barbapoca: Capítulo 2 - Competencia Fantasmal"
+},
+{
+"game": "elvira2",
+"id": "elvira2",
+"title": "Elvira II: The Jaws of Cerberus"
+},
+{
+"game": "elvira1",
+"id": "elvira1",
+"title": "Elvira: Mistress of the Dark"
+},
+{
+"game": "efh",
+"id": "efh",
+"title": "Escape From Hell"
+},
+{
+"game": "monkey4",
+"id": "monkey4",
+"title": "Escape From Monkey Island"
+},
+{
+"game": "escapemansion",
+"id": "escapemansion",
+"title": "Escape from the Mansion"
+},
+{
+"game": "everydaygray",
+"id": "everydaygray",
+"title": "Everyday Grey"
+},
+{
+"game": "excavationhb",
+"id": "excavationhb",
+"title": "The Excavation of Hob's Barrow"
+},
+{
+"game": "eob",
+"id": "eob",
+"title": "Eye of the Beholder"
+},
+{
+"game": "eob2",
+"id": "eob2",
+"title": "Eye of the Beholder II: The Legend of Darkmoon"
+},
+{
+"game": "facenoir",
+"id": "facenoir",
+"title": "Face Noir"
+},
+{
+"game": "tib",
+"id": "tib",
+"title": "Fairy Tales About Toshechka and Boshechka"
+},
+{
+"game": "fascination",
+"id": "fascination",
+"title": "Fascination"
+},
+{
+"game": "fbear",
+"id": "fbear",
+"title": "Fatty Bear's Birthday Surprise"
+},
+{
+"game": "fbpack",
+"id": "fbpack",
+"title": "Fatty Bear's FunPack"
+},
+{
+"game": "rybalka",
+"id": "rybalka",
+"title": "Features of national fishing"
+},
+{
+"game": "findinghope",
+"id": "findinghope",
+"title": "Finding Hope"
+},
+{
+"game": "fish",
+"id": "fish",
+"title": "Fish!"
+},
+{
+"game": "5ld",
+"id": "5ld",
+"title": "Five Lethal Demons"
+},
+{
+"game": "5ma",
+"id": "5ma",
+"title": "Five Magical Amulets"
+},
+{
+"game": "flop",
+"id": "flop",
+"title": "Flip-Flop"
+},
+{
+"game": "foolserrand",
+"id": "foolserrand",
+"title": "The Fool's Errand"
+},
+{
+"game": "footballgame",
+"id": "footballgame",
+"title": "Football Game"
+},
+{
+"game": "forgottensound1",
+"id": "forgottensound1",
+"title": "Forgotten Sound 1 - Revelation"
+},
+{
+"game": "forgottensound2",
+"id": "forgottensound2",
+"title": "Forgotten Sound 2 - Destiny"
+},
+{
+"game": "four",
+"id": "four",
+"title": "Four"
+},
+{
+"game": "foxtail",
+"id": "foxtail",
+"title": "FoxTail"
+},
+{
+"game": "framed",
+"id": "framed",
+"title": "Framed"
+},
+{
+"game": "frasse",
+"id": "frasse",
+"title": "Frasse and the Peas of Kejick"
+},
+{
+"game": "fred",
+"id": "fred",
+"title": "Fred"
+},
+{
+"game": "freddi2",
+"id": "freddi2",
+"title": "Freddi Fish 2: The Case of the Haunted Schoolhouse"
+},
+{
+"game": "freddi3",
+"id": "freddi3",
+"title": "Freddi Fish 3: The Case of the Stolen Conch Shell"
+},
+{
+"game": "freddi4",
+"id": "freddi4",
+"title": "Freddi Fish 4: The Case of the Hogfish Rustlers of Briny Gulch"
+},
+{
+"game": "freddicove",
+"id": "freddicove",
+"title": "Freddi Fish 5: The Case of the Creature of Coral Cove"
+},
+{
+"game": "maze",
+"id": "maze",
+"title": "Freddi Fish and Luther's Maze Madness"
+},
+{
+"game": "water",
+"id": "water",
+"title": "Freddi Fish and Luther's Water Worries"
+},
+{
+"game": "freddi",
+"id": "freddi",
+"title": "Freddi Fish and the Case of the Missing Kelp Seeds"
+},
+{
+"game": "freddisfunshop",
+"id": "freddisfunshop",
+"title": "Freddi Fish's One-Stop Fun Shop"
+},
+{
+"game": "fukuokagoround",
+"id": "fukuokagoround",
+"title": "Fukuoka Go-Round"
+},
+{
+"game": "fullpipe",
+"id": "fullpipe",
+"title": "Full Pipe"
+},
+{
+"also": "les voyageurs du temps",
+"game": "fw",
+"id": "fw",
+"title": "Future Wars: Adventures in Time"
+},
+{
+"game": "gadget",
+"id": "gadget",
+"title": "Gadget: Invention, Travel and Adventure"
+},
+{
+"game": "tgttpoacs",
+"id": "tgttpoacs",
+"title": "The Game That Takes Place on a Cruise Ship"
+},
+{
+"game": "indyzak",
+"id": "indyzak",
+"title": "Games, Games, Games: Maniac Mansion + Zak McKracken + Indiana Jones and the last Crusade"
+},
+{
+"game": "ganbareinuchan",
+"id": "ganbareinuchan",
+"title": "Ganbare! Inuchan: Rock'n Roll Edition"
+},
+{
+"game": "ganbareinuchan2",
+"id": "ganbareinuchan2",
+"title": "Ganbare! Inuchan: Trip Around the World"
+},
+{
+"game": "geisha",
+"id": "geisha",
+"title": "Geisha"
+},
+{
+"game": "geminirue",
+"id": "geminirue",
+"title": "Gemini Rue"
+},
+{
+"game": "ghostsheet",
+"id": "ghostsheet",
+"title": "Ghost in the Sheet"
+},
+{
+"game": "glulx",
+"id": "glulx",
+"title": "Glulx Interactive Fiction games"
+},
+{
+"game": "gobliiins5-1",
+"id": "gobliiins5_1",
+"title": "Gobliiins5 - L'Invasion des Morglotons Part1"
+},
+{
+"game": "gobliiins5-2",
+"id": "gobliiins5_2",
+"title": "Gobliiins5 - L'Invasion des Morglotons Part2"
+},
+{
+"game": "gobliiins5-3",
+"id": "gobliiins5_3",
+"title": "Gobliiins5 - L'Invasion des Morglotons Part3"
+},
+{
+"game": "gobliiins5-4",
+"id": "gobliiins5_4",
+"title": "Gobliiins5 - L'Invasion des Morglotons Part4"
+},
+{
+"game": "got",
+"id": "got",
+"title": "God of Thunder"
+},
+{
+"game": "goldrush",
+"id": "goldrush",
+"title": "Gold Rush!"
+},
+{
+"game": "goldencalf",
+"id": "goldencalf",
+"title": "The Golden Calf"
+},
+{
+"game": "greeneggs",
+"id": "greeneggs",
+"title": "Green Eggs and Ham"
+},
+{
+"game": "gregory",
+"id": "gregory",
+"title": "Gregory and the Hot Air Balloon"
+},
+{
+"game": "griffon",
+"id": "griffon",
+"title": "The Griffon Legend"
+},
+{
+"game": "guild",
+"id": "guild",
+"title": "The Guild of Thieves"
+},
+{
+"game": "guttenburg",
+"id": "guttenburg",
+"title": "The Guttenburg Project"
+},
+{
+"game": "hadesch",
+"id": "hadesch",
+"title": "Hades Challenge"
+},
+{
+"game": "fta2",
+"id": "fta2",
+"title": "Halls of the Dead: Faery Tale Adventure II"
+},
+{
+"game": "hamlet",
+"id": "hamlet",
+"title": "Hamlet or the last game without MMORPG features, shaders and product placement"
+},
+{
+"also": "i have no mouth",
+"game": "ihnm",
+"id": "ihnm",
+"title": "Harlan Ellison: I Have No Mouth, and I Must Scream"
+},
+{
+"game": "harryhh",
+"id": "harryhh",
+"title": "Harry and the Haunted House"
+},
+{
+"game": "harvester",
+"id": "harvester",
+"title": "Harvester"
+},
+{
+"game": "china",
+"id": "china",
+"title": "Heart of China"
+},
+{
+"game": "helga",
+"id": "helga",
+"title": "Helga Deep In Trouble"
+},
+{
+"game": "henachoco01",
+"id": "henachoco01",
+"title": "Henachoco #1"
+},
+{
+"game": "henachoco02",
+"id": "henachoco02",
+"title": "Henachoco #2"
+},
+{
+"game": "henachoco03",
+"id": "henachoco03",
+"title": "Henachoco #3"
+},
+{
+"game": "henachoco04",
+"id": "henachoco04",
+"title": "Henachoco #4"
+},
+{
+"game": "hires0",
+"id": "hires0",
+"title": "Hi-Res Adventure #0: Mission Asteroid"
+},
+{
+"game": "hires1",
+"id": "hires1",
+"title": "Hi-Res Adventure #1: Mystery House"
+},
+{
+"game": "hires2",
+"id": "hires2",
+"title": "Hi-Res Adventure #2: The Wizard and the Princess"
+},
+{
+"game": "hires3",
+"id": "hires3",
+"title": "Hi-Res Adventure #3: Cranston Manor"
+},
+{
+"game": "hires4",
+"id": "hires4",
+"title": "Hi-Res Adventure #4: Ulysses and the Golden Fleece"
+},
+{
+"game": "hires5",
+"id": "hires5",
+"title": "Hi-Res Adventure #5: Time Zone"
+},
+{
+"game": "hires6",
+"id": "hires6",
+"title": "Hi-Res Adventure #6: The Dark Crystal"
+},
+{
+"game": "hodjnpodj",
+"id": "hodjnpodj",
+"title": "Hodj 'n' Podj"
+},
+{
+"game": "hopkins",
+"id": "hopkins",
+"title": "Hopkins FBI"
+},
+{
+"game": "hor",
+"id": "hor",
+"title": "Hor"
+},
+{
+"game": "hoyle4",
+"id": "hoyle4",
+"title": "Hoyle Classic Card Games"
+},
+{
+"game": "hoyle5",
+"id": "hoyle5",
+"title": "Hoyle Classic Games"
+},
+{
+"game": "hoyle5solitaire",
+"id": "hoyle5solitaire",
+"title": "Hoyle Solitaire"
+},
+{
+"game": "hoyle1",
+"id": "hoyle1",
+"title": "Hoyle's Official Book of Games: Volume 1"
+},
+{
+"game": "hoyle2",
+"id": "hoyle2",
+"title": "Hoyle's Official Book of Games: Volume 2"
+},
+{
+"game": "hoyle3",
+"id": "hoyle3",
+"title": "Hoyle's Official Book of Games: Volume 3"
+},
+{
+"game": "hugo2",
+"id": "hugo2",
+"title": "Hugo II: Whodunit?"
+},
+{
+"game": "hugo3",
+"id": "hugo3",
+"title": "Hugo III: Jungle of Doom"
+},
+{
+"game": "hugo",
+"id": "hugo",
+"title": "Hugo Interactive Fiction games"
+},
+{
+"game": "hugo1",
+"id": "hugo1",
+"title": "Hugo's House of Horrors"
+},
+{
+"game": "catalog",
+"id": "catalog",
+"title": "Humongous Interactive Catalog"
+},
+{
+"game": "hdb",
+"id": "hdb",
+"title": "Hyperspace Delivery Boy!"
+},
+{
+"game": "imustkill",
+"id": "imustkill",
+"title": "I Must Kill...: Fresh Meat"
+},
+{
+"game": "idiotstale",
+"id": "idiotstale",
+"title": "The Idiot's Tale"
+},
+{
+"game": "indyloom",
+"id": "indyloom",
+"title": "Indiana Jones and the Last Crusade & Loom"
+},
+{
+"game": "chest",
+"id": "chest",
+"title": "Inside the Chest"
+},
+{
+"game": "interview",
+"id": "interview",
+"title": "The Interview"
+},
+{
+"game": "islandbrain",
+"id": "islandbrain",
+"title": "The Island of Dr. Brain"
+},
+{
+"game": "julia",
+"id": "julia",
+"title": "J.U.L.I.A."
+},
+{
+"game": "juliauntold",
+"id": "juliauntold",
+"title": "J.U.L.I.A. Untold"
+},
+{
+"game": "jacl",
+"id": "jacl",
+"title": "JACL Interactive Fiction games"
+},
+{
+"game": "jamesperis2",
+"id": "jamesperis2",
+"title": "James Peris 2: The Fountain of Eternal Drunkenness"
+},
+{
+"game": "jamesperis",
+"id": "jamesperis",
+"title": "James Peris: No License Nor Control"
+},
+{
+"game": "japanart07",
+"id": "japanart07",
+"title": "Japan Art Today 07: Takashi Murakami - A Romantic Evening"
+},
+{
+"game": "jinxter",
+"id": "jinxter",
+"title": "Jinxter"
+},
+{
+"game": "jones",
+"id": "jones",
+"title": "Jones in the Fast Lane"
+},
+{
+"also": "journeyman project 2",
+"game": "buried",
+"id": "buried",
+"title": "The Journeyman Project 2: Buried in Time"
+},
+{
+"also": "journeyman project 1",
+"game": "pegasus",
+"id": "pegasus",
+"title": "The Journeyman Project: Pegasus Prime"
+},
+{
+"game": "grandma",
+"id": "grandma",
+"title": "Just Grandma and Me"
+},
+{
+"game": "justignorethem",
+"id": "justignorethem",
+"title": "Just Ignore Them"
+},
+{
+"game": "knossos",
+"id": "knossos",
+"title": "K'NOSSOS"
+},
+{
+"game": "kathyrain",
+"id": "kathyrain",
+"title": "Kathy Rain"
+},
+{
+"game": "keshaskazok",
+"id": "keshaskazok",
+"title": "Kesha in the World of Fairy Tales"
+},
+{
+"game": "kq1",
+"id": "kq1",
+"title": "King's Quest I: Quest for the Crown"
+},
+{
+"game": "kq2",
+"id": "kq2",
+"title": "King's Quest II: Romancing the Throne"
+},
+{
+"game": "kq3",
+"id": "kq3",
+"title": "King's Quest III: To Heir Is Human"
+},
+{
+"game": "kq4sci",
+"id": "kq4sci",
+"title": "King's Quest IV: The Perils of Rosella"
+},
+{
+"also": "king's quest 7 kings quest 7 kq7",
+"game": "kq7",
+"id": "kq7",
+"title": "King's Quest VII: The Princeless Bride"
+},
+{
+"game": "kq1sci",
+"id": "kq1sci",
+"title": "King's Quest: Quest for the Crown"
+},
+{
+"game": "kquestions",
+"id": "kquestions",
+"title": "King's Questions"
+},
+{
+"game": "kingdom",
+"id": "kingdom",
+"title": "Kingdom: The Far Reaches"
+},
+{
+"game": "thekite",
+"id": "thekite",
+"title": "The Kite"
+},
+{
+"game": "klaymen1",
+"id": "klaymen1",
+"title": "Klaymen Episodes"
+},
+{
+"game": "kulivocko",
+"id": "kulivocko",
+"title": "Kulivočko"
+},
+{
+"game": "lzone",
+"id": "lzone",
+"title": "L-ZONE"
+},
+{
+"game": "leyendabiblio",
+"id": "leyendabiblio",
+"title": "La Leyenda de la Biblioteca"
+},
+{
+"game": "lab",
+"id": "lab",
+"title": "The Labyrinth of Time"
+},
+{
+"game": "lol",
+"id": "lol",
+"title": "Lands of Lore: The Throne of Chaos"
+},
+{
+"game": "lbhunter",
+"id": "lbhunter",
+"title": "The Last Bounty Hunter"
+},
+{
+"game": "thelastcrownmh",
+"id": "thelastcrownmh",
+"title": "The Last Crown - Midnight Horror"
+},
+{
+"game": "lastexpress",
+"id": "lastexpress",
+"title": "The Last Express"
+},
+{
+"game": "laurabow",
+"id": "laurabow",
+"title": "Laura Bow: The Colonel's Bequest"
+},
+{
+"also": "leather goddesses 2",
+"game": "lgop2",
+"id": "lgop2",
+"title": "Leather Goddesses of Phobos! 2: Gas Pump Girls Meet the Pulsating Inconvenience from Planet X"
+},
+{
+"game": "lsl2",
+"id": "lsl2",
+"title": "Leisure Suit Larry 2: Goes Looking for Love (in Several Wrong Places)"
+},
+{
+"game": "lsl3",
+"id": "lsl3",
+"title": "Leisure Suit Larry 3: Passionate Patti in Pursuit of the Pulsating Pectorals"
+},
+{
+"game": "lsl6",
+"id": "lsl6",
+"title": "Leisure Suit Larry 6: Shape Up or Slip Out!"
+},
+{
+"game": "lsl1",
+"id": "lsl1",
+"title": "Leisure Suit Larry in the Land of the Lounge Lizards"
+},
+{
+"game": "leptonsquest",
+"id": "leptonsquest",
+"title": "Lepton's Quest"
+},
+{
+"game": "airport",
+"id": "airport",
+"title": "Let's Explore the Airport"
+},
+{
+"game": "farm",
+"id": "farm",
+"title": "Let's Explore the Farm"
+},
+{
+"game": "jungle",
+"id": "jungle",
+"title": "Let's Explore the Jungle"
+},
+{
+"game": "level9",
+"id": "level9",
+"title": "Level 9 Interactive Fiction games"
+},
+{
+"game": "life",
+"id": "life",
+"title": "Life Flashes By"
+},
+{
+"game": "lifein3minutes",
+"id": "lifein3minutes",
+"title": "Life In 3 Minutes"
+},
+{
+"game": "lighthouse",
+"id": "lighthouse",
+"title": "Lighthouse: The Dark Being"
+},
+{
+"game": "lotl",
+"id": "lotl",
+"title": "Limbo of the Lost"
+},
+{
+"game": "lba",
+"id": "lba",
+"title": "Little Big Adventure (Relentless: Twinsen's Adventure)"
+},
+{
+"game": "karliknos",
+"id": "karliknos",
+"title": "Little Longnose"
+},
+{
+"game": "lilmonster",
+"id": "lilmonster",
+"title": "Little Monster at School"
+},
+{
+"game": "looky",
+"id": "looky",
+"title": "Looky"
+},
+{
+"game": "avalanche",
+"id": "avalanche",
+"title": "Lord Avalot d'Argent"
+},
+{
+"game": "thelostcrowngha",
+"id": "thelostcrowngha",
+"title": "The Lost Crown - A Ghost-Hunting Adventure"
+},
+{
+"also": "sherlock holmes 2",
+"game": "rosetattoo",
+"id": "rosetattoo",
+"title": "The Lost Files of Sherlock Holmes: Case of the Rose Tattoo"
+},
+{
+"also": "sherlock holmes 1",
+"game": "scalpel",
+"id": "scalpel",
+"title": "The Lost Files of Sherlock Holmes: The Case of the Serrated Scalpel"
+},
+{
+"game": "lovmamuta",
+"id": "lovmamuta",
+"title": "Lov Mamuta"
+},
+{
+"game": "lure",
+"id": "lure",
+"title": "Lure of the Temptress"
+},
+{
+"game": "machumayu",
+"id": "machumayu",
+"title": "Machu Mayu"
+},
+{
+"game": "maddog2",
+"id": "maddog2",
+"title": "Mad Dog II: The Lost Gold"
+},
+{
+"game": "maddog",
+"id": "maddog",
+"title": "Mad Dog McCree"
+},
+{
+"game": "babayaga",
+"id": "babayaga",
+"title": "Magic Tales: Baba Yaga and the Magic Geese"
+},
+{
+"game": "imoking",
+"id": "imoking",
+"title": "Magic Tales: Imo & the King"
+},
+{
+"game": "liam",
+"id": "liam",
+"title": "Magic Tales: Liam Finds a Story"
+},
+{
+"game": "sleepingcub",
+"id": "sleepingcub",
+"title": "Magic Tales: Sleeping Cub's Test of Courage"
+},
+{
+"game": "littlesamurai",
+"id": "littlesamurai",
+"title": "Magic Tales: The Little Samurai"
+},
+{
+"game": "princess",
+"id": "princess",
+"title": "Magic Tales: The Princess and the Crab"
+},
+{
+"game": "majestic",
+"id": "majestic",
+"title": "Majestic Part 1: Alien Encounter"
+},
+{
+"game": "mandy",
+"id": "mandy",
+"title": "Mandy Christmas Adventure"
+},
+{
+"game": "manhole",
+"id": "manhole",
+"title": "The Manhole"
+},
+{
+"also": "manhunter 2",
+"game": "mh2",
+"id": "mh2",
+"title": "Manhunter 2: San Francisco"
+},
+{
+"also": "manhunter 1",
+"game": "mh1",
+"id": "mh1",
+"title": "Manhunter: New York"
+},
+{
+"game": "maniacmansiondeluxe",
+"id": "maniacmansiondeluxe",
+"title": "Maniac Mansion Deluxe"
+},
+{
+"game": "arthur",
+"id": "arthur",
+"title": "Marc Brown's Arthur's Teacher Trouble"
+},
+{
+"game": "martian",
+"id": "martian",
+"title": "Martian Memorandum"
+},
+{
+"game": "sinistersix",
+"id": "sinistersix",
+"title": "Marvel Comics Spider-Man: The Sinister Six"
+},
+{
+"game": "3mice1",
+"id": "3mice1",
+"title": "Marvellous Mice Adventures: Meeting Sea Rat"
+},
+{
+"game": "3mice2",
+"id": "3mice2",
+"title": "Marvellous Mice Adventures: Sea Rat's Birthday"
+},
+{
+"game": "maski",
+"id": "maski",
+"title": "Mask show"
+},
+{
+"game": "mentalrepairs",
+"id": "mentalrepairs",
+"title": "Mental Repairs, Inc."
+},
+{
+"game": "messenger",
+"id": "messenger",
+"title": "The Messenger/Louvre: The Final Curse"
+},
+{
+"game": "mickey",
+"id": "mickey",
+"title": "Mickey's Space Adventure"
+},
+{
+"game": "mm1",
+"id": "mm1",
+"title": "Might and Magic: Book One - Secret of the Inner Sanctum"
+},
+{
+"game": "cloudsofxeen",
+"id": "cloudsofxeen",
+"title": "Might and Magic: Clouds of Xeen"
+},
+{
+"game": "darksideofxeen",
+"id": "darksideofxeen",
+"title": "Might and Magic: Darkside of Xeen"
+},
+{
+"game": "swordsofxeen",
+"id": "swordsofxeen",
+"title": "Might and Magic: Swords of Xeen"
+},
+{
+"game": "worldofxeen",
+"id": "worldofxeen",
+"title": "Might and Magic: World of Xeen"
+},
+{
+"game": "mirage",
+"id": "mirage",
+"title": "Mirage"
+},
+{
+"game": "miskatonic1",
+"id": "miskatonic1",
+"title": "Miskatonic - Part One: The Inhuman Stain"
+},
+{
+"game": "msn1",
+"id": "msn1",
+"title": "Mission Supernova 1"
+},
+{
+"game": "msn2",
+"id": "msn2",
+"title": "Mission Supernova 2"
+},
+{
+"game": "fairytales",
+"id": "fairytales",
+"title": "Mixed Up Fairy Tales"
+},
+{
+"game": "mothergoose",
+"id": "mothergoose",
+"title": "Mixed-Up Mother Goose"
+},
+{
+"game": "mothergoosehires",
+"id": "mothergoosehires",
+"title": "Mixed-Up Mother Goose Deluxe"
+},
+{
+"game": "mng",
+"id": "mng",
+"title": "Mom don't worry"
+},
+{
+"game": "msos",
+"id": "msos",
+"title": "Monday Starts on Saturday"
+},
+{
+"game": "moonbase",
+"id": "moonbase",
+"title": "Moonbase Commander"
+},
+{
+"game": "balones",
+"id": "balones",
+"title": "Mortadelo y Filemón: Balones y Patadones"
+},
+{
+"game": "vaqueros",
+"id": "vaqueros",
+"title": "Mortadelo y Filemón: Dos vaqueros chapuceros"
+},
+{
+"game": "escarabajo",
+"id": "escarabajo",
+"title": "Mortadelo y Filemón: El escarabajo de Cleopatra"
+},
+{
+"game": "corvino",
+"id": "corvino",
+"title": "Mortadelo y Filemón: La Banda de Corvino"
+},
+{
+"game": "secta",
+"id": "secta",
+"title": "Mortadelo y Filemón: La Sexta Secta"
+},
+{
+"game": "mamelucos",
+"id": "mamelucos",
+"title": "Mortadelo y Filemón: Mamelucos a la Romana"
+},
+{
+"game": "moscu",
+"id": "moscu",
+"title": "Mortadelo y Filemón: Operación Moscú"
+},
+{
+"game": "terror",
+"id": "terror",
+"title": "Mortadelo y Filemón: Terror, Espanto y Pavor"
+},
+{
+"game": "mortevielle",
+"id": "mortevielle",
+"title": "Mortville Manor"
+},
+{
+"also": "beavis and butthead",
+"game": "bbvs",
+"id": "bbvs",
+"title": "MTV's Beavis and Butt-Head in Virtual Stupidity"
+},
+{
+"game": "mukhtar",
+"id": "mukhtar",
+"title": "Mukhtar and his Team"
+},
+{
+"game": "mti",
+"id": "mti",
+"title": "Muppet Treasure Island"
+},
+{
+"game": "tehran1933",
+"id": "tehran1933",
+"title": "Murder In Tehran's Alleys 1933"
+},
+{
+"game": "tehran2016",
+"id": "tehran2016",
+"title": "Murder In Tehran's Alleys 2016"
+},
+{
+"game": "mybigsister",
+"id": "mybigsister",
+"title": "My Big Sister"
+},
+{
+"game": "mybigsisterrm",
+"id": "mybigsisterrm",
+"title": "My Big Sister Remastered"
+},
+{
+"game": "myst3",
+"id": "myst3",
+"title": "Myst III: Exile"
+},
+{
+"game": "mystictriddle",
+"id": "mystictriddle",
+"title": "Mystic Triddle"
+},
+{
+"game": "myth",
+"id": "myth",
+"title": "Myth"
+},
+{
+"game": "mythguff",
+"id": "mythguff",
+"title": "Myth: A Guff's Tale"
+},
+{
+"game": "nancy11",
+"id": "nancy11",
+"title": "Nancy Drew: Curse of Blackmoor Manor"
+},
+{
+"game": "nancy14",
+"id": "nancy14",
+"title": "Nancy Drew: Danger by Design"
+},
+{
+"game": "nancy9",
+"id": "nancy9",
+"title": "Nancy Drew: Danger on Deception Island"
+},
+{
+"game": "nancy7",
+"id": "nancy7",
+"title": "Nancy Drew: Ghost Dogs of Moon Lake"
+},
+{
+"game": "nancy13",
+"id": "nancy13",
+"title": "Nancy Drew: Last Train to Blue Moon Canyon"
+},
+{
+"game": "nancy3",
+"id": "nancy3",
+"title": "Nancy Drew: Message in a Haunted Mansion"
+},
+{
+"game": "nancy12",
+"id": "nancy12",
+"title": "Nancy Drew: Secret of the Old Clock"
+},
+{
+"game": "nancy6",
+"id": "nancy6",
+"title": "Nancy Drew: Secret of the Scarlet Hand"
+},
+{
+"also": "nancy drew 1",
+"game": "nancy1",
+"id": "nancy1",
+"title": "Nancy Drew: Secrets Can Kill"
+},
+{
+"also": "nancy drew 2",
+"game": "nancy2",
+"id": "nancy2",
+"title": "Nancy Drew: Stay Tuned for Danger"
+},
+{
+"game": "nancy15",
+"id": "nancy15",
+"title": "Nancy Drew: The Creature of Kapu Cave"
+},
+{
+"game": "nancy5",
+"id": "nancy5",
+"title": "Nancy Drew: The Final Scene"
+},
+{
+"game": "nancy8",
+"id": "nancy8",
+"title": "Nancy Drew: The Haunted Carousel"
+},
+{
+"game": "nancy10",
+"id": "nancy10",
+"title": "Nancy Drew: The Secret of Shadow Ranch"
+},
+{
+"game": "nancy4",
+"id": "nancy4",
+"title": "Nancy Drew: Treasure in the Royal Tower"
+},
+{
+"game": "nsc",
+"id": "nsc",
+"title": "Nathan's Second Chance"
+},
+{
+"game": "necrono",
+"id": "necrono",
+"title": "Necronomicon: The Dawning of Darkness"
+},
+{
+"game": "nemurenu",
+"id": "nemurenu",
+"title": "Nemurenu Yoru no Chiisana O-Hanashi"
+},
+{
+"game": "netwalk",
+"id": "netwalk",
+"title": "NetWalk"
+},
+{
+"game": "neverhood",
+"id": "neverhood",
+"title": "The Neverhood"
+},
+{
+"game": "newkid",
+"id": "newkid",
+"title": "The New Kid on the Block"
+},
+{
+"game": "nightinthefog",
+"id": "nightinthefog",
+"title": "Night in the Fog"
+},
+{
+"game": "nighttrain",
+"id": "nighttrain",
+"title": "Night Train"
+},
+{
+"game": "nl",
+"id": "nl",
+"title": "Nightlong: Union City Conspiracy"
+},
+{
+"game": "nippon",
+"id": "nippon",
+"title": "Nippon Safes, Inc."
+},
+{
+"game": "noah",
+"id": "noah",
+"title": "Noah's Ark"
+},
+{
+"game": "noctropolis",
+"id": "noctropolis",
+"title": "Noctropolis"
+},
+{
+"game": "nosebound",
+"id": "nosebound",
+"title": "Nose Bound - Episode 1"
+},
+{
+"game": "obsidian",
+"id": "obsidian",
+"title": "Obsidian"
+},
+{
+"game": "octave",
+"id": "octave",
+"title": "Octave"
+},
+{
+"game": "oknytt",
+"id": "oknytt",
+"title": "Oknytt"
+},
+{
+"game": "oldskies",
+"id": "oldskies",
+"title": "Old Skies"
+},
+{
+"game": "reptilesquest",
+"id": "reptilesquest",
+"title": "On the Tracks of Dinosaurs"
+},
+{
+"game": "forest",
+"id": "forest",
+"title": "Once Upon a Forest"
+},
+{
+"game": "littlered",
+"id": "littlered",
+"title": "Once Upon A Time: Little Red Riding Hood"
+},
+{
+"game": "one",
+"id": "one",
+"title": "One"
+},
+{
+"game": "onehelluvaday",
+"id": "onehelluvaday",
+"title": "One Helluva Day"
+},
+{
+"game": "ootopos",
+"id": "ootopos",
+"title": "OO-Topos"
+},
+{
+"game": "openquest",
+"id": "openquest",
+"title": "Open Quest"
+},
+{
+"game": "operacionbomba",
+"id": "operacionbomba",
+"title": "Operación: Bomba"
+},
+{
+"also": "orion",
+"game": "burger",
+"id": "burger",
+"title": "Orion Burger"
+},
+{
+"game": "outoforder",
+"id": "outoforder",
+"title": "Out Of Order"
+},
+{
+"game": "anotherworld",
+"id": "anotherworld",
+"title": "Out of This World (Another World)"
+},
+{
+"game": "overringunder",
+"id": "overringunder",
+"title": "Over-Ring-Under"
+},
+{
+"game": "paintaria",
+"id": "paintaria",
+"title": "Paintaria"
+},
+{
+"game": "pajama2",
+"id": "pajama2",
+"title": "Pajama Sam 2: Thunder and Lightning Aren't so Frightening"
+},
+{
+"game": "pajama3",
+"id": "pajama3",
+"title": "Pajama Sam 3: You Are What You Eat From Your Head To Your Feet"
+},
+{
+"game": "lost",
+"id": "lost",
+"title": "Pajama Sam's Lost & Found"
+},
+{
+"game": "samsfunshop",
+"id": "samsfunshop",
+"title": "Pajama Sam's One Stop Fun Shop"
+},
+{
+"game": "socks",
+"id": "socks",
+"title": "Pajama Sam's Sock Works"
+},
+{
+"game": "pjgames",
+"id": "pjgames",
+"title": "Pajama Sam: Games to Play on Any Day"
+},
+{
+"game": "pajama",
+"id": "pajama",
+"title": "Pajama Sam: No Need to Hide When It's Dark Outside"
+},
+{
+"game": "palladion",
+"id": "palladion",
+"title": "Palladion"
+},
+{
+"game": "pangea",
+"id": "pangea",
+"title": "Pangea 1/2"
+},
+{
+"game": "papasdaughters1",
+"id": "papasdaughters1",
+"title": "Papa's Daughters"
+},
+{
+"game": "papasdaughters2",
+"id": "papasdaughters2",
+"title": "Papa's Daughters Go to the Sea"
+},
+{
+"game": "pass",
+"id": "pass",
+"title": "Passport to Adventure (Indiana Jones and the Last Crusade, The Secret of Monkey Island, Loom)"
+},
+{
+"game": "pawn",
+"id": "pawn",
+"title": "The Pawn"
+},
+{
+"game": "penumbraoverture",
+"id": "penumbraoverture",
+"title": "Penumbra: Overture"
+},
+{
+"game": "pepper",
+"id": "pepper",
+"title": "Pepper's Adventures in Time"
+},
+{
+"game": "pn",
+"id": "pn",
+"title": "Personal Nightmare"
+},
+{
+"game": "phantasmagoria",
+"id": "phantasmagoria",
+"title": "Phantasmagoria"
+},
+{
+"also": "phantasmagoria 2",
+"game": "phantasmagoria2",
+"id": "phantasmagoria2",
+"title": "Phantasmagoria 2: A Puzzle of Flesh"
+},
+{
+"game": "pigeons",
+"id": "pigeons",
+"title": "Pigeons in the Park"
+},
+{
+"game": "pilots3",
+"id": "pilots3",
+"title": "Pilot Brothers 3: Back Side of the Earth"
+},
+{
+"game": "pilots3d-2",
+"id": "pilots3d_2",
+"title": "Pilot Brothers 3D-2. Kennel Club Secrets"
+},
+{
+"game": "pilots3d",
+"id": "pilots3d",
+"title": "Pilot Brothers 3D. The Case of Garden Pests"
+},
+{
+"game": "pilots1",
+"id": "pilots1",
+"title": "Pilot Brothers: On the Track of Striped Elephant"
+},
+{
+"game": "pilots2",
+"id": "pilots2",
+"title": "Pilot Brothers: The Case of Serial Maniac"
+},
+{
+"game": "pokus",
+"id": "pokus",
+"title": "The Pink Panther: Hokus Pokus Pink"
+},
+{
+"game": "peril",
+"id": "peril",
+"title": "The Pink Panther: Passport to Peril"
+},
+{
+"game": "pizzamorgana",
+"id": "pizzamorgana",
+"title": "Pizza Morgana: Episode 1 - Monsters and Manipulations in the Magical Forest"
+},
+{
+"game": "bambou",
+"id": "bambou",
+"title": "Playtoons Limited Edition - Bambou le sauveur de la jungle"
+},
+{
+"game": "plumbers",
+"id": "plumbers",
+"title": "Plumbers Don't Wear Ties"
+},
+{
+"game": "polechudes",
+"id": "polechudes",
+"title": "Pole Chudes"
+},
+{
+"game": "pq2",
+"id": "pq2",
+"title": "Police Quest 2: The Vengeance"
+},
+{
+"also": "police quest 4 pq4",
+"game": "pq4",
+"id": "pq4",
+"title": "Police Quest IV: Open Season"
+},
+{
+"game": "pq1",
+"id": "pq1",
+"title": "Police Quest: In Pursuit of the Death Angel"
+},
+{
+"game": "pqswat",
+"id": "pqswat",
+"title": "Police Quest: SWAT"
+},
+{
+"game": "preciouspills",
+"id": "preciouspills",
+"title": "Precious Pills, Blasting Bacon and Mowing Minds"
+},
+{
+"game": "primordia",
+"id": "primordia",
+"title": "Primordia"
+},
+{
+"game": "prince",
+"id": "prince",
+"title": "The Prince and the Coward"
+},
+{
+"game": "private-eye",
+"id": "private_eye",
+"title": "Private Eye"
+},
+{
+"game": "projectjoe",
+"id": "projectjoe",
+"title": "Project Joe"
+},
+{
+"game": "lonelyrobot",
+"id": "lonelyrobot",
+"title": "Project Lonely Robot"
+},
+{
+"game": "projectdoom",
+"id": "projectdoom",
+"title": "Project: Doom"
+},
+{
+"game": "activity",
+"id": "activity",
+"title": "Putt-Putt and Fatty Bear's Activity Pack"
+},
+{
+"game": "balloon",
+"id": "balloon",
+"title": "Putt-Putt and Pep's Balloon-O-Rama"
+},
+{
+"game": "dog",
+"id": "dog",
+"title": "Putt-Putt and Pep's Dog on a Stick"
+},
+{
+"game": "puttrace",
+"id": "puttrace",
+"title": "Putt-Putt Enters the Race"
+},
+{
+"game": "puttmoon",
+"id": "puttmoon",
+"title": "Putt-Putt Goes to the Moon"
+},
+{
+"game": "puttcircus",
+"id": "puttcircus",
+"title": "Putt-Putt Joins the Circus"
+},
+{
+"game": "puttputt",
+"id": "puttputt",
+"title": "Putt-Putt Joins the Parade"
+},
+{
+"game": "puttzoo",
+"id": "puttzoo",
+"title": "Putt-Putt Saves the Zoo"
+},
+{
+"game": "putttime",
+"id": "putttime",
+"title": "Putt-Putt Travels Through Time"
+},
+{
+"game": "funpack",
+"id": "funpack",
+"title": "Putt-Putt's Fun Pack"
+},
+{
+"game": "puttsfunshop",
+"id": "puttsfunshop",
+"title": "Putt-Putt's One-Stop Fun Shop"
+},
+{
+"game": "qajarycat",
+"id": "qajarycat",
+"title": "Qajary Cat"
+},
+{
+"game": "qfg1",
+"id": "qfg1",
+"title": "Quest for Glory I: So You Want To Be A Hero"
+},
+{
+"game": "qfg2",
+"id": "qfg2",
+"title": "Quest for Glory II: Trial by Fire"
+},
+{
+"also": "quest for glory 4 qfg4",
+"game": "qfg4",
+"id": "qfg4",
+"title": "Quest for Glory IV: Shadows of Darkness"
+},
+{
+"game": "quest",
+"id": "quest",
+"title": "Quest Interactive Fiction games"
+},
+{
+"game": "rama",
+"id": "rama",
+"title": "RAMA"
+},
+{
+"game": "reah",
+"id": "reah",
+"title": "Reah: Face the Unknown"
+},
+{
+"game": "rebeccacarlson1",
+"id": "rebeccacarlson1",
+"title": "Rebecca Carlson Mystery 01 - Silent Footsteps"
+},
+{
+"game": "redbow",
+"id": "redbow",
+"title": "Red Bow"
+},
+{
+"game": "petka02",
+"id": "petka02",
+"title": "Red Comrades 0.2: Operation F."
+},
+{
+"game": "petka1",
+"id": "petka1",
+"title": "Red Comrades 1: Save the Galaxy"
+},
+{
+"game": "petka2",
+"id": "petka2",
+"title": "Red Comrades 2: For the Great Justice"
+},
+{
+"game": "resonance",
+"id": "resonance",
+"title": "Resonance"
+},
+{
+"game": "phantom",
+"id": "phantom",
+"title": "Return of the Phantom"
+},
+{
+"also": "ringworld 2",
+"game": "ringworld2",
+"id": "ringworld2",
+"title": "Return to Ringworld"
+},
+{
+"also": "zork",
+"game": "rtz",
+"id": "rtz",
+"title": "Return to Zork"
+},
+{
+"game": "reversion1",
+"id": "reversion1",
+"title": "Reversion: The Escape"
+},
+{
+"game": "reversion2",
+"id": "reversion2",
+"title": "Reversion: The Meeting"
+},
+{
+"game": "reversion3",
+"id": "reversion3",
+"title": "Reversion: The Return"
+},
+{
+"also": "rex nebular",
+"game": "nebular",
+"id": "nebular",
+"title": "Rex Nebular and the Cosmic Gender Bender"
+},
+{
+"game": "rhiannon",
+"id": "rhiannon",
+"title": "Rhiannon: Curse of the Four Branches"
+},
+{
+"game": "ringworld",
+"id": "ringworld",
+"title": "Ringworld: Revenge of the Patriarch"
+},
+{
+"game": "riddle",
+"id": "riddle",
+"title": "Ripley's Believe It or Not!: The Riddle of Master Lu"
+},
+{
+"game": "rise",
+"id": "rise",
+"title": "Rise of the Dragon"
+},
+{
+"also": "myst 2",
+"game": "riven",
+"id": "riven",
+"title": "Riven: The Sequel to Myst"
+},
+{
+"game": "roadsantiago",
+"id": "roadsantiago",
+"title": "The Road to Santiago"
+},
+{
+"game": "robinsrescue",
+"id": "robinsrescue",
+"title": "Robin's Rescue"
+},
+{
+"game": "rodney",
+"id": "rodney",
+"title": "Rodney's Funscreen"
+},
+{
+"game": "rosemary",
+"id": "rosemary",
+"title": "Rosemary"
+},
+{
+"game": "rosewater",
+"id": "rosewater",
+"title": "Rosewater"
+},
+{
+"game": "royalmahjong",
+"id": "royalmahjong",
+"title": "Royal Mahjong: King's Journey"
+},
+{
+"game": "ruff",
+"id": "ruff",
+"title": "Ruff's Bone"
+},
+{
+"also": "sanitarium",
+"game": "asylum",
+"id": "asylum",
+"title": "Sanitarium"
+},
+{
+"game": "satanandsons",
+"id": "satanandsons",
+"title": "Satan and Sons"
+},
+{
+"game": "schizm",
+"id": "schizm",
+"title": "Schizm: Mysterious Journey"
+},
+{
+"game": "scottadams",
+"id": "scottadams",
+"title": "Scott Adams Interactive Fiction games"
+},
+{
+"game": "tsotc",
+"id": "tsotc",
+"title": "The Secret of Tremendous Corporation"
+},
+{
+"game": "the7colors",
+"id": "the7colors",
+"title": "The Seven Colors: Legend of PSY・S City"
+},
+{
+"game": "sfinx",
+"id": "sfinx",
+"title": "Sfinx"
+},
+{
+"game": "shaban",
+"id": "shaban",
+"title": "Shaban"
+},
+{
+"game": "shadowofnebula",
+"id": "shadowofnebula",
+"title": "Shadow Of Nebula"
+},
+{
+"game": "shadowgate",
+"id": "shadowgate",
+"title": "Shadowgate"
+},
+{
+"game": "sotv1",
+"id": "sotv1",
+"title": "Shadows on the Vatican - Act 1: Greed"
+},
+{
+"game": "sotv2",
+"id": "sotv2",
+"title": "Shadows on the Vatican - Act II: Wrath"
+},
+{
+"game": "shardlight",
+"id": "shardlight",
+"title": "Shardlight"
+},
+{
+"game": "sheila",
+"id": "sheila",
+"title": "Sheila Rae, the Brave"
+},
+{
+"game": "shelter",
+"id": "shelter",
+"title": "Shelter"
+},
+{
+"game": "shinestar",
+"id": "shinestar",
+"title": "The Shine of a Star"
+},
+{
+"game": "shivah",
+"id": "shivah",
+"title": "The Shivah"
+},
+{
+"game": "shivahkosher",
+"id": "shivahkosher",
+"title": "The Shivah: Kosher Edition"
+},
+{
+"game": "dimp",
+"id": "dimp",
+"title": "Simon the Sorcerer's Puzzle Pack: Demon in my Pocket"
+},
+{
+"game": "jumble",
+"id": "jumble",
+"title": "Simon the Sorcerer's Puzzle Pack: Jumble"
+},
+{
+"game": "puzzle",
+"id": "puzzle",
+"title": "Simon the Sorcerer's Puzzle Pack: NoPatience"
+},
+{
+"game": "swampy",
+"id": "swampy",
+"title": "Simon the Sorcerer's Puzzle Pack: Swampy Adventures"
+},
+{
+"game": "slater",
+"id": "slater",
+"title": "Slater & Charlie Go Camping"
+},
+{
+"game": "sofiasdebt",
+"id": "sofiasdebt",
+"title": "Sofia's Debt"
+},
+{
+"game": "soldierboyz",
+"id": "soldierboyz",
+"title": "Soldier Boyz"
+},
+{
+"game": "soltys",
+"id": "soltys",
+"title": "Sołtys"
+},
+{
+"game": "spacebar",
+"id": "spacebar",
+"title": "The Space Bar"
+},
+{
+"game": "spaceinvaders",
+"id": "spaceinvaders",
+"title": "Space Invaders"
+},
+{
+"game": "spacemadness",
+"id": "spacemadness",
+"title": "Space Madness"
+},
+{
+"game": "spirates",
+"id": "spirates",
+"title": "Space Pirates"
+},
+{
+"also": "space quest 6 sq6",
+"game": "sq6",
+"id": "sq6",
+"title": "Space Quest 6: Roger Wilco in the Spinal Frontier"
+},
+{
+"game": "sq2",
+"id": "sq2",
+"title": "Space Quest II: Chapter II - Vohaul's Revenge"
+},
+{
+"game": "sq3",
+"id": "sq3",
+"title": "Space Quest III: The Pirates of Pestulon"
+},
+{
+"game": "sq45",
+"id": "sq45",
+"title": "Space Quest IV.5 - Roger Wilco and the Voyage Home"
+},
+{
+"game": "sqdote",
+"id": "sqdote",
+"title": "Space Quest Minus 1: Decisions of the Elders"
+},
+{
+"game": "sq1",
+"id": "sq1",
+"title": "Space Quest: Chapter I - The Sarien Encounter"
+},
+{
+"game": "sqinc",
+"id": "sqinc",
+"title": "Space Quest: Incinerations"
+},
+{
+"game": "sqvsb",
+"id": "sqvsb",
+"title": "Space Quest: Vohaul Strikes Back"
+},
+{
+"game": "warlock",
+"id": "warlock",
+"title": "Spaceship Warlock"
+},
+{
+"game": "spyfox2",
+"id": "spyfox2",
+"title": "Spy Fox 2: \"Some Assembly Required\""
+},
+{
+"game": "chase",
+"id": "chase",
+"title": "SPY Fox in \"Cheese Chase\""
+},
+{
+"game": "spyfox",
+"id": "spyfox",
+"title": "Spy Fox in \"Dry Cereal\""
+},
+{
+"game": "mustard",
+"id": "mustard",
+"title": "Spy Fox in \"Hold the Mustard\""
+},
+{
+"game": "spyozon",
+"id": "spyozon",
+"title": "Spy Fox: \"Operation Ozone\""
+},
+{
+"game": "rebel1",
+"id": "rebel1",
+"title": "Star Wars: Rebel Assault"
+},
+{
+"game": "rebel2",
+"id": "rebel2",
+"title": "Star Wars: Rebel Assault II - The Hidden Empire"
+},
+{
+"game": "titanic",
+"id": "titanic",
+"title": "Starship Titanic"
+},
+{
+"game": "stellaluna",
+"id": "stellaluna",
+"title": "Stellaluna"
+},
+{
+"game": "create",
+"id": "create",
+"title": "The Story of Creation"
+},
+{
+"game": "strangechange",
+"id": "strangechange",
+"title": "Strange Change"
+},
+{
+"game": "strangeland",
+"id": "strangeland",
+"title": "Strangeland"
+},
+{
+"game": "sumatra",
+"id": "sumatra",
+"title": "Sumatra: Fate of Yandi"
+},
+{
+"game": "sunny",
+"id": "sunny",
+"title": "Sunny"
+},
+{
+"game": "sunrise",
+"id": "sunrise",
+"title": "Sunrise: The Game"
+},
+{
+"game": "susanrose2",
+"id": "susanrose2",
+"title": "Susan Rose: Delicate Murder"
+},
+{
+"game": "susanrose1",
+"id": "susanrose1",
+"title": "Susan Rose: Mysterious Child"
+},
+{
+"game": "syberia",
+"id": "syberia",
+"title": "Syberia"
+},
+{
+"game": "syberia2",
+"id": "syberia2",
+"title": "Syberia II"
+},
+{
+"game": "lostbride",
+"id": "lostbride",
+"title": "The Tale of The Lost Bride and A Hidden Treasure"
+},
+{
+"game": "tanya2",
+"id": "tanya2",
+"title": "Tanya Grotter and the Disappearing Floor"
+},
+{
+"game": "tanya1",
+"id": "tanya1",
+"title": "Tanya Grotter and the Magical Double Bass"
+},
+{
+"game": "technobabylon",
+"id": "technobabylon",
+"title": "Technobabylon"
+},
+{
+"also": "teenagent",
+"game": "teenagent",
+"id": "teenagent",
+"title": "Teen Agent"
+},
+{
+"game": "tlc",
+"id": "tlc",
+"title": "Tender Loving Care"
+},
+{
+"game": "tetriks",
+"id": "tetriks",
+"title": "TeTRIks"
+},
+{
+"game": "twp",
+"id": "twp",
+"title": "Thimbleweed Park"
+},
+{
+"game": "timegal",
+"id": "timegal",
+"title": "Time Gal"
+},
+{
+"game": "todaymama",
+"id": "todaymama",
+"title": "Today, Mama!"
+},
+{
+"game": "toon",
+"id": "toon",
+"title": "Toonstruck"
+},
+{
+"game": "totaleclipse",
+"id": "totaleclipse",
+"title": "Total Eclipse"
+},
+{
+"game": "totaleclipse2",
+"id": "totaleclipse2",
+"title": "Total Eclipse 2"
+},
+{
+"game": "touche",
+"id": "touche",
+"title": "Touché: The Adventures of the Fifth Musketeer"
+},
+{
+"game": "tradestory",
+"id": "tradestory",
+"title": "The Trader of Stories"
+},
+{
+"game": "transylvania",
+"id": "transylvania",
+"title": "Transylvania"
+},
+{
+"game": "sis",
+"id": "sis",
+"title": "Treasure of the Silver Lake"
+},
+{
+"game": "tot",
+"id": "tot",
+"title": "Trick or Treat"
+},
+{
+"game": "troll",
+"id": "troll",
+"title": "Troll's Tale"
+},
+{
+"game": "gnap",
+"id": "gnap",
+"title": "U.F.O.s"
+},
+{
+"game": "ultima4",
+"id": "ultima4",
+"title": "Ultima IV: Quest of the Avatar"
+},
+{
+"game": "ultima6",
+"id": "ultima6",
+"title": "Ultima VI: The False Prophet"
+},
+{
+"game": "ultima8",
+"id": "ultima8",
+"title": "Ultima VIII - Pagan"
+},
+{
+"game": "unavowed",
+"id": "unavowed",
+"title": "Unavowed"
+},
+{
+"game": "unclehenry",
+"id": "unclehenry",
+"title": "Uncle Henry's Playhouse"
+},
+{
+"game": "uninvited",
+"id": "uninvited",
+"title": "Uninvited"
+},
+{
+"game": "unrest",
+"id": "unrest",
+"title": "Unrest"
+},
+{
+"game": "urban",
+"id": "urban",
+"title": "Urban Runner"
+},
+{
+"game": "pepperon",
+"id": "pepperon",
+"title": "Valmaison au fil des saisons / Pepperon"
+},
+{
+"game": "vampirediaries",
+"id": "vampirediaries",
+"title": "The Vampire Diaries"
+},
+{
+"game": "versailles",
+"id": "versailles",
+"title": "Versailles 1685"
+},
+{
+"game": "vitamin",
+"id": "vitamin",
+"title": "Vitamin"
+},
+{
+"game": "voyeur",
+"id": "voyeur",
+"title": "Voyeur"
+},
+{
+"game": "vsevolod",
+"id": "vsevolod",
+"title": "Vsevolod"
+},
+{
+"game": "wage",
+"id": "wage",
+"title": "WAGE"
+},
+{
+"game": "nupogodi3",
+"id": "nupogodi3",
+"title": "Wait for it! Issue 3. Song for a hare"
+},
+{
+"game": "war",
+"id": "war",
+"title": "War"
+},
+{
+"game": "waxworks",
+"id": "waxworks",
+"title": "Waxworks"
+},
+{
+"game": "wayoflove",
+"id": "wayoflove",
+"title": "The Way Of Love: Sub Zero"
+},
+{
+"game": "ween",
+"id": "ween",
+"title": "Ween: The Prophecy"
+},
+{
+"game": "wetlands",
+"id": "wetlands",
+"title": "Wetlands"
+},
+{
+"game": "whispersofamachine",
+"id": "whispersofamachine",
+"title": "Whispers of a Machine"
+},
+{
+"game": "twc",
+"id": "twc",
+"title": "The White Chamber"
+},
+{
+"game": "johnroc",
+"id": "johnroc",
+"title": "Who Shot Johnny Rock?"
+},
+{
+"game": "wild",
+"id": "wild",
+"title": "WildSnake"
+},
+{
+"game": "wtetris",
+"id": "wtetris",
+"title": "Wilma Tetris"
+},
+{
+"game": "winnie",
+"id": "winnie",
+"title": "Winnie the Pooh in the Hundred Acre Wood"
+},
+{
+"game": "wonderland",
+"id": "wonderland",
+"title": "Wonderland"
+},
+{
+"game": "wrath",
+"id": "wrath",
+"title": "Wrath of the Gods"
+},
+{
+"game": "henachoco05",
+"id": "henachoco05",
+"title": "Yaken Rodem"
+},
+{
+"game": "zakloom",
+"id": "zakloom",
+"title": "Zak McKracken & Loom"
+},
+{
+"game": "zbang",
+"id": "zbang",
+"title": "Zbang! The Game"
+},
+{
+"game": "zcode",
+"id": "zcode",
+"title": "ZCode (Infocom and Inform) Interactive Fiction games"
+},
+{
+"game": "zilm",
+"id": "zilm",
+"title": "Zilm: A Game of Reflex"
+},
+{
+"also": "zork",
+"game": "znemesis",
+"id": "znemesis",
+"title": "Zork Nemesis: The Forbidden Lands"
+},
+{
+"also": "zork",
+"game": "zgi",
+"id": "zgi",
+"title": "Zork: Grand Inquisitor"
+}
+]
+}

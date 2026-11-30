@@ -20,7 +20,11 @@ import androidx.compose.runtime.setValue
  *  dev extras are read once: never on a recreation, nor reopened from Recents (Twin's mapping);
  *  RootView applies them once the feed is in, as iOS does. */
 class MainActivity : ComponentActivity() {
-    private var pending by mutableStateOf(false)
+    companion object {
+        /** The launch's dev extras wait for RootView's launch work, which is the process's: it may
+         *  be a later activity's RootView that hears it is done (a recreation at the start). */
+        private var pending by mutableStateOf(false)
+    }
 
     /** The notification permission, asked the first time a download starts (NotificationAsk). */
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -48,8 +52,9 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** A zip handed to the app (Quick Share, the Files app's "Open with"): Twin of RootView's
-     *  onOpenURL. Read through the content URI once, into the app's own storage (Installer). */
+    /** A zip or a disc image (.iso) handed to the app (Quick Share, the Files app's "Open with"):
+     *  Twin of RootView's onOpenURL. A zip is read through the content URI once, into the app's
+     *  own storage; a disc image is read where it lies (Installer.takeIn). */
     private fun handOver(intent: Intent) {
         val uri: Uri? = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data

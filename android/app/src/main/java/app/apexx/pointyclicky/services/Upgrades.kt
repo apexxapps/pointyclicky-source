@@ -4,7 +4,9 @@ package app.apexx.pointyclicky.services
 import android.util.Log
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.models.Edition
+import app.apexx.pointyclicky.components.LanguageWords
 import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.GameLanguage
 import app.apexx.pointyclicky.models.GameEdition
 import app.apexx.pointyclicky.models.InstallOrigin
 import app.apexx.pointyclicky.models.Installs
@@ -47,9 +49,13 @@ object Upgrades {
                     return Offer(Offer.Route.PrivateCollection, here, to, master.version, true)
             }
         }
-        // GOG, only to those connected who own it, and only for GOG's best.
+        // GOG, only to those connected who own it, and only for GOG's best. Never over a copy that
+        // came from GOG in another language: that copy was the player's choice (GOG's German Fate
+        // of Atlantis has no voices; its English one does), and the language button under Your
+        // version is the way to the others.
         val gogBest = versions.gogBest
-        if (GOGAccount.canInstall(game) && gogBest != null && here != null && !here.best)
+        val chosenCopy = library.origin(game)?.route == InstallOrigin.Route.Gog && library.language(game) != GameLanguage.english
+        if (GOGAccount.canInstall(game) && gogBest != null && here != null && !here.best && !chosenCopy)
             return Offer(Offer.Route.Gog, here, gogBest, null, here.savesCarry(gogBest))
         return null
     }
@@ -88,13 +94,30 @@ object Upgrades {
         if (offer.savesCarry) {
             OldSaves.keep(game, label, move = false)
             // A new fingerprint, so the page doesn't warn about saves this copy is known to read.
-            File(Paths.saves(game), "edition.txt").delete()
+            File(Paths.saves(game), Edition.FILE).delete()
             if (SaveFiles.files(game).isNotEmpty()) Edition.stamp(game)
         } else if (hasSaves(game, library)) {
             OldSaves.keep(game, label, move = true)
             library.refreshSaves()
             Toast.say("${game.shortTitle} is now the ${offer.to.name}. Your $label saves are kept aside.")
         }
+    }
+
+    /** Another language's copy from GOG in place of the one here (the page's Language button,
+     *  after its question). The saves get an upgrade's care: a save made with one copy may stop
+     *  the other dead (Fate of Atlantis's English CD saves do, in GOG's German copy: ScummVM gives
+     *  up on them), so once the new copy is in place they are moved aside, whole, for "Bring back
+     *  your … saves". A download that fails, or that brought the same language after all, leaves
+     *  everything as it was. */
+    suspend fun otherLanguage(game: Game, library: Library) {
+        if (Installs.stage[game.id] != null) return
+        val started = Instant.now(); val from = library.language(game)
+        GOGAccount.install(game, library)
+        val placed = library.placedAt(game) ?: return
+        if (placed.isBefore(started) || library.language(game) == from || !hasSaves(game, library)) return
+        OldSaves.keep(game, from.name, move = true)
+        library.refreshSaves()
+        Toast.say(LanguageWords.savesAside(game, from, library.language(game)))
     }
 
     // MARK: Home: once

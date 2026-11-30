@@ -9,7 +9,7 @@ struct GameDetailView: View {
     let game: Game
     var play: (Game, Int?) -> Void      // the game and the save to load, nil for a fresh start
     /// The one dialog open over the page, if any: two can never be open at once.
-    private enum Dialog { case remove, reset, startAgain, bringBack, readme, gogGuide, whyBest }
+    private enum Dialog { case remove, reset, startAgain, bringBack, readme, gogGuide, whyBest, language }
     @State private var dialog: Dialog?
     /// Where the player is with this game, worked out once per draw: not here
     /// (how to get it), here and not started, or in play (Library.started).
@@ -49,8 +49,9 @@ struct GameDetailView: View {
                                     PixelBadge(text: f.rawValue, color: theme.cyanDark, ink: theme.cream)
                                 }
                             } else if game.hasVoice { PixelBadge(text: "Voice", color: theme.raised, ink: theme.cream) }
-                            // What PointyClicky brings: a Master Walkthrough behind the hint button.
-                            if HintBook.exists(for: game.id) { PixelBadge(text: "Hints", color: theme.cyan) }
+                            // What PointyClicky brings: a Master Walkthrough behind the hint button;
+                            // with the game's Hint Pass held, unlimited (the badge says so).
+                            if HintBook.exists(for: game.id) { PixelBadge(text: Plus.shared.holdsPass(game.id) ? PassWords.name : "Hints", color: theme.cyan) }
                         }
                         if onDevice {
                             ProgressLine(game: game)
@@ -75,6 +76,8 @@ struct GameDetailView: View {
                         Task { await Upgrades.start(offer, for: game, in: library) }
                     }
                 }
+                // What it's rated, and the player's own stars: any game, here or not (GameRatings).
+                GameRatings(game: game)
                 // Installed, a returning player wants to play (the earlier moments sit
                 // under Continue); the version notes are occasional reading, so they follow.
                 // Not installed, they follow the readme.
@@ -106,6 +109,11 @@ struct GameDetailView: View {
             await prices.refresh(game)
             if gog.owns(game) { _ = await gog.pick(for: game) }     // can it come straight from GOG?
         }
+        // The languages GOG has for a copy that came from there (the language button, under Your
+        // version): asked once the account is known to own it, which may be after the page opens.
+        .task(id: library.isOnDevice(game) && library.origin(of: game)?.route == .gog && gog.canInstall(game)) {
+            if library.isOnDevice(game), library.origin(of: game)?.route == .gog, gog.canInstall(game) { await gog.measure(game) }
+        }
         // An install landed while the page was open, by any route (GOG, a free
         // game, the private collection, a folder or files picked): the moment.
         .onChange(of: library.isOnDevice(game)) { was, now in
@@ -122,11 +130,13 @@ struct GameDetailView: View {
             if DevArgs.has("-readme") { dialog = .readme }
             if DevArgs.has("-whats-best") { dialog = .whyBest }
             if DevArgs.has("-ready") { ready = true }
+            if DevArgs.has("-language") { dialog = .language }
         }
         #endif
-        .fileImporter(isPresented: $picking, allowedContentTypes: Installer.importTypes, allowsMultipleSelection: false) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                Task { await Installer.importItem(at: url, into: library) }
+        // Several at once, for the files that only work together: a cue sheet and its .bin, a setup .exe and its parts.
+        .fileImporter(isPresented: $picking, allowedContentTypes: Installer.importTypes, allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result, !urls.isEmpty {
+                Task { await Installer.importPicked(urls, into: library) }
             }
         }
         if let dialog { overlay(dialog) }
@@ -144,6 +154,21 @@ struct GameDetailView: View {
             }
         case .whyBest:
             WhatMakesItBest(game: game, close: close)
+        case .language:
+            let onDevice = library.isOnDevice(game)
+            LanguageDialog(game: game, current: onDevice ? library.language(of: game) : gog.language(for: game),
+                           here: onDevice ? (library.languages(of: game).isEmpty ? [library.language(of: game)] : library.languages(of: game)) : [],
+                           onGOG: onDevice ? otherCopies : gog.languages(game), installed: onDevice,
+                           pick: { l in
+                               if onDevice { library.setLanguage(l, for: game) } else { gog.choose(l, for: game) }
+                               close()
+                           },
+                           download: { l in
+                               gog.choose(l, for: game)
+                               close()
+                               Task { await Upgrades.otherLanguage(game, in: library) }
+                           },
+                           close: close)
         case .readme:
             if let readme {
                 Overlay {
@@ -190,6 +215,16 @@ struct GameDetailView: View {
 
     private var readme: String? { game.readme }
 
+    /// The languages GOG has this game in as copies of their own, beyond what the copy here
+    /// holds: only for a copy that came from GOG (another route's copy may be another edition).
+    private var otherCopies: [GameLanguage] {
+        guard library.origin(of: game)?.route == .gog, gog.canInstall(game) else { return [] }
+        let here = library.languages(of: game)
+        return gog.languages(game).filter { !here.contains($0) && $0 != library.language(of: game) }
+    }
+    /// The copy here has a language to choose: one it holds, or another copy on GOG.
+    private var languageChoice: Bool { !library.languages(of: game).isEmpty || !otherCopies.isEmpty }
+
     /// The upgrade on offer for the copy here, if any (Upgrades).
     private var upgrade: Upgrades.Offer? { Upgrades.offer(for: game, in: library) }
 
@@ -200,7 +235,7 @@ struct GameDetailView: View {
         let edition = onDevice ? library.edition(of: game) : nil
         let showBest = !(edition?.best ?? false)
         let adds = game.adds(for: edition, onDevice: onDevice)
-        if copy != nil || (showBest && game.bestNote != nil) || !adds.isEmpty || oldSaves != nil {
+        if copy != nil || (showBest && game.bestNote != nil) || !adds.isEmpty || oldSaves != nil || (onDevice && languageChoice) {
             PixelVStack(alignment: .leading, spacing: Space.header) {
                 SectionHeader(title: onDevice ? "Your version" : "Which version is best?")
                 PixelVStack(alignment: .leading, spacing: Space.row) {
@@ -210,6 +245,7 @@ struct GameDetailView: View {
                     }
                     if showBest, let note = game.bestNote { BestVersionNote(text: note, lead: onDevice) }
                     if !adds.isEmpty { WeAddNote(lines: adds) }
+                    if onDevice, languageChoice { LanguageButton(language: library.language(of: game)) { dialog = .language } }
                     if onDevice, let old = oldSaves {
                         PixelButton("Bring back your \(old.note.edition) saves", icon: "clock", style: .ghost, fullWidth: true) { dialog = .bringBack }
                     }
@@ -259,19 +295,21 @@ struct GameDetailView: View {
             }
         } else if case .shop(let store, _, _) = game.source {
             PixelVStack(spacing: Space.row) {
-                // Owned on a connected GOG account, with a file we can open: straight from the library.
-                if gog.canInstall(game) {
+                // Owned on a connected GOG account, with a file we can open: straight from the library
+                // (and never the shop's button for a game owned as another edition: GOGAccount.offersInstall).
+                if gog.offersInstall(game) {
                     PixelButton("Install from GOG", icon: "download", trailing: gogIsBest ? "star" : nil, style: .primary, fullWidth: true, big: true) {
                         Task { await gog.install(game, into: library) }
                     }
                     .task { await gog.measure(game) }      // the line below waits for GOG's own count
                     SizeLine(bytes: game.downloadBytes(route: .gog), words: .from("From your GOG library"))
+                    if gog.languages(game).count > 1 { LanguageButton(language: gog.language(for: game)) { dialog = .language } }
                 } else {
                     PixelButton("Buy from \(store)", icon: "external", trailing: store == "GOG" && gogIsBest ? "star" : nil, detail: prices.price(for: game), style: .primary, fullWidth: true, big: true) { dialog = .gogGuide }
                 }
                 privateDownload
                 PixelButton("I have the files", icon: "folder", style: .secondary, fullWidth: true) { addFiles() }
-                PixelText(game.buyNote.isEmpty ? "Already own it? Bring \(store)'s installer for Mac, Windows or Linux, a zip or your CD's files, and PointyClicky sets it up." : game.buyNote,
+                PixelText(game.buyNote.isEmpty ? "Already own it? Bring \(store)'s installer for Mac, Windows or Linux, a zip, a disc image or your CD's files, and PointyClicky sets it up." : game.buyNote,
                           face: .small, color: theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -291,8 +329,9 @@ struct GameDetailView: View {
     private func addFiles() { picking = true }
 
     /// What GOG sells is the best version: its button wears the star, so one tap
-    /// is the way to the best (13 Nov 2026).
-    private var gogIsBest: Bool { game.versions?.gogBest != nil }
+    /// is the way to the best (13 Nov 2026). In the language that would come
+    /// (GOGAccount.language): GOG's German Fate of Atlantis has no voices, and no star.
+    private var gogIsBest: Bool { game.versions?.gogBest(in: gog.language(for: game)) != nil }
 
     /// The blurb as the back of the box (13 Nov 2026): its own section,
     /// a panel with the game's colour along the top, not a loose paragraph.
@@ -333,7 +372,12 @@ struct GameDetailView: View {
                           : "This game saves from its own menu: load your saves from there once it's running.",
                           face: .small, color: theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if !slots.isEmpty {
+            } else if !game.savesNote.isEmpty {
+                // The game list's word on how this game saves (Gobliiins: by level), where the own-menu line stands for others.
+                PixelText(game.savesNote, face: .small, color: theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !library.savesInOwnMenu(game), !slots.isEmpty {
                 PixelButton(showEarlier ? "Hide" : "Rewind",
                             icon: "clock", trailing: showEarlier ? nil : "chevron-right", style: .ghost, fullWidth: true) { showEarlier.toggle() }
                 if showEarlier {

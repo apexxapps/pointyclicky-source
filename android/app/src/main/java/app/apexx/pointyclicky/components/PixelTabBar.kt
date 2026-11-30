@@ -66,13 +66,13 @@ fun PixelTabBar(selection: AppTab, onSelect: (AppTab) -> Unit, bottomInset: Floa
     // display's, not the window's insets: those are null until the view is attached, and remembered
     // from a first frame they'd draw square boxes for good. The Pixel 10a emulator's outline is a
     // plain rectangle (its AVD's screen is square), so there the boxes are square; a real Pixel's
-    // follow its glass.
+    // follow its glass. The store's screenshot rig hands over a real phone's outline (Shot.glass).
     val context = LocalContext.current
     val view = LocalView.current
     val inset = px * Space.header
     val glass = remember(context, view, inset) {
         val display = context.display
-        val outline = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) display.shape.path.let(::outlinePoints) else null
+        val outline = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) (app.apexx.pointyclicky.app.Shot.glass() ?: display.shape.path).let(::outlinePoints) else null
         if (outline != null && outline.second.width > 0f) {
             val (points, screen) = outline
             listOf(false, true).map { GlassCorner.of(points, screen, it, inset) }

@@ -11,10 +11,11 @@ import SwiftUI
 /// way to one panel that says so and links to the site's walkthrough
 /// (`offRoute`). Nothing else on it.
 ///
-/// Without PointyClicky+ (the free week, 11 Nov 2026): three puzzles a week,
-/// counted by the server. The nudge waits for a tap on a puzzle not yet
-/// counted (opening shouldn't spend one), a small line says how many are left,
-/// and once the three are used the same panel holds the offer.
+/// Without PointyClicky+ or the game's Hint Pass (from 1.5.0, docs/GAME-PASS.md):
+/// three puzzles in each game, for good, counted by the server. The nudge waits
+/// for a tap on a puzzle not yet counted (opening shouldn't spend one), a small
+/// line says how many are left in this game, and once the three are used the
+/// same panel holds the offer: this game's pass, PointyClicky+, the free walkthrough.
 ///
 /// The rungs are written live by NudgeAI (the model, through our server) from
 /// the walkthrough step and what the game shows (where you are, what you
@@ -35,50 +36,57 @@ struct HintSheet: View {
     @State private var said: [NudgeAI.Ask: String] = [:]
     @State private var loading: NudgeAI.Ask?
     @State private var failed: [NudgeAI.Ask: Trouble] = [:]   // why NudgeAI didn't answer, per rung
-    /// The server wants PointyClicky+ outright (no free week there): the offer as it was.
+    /// The server gives no free puzzles at all (FREE_PER_GAME off): the offer straight away.
     @State private var plusOnly = false
-    /// The player tapped "Go unlimited" in the bar: the offer, with free puzzles still left.
+    /// The player tapped "Unlock hints" in the bar: the offer, with free puzzles still left.
     @State private var asked = false
 
-    private var free: FreeWeek { FreeWeek.shared }
-    private func puzzle(_ step: HintBook.Step) -> String { FreeWeek.key(matcher.book.game, step.id) }
+    private var free: FreePuzzles { FreePuzzles.shared }
+    private var gameID: String { matcher.book.game }
+    /// Unlimited here: PointyClicky+, or this game's Hint Pass.
+    private var paid: Bool { Plus.shared.unlimited(in: gameID) }
 
-    /// The offer instead of the rungs: no PointyClicky+, and either this week's
-    /// free puzzles are used (and this isn't one of them) or there's no free week.
+    /// The offer instead of the rungs: nothing bought, and either this game's
+    /// free puzzles are used (and this isn't one of them) or the server gives none.
     private var offer: Bool {
-        guard Plus.shared.locked, matcher.offRoute == nil else { return false }
+        guard !paid, matcher.offRoute == nil else { return false }
         if plusOnly || asked { return true }
         guard let step = matcher.next else { return false }
-        return free.spent(puzzle(step))
+        return free.spent(gameID, step.id)
     }
 
     var body: some View {
         Overlay(dismiss: close) {
             PixelDialog(title: "Need a hand?", width: Space.wideDialog, note: freeNote,
-                        action: Plus.shared.locked && !offer && matcher.offRoute == nil ? (label: "Go unlimited", run: { Sfx.play(.tap); asked = true }) : nil,
+                        action: !paid && !offer && matcher.offRoute == nil ? (label: PassWords.unlock, run: { Sfx.play(.tap); asked = true }) : nil,
                         // One way out, where the thumb is after reading (tapping outside, or the bulb, also closes):
                         // fixed below, the rungs scroll above it.
                         footer: AnyView(PixelHStack(alignment: .center) {
-                            if !offer { NudgeAILabel() }
+                            // With the offer up: Terms, Privacy and Restore purchases, in view before any purchase.
+                            if offer { HintOfferLinks(game: game, unlocked: bought) } else { NudgeAILabel() }
                             Spacer()
-                            PixelButton(offer ? "Not now" : "Back to the game", icon: "play",
-                                        style: offer ? .secondary : .primary) {
+                            // The same way out from the rungs and from the offer (from an offer that was asked for: back to the rungs).
+                            PixelButton("Back to the game", icon: "play", style: offer ? .secondary : .primary) {
                                 if asked { asked = false; open() } else { close() }
                             }
-                            // "Not now" and "Back to the game" are different buttons: swap, never morph.
+                            // The offer's is the quiet one (its two ways in are the loud ones): swap, never morph.
                             .id(offer)
                             .transaction { $0.animation = nil }
                         })) {
                 content
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    // Room under the last rung, so its bevel never meets the bottom of the scrolling content.
-                    .pad(.bottom, Space.row)
+                    // Room under the last rung, so its bevel never meets the bottom of the scrolling content
+                    // (the offer ends in a line of words and needs none: it fits the small iPhone without scrolling).
+                    .pad(.bottom, offer ? 0 : Space.row)
             }
+            // The offer and the rungs are different pages of the one dialog: each starts at its top
+            // (the offer is scrolled to reach PointyClicky+; the rungs after it came up with their title cut off).
+            .id(offer)
         }
         .transition(.opacity)
         .sensoryFeedback(.impact(flexibility: .soft), trigger: said.count) { old, new in new > old }
         .onChange(of: matcher.next?.id) { _, _ in said = [:]; failed = [:]; open() }
-        .onChange(of: offer) { was, now in if was && !now { open() } }   // subscribed, or Sunday came
+        .onChange(of: offer) { was, now in if was && !now { open() } }   // the pass bought, or subscribed
         .onAppear(perform: open)
     }
 
@@ -159,7 +167,7 @@ struct HintSheet: View {
                 PixelHStack(spacing: Space.row) {
                     PixelButton("Try again", icon: "clock", style: .secondary) { fetch(ask, step) }
                     if why.restore {
-                        PixelButton("Restore Purchases", style: .secondary) {
+                        PixelButton(PassWords.restore, style: .secondary) {
                             Task { await Plus.shared.restore(); fetch(ask, step) }
                         }
                     }
@@ -172,44 +180,54 @@ struct HintSheet: View {
         PixelText(text, color: theme.cream).fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Without PointyClicky+: how many free puzzles are left, in the title bar
-    /// so it stays in view however much the rungs say (11 Nov 2026).
-    /// Not with the offer up: that panel says it in full.
+    /// Nothing bought: how many free puzzles are left in this game, in the title
+    /// bar so it stays in view however much the rungs say (11 Nov 2026).
+    /// With the offer up the same place says it in a sentence (the game's three used,
+    /// or what's left when the offer was asked for), so the panel keeps its room for
+    /// the two ways (a server that gives no free puzzles: nothing to say of them).
     private var freeNote: String? {
-        guard Plus.shared.locked, !offer else { return nil }
-        // What's left, in plain words; none left says when they come back (11 Nov 2026).
-        let left = free.left ?? free.of
-        switch left {
-        case ...0: return "Free puzzles back Sunday"
-        case 1: return "1 free puzzle left"
-        default: return "\(left) free puzzles left"
-        }
+        guard !paid else { return nil }
+        guard offer else { return PassWords.left(free.left(in: gameID)) }
+        return plusOnly ? nil : spent ? PassWords.used(free.of) : PassWords.stillLeft(free.left(in: gameID))
     }
 
-    /// Without PointyClicky+, once the week's free puzzles are used: the offer,
-    /// and the free walkthroughs on the site. (Worded as it was when the server
-    /// has no free week.)
+    /// With the offer up: out of free puzzles (not just asking, with some left).
+    private var spent: Bool { !plusOnly && !(asked && !(matcher.next.map { free.spent(gameID, $0.id) } ?? false)) }
+
+    /// Nothing bought, once this game's free puzzles are used (or "Unlock hints"
+    /// was tapped with some left): the one offer. A headline, the two ways side by
+    /// side (`HintOffer`), and the free walkthrough on the site, as ever. Where the
+    /// free puzzles stand is the title bar's line (`freeNote`).
     private var locked: some View {
-        // Out of free puzzles (not just asking): the week's three are spent.
-        let spent = !plusOnly && !(asked && !(matcher.next.map { free.spent(puzzle($0)) } ?? false))
-        let three = Self.spelled(free.of)
-        return PixelVStack(alignment: .leading, spacing: Space.header) {
-            // The old headline's cheek lives on as the label (11 Nov 2026).
-            PixelText(spent ? "THAT'S YOUR \(three.uppercased()) FOR THIS WEEK" : "NUDGEAI", face: .small, color: theme.cyan)
-            PixelText(spent ? "STUCK AGAIN? WE'VE GOT YOU." : "STUCK? WE'VE GOT YOU.", face: .display, color: theme.cream)
-                .fixedSize(horizontal: false, vertical: true)
-            PlusOffer(unlocked: { said = [:]; plusOnly = false; asked = false; open() },
-                      pitch: spent ? "You've had help with your \(three) free puzzles this week. PointyClicky+ gives you unlimited nudges, hints and answers, whenever you're stuck. Your next \(three) free puzzles arrive on Sunday."
-                                   : "PointyClicky+ gives you unlimited nudges, hints and answers, whenever you're stuck. Smart hints that know your adventure.",
-                      buy: "Unlock PointyClicky+")
-            Button { openURL(AppLinks.page("walkthroughs")) } label: {
+        PixelVStack(alignment: .leading, spacing: Space.row) {
+            // The headline; or, in its place, a purchase that failed or is waiting (the two ways keep their words).
+            if let trouble = HintOffer.trouble(game) {
+                PixelText(trouble.words, color: trouble.waiting ? theme.amber : theme.red).fixedSize(horizontal: false, vertical: true)
+            } else {
+                PixelText(PassWords.headline, face: .display, color: theme.cream)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HintOffer(game: game, previewPrice: previewPrice, unlocked: bought)
+            Button { openURL(AppLinks.page("walkthroughs/\(game.id)")) } label: {
                 PixelHStack(spacing: Space.row) {
-                    PixelText("Free walkthroughs on pointyclicky.app", face: .small, color: theme.cyan)
+                    PixelText(PassWords.walkthrough, face: .small, color: theme.cyan)
                     PixelIcon("external", color: theme.dim)
                 }
             }
             .buttonStyle(.plain)
         }
+    }
+
+    /// The pass bought, PointyClicky+ subscribed to, or either restored: back to the rungs.
+    private func bought() { said = [:]; plusOnly = false; asked = false; open() }
+
+    /// Dev: `-plus-preview £2.99` shows PointyClicky+'s price here too when no store answers (as Setup's card does).
+    private var previewPrice: String? {
+        #if DEBUG
+        return Plus.previewPrice
+        #else
+        return nil
+        #endif
     }
 
     /// Off the routes the walkthrough covers (HintMatcher.offRoute: a fork went a
@@ -240,16 +258,10 @@ struct HintSheet: View {
         guard !offer, let step = matcher.next else { return }
         let kept = matcher.rungs(for: step)
         for ask in NudgeAI.Ask.allCases { if let text = kept[ask] { said[ask] = text } }
-        // Free: only a puzzle already counted this week is asked straight away.
+        // Free: only a puzzle already counted in this game is asked straight away.
         // (Dev: `-hints-two` / `-hints-all` ask anyway, for screenshots.)
-        let paidFor = !Plus.shared.locked || free.isCounted(puzzle(step)) || DevArgs.has("-hints-two") || DevArgs.has("-hints-all")
+        let paidFor = paid || free.isCounted(gameID, step.id) || DevArgs.has("-hints-two") || DevArgs.has("-hints-all")
         if said[.nudge] == nil && paidFor { fetch(.nudge, step) }
-    }
-
-    /// "three", for the offer's words.
-    static func spelled(_ n: Int) -> String {
-        let f = NumberFormatter(); f.numberStyle = .spellOut
-        return f.string(from: n as NSNumber) ?? "\(n)"
     }
 
     private func fetch(_ ask: NudgeAI.Ask, _ step: HintBook.Step) {
@@ -271,16 +283,22 @@ struct HintSheet: View {
                     Task { fetch(after, step) }
                 }
             } catch NudgeAI.Failure.freeSpent {
-                // The week's free puzzles are used: FreeWeek knows, and the panel turns to the offer.
-            } catch NudgeAI.Failure.http(402, "subscription", _, false) where Plus.shared.locked {
-                plusOnly = true                           // a server with no free week: the offer as it was
+                // This game's free puzzles are used: FreePuzzles knows, and the panel turns to the offer.
+                // Unless the phone holds PointyClicky+ or the game's pass and the server didn't take it:
+                // no offer shows then (it's bought), so the rung says so, with Restore.
+                if paid {
+                    failed[ask] = Trouble(text: Plus.shared.holdsPass(gameID) ? PassWords.passUnconfirmed
+                                          : PassWords.plusUnconfirmed, restore: true)
+                }
+            } catch NudgeAI.Failure.http(402, "subscription", _, false) where !paid {
+                plusOnly = true                           // a server that gives no free puzzles: the offer
             } catch {
                 failed[ask] = Self.explain(error)
             }
         }
     }
 
-    /// What went wrong, in a line, and whether Restore Purchases could fix it.
+    /// What went wrong, in a line, and whether Restore purchases could fix it.
     struct Trouble { let text: String; var restore = false }
 
     /// Why NudgeAI didn't answer, one cause per line (11 Nov 2026). By now it
@@ -299,12 +317,12 @@ struct HintSheet: View {
         case NudgeAI.Failure.http(let code, let reason, let msg, let fellBack):
             switch (code, reason) {
             case (402, _) where fellBack:
-                return Trouble(text: "This iPhone couldn't vouch for the app, and your PointyClicky+ couldn't be confirmed either. Try Restore Purchases.", restore: true)
-            case (402, _): return Trouble(text: "Couldn't confirm your PointyClicky+ subscription. Try Restore Purchases.", restore: true)
+                return Trouble(text: "This iPhone couldn't vouch for the app, and your PointyClicky+ couldn't be confirmed either. \(PassWords.tryRestore)", restore: true)
+            case (402, _): return Trouble(text: PassWords.plusUnconfirmed, restore: true)
             case (401, _) where fellBack && Plus.shared.locked:
                 return Trouble(text: "This iPhone couldn't vouch for the app, so its free puzzles can't be counted just now. Try again later, or PointyClicky+ works without it.", restore: true)
             case (401, _) where fellBack:
-                return Trouble(text: "This iPhone couldn't vouch for the app, and no PointyClicky+ came with the question. Try Restore Purchases.", restore: true)
+                return Trouble(text: "This iPhone couldn't vouch for the app, and no PointyClicky+ came with the question. \(PassWords.tryRestore)", restore: true)
             case (401, _): return Trouble(text: "NudgeAI couldn't check this copy of the app. Try again in a moment.")
             case (429, "device_cap"): return Trouble(text: "That's plenty of hints for one day. More tomorrow!")
             case (429, "spend_cap"): return Trouble(text: "NudgeAI has done all its thinking for today. It's back tomorrow.")

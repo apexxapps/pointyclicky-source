@@ -36,7 +36,7 @@ struct HUDButton: View {
 
     /// What an icon-only HUD button is called out loud.
     static let spoken = ["pause": "Pause", "bolt": "Quick actions", "close": "Close",
-                         "disk": "Quicksave", "folder": "Quickload", "skip": "Skip", "bulb": "Hint"]
+                         "disk": "Quicksave", "folder": "Quickload", "skip": "Skip", "keys": "Type", "bulb": "Hint"]
 }
 
 /// A save's picture, 32×20 real pixels, or a glyph where there is none yet.

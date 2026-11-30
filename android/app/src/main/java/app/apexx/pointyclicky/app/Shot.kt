@@ -40,6 +40,16 @@ object Shot {
     val name: String? get() =
         if (!BuildConfig.DEBUG) null else DevArgs.raw.let { a -> a.indexOf("-shot").takeIf { it >= 0 && it + 1 < a.size }?.let { a[it + 1] } }
 
+    /** The real phone's glass, for a shot (Android only: the emulator's screen is a plain rectangle,
+     *  so its tab boxes came out square inside the store set's rounded phone). The rig leaves the
+     *  phone's own outline (`config_mainDisplayShape`, an SVG path) in the mailbox as shot-glass.txt;
+     *  PixelTabBar traces it in place of the display's. Null outside a shot, and in release. */
+    fun glass(): android.graphics.Path? {
+        if (name == null) return null
+        val data = File(Paths.documents, "shot-glass.txt").takeIf { it.exists() }?.readText()?.trim() ?: return null
+        return runCatching { androidx.core.graphics.PathParser.createPathFromPathData(data) }.getOrNull()
+    }
+
     /** A shot taken in a game (PlayView+Shot): bridge and nudge. */
     val inGame: Boolean get() = name == "bridge" || name == "nudge"
 

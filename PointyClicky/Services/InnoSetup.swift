@@ -104,6 +104,8 @@ struct InnoSetup {
     /// .bin parts given by hand (chosen in Files alongside the .exe); otherwise
     /// they're looked for beside it.
     var extraParts: [URL] = []
+    /// The language to take where the installer holds several (GameLanguage; English when it hasn't this one).
+    var language = GameLanguage.english
 
     init(url: URL) throws {
         self.url = url
@@ -586,7 +588,8 @@ struct InnoSetup {
     }
 
     /// The files of the game itself: everything installed under the game's
-    /// own folder ({app}), English where the installer holds several languages.
+    /// own folder ({app}); where the installer holds several languages, `language`'s
+    /// files (English's when it has none for that one).
     func plan() -> [Planned] {
         var out: [Planned] = []
         // GOG Galaxy parts: the first part's before_install names the real file
@@ -614,12 +617,14 @@ struct InnoSetup {
                 i += 1
             }
         }
-        let english = kept.contains { Self.mentionsEnglish($0.file) }
+        // The language whose files are taken: the one asked for if any file is marked for it, else
+        // English if any is marked for that; nil when no file names either (every file is taken).
+        let taken = [language, .english].first { l in kept.contains { Self.mentions($0.file, l) } }
         for (f, parts) in kept {
             // A GOG part's real name may come without the {app} prefix: it's still the game's.
             let named = f.destination.hasPrefix("{") ? f.destination : "{app}\\" + f.destination
             guard let rel = Self.appPath(named) else { continue }
-            if english && !Self.wantedInEnglish(f) { continue }
+            if let taken, !Self.wanted(f, in: taken) { continue }
             guard parts.allSatisfy({ $0.0 < data.count }) else { continue }
             out.append(Planned(path: rel, parts: parts.map { (location: $0.0, inflatedSize: $0.1) }))
         }
@@ -648,13 +653,14 @@ struct InnoSetup {
         }
         return out
     }
-    private static func isEnglish(_ name: String) -> Bool { name == "english" || name == "en" || name.hasPrefix("en-") || name.hasPrefix("en_") }
-    private static func mentionsEnglish(_ f: FileEntry) -> Bool { languages(f).contains { isEnglish($0.name) } }
-    private static func wantedInEnglish(_ f: FileEntry) -> Bool {
+    /// The file names this language (GameLanguage.says: the table decides which word is which).
+    private static func mentions(_ f: FileEntry, _ l: GameLanguage) -> Bool { languages(f).contains { l.says($0.name) } }
+    /// A file is for this language: marked for none, for it, or only against others.
+    private static func wanted(_ f: FileEntry, in language: GameLanguage) -> Bool {
         let l = languages(f)
         if l.isEmpty { return true }
-        if l.contains(where: { isEnglish($0.name) && !$0.negated }) { return true }
-        return l.allSatisfy(\.negated) && !l.contains { isEnglish($0.name) }
+        if l.contains(where: { language.says($0.name) && !$0.negated }) { return true }
+        return l.allSatisfy(\.negated) && !l.contains { language.says($0.name) }
     }
 
     /// The arguments of a Pascal call like before_install('abc', 'name.dat', 3).

@@ -257,9 +257,11 @@ struct SectionHeader: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: px * Space.gap) {
-            // The title takes its width first; the leader fills what's left.
+            // The title takes its width first; the leader fills what's left. A title wider than
+            // its row wraps (Setup's "Game language" on an iPhone 17): held to one
+            // line it widened the whole page past the screen's edges (Twin, 28 Nov 2026).
             PixelText(title.uppercased(), face: .display, color: theme.cream)
-                .fixedSize()
+                .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
             DottedLeader().frame(height: px).padding(.bottom, px)
             if let action {
@@ -502,12 +504,15 @@ struct PixelDialog<Content: View>: View {
     var width: CGFloat = Space.dialog
     /// A short note at the right of the title bar, always in view (the hint screen's free count).
     var note: String? = nil
-    /// A small action after the note, in the bar (the hint screen's "Go unlimited").
+    /// A small action after the note, in the bar (the hint screen's "Unlock hints").
     var action: (label: String, run: () -> Void)? = nil
     /// The buttons (Done, Keep / the deed): always in view below the content,
     /// which scrolls on its own when the screen is short (15 Nov 2026).
     var footer: AnyView? = nil
     @ViewBuilder var content: Content
+    /// The content's own height (nil until it has been laid out once), and the room it was given.
+    @State private var contentHeight: CGFloat?
+    @State private var visibleHeight: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -530,11 +535,22 @@ struct PixelDialog<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // A bare Color background spills into safe-area insets; keep it to the bar.
                 .background(theme.amber, ignoresSafeAreaEdges: [])
-            ViewThatFits(in: .vertical) {
+            // The content at its own height while there's room, scrolling in the room there is when
+            // there isn't (measured, not ViewThatFits: on a phone whose pixel is a fraction of a
+            // point, an iPhone 16e's 5/3, that took content that fitted exactly for too tall).
+            ScrollView {
                 content.padding(px * Space.panel)
-                ScrollView { content.padding(px * Space.panel) }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .pixelScrollBar()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .frame(maxHeight: contentHeight)
+            .scrollBounceBehavior(.basedOnSize)
+            .pixelScrollBar()
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
+            // Scrolling: the content ends at a rule with a row's space under it, so a line cut
+            // by the scroll never runs into the footer's buttons (the hint offer's small print
+            // sat under the way out, 29 Nov 2026). Content that fits brings its own padding.
+            if footer != nil, let contentHeight, contentHeight > visibleHeight + 1 {
+                PixelRule(theme.edgeDark).padding(.bottom, px * Space.row)
             }
             if let footer {
                 footer.padding([.horizontal, .bottom], px * Space.panel)
@@ -543,6 +559,32 @@ struct PixelDialog<Content: View>: View {
         .pixelPanel(fill: theme.panel)
         .pixelShadow(depth: 2)
         .pixels(maxWidth: width)
+    }
+}
+
+/// One way to buy on an offer (the hint sheet's: a game's Hint Pass, PointyClicky+): its
+/// name and price, what it gives, how it's paid for, and its button at the foot. Two side
+/// by side are the same width and height, with the same button: neither is the lesser one.
+struct OfferCard: View {
+    @Environment(\.theme) private var theme
+    let label: String
+    let what: String
+    var how: String? = nil
+    let button: String
+    var icon: String? = nil
+    let action: () -> Void
+
+    var body: some View {
+        PixelVStack(alignment: .leading, spacing: Space.line) {
+            PixelText(label, face: .small, color: theme.amber)
+            PixelText(what, color: theme.cream).fixedSize(horizontal: false, vertical: true)
+            if let how { PixelText(how, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true) }
+            PixelSpacer(Space.line)
+            PixelButton(button, icon: icon, style: .primary, fullWidth: true, action: action)
+        }
+        .pad(Space.tight)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .pixelPanel()
     }
 }
 

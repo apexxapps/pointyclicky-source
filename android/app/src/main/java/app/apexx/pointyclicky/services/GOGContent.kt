@@ -2,7 +2,10 @@
 package app.apexx.pointyclicky.services
 
 import android.util.Log
+import app.apexx.pointyclicky.models.GOGProduct
 import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.GameLanguage
+import app.apexx.pointyclicky.models.InstallOrigin
 import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.Paths
@@ -35,17 +38,24 @@ object GOGContent {
         /** What fetching it costs: the compressed chunks, or the bytes. */
         val download: Long get() = if (chunks.isEmpty()) size else chunks.sumOf { it.compressedSize }
     }
-    data class Plan(val productID: Int, val os: String, val generation: Int, val timestamp: String, val root: String, val files: List<FileEntry>) {
+    data class Plan(
+        val productID: Int, val os: String, val generation: Int, val timestamp: String, val root: String, val files: List<FileEntry>,
+        /** The language these files are in (English when the build hasn't the one asked for), and
+         *  every language the build has files of its own for (English first; none: no choice). */
+        val language: GameLanguage = GameLanguage.english, val languages: List<GameLanguage> = emptyList(),
+    ) {
         val bytes: Long get() = files.sumOf { it.size }
         val download: Long get() = files.sumOf { it.download }
     }
     class Problem(message: String) : IOException(message)
 
-    /** Games fetched this way: a keep list, sold by GOG, and GOG's own game (not a goodie). */
-    fun suits(game: Game): Boolean {
-        if (game.keep.isEmpty() || game.gogID == null) return false
-        if (game.storeHow != null && game.gogFiles.isEmpty()) return false
-        game.gogFiles.firstOrNull()?.let { if (it !in GOGAccount.installers) return false }
+    /** Games fetched this way from one of their GOG products (Game.gogProducts): a keep list,
+     *  and the product's own game (not a goodie, as Broken Sword's original or the 25th
+     *  Anniversary Editions' legacy versions are: those stay on the installer route, while
+     *  Simon's and The 7th Guest's delisted originals come this way). */
+    fun suits(game: Game, product: GOGProduct): Boolean {
+        if (game.keep.isEmpty() || product.closed) return false
+        product.files.firstOrNull()?.let { if (it !in GOGAccount.installers) return false }
         return true
     }
 
@@ -110,8 +120,23 @@ object GOGContent {
         runCatching { JSONObject(String(data)) }.getOrNull() ?: runCatching { JSONObject(String(inflate(data))) }.getOrNull()
             ?: throw Problem("GOG's manifest didn't read")
 
-    /** Depots in English (or any language). */
-    fun english(langs: List<String>) = langs.any { it.lowercase() in setOf("*", "en", "en-us", "english", "neutral") }
+    /** A depot's files are for this language: GOG names it, or the depot is for every language. */
+    fun speaks(langs: List<String>, language: GameLanguage) = GameLanguage.everyone(langs) || language.among(langs)
+
+    /** The languages a build offers as a choice, from its depots' language lists (GOG's own
+     *  depots left out): each one whose depots differ from English's, English first. A build with
+     *  one copy for every language (Beneath a Steel Sky's: one depot naming seven) offers none:
+     *  that copy's languages are switched in the game (Library.languages). */
+    fun languages(depots: List<List<String>>): List<GameLanguage> {
+        fun set(l: GameLanguage) = depots.indices.filter { speaks(depots[it], l) }
+        val english = set(GameLanguage.english)
+        val others = GameLanguage.all.filter { l -> l != GameLanguage.english && depots.any { l.among(it) } && set(l) != english }
+        return if (others.isEmpty()) emptyList() else listOf(GameLanguage.english) + others
+    }
+
+    /** The language a build is fetched in: the one asked for when it's on offer, else English. */
+    fun language(wanted: GameLanguage, depots: List<List<String>>): GameLanguage =
+        if (wanted in languages(depots)) wanted else GameLanguage.english
 
     private fun strings(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getString(it) }
     private fun objects(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }
@@ -159,31 +184,56 @@ object GOGContent {
     }
 
     /** What to fetch for a game: its public build's files that its keep list names. Windows first
-     *  (the flattest layout), then Mac. A pack's plan comes from the included game that is this one. */
-    suspend fun plan(game: Game): Plan {
-        val product = game.gogID ?: throw Problem("the build hasn't the files the keep list names")
+     *  (the flattest layout), then Mac. A pack's plan comes from the included game that is this one.
+     *
+     *  `from`: which of the game's GOG products (GOGAccount.product(game): the one the account holds).
+     *
+     *  `language`: the copy asked for, where the build has one of its own (`languages`); English
+     *  otherwise, and when that copy hasn't the keep list's files. The plan says which it is. */
+    suspend fun plan(game: Game, from: GOGProduct, language: GameLanguage = GameLanguage.english): Plan {
+        val product = from.id
         if (game.keep.isEmpty()) throw Problem("the build hasn't the files the keep list names")
-        try { return plan(product, game) } catch (e: Exception) {
+        try { return plan(product, game, language) } catch (e: Exception) {
             val included = runCatching { included(JSONObject(String(fetch("https://api.gog.com/v2/games/$product")))) }.getOrDefault(emptyList())
             if (included.isEmpty()) throw e
             for (id in included.sortedByDescending { names(game, it) }) {
-                val p = runCatching { plan(id, game) }.getOrNull() ?: continue
+                val p = runCatching { plan(id, game, language) }.getOrNull() ?: continue
                 if (names(game, id) || holdsSignature(p, game)) return p
             }
             throw e
         }
     }
 
-    private suspend fun plan(product: Int, game: Game): Plan {
+    /** The game's plan in each language GOG has files of its own for: English first, then each
+     *  other language whose kept files really differ from English's (depots that differ only in
+     *  what the keep list leaves out are one copy: no choice). One plan, English's: no choice
+     *  before the download. */
+    suspend fun plans(game: Game, from: GOGProduct): List<Plan> {
+        val english = plan(game, from)
+        val all = arrayListOf(english)
+        for (l in english.languages) {
+            if (l == GameLanguage.english) continue
+            val p = runCatching { plan(game, from, l) }.getOrNull() ?: continue
+            if (p.language == l && p.files != english.files) all += p
+        }
+        return all
+    }
+
+    private suspend fun plan(product: Int, game: Game, language: GameLanguage): Plan {
         var last: Exception = Problem("no public build")
-        for (os in listOf("windows", "osx")) try { return plan(product, os, game) } catch (e: Exception) { last = e }
+        for (os in listOf("windows", "osx")) try {
+            // Another language's copy that hasn't the keep list's files is no reason to leave the
+            // build: the English one, as before there was a choice.
+            if (language != GameLanguage.english) runCatching { plan(product, os, game, language) }.getOrNull()?.let { return it }
+            return plan(product, os, game)
+        } catch (e: Exception) { last = e }
         throw last
     }
 
     fun names(game: Game, product: Int) = "goggame-$product.info" in game.signatureFiles
     fun holdsSignature(plan: Plan, game: Game) = game.signed(plan.files.map { it.path.substringAfterLast('/').lowercase() }.toSet())
 
-    suspend fun plan(product: Int, os: String, game: Game): Plan {
+    suspend fun plan(product: Int, os: String, game: Game, wanted: GameLanguage = GameLanguage.english): Plan {
         val builds = json(fetch(buildsURL(product, os)))
         val items = objects(builds.optJSONArray("items"))
         val build = items.firstOrNull { it.isNull("branch") || !it.has("branch") } ?: items.firstOrNull() ?: throw Problem("no public build")
@@ -191,20 +241,25 @@ object GOGContent {
         val generation = build.optInt("generation", 2)
         val manifest = json(fetch(link))
         val all = ArrayList<FileEntry>(); var timestamp = ""
+        // The game's own depots (not GOG's, not another product's), each with the languages GOG names for it.
+        val depots: List<JSONObject>
         if (generation == 2) {
             val base = manifest.opt("baseProductId")?.toString() ?: product.toString()
-            for (d in objects(manifest.optJSONArray("depots"))) {
-                if (d.optBoolean("isGogDepot", false) || !english(strings(d.optJSONArray("languages")))) continue
-                if ((d.opt("productId")?.toString() ?: base) != base) continue
-                val hash = d.optString("manifest").ifEmpty { continue }
-                all += filesFromDepot(json(fetch(metaURL(hash))))
+            depots = objects(manifest.optJSONArray("depots")).filter {
+                !it.optBoolean("isGogDepot", false) && (it.opt("productId")?.toString() ?: base) == base && it.optString("manifest").isNotEmpty()
             }
         } else {
             val p = manifest.optJSONObject("product") ?: throw Problem("GOG's manifest didn't read")
             timestamp = p.opt("timestamp")?.toString() ?: ""
-            for (d in objects(p.optJSONArray("depots"))) {
-                val name = d.optString("manifest").ifEmpty { continue }
-                if (!english(strings(d.optJSONArray("languages")))) continue
+            depots = objects(p.optJSONArray("depots")).filter { it.optString("manifest").isNotEmpty() && it.optJSONArray("gameIDs")?.opt(0) != null }
+        }
+        val spoken = depots.map { strings(it.optJSONArray("languages")) }
+        val language = language(wanted, spoken)
+        for ((d, langs) in depots.zip(spoken)) {
+            if (!speaks(langs, language)) continue
+            val name = d.optString("manifest")
+            if (generation == 2) all += filesFromDepot(json(fetch(metaURL(name))))
+            else {
                 val gid = d.optJSONArray("gameIDs")?.opt(0)?.toString() ?: continue
                 all += filesFromV1Depot(json(fetch("https://gog-cdn-fastly.gog.com/content-system/v1/manifests/$gid/$os/$timestamp/$name")))
             }
@@ -214,7 +269,7 @@ object GOGContent {
         val keep = kept.toSet()
         val files = all.filter { it.path in keep && it.path.startsWith(root) }
         if (files.isEmpty()) throw Problem("the build hasn't the files the keep list names")
-        return Plan(product, os, generation, timestamp, root, files)
+        return Plan(product, os, generation, timestamp, root, files, language, languages(spoken))
     }
 
     // MARK: Fetching
@@ -225,9 +280,13 @@ object GOGContent {
 
     /** The whole thing, for GOGAccount.install. `Unavailable` means try the installer; every other
      *  outcome has been ended with Installer.finish. */
-    suspend fun install(game: Game, library: Library): Outcome {
-        val plan = try { plan(game) } catch (e: Exception) { return Outcome.Unavailable(e.message ?: "no plan") }
-        Log.i("gog", "GOGContent: ${game.id} from build gen${plan.generation} (${plan.os}): ${plan.files.size} files, ${plan.bytes / 1_000_000} MB, download ${plan.download / 1_000_000} MB")
+    suspend fun install(game: Game, from: GOGProduct, library: Library, language: GameLanguage = GameLanguage.english): Outcome {
+        val plan = try { plan(game, from, language) } catch (e: Exception) { return Outcome.Unavailable(e.message ?: "no plan") }
+        // The build has the game, but not in the language asked for: GOG's installers may (GOGAccount's own route).
+        if (plan.language != language && plan.languages.isEmpty() && GOGAccount.hasInstaller(game, language))
+            return Outcome.Unavailable("the build is ${plan.language.name} only")
+        Installer.expect(InstallOrigin(InstallOrigin.Route.Gog, language = plan.language.code), game.id)    // the language that is coming, said by the plan
+        Log.i("gog", "GOGContent: ${game.id} from build gen${plan.generation} (${plan.os}) in ${plan.language.code}: ${plan.files.size} files, ${plan.bytes / 1_000_000} MB, download ${plan.download / 1_000_000} MB")
         GOGAccount.measured(game, plan.download)
         Installer.noRoom(plan.bytes)?.let {
             Installer.finish(game.id, Installer.End.Failed(Installer.InstallError.NoSpace(it.first - it.second))); return Outcome.Failed
@@ -250,8 +309,8 @@ object GOGContent {
                 withContext(Dispatchers.IO) { fetchFile(file, target, id, plan.generation, endpoints) { w -> withContext(Dispatchers.Main) { show(w) } } }
                 done += file.download; show(0)
             }
-        } catch (e: Exception) {
-            Log.w("gog", "GOGContent: ${game.id} stopped: ${e.message}")
+        } catch (e: Throwable) {       // an install always ends: an Error too (Twin's row; the 256 MB was an OutOfMemoryError, which no `Exception` catch takes)
+            Log.w("gog", "GOGContent: ${game.id} stopped: ${e.javaClass.simpleName}: ${e.message}")
             // Whatever came down goes: the next try starts from nothing.
             dir.deleteRecursively()
             Installer.finish(id, Installer.End.Failed(Installer.Said("The ${game.shortTitle} download stopped and none of it was kept. Tap \"Install from GOG\" to start it again from the beginning.")))
@@ -265,6 +324,14 @@ object GOGContent {
         return Outcome.Installed
     }
 
+    /** A generation 1 file's pieces: its bytes within main.bin, in order, none left out, none twice.
+     *  8 MiB a piece, four in flight: each piece is held whole in memory, and the bar moves once
+     *  per batch. At 64 MiB, Larry 6's 508 MB RESOURCE.AUD asked for 256 MB at once: more than an
+     *  Android app's heap, and the install stood at 4% for good (a player, 29 Nov 2026). */
+    const val PIECE_SIZE = 8L shl 20
+    fun ranges(size: Long, offset: Long): List<LongRange> =
+        (0 until size step PIECE_SIZE).map { (offset + it)..(offset + minOf(it + PIECE_SIZE, size) - 1) }
+
     /** One file: its chunks (gen 2) or byte ranges (gen 1), in order, to `<name>.part`,
      *  checked, then renamed. Four pieces in flight. */
     private suspend fun fetchFile(file: FileEntry, target: File, gameID: String, generation: Int, endpoints: List<Endpoint>,
@@ -276,14 +343,7 @@ object GOGContent {
         data class Piece(val sub: String, val range: LongRange?, val chunk: Chunk?, val bytes: Long)
         val pieces = ArrayList<Piece>()
         if (generation == 2) file.chunks.forEach { pieces += Piece(galaxyPath(it.compressedMd5), null, it, it.compressedSize) }
-        else {
-            val step = 64L shl 20; var at = 0L
-            while (at < file.size) {
-                val n = minOf(step, file.size - at)
-                pieces += Piece("main.bin", (file.offset + at)..(file.offset + at + n - 1), null, n)
-                at += n
-            }
-        }
+        else ranges(file.size, file.offset).forEach { pieces += Piece("main.bin", it, null, it.last - it.first + 1) }
         var written = 0L
         FileOutputStream(part).use { out ->
             for (batch in pieces.chunked(4)) {

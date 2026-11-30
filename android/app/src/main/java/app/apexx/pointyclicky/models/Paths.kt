@@ -28,7 +28,8 @@ import java.nio.file.StandardCopyOption
  *  `documents` is the dev tools' mailbox only (the app's external files folder, which `adb` can
  *  reach): sync-test.txt, matcher-test.txt, coming.json and the files DevArgs' relative paths
  *  name. Nothing a release build keeps goes there. Android has never had the Documents layout,
- *  so there is nothing to migrate (iOS's Paths.migrate). */
+ *  so there is nothing to migrate (iOS's Paths.migrate); it did have 1.4.7's shared folders
+ *  (`separate`). */
 object Paths {
     lateinit var appSupport: File; internal set      // (internal: a test's scratch folder)
     lateinit var documents: File; private set
@@ -73,6 +74,67 @@ object Paths {
         if (prepared) return
         prepared = true
         ensure()
+    }
+
+    /** Moves `source` to `dest`: a rename when `dest` isn't there; when both are folders, each
+     *  item inside the same way, then the emptied folders go. Anything that would land on
+     *  something already there stays in `source`, logged. Returns whether all of `source` moved. */
+    fun adopt(source: File, dest: File): Boolean {
+        if (!source.exists() && !isSymlink(source)) return true
+        if (!dest.exists() && !isSymlink(dest)) {
+            dest.parentFile?.mkdirs()
+            // (A rename inside the app's own storage: one volume, so it is whole or not at all.)
+            if (source.renameTo(dest)) return true
+            Log.w("Paths", "couldn't move ${source.path} to ${dest.path}; left where it is")
+            return false
+        }
+        if (!isDirectory(source) || !isDirectory(dest)) {
+            Log.w("Paths", "${source.path} is already at ${dest.path}; left where it is")
+            return false
+        }
+        var all = true
+        for (child in source.listFiles() ?: emptyArray()) all = adopt(child, File(dest, child.name)) && all
+        if (all && source.list()?.isEmpty() == true) source.delete()
+        return all
+    }
+
+    private fun isDirectory(f: File) = f.isDirectory && !isSymlink(f)
+    private fun isSymlink(f: File) = Files.isSymbolicLink(f.toPath())
+
+    // MARK: One folder is one game (up to 1.4.7 games with the same short title shared one)
+
+    /** Up to 1.4.7 games whose short titles are the same (the three Kyrandias, the two Indiana
+     *  Joneses) were filed in one folder: each install replaced the last one's Game files, their
+     *  saves sat together, and at the next launch the library kept one of them by chance. `root`
+     *  is such a folder, `game` the one its Game files are and `sharers` every game that had its
+     *  name (Library.rescan): each game's things go to its own folder (`folder`), by rename,
+     *  nothing overwritten or deleted (adopt).
+     *  Saves and their pictures carry their game's name. Journals and the edition stamp don't:
+     *  they go with the game whose files are here, unless it has no save here and exactly one
+     *  other game has (then they're that one's). */
+    fun separate(root: File, game: Game, sharers: List<Game>, folder: (Game) -> File = ::root) {
+        val saves = File(root, SAVES_FOLDER)
+        fun same(a: File, b: File) = a.absoluteFile.normalize().path.lowercase() == b.absoluteFile.normalize().path.lowercase()
+        fun own(g: Game): List<String> = SaveFiles.files(g.id, saves).flatMap { (slot, file) ->
+            listOf(SAVES_FOLDER + "/" + file.name, SaveFiles.picture(slot, g.id))
+        }
+        val mine = own(game)
+        val others = sharers.filter { it.id != game.id }.map { it to own(it) }.filter { it.second.isNotEmpty() }
+        val journalsOf = if (mine.isEmpty() && others.size == 1) others[0].first else game
+        val journals = listOf(JOURNAL_FOLDER, SAVES_FOLDER + "/" + Edition.FILE)
+        fun move(paths: List<String>, g: Game) {
+            val dest = folder(g)
+            if (same(dest, root)) return
+            for (path in paths) adopt(File(root, path), File(dest, path))
+            Log.i("Paths", "${root.name} had ${g.id}'s things in it; moved to ${dest.name}")
+        }
+        for ((other, files) in others) move(files + (if (journalsOf.id == other.id) journals else emptyList()), other)
+        // The game's own: the whole folder, unless another's saves live on in it (this is that game's folder).
+        if (others.any { same(folder(it.first), root) }) {
+            move(listOf(GAME_FOLDER) + mine + (if (journalsOf.id == game.id) journals else emptyList()), game)
+        } else if (!same(folder(game), root)) {
+            adopt(root, folder(game))
+        }
     }
 
     /** Written whole, in one step: a killed app leaves the old file or the new one (iOS's

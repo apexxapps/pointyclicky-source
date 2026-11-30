@@ -49,6 +49,24 @@ enum class ContinueMode(val raw: String) {
     companion object { fun of(raw: String?) = entries.firstOrNull { it.raw == raw } }
 }
 
+/** One GOG product that gives a game (Game.gogProducts): its id and which of its downloads to
+ *  install from (`gog_files`, as Game.gogFiles: empty is GOG's installers). */
+data class GOGProduct(
+    val id: Int,
+    val files: List<String> = emptyList(),
+    /** Its installers are the wrong game and no goodie is named (the game's `store_how` with no
+     *  `gog_files`): nothing of it installs from GOG. Never in the list: Game.gogProducts sets it. */
+    val closed: Boolean = false,
+) {
+    companion object {
+        /** The list's `gog_also`. One that doesn't read costs the game nothing: no further products. */
+        fun decode(a: Any?): List<GOGProduct> = runCatching {
+            val list = a as? org.json.JSONArray ?: return emptyList()
+            (0 until list.length()).map { i -> list.getJSONObject(i).let { GOGProduct(it.getInt("id"), Json.strings(it.arr("gog_files"))) } }
+        }.getOrDefault(emptyList())
+    }
+}
+
 data class Game(
     val id: String,            // ScummVM game id: "sky", "monkey2"...
     val title: String,
@@ -64,6 +82,10 @@ data class Game(
     val hours: String = "",
     /** A line under the store button when the store's edition needs explaining. */
     val buyNote: String = "",
+    /** A line about how this game saves, where the usual page would mislead (the game list's
+     *  `savesNote`; Gobliiins: a save is a level, docs/gob-saves.md). Shown in the game page's saves
+     *  section once the app's saves work for the copy; empty for nearly every game. */
+    val savesNote: String = "",
     /** The GOG screen's step 2 when the usual one is wrong for this game. */
     val storeHow: String? = null,
     /** Where ScummVM expects this game's files, when copies often arrive laid out differently. */
@@ -81,6 +103,14 @@ data class Game(
     val awardString: Int? = null,
     /** `gog_files`: which of GOG's downloads to install from with a connected account. */
     val gogFiles: List<String> = emptyList(),
+    /** `gog_also`: further GOG products that give the game we play, after the one the list sells
+     *  (`source.gog`): [{"id": 1207658699}], each with its own `gog_files` where its downloads
+     *  need naming (absent: GOG's installers, as for any game). The delisted originals of Simon
+     *  the Sorcerer 1 and 2 and The 7th Guest, still owned by those who bought them before the
+     *  25th Anniversary Editions took their place. An account that owns any of a game's products
+     *  owns the game, and installs from the one it holds (GOGAccount.held; `gogProducts` is the
+     *  list in order). An app from before it ignores the key. */
+    val gogAlso: List<GOGProduct> = emptyList(),
     /** `gog`: a free game that GOG also gives away, by its GOG product id. */
     val freeOnGOG: Int? = null,
     /** `you_get`: the line before `versions`, read only from a game list that predates it. */
@@ -103,6 +133,10 @@ data class Game(
     val keep: List<String> = emptyList(),
     /** `addons`: official free extras the app adds to every copy (Addons). */
     val addons: List<Addons.Addon> = emptyList(),
+    /** `critic`: the critics' score out of 100 (the master list's own column: MobyGames' critics
+     *  average, the number the list's 70% rule is checked against). Null from a game list
+     *  without it: the page then shows no critics' score. */
+    val critic: Int? = null,
 ) {
     /** The 28×39 cover for rows: pixelated from the raw art at that size. */
     val smallCover: String get() = if (Feed.image("$cover-half") != null) "$cover-half" else "cover-generic-half"
@@ -132,8 +166,16 @@ data class Game(
 
     /** The game's accent, from its theme (authored or derived from the cover). */
     val accentColor get() = Theme.forGame(this).amber
-    /** The game's folder's name (Paths.games): "Monkey Island 2", "Beneath a Steel Sky". */
-    val folderName: String get() = shortTitle.replace("/", "-").replace(":", "").trim(' ')
+    /** The game's folder's name (Paths.games): "Monkey Island 2", "Beneath a Steel Sky".
+     *  One folder is one game: games whose short titles are the same (the three Kyrandias, the
+     *  two Indiana Joneses) each take their whole title (Catalog.sharedFolders): "The Legend of
+     *  Kyrandia Hand of Fate". */
+    val folderName: String get() = folderName(Catalog.sharedFolders)
+    fun folderName(shared: Set<String>): String =
+        if (shortFolderName.lowercase() in shared) folderName(title) else shortFolderName
+    /** The short title as a folder's name: every game's folder up to 1.4.7, when games that
+     *  share it were filed over each other (Paths.separate). */
+    val shortFolderName: String get() = folderName(shortTitle)
 
     /** The title before any colon or "and the", for places with one line. */
     val shortTitle: String
@@ -152,6 +194,9 @@ data class Game(
     val readme: String? get() = synchronized(readmes) { readmes.getOrPut(id) { readReadme(id) } }
 
     companion object {
+        /** A title as a folder's name. */
+        fun folderName(title: String): String = title.replace("/", "-").replace(":", "").trim(' ')
+
         private val readmes = HashMap<String, String?>()
 
         private fun readReadme(id: String): String? {
@@ -177,7 +222,7 @@ data class Game(
                 synopsis = o.str("synopsis") ?: "", cover = o.str("cover") ?: "cover-$id",
                 source = GameSource.decode(o.obj("source")), signatureFiles = Json.strings(o.arr("signatureFiles")),
                 engineID = engine, hasVoice = o.bool("hasVoice") ?: false, hours = o.str("hours") ?: "",
-                buyNote = o.str("buyNote") ?: "", storeHow = o.str("store_how"),
+                buyNote = o.str("buyNote") ?: "", savesNote = o.str("savesNote") ?: "", storeHow = o.str("store_how"),
                 layout = Json.objects(o.arr("layout")).map { LayoutRule(it.getString("into"), Json.strings(it.arr("match"))) },
                 nativeWidth = wh?.get(0) ?: 320, nativeHeight = wh?.get(1) ?: 200,
                 ownMenu = o.str("saves") == "own-menu", ownMenuUntilEngineSaves = o.bool("ownMenuUntilEngineSaves") ?: false,
@@ -186,7 +231,7 @@ data class Game(
                 // Broken Sword, Atlantis's awards in string 30.
                 skipAllowed = o.bool("skip") ?: (engine !in listOf("sword1", "sword2")),
                 awardString = o.int("awardString") ?: if (id == "atlantis") 30 else null,
-                gogFiles = Json.strings(o.arr("gog_files")), freeOnGOG = o.int("gog"), youGet = o.str("you_get"),
+                gogFiles = Json.strings(o.arr("gog_files")), gogAlso = GOGProduct.decode(o.opt("gog_also")), freeOnGOG = o.int("gog"), youGet = o.str("you_get"),
                 versions = o.obj("versions")?.let(GameVersions::decode),
                 adds = Json.strings(o.arr("adds")),
                 addsOnly = o.arr("adds_only")?.let { a -> (0 until a.length()).map { if (a.isNull(it)) null else Json.strings(a.optJSONArray(it)) } } ?: emptyList(),
@@ -196,6 +241,7 @@ data class Game(
                 mt32Match = (mt32Raw as? JSONObject)?.let(Json::stringMap) ?: emptyMap(),
                 keep = Json.strings(o.arr("keep")),
                 addons = Json.objects(o.arr("addons")).map(Addons.Addon::decode),
+                critic = o.int("critic"),
             )
         }
     }
@@ -249,6 +295,13 @@ data class InstalledGame(
     val origin: InstallOrigin? = null,
     /** When the files now here were put in place. */
     val placedAt: Instant? = null,
+    /** The language chosen for this copy (a GameLanguage code): the player's choice among those
+     *  it holds, or the one asked of GOG. null: as the copy comes (Library.language). */
+    val language: String? = null,
+    /** The languages this copy can be played in, as ScummVM tells them and in its own codes
+     *  ("gb", "de": GameLanguage.playable): null until asked (identifyCopies); two or more
+     *  languages is a choice on its page. */
+    val languages: List<String>? = null,
 ) {
     fun encode(): JSONObject = JSONObject().apply {
         put("gameID", gameID); put("installedAt", Json.seconds(installedAt)); put("folder", folder)
@@ -256,6 +309,7 @@ data class InstalledGame(
         put("totalPlayTime", totalPlayTime); put("onDevice", onDevice); hintProgress?.let { put("hintProgress", it) }
         copy?.let { put("copy", it.encode()) }; origin?.let { put("origin", it.encode()) }
         placedAt?.let { put("placedAt", Json.seconds(it)) }
+        language?.let { put("language", it) }; languages?.let { put("languages", org.json.JSONArray(it)) }
     }
 
     companion object {
@@ -263,7 +317,7 @@ data class InstalledGame(
             o.getString("gameID"), Json.date(o.getDouble("installedAt")), o.getString("folder"),
             o.dbl("lastPlayed")?.let(Json::date), o.getDouble("totalPlayTime"), o.getBoolean("onDevice"),
             o.dbl("hintProgress"), o.obj("copy")?.let(DetectedCopy::decode), o.obj("origin")?.let(InstallOrigin::decode),
-            o.dbl("placedAt")?.let(Json::date),
+            o.dbl("placedAt")?.let(Json::date), o.str("language"), o.arr("languages")?.let(Json::strings),
         )
     }
 }
@@ -308,16 +362,24 @@ data class GameVersions(
     val gog: String? = null,
     val unconfirmed: String? = null,
     val why: String? = null,
+    /** `gog_in`: where GOG's copy in another language is another edition (a GameLanguage code to
+     *  an edition id): GOG's German, French, Italian and Spanish Fate of Atlantis is the floppy
+     *  game, without the CD's voices. A language not named is `gog`'s. */
+    val gogIn: Map<String, String>? = null,
 ) {
     fun edition(id: String): GameEdition? = editions.firstOrNull { it.id == id }
     /** GOG's edition when it is the best there is (`gog` marked best). */
     val gogBest: GameEdition? get() = gog?.let(::edition)?.takeIf { it.best }
+    /** The same for GOG's copy in a language: the star is the edition's to earn, never the
+     *  language's (28 Nov 2026: a copy without voices isn't the best in any language). */
+    fun gogBest(language: GameLanguage): GameEdition? = (gogIn?.get(language.code) ?: gog)?.let(::edition)?.takeIf { it.best }
     /** The edition a detected copy is, if the list knows it: the first whose match fits. */
     fun edition(copy: DetectedCopy): GameEdition? = editions.firstOrNull { it.matches(copy) }
 
     companion object {
         fun decode(o: JSONObject) = GameVersions(
             o.getString("best"), Json.objects(o.arr("editions")).map(GameEdition::decode), o.str("gog"), o.str("unconfirmed"), o.str("why"),
+            o.obj("gog_in")?.let(Json::stringMap),
         )
     }
 }
@@ -354,13 +416,18 @@ data class GameEdition(
 
 /** Where an installed copy came from, so an upgrade can tell whether the private collection's
  *  copy has been replaced since (its `version`). */
-data class InstallOrigin(val route: Route, val master: String? = null) {
+data class InstallOrigin(
+    val route: Route, val master: String? = null,
+    /** The language asked of GOG for this copy (a GameLanguage code), when one was; the library
+     *  keeps what the copy turned out to be (Library.language). */
+    val language: String? = null,
+) {
     enum class Route(val raw: String) { PrivateCollection("private"), Gog("gog"), Free("free"), Files("files") }
 
-    fun encode(): JSONObject = JSONObject().apply { put("route", route.raw); master?.let { put("master", it) } }
+    fun encode(): JSONObject = JSONObject().apply { put("route", route.raw); master?.let { put("master", it) }; language?.let { put("language", it) } }
 
     companion object {
         fun decode(o: JSONObject): InstallOrigin? =
-            Route.entries.firstOrNull { it.raw == o.str("route") }?.let { InstallOrigin(it, o.str("master")) }
+            Route.entries.firstOrNull { it.raw == o.str("route") }?.let { InstallOrigin(it, o.str("master"), o.str("language")) }
     }
 }

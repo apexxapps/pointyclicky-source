@@ -1,0 +1,86 @@
+--- a/engines/engine.cpp
++++ b/engines/engine.cpp
+@@ -65,6 +65,44 @@
+ #include "image/bmp.h"
+ 
+ #include "common/text-to-speech.h"
++
++// PointyClicky: see engine.h.
++static bool s_ptDeferred = false, s_ptDeferredFailed = false;
++static uint32 s_ptDeferredUntil = 0;
++
++void PtHost::deferSave(uint32 ms) {
++	s_ptDeferred = true;
++	s_ptDeferredFailed = false;
++	s_ptDeferredUntil = g_system->getMillis() + ms;
++}
++
++void PtHost::deferredSaveDone(bool written) {
++	if (s_ptDeferred && !written)
++		s_ptDeferredFailed = true;
++	s_ptDeferred = false;
++}
++
++int pt_deferredSave(void) {
++	// An engine that never came back to it (paused, or gone): given up.
++	if (s_ptDeferred && g_system->getMillis() > s_ptDeferredUntil + 500)
++		PtHost::deferredSaveDone(false);
++	return s_ptDeferred ? 1 : 0;
++}
++
++PtGameAskedHandler pt_gameAskedHandler = nullptr;
++
++bool PtHost::gameAsked(bool save) {
++	if (!pt_gameAskedHandler)
++		return false;
++	pt_gameAskedHandler(save ? 1 : 0);
++	return true;
++}
++
++int pt_deferredSaveFailed(void) {
++	bool failed = s_ptDeferredFailed;
++	s_ptDeferredFailed = false;
++	return failed ? 1 : 0;
++}
+ 
+ // FIXME: HACK for error()
+ Engine *g_engine = 0;
+--- a/engines/engine.h
++++ b/engines/engine.h
+@@ -821,6 +821,36 @@
+ #define ChainedGamesMan ChainedGamesManager::instance()
+ /** @} */
+ /** Current workaround for MidiEmu & error(). */ //FIXME
++/**
++ * PointyClicky: what a hosted engine tells its host (ScummVMKit/bridge/pt_host.cpp
++ * reads them; nothing here changes an engine on its own).
++ *
++ * A save an engine has accepted but writes at its next safe moment (the Coktel
++ * games write between two frames of a screen's own loop): the host waits for
++ * it before it looks for the file, and hears if it was given up.
++ */
++namespace PtHost {
++/** The engine will write the save it has just accepted within `ms`. */
++void deferSave(uint32 ms);
++/** The deferred save was written (or given up: the host reports a failed save). */
++void deferredSaveDone(bool written);
++/**
++ * A game's own Save or Restore button asked for ScummVM's save chooser, which a
++ * hosted engine never shows (gui/saveload.cpp answers "cancelled"): the host is
++ * told, and does its own quick save or quick load.
++ */
++bool gameAsked(bool save);   // false: this host has no answer (pt_gameAskedHandler unset), nothing changes
++}
++extern "C" {
++/** 1 while an accepted save is still to be written (the host waits), else 0. */
++int pt_deferredSave(void);
++/** 1, once, if the last deferred save was given up. */
++int pt_deferredSaveFailed(void);
++/** The host's answer to PtHost::gameAsked (engine thread; save: 1 a save, 0 a restore). Unset: no answer. */
++typedef void (*PtGameAskedHandler)(int save);
++extern PtGameAskedHandler pt_gameAskedHandler;
++}
++
+ extern Engine *g_engine;
+ /** @} */
+ #endif

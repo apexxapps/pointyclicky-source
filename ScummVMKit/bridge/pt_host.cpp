@@ -59,6 +59,8 @@ PT_ROOM_ADAPTERS(PT_ROOM_DECLARE)
 }
 
 extern bool pt_engineInRun;
+// What a hosted engine tells its host (pt_deferredSave, pt_deferredSaveFailed, pt_gameAskedHandler)
+// is declared once, in engines/engine.h (engine_host_signals.patch), included above.
 
 namespace pt {
 
@@ -220,7 +222,12 @@ std::string iniText(const std::string &dataChroot, bool mt32, const std::map<std
         "warn_about_missing_files=false\n" // The Longest Journey: no "recommended files" dialog (the host shows none)
         "copy_protection=false\n"        // SCUMM: any answer passes MI2's recipe, Indy4/DOTT skip theirs
         "gmm_save_enabled=true\n"       // SCI: saving from outside, off in ScummVM by default; the app only
-                                        // offers it for games the list marks `saves: guarded`, at quiet moments
+                                        // saves at quiet moments (canSaveNow), and not at all where the list says
+                                        // `saves: "own-menu"`
+        "gui_saveload_chooser=list\n"    // SCI: a Sierra game's own Save opens ScummVM's chooser, which the host
+                                        // suppresses (gui_dialog.cpp.patch). The grid chooser (the default on a
+                                        // screen of 640x400 or more) then asks for a name for ever: the game froze
+                                        // and the log grew by megabytes a second. The list chooser returns once.
         "subtitles=true\n"               // speech plays where the CD has it; the text stays too
         "talkspeed=60\n"
         "music_volume=192\n"
@@ -236,6 +243,20 @@ std::string iniText(const std::string &dataChroot, bool mt32, const std::map<std
 
 Host::Host(Platform &platform) : _p(platform) {
     PTScummProbe::setHosted(true);       // SCUMM: save anywhere, no "Successfully saved" dialog
+}
+
+namespace {
+std::function<void(bool)> s_gameAsked;      // main thread
+Host *s_askedHost = nullptr;
+void gameAskedOnEngine(int save) {
+    if (s_askedHost) s_askedHost->platform().toMain([save]() { if (s_gameAsked) s_gameAsked(save != 0); });
+}
+}
+
+void Host::setGameAsked(std::function<void(bool save)> answer) {
+    s_gameAsked = std::move(answer);
+    s_askedHost = this;
+    engine::setGameAskedHandler(s_gameAsked ? &gameAskedOnEngine : nullptr);
 }
 
 std::optional<std::string> Host::chrootPath(const std::string &absolute) const {
@@ -315,6 +336,7 @@ void Host::startGame(const std::string &gameIdIn, const std::string &dataPath, c
     _quitSent = false;
     supportsSaves = false;
     supportsState = false;
+    maximumSaveSlot = 0;   // unknown again until this game's engine is up (the play screen waits on it before Continue)
     _p.launch(args);
     probeEngineFeatures(0);
 }
@@ -375,7 +397,7 @@ void Host::failPendingJobs() {
 
 void Host::runOnEngineWhenSettled(Job job) {
     runOnEngine([this, job](bool alive) {
-        if (alive && PTScummProbe::saveLoadPending()) {
+        if (alive && engine::saveLoadPending()) {
             _p.toMainAfter(20, [this, job]() { runOnEngineWhenSettled(job); });
             return;
         }
@@ -718,13 +740,17 @@ bool requestSave(int slot, const std::string &desc, std::string &log) {
         log = "PTScummVM: save to slot " + std::to_string(slot) + " failed: " + err.getDesc().c_str();
         return false;
     }
-    log = "PTScummVM: save to slot " + std::to_string(slot) + " requested (" + (PTScummProbe::saveLoadPending() ? "deferred to the next frame" : "done") + ")";
+    log = "PTScummVM: save to slot " + std::to_string(slot) + " requested (" + (saveLoadPending() ? "deferred to the engine's next safe moment" : "done") + ")";
     return true;
 }
 
-bool saveLoadPending() { return PTScummProbe::saveLoadPending(); }
+bool saveLoadPending() { return PTScummProbe::saveLoadPending() || pt_deferredSave() != 0; }
+
+void setGameAskedHandler(void (*handler)(int save)) { pt_gameAskedHandler = handler; }
 
 bool saveWritten(int slot, std::string &out) {
+    // A save the engine put off and then gave up leaves the slot's old file there.
+    if (pt_deferredSaveFailed()) { out = "given up by the engine"; return false; }
     Common::String name = g_engine->getSaveStateName(slot);
     bool ok = g_system->getSavefileManager()->exists(name);
     if (!ok && g_engine->getMetaEngine()) {

@@ -10,6 +10,8 @@ import app.apexx.pointyclicky.app.PlatformWords
 import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.Format
 import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.GameEdition
+import app.apexx.pointyclicky.models.GameLanguage
 import app.apexx.pointyclicky.models.GameSource
 import app.apexx.pointyclicky.models.InstallOrigin
 import app.apexx.pointyclicky.models.Installs
@@ -47,6 +49,9 @@ object Installer {
         class TooBig(n: String) : InstallError(PlatformWords.tooBig(n))
         class Failed(n: String) : InstallError("Couldn't add $n. Try again.")
         object DiskImage : InstallError("That's a disk image (.dmg), which PointyClicky can't open. On GOG, download the offline installer instead: Mac, Windows or Linux all work.")
+        class DiscPart(f: String) : InstallError("The .cue file needs $f with it. Pick them together and try again.")
+        class UnreadImage(n: String) : InstallError("PointyClicky can't read disc images like $n yet. An .iso works, and so does a .bin with its .cue.")
+        class DamagedImage(n: String) : InstallError("$n is damaged or cut short, so nothing was added. Copy the disc again.")
     }
 
     // MARK: Free games, installed for you
@@ -70,10 +75,12 @@ object Installer {
     /** Reset to a fresh install: the offer is back as on a first launch. */
     fun forgetWelcome() { welcomeUsed = false }
 
-    /** What the picker lets you choose: a zip, any of GOG's installers, a folder, or a game's
-     *  own files (which have no type of their own). */
+    /** What the picker lets you choose: a zip, any of GOG's installers, a disc image (DiscImage:
+     *  an .iso has a type; a .bin, its .cue, an .img and an .mdf have none Android agrees on),
+     *  or a game's own files (which have no type of their own): so any file, the known types first. */
     val importTypes = arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream",
-        "application/x-msdownload", "application/x-sh", "application/x-newton-compatible-pkg", "*/*")
+        "application/x-msdownload", "application/x-sh", "application/x-newton-compatible-pkg",
+        "application/x-iso9660-image", "application/x-cd-image", "application/x-cue", "*/*")
 
     /** "Free download" on a game's page. */
     suspend fun download(game: Game, library: Library) {
@@ -97,7 +104,7 @@ object Installer {
             }
             fileDownload(file, game.id, library)
             finish(game.id, End.Installed)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {        // an install always ends (Twin: Swift's `catch` takes everything thrown; `Exception` leaves an Error out)
             finish(game.id, End.Failed(e))
         }
     }
@@ -113,7 +120,7 @@ object Installer {
         try {
             fileDownload(file, gameID, library)
             finish(gameID, End.Installed)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {        // an install always ends
             finish(gameID, End.Failed(e))
         }
     }
@@ -175,6 +182,7 @@ object Installer {
         is Said -> e.message ?: ""
         is Downloader.StatusError -> e.message ?: ""
         is IOException -> PlatformWords.DOWNLOAD_STOPPED
+        is Error -> PlatformWords.WENT_WRONG        // the VM's own words (out of memory) are no player's
         else -> e.message ?: PlatformWords.WENT_WRONG
     }
 
@@ -194,7 +202,9 @@ object Installer {
             Installs.stage[gameID] = Installs.Stage.Unpacking(0.0)
             // The one import path: off the screen's thread, free space checked, recognised by
             // ScummVM's own detection. Only while the install is still showing.
-            val (found, error) = take(file, consume = true, parts = parts, library = library) { s ->
+            // The language asked of GOG, for an installer that holds several (a zip of them, a setup with a choice).
+            val language = expecting(gameID)?.language?.let(GameLanguage::of) ?: GameLanguage.english
+            val (found, error) = take(file, consume = true, parts = parts, language = language, library = library) { s ->
                 if (Installs.stage[gameID] != null) Installs.stage[gameID] = s
             }
             absent(gameID, found, error)?.let { throw it }
@@ -206,21 +216,27 @@ object Installer {
 
     // MARK: Files the player picked
 
-    /** A zip, installer or folder picked in the system's picker, or handed to the app (Quick
-     *  Share, the Files app's "Open with"). Copied in first (Twin's mapping: SAF to real paths);
-     *  the original is left where it is. */
+    /** A zip, installer, folder or disc image picked in the system's picker, or handed to the app
+     *  (Quick Share, the Files app's "Open with"). A disc image is read where it lies (takeIn);
+     *  anything else is copied in first (Twin's mapping: SAF to real paths). The original is
+     *  left where it is. `parts`: what was picked with it (a Windows installer's .bin parts, a
+     *  cue sheet's files). */
     suspend fun importItem(uri: Uri, library: Library, parts: List<Uri> = emptyList(),
                            stage: (Installs.Stage) -> Unit = {}): List<Game> {
         val name = Saf.name(uri)
-        when (name.substringAfterLast('.', "").lowercase()) {
-            "bin" -> { fail(InstallError.PartOnly(name)); return emptyList() }
-            "dmg" -> { fail(InstallError.DiskImage); return emptyList() }
-        }
+        takeAfterWord()
+        // A .bin is a disc image or an installer's part: its bytes say which (unpack).
+        if (name.substringAfterLast('.', "").lowercase() == "dmg") { fail(InstallError.DiskImage); return emptyList() }
         val (found, error) = takeIn(uri, parts, library, stage)
+        val word = takeAfterWord()
         if (found.isEmpty()) fail(error ?: InstallError.NotRecognised(name))
         else if (error != null) {
             Sfx.play(Sfx.Error)
             Toast.say("Installed ${found.joinToString(", ") { it.shortTitle }}. ${error.text}", good = false)
+        } else if (word != null) {
+            // In, with something the player should know: that is the word, not a plain "Installed".
+            Sfx.play(Sfx.Download)
+            Toast.say(if (found.size == 1) word else "Installed ${found.size} games. $word", good = false, arrived = if (found.size == 1) found[0].id else null)
         } else {
             Sfx.play(Sfx.Download)
             Toast.say(if (found.size == 1) "Installed ${found[0].title}" else "Installed ${found.size} games", arrived = if (found.size == 1) found[0].id else null)
@@ -228,12 +244,34 @@ object Installer {
         return found
     }
 
-    /** One picked item (a file or a folder) copied in, with any .bin parts picked with it, then
-     *  taken in from the copy, which is consumed. The list screen's import: no toast. */
+    /** Files picked together on a game's page: the one to open (a cue sheet before the image it
+     *  names, a setup .exe before its parts), the rest with it. */
+    suspend fun importPicked(uris: List<Uri>, library: Library): List<Game> {
+        val ext = uris.associateWith { Saf.name(it).substringAfterLast('.', "").lowercase() }
+        val main = uris.firstOrNull { ext[it] == "cue" } ?: uris.firstOrNull { ext[it] == "exe" }
+            ?: uris.firstOrNull { ext[it] != "bin" && ext[it] !in DiscImage.sheets } ?: uris.firstOrNull() ?: return emptyList()
+        return importItem(main, library, uris.filter { it != main })
+    }
+
+    /** One picked item (a file or a folder) with what was picked with it (.bin parts, a cue
+     *  sheet's files), taken in. A disc image is read where it lies, through its content URI: an
+     *  image is never copied whole nor held in memory (DiscImage; only a document that can't be
+     *  read at any offset, a cloud provider's stream, is copied in first like the rest). Anything
+     *  else is copied in and taken in from the copy, which is consumed. The list screen's
+     *  import: no toast. */
     suspend fun takeIn(uri: Uri, parts: List<Uri> = emptyList(), library: Library,
                        stage: (Installs.Stage) -> Unit = {}): Pair<List<Game>, InstallError?> {
         val holder = File(Paths.staging, "picked-" + UUID.randomUUID())
         try {
+            val name = Saf.name(uri)
+            val inPlace = withContext(Dispatchers.IO) {
+                name.substringAfterLast('.', "").lowercase() in DiscImage.named && (listOf(uri) + parts).all(Saf::seekable)
+            }
+            if (inPlace) {
+                // Never made: the image's name, for the words and for what kind of file it is.
+                val stand = File(holder, Saf.safeName(name))
+                return take(stand, consume = false, library = library, stage = stage, picked = Saf.source(uri) to parts.map(Saf::source))
+            }
             val copied = try {
                 withContext(Dispatchers.IO) {
                     holder.mkdirs()
@@ -245,7 +283,7 @@ object Installer {
                     main to got
                 }
             } catch (e: InstallError) { return emptyList<Game>() to e }
-            catch (e: Exception) { return emptyList<Game>() to InstallError.Failed(Saf.name(uri)) }
+            catch (e: Throwable) { return emptyList<Game>() to InstallError.Failed(Saf.name(uri)) }
             return take(copied.first, consume = true, parts = copied.second, library = library, stage = stage)
         } finally { withContext(Dispatchers.IO) { forceRemove(holder) } }
     }
@@ -256,7 +294,7 @@ object Installer {
         val folder = File(Paths.staging, "picked-" + UUID.randomUUID())
         try {
             try { withContext(Dispatchers.IO) { folder.mkdirs(); files.forEach { Saf.copyIn(it, folder) } } }
-            catch (e: Exception) { return emptyList<Game>() to InstallError.Failed(files.firstOrNull()?.let(Saf::name) ?: "the files") }
+            catch (e: Throwable) { return emptyList<Game>() to InstallError.Failed(files.firstOrNull()?.let(Saf::name) ?: "the files") }
             return take(folder, consume = true, library = library, stage = stage)
         } finally { withContext(Dispatchers.IO) { forceRemove(folder) } }
     }
@@ -265,18 +303,22 @@ object Installer {
 
     /** The unpacking runs away from the screen (a GOG installer is gigabytes); only the library
      *  update comes back to it. `stage` hears the percentage as it climbs, then recognising. */
-    suspend fun take(item: File, consume: Boolean, parts: List<File> = emptyList(), library: Library,
-                     stage: (Installs.Stage) -> Unit = {}): Pair<List<Game>, InstallError?> {
-        val result = withContext(unpacking) { unpack(item, consume, parts) { s -> main { stage(s) } } }
-        val games = result.first.mapNotNull(Catalog::game)
+    /** `picked`: a disc image to read where it lies, with the files picked with it, in place of
+     *  `item` (which then only names it). */
+    suspend fun take(item: File, consume: Boolean, parts: List<File> = emptyList(), language: GameLanguage = GameLanguage.english, library: Library,
+                     picked: Pair<DiscImage.Source, List<DiscImage.Source>>? = null, stage: (Installs.Stage) -> Unit = {}): Pair<List<Game>, InstallError?> {
+        val result = withContext(unpacking) { unpack(item, consume, parts, language, picked) { s -> main { stage(s) } } }
+        val games = result.ids.mapNotNull(Catalog::game)
         for (game in games) library.markInstalled(game, game.folderName, takeExpected(game.id))
         for (game in games) warnIfFontsMissing(game)
         for (game in games) if (game.addons.isNotEmpty()) CoroutineScope(Dispatchers.Main).launch { Addons.fetch(game) }
         // Which copy each one is, as ScummVM sees it in place (Your version on its page).
         if (games.isNotEmpty()) library.identifyCopies()
+        // A disc image that brought no music for a game that plays it from the disc.
+        result.music?.let { music -> for (game in games) warnIfMusicMissing(game, music, library) }
         // MT-32 files that came with it, offered for every game (an install that went all the way only).
-        if (games.isNotEmpty() && result.second == null) MT32Harvest.look()
-        return games to result.second
+        if (games.isNotEmpty() && result.error == null) MT32Harvest.look()
+        return games to result.error
     }
 
     // MARK: Unpacking beside a game
@@ -337,19 +379,79 @@ object Installer {
         Toast.say("${game.shortTitle} came without its Fonts folder, so its text will look plain. Copy the Fonts folder from the game's CD or install folder and add it again.", good = false)
     }
 
-    /** Opens one zip, installer or folder and files every game inside it. A game is only filed
-     *  once its required files are all there. On any failure nothing is lost. */
-    private fun unpack(item: File, consume: Boolean, given: List<File>, tell: (Installs.Stage) -> Unit): Pair<List<String>, InstallError?> {
+    // MARK: Music on the disc
+
+    /** The games that play their music from the disc's audio tracks, each with the copies that
+     *  do (an edition's kind of `match`, against what ScummVM's detection says of the copy;
+     *  empty: every copy). From the engines' own code (ScummVM 2026.4: every call to the audio
+     *  CD manager in the engines we build) and the supported list, 29 Nov 2026: SCUMM's variants
+     *  marked GF_AUDIOTRACKS (scumm/detection_tables.h; the Special Editions and GOG's Loom
+     *  bring the music as files of their own and are other variants), Gob's CD releases
+     *  (gob/sound/cdrom.cpp), King's Quest VI on CD (sci/sound/audio.cpp) and The 7th Guest
+     *  (groovie/music.cpp). Discworld's and Simon the Sorcerer's `track` files are not a disc's:
+     *  they are the ScummVM Music Enhancement Project's, numbered its own way, so a disc's tracks
+     *  are never written for them. (Loom for the PC Engine plays tracks too, but its disc has no
+     *  file system to read.) The matches are parts of ScummVM's description of the copy, as it
+     *  names the real ones (each imported 29 Nov 2026): "(CD/DOS/English)", "(FM-TOWNS/English)",
+     *  "(CD v1.02/DOS/English (US))". */
+    val cdAudio: Map<String, Map<String, String>> = mapOf(
+        "monkey" to mapOf("description" to "(cd/|fm-towns|sega"), "loom" to mapOf("description" to "(vga/|fm-towns"),
+        "indy3" to mapOf("description" to "fm-towns"), "zak" to mapOf("description" to "fm-towns"),
+        "gob1" to mapOf("description" to "(cd"), "gob2" to mapOf("description" to "(cd"), "gob3" to mapOf("description" to "(cd"), "lit" to mapOf("description" to "(cd"),
+        "kq6" to mapOf("description" to "(cd"), "t7g" to emptyMap(),
+    )
+
+    /** Whether a folder already has a track ScummVM would play (DiscImage.isTrack), or Loom's CDDA.SOU. */
+    fun hasTracks(folder: File): Boolean =
+        (folder.list() ?: emptyArray()).map { it.lowercase() }.any { it == "cdda.sou" || DiscImage.isTrack(it) }
+
+    /** What an import that worked still has to tell the player (a game in without its music). A
+     *  toast holds one line and the last one said wins, so these wait here for whoever says how
+     *  the import went (importItem, FolderCheck.add) to say them in place of a plain "Installed". */
+    private val afterWords = ArrayList<String>()
+    fun takeAfterWord(): String? {
+        val word = if (afterWords.isEmpty()) null else afterWords.joinToString(" ")
+        afterWords.clear()
+        return word
+    }
+
+    /** A game that plays its music from the disc's audio tracks came from an image that gave
+     *  none: said after the import, never a silent game without a word (29 Nov 2026). */
+    private fun warnIfMusicMissing(game: Game, music: DiscImage.Music, library: Library) {
+        if (music == DiscImage.Music.Tracks) return
+        val match = cdAudio[game.id] ?: return
+        val copy = library.copy(game) ?: return
+        if (!GameEdition.fits(match, copy) || hasTracks(Paths.game(game))) return
+        afterWords += if (music == DiscImage.Music.NeedsCue)
+            "${game.shortTitle} is in, but it has no music. That lives on the disc's audio tracks, and PointyClicky needs the .cue file to find them. Pick the image and its .cue together."
+        else "${game.shortTitle} is in, but it has no music. That lives on the disc's audio tracks, and this image doesn't hold them. Copy the disc as a .bin with its .cue and add those."
+    }
+
+    /** What an unpack gave: the games placed, what went wrong, and, for a disc image, what it
+     *  gave of the disc's audio tracks. */
+    private class Unpacked(val ids: List<String>, val error: InstallError?, val music: DiscImage.Music?)
+
+    /** Opens one zip, installer, disc image or folder and files every game inside it. A game is
+     *  only filed once its required files are all there. On any failure nothing is lost.
+     *  `picked`: a disc image read where it lies (a content URI), `item` only its name. */
+    private fun unpack(item: File, consume: Boolean, given: List<File>, language: GameLanguage = GameLanguage.english,
+                       picked: Pair<DiscImage.Source, List<DiscImage.Source>>? = null, tell: (Installs.Stage) -> Unit): Unpacked {
         val staging = File(Paths.staging, UUID.randomUUID().toString())
+        // A disc's audio tracks, out of the image and not yet any game's.
+        val tracks = File(Paths.staging, UUID.randomUUID().toString())
         val ext = item.extension.lowercase()
-        val isArchive = ext in listOf("zip", "pkg", "exe", "sh")      // consumed by deleting, never moved
-        // A Windows installer's .bin parts: chosen with it, or beside it.
-        val parts = if (ext == "exe") given + Downloads.parts(item).filter { p -> given.none { it.name == p.name } } else emptyList()
+        // A disc image by its name; its bytes decide when it is opened (a .bin is also an installer's part).
+        val isImage = ext in DiscImage.named
+        val isArchive = ext in listOf("zip", "pkg", "exe", "sh") || isImage      // consumed by deleting, never moved
+        // A Windows installer's .bin parts: chosen with it, or beside it. A cue sheet's files: chosen with it (DiscImage looks beside it).
+        val parts = if (ext == "exe") given + Downloads.parts(item).filter { p -> given.none { it.name == p.name } } else if (isImage) given else emptyList()
         val name = item.name
         var moved = false
         val ids = ArrayList<String>()
+        var music: DiscImage.Music? = null
         try {
-            shortfall(item, ext, parts, consume && !isArchive)?.let { return emptyList<String>() to InstallError.NoSpace(it) }
+            val size = if (picked != null) picked.first.size() + picked.second.sumOf { it.size() } else byteSize(item) + parts.sumOf(::byteSize)
+            shortfall(size, ext, consume && !isArchive)?.let { return Unpacked(emptyList(), InstallError.NoSpace(it), null) }
             var shown = 0; var last = System.nanoTime()
             val progress: (Double) -> Unit = { f ->
                 followPriority()
@@ -361,71 +463,90 @@ object Installer {
                 Paths.staging.mkdirs()
                 if (ext == "zip" || ext == "sh") {                    // a zip, or GOG's Linux download
                     ZipArchive(item).use { zip ->
-                        val inner = if (ext == "zip") installerChoice(zip.entries.filter { !it.isDirectory && !it.isLink }.map { it.name }) else null
-                        if (inner != null) openInstaller(inner, zip, staging, progress) else zip.extract(staging, progress)
+                        val names = if (ext == "zip") zip.entries.filter { !it.isDirectory && !it.isLink }.map { it.name } else emptyList()
+                        val inner = installerChoice(names, language)
+                        if (inner != null) openInstaller(inner, zip, staging, language, progress)
+                        else {
+                            val gave = DiscImage.choice(names)?.let { openImage(it, zip, staging, tracks, progress) }
+                            if (gave != null) music = gave else zip.extract(staging, progress)
+                        }
                     }
-                } else if (ext == "pkg" || ext == "exe") openInstaller(item, parts, staging, progress)   // GOG's Mac or Windows download
+                } else if (ext == "pkg" || ext == "exe") openInstaller(item, parts, staging, language, progress)   // GOG's Mac or Windows download
+                else if (isImage) {                                   // a disc image, read where it is
+                    DiscImage(picked?.first ?: DiscImage.OnDisk(item), picked?.second ?: parts.map(DiscImage::OnDisk)).use { disc ->
+                        disc.extract(staging, tracks, progress)
+                        music = disc.music
+                    }
+                }
                 else if (consume) { if (!item.renameTo(staging)) item.copyRecursively(staging); moved = true }
                 else item.copyRecursively(staging)
-            } catch (e: Exception) {
-                return emptyList<String>() to explain(e, name)
+            } catch (e: Throwable) {        // an import always ends with its word (an Error too: Twin's row)
+                return Unpacked(emptyList(), explain(e, name), null)
             }
             followPriority()
             tell(Installs.Stage.Recognising)
             var problem: InstallError? = null
-            for ((game, folder) in identify(staging)) {
+            val hits = identify(staging)
+            // The games that take the disc's audio tracks: those that play them and came without.
+            val takers = hits.filter { cdAudio[it.first.id] != null && !hasTracks(it.second) }.map { it.first.id }
+            for ((game, folder) in hits) {
                 // Stopped by the player while it unpacked: nothing is placed (Installs.stop).
                 if (Installs.isStopped(game.id)) continue
                 val gone = missing(game, folder)
                 if (gone != null) { problem = InstallError.MissingFiles(gone); continue }
-                try { place(folder, game); ids += game.id } catch (e: Exception) { problem = explain(e, game.shortTitle) }
+                try {
+                    // The disc's audio tracks go in with a game that plays them, and with no other.
+                    if (game.id in takers) {
+                        // (Moved to the last game that takes them, copied to any before it: iOS's copy is a
+                        // clone that costs nothing, and a disc's audio is most of a disc.)
+                        for (track in tracks.listFiles() ?: emptyArray()) {
+                            val to = File(folder, track.name)
+                            if (game.id != takers.lastOrNull() || !track.renameTo(to)) track.copyTo(to)
+                        }
+                    }
+                    place(folder, game); ids += game.id
+                } catch (e: Throwable) { problem = explain(e, game.shortTitle) }
             }
             if (consume && isArchive && ids.isNotEmpty()) {
                 item.delete()
                 for (p in parts) if (p.parentFile == item.parentFile) p.delete()
             }
-            return ids to problem
+            return Unpacked(ids, problem, music)
         } finally {
             // A folder moved in and not used goes back where it was.
             if (moved && ids.isEmpty() && !item.exists()) staging.renameTo(item)
             forceRemove(staging)
+            forceRemove(tracks)
         }
     }
 
     /** A Mac (.pkg), Windows (.exe with any .bin parts) or Linux (.sh) installer, unpacked. */
-    private fun openInstaller(file: File, parts: List<File>, staging: File, progress: (Double) -> Unit) {
+    private fun openInstaller(file: File, parts: List<File>, staging: File, language: GameLanguage = GameLanguage.english, progress: (Double) -> Unit) {
         when (file.extension.lowercase()) {
             "pkg" -> PkgArchive(file).use { it.extract(staging, progress) }
-            "exe" -> InnoSetup(file).apply { extraParts = parts }.extract(staging, progress)
+            "exe" -> InnoSetup(file).apply { extraParts = parts; this.language = language }.extract(staging, progress)
             else -> ZipArchive(file).use { it.extract(staging, progress) }
         }
     }
 
     /** GOG's legacy goodies are a zip around installers. Of a zip's entries, the installer to
-     *  open, English where there are several, then an .exe's .bin parts; null when the zip holds
-     *  anything else (a game's own files, which may include programs). */
-    fun installerChoice(names: List<String>): List<String>? {
+     *  open, where there are several the one in `language` (English when there is none in it),
+     *  then an .exe's .bin parts; null when the zip holds anything else (a game's own files, which
+     *  may include programs). */
+    fun installerChoice(names: List<String>, language: GameLanguage = GameLanguage.english): List<String>? {
         fun ext(n: String) = n.substringAfterLast('/').substringAfterLast('.', "").lowercase()
         fun base(n: String) = n.substringAfterLast('/').lowercase()
         val files = names.filter { !it.startsWith("__MACOSX") && !base(it).startsWith(".") && ext(it) != "xml" }
         if (files.isEmpty() || !files.all { ext(it) in listOf("pkg", "exe", "sh", "bin") }) return null
         val mains = files.filter { ext(it) != "bin" }
-        val main = mains.firstOrNull(::mentionsEnglish) ?: mains.sorted().firstOrNull() ?: return null
+        val main = mains.firstOrNull(language::named) ?: mains.firstOrNull(GameLanguage.english::named) ?: mains.sorted().firstOrNull() ?: return null
         if (ext(main) != "exe") return listOf(main)
-        val stem = base(main).substringBeforeLast('.') + "-"
-        return listOf(main) + files.filter { ext(it) == "bin" && base(it).startsWith(stem) }.sorted()
-    }
-
-    /** An installer's path says it's the English one. */
-    fun mentionsEnglish(path: String): Boolean {
-        val p = path.lowercase()
-        return p.split("/").dropLast(1).any { it == "english" || it == "en" } ||
-            p.contains("enus") || p.contains("en-us") || p.contains("_en_") || p.contains("_english")
+        return listOf(main) + files.filter { Downloads.isPart(base(it), base(main)) }.sorted()
     }
 
     /** The chosen installer (and parts) out of the zip into a folder of their own, opened into
      *  `staging`, then gone. Taking it out is the first third of the bar, opening it the rest. */
-    private fun openInstaller(names: List<String>, zip: ZipArchive, staging: File, progress: (Double) -> Unit) {
+    private fun openInstaller(names: List<String>, zip: ZipArchive, staging: File, language: GameLanguage = GameLanguage.english, progress: (Double) -> Unit) {
         val holder = File(Paths.staging, UUID.randomUUID().toString())
         try {
             val entries = names.mapNotNull { n -> zip.entries.firstOrNull { it.name == n } }
@@ -439,13 +560,48 @@ object Installer {
                 files += f
             }
             val main = files.firstOrNull() ?: throw ZipArchive.ZipError.Corrupt
-            openInstaller(main, files.drop(1), staging) { progress(1.0 / 3 + 2.0 / 3 * it) }
+            openInstaller(main, files.drop(1), staging, language) { progress(1.0 / 3 + 2.0 / 3 * it) }
+        } finally { forceRemove(holder) }
+    }
+
+    /** A disc image out of a zip into a folder of its own, read into `staging` (its audio tracks
+     *  into `tracks`), then gone. Null when what the zip held wasn't a disc image after all (a
+     *  lone .bin of some other kind): nothing was written, and the zip is opened as any other.
+     *  `progress`, 0…1: taking the image out of the zip is the first half, reading it the rest. */
+    private fun openImage(names: List<String>, zip: ZipArchive, staging: File, tracks: File, progress: (Double) -> Unit): DiscImage.Music? {
+        val holder = File(Paths.staging, UUID.randomUUID().toString())
+        try {
+            val entries = names.mapNotNull { n -> zip.entries.firstOrNull { it.name == n } }
+            val bytes = entries.sumOf { it.uncompressedSize }
+            // The image out of the zip, then its files out of the image: both are on the phone for a moment.
+            noRoom(bytes * 2)?.let { throw InstallError.NoSpace(it.first - it.second) }
+            val total = maxOf(1L, bytes).toDouble()
+            var done = 0L
+            val files = ArrayList<File>()
+            for (entry in entries) {
+                val f = File(holder, entry.name.substringAfterLast('/'))
+                zip.extract(entry, f) { progress((done + it * entry.uncompressedSize) / total / 2) }
+                done += entry.uncompressedSize
+                files += f
+            }
+            val main = files.firstOrNull() ?: return null
+            return try {
+                DiscImage(DiscImage.OnDisk(main), files.drop(1).map(DiscImage::OnDisk)).use { disc ->
+                    disc.extract(staging, tracks) { progress(0.5 + it / 2) }
+                    disc.music
+                }
+            } catch (e: DiscImage.DiscError.NotADisc) { null }
         } finally { forceRemove(holder) }
     }
 
     /** What went wrong, in the player's words. */
     private fun explain(e: Throwable, name: String): InstallError = when (e) {
         is InstallError -> e
+        DiscImage.DiscError.Damaged -> InstallError.DamagedImage(name)
+        DiscImage.DiscError.Unread -> InstallError.UnreadImage(name)
+        is DiscImage.DiscError.MissingFile -> InstallError.DiscPart(e.file)
+        // A .bin that isn't a disc image is what it always was here: an installer's part on its own.
+        DiscImage.DiscError.NotADisc -> if (name.lowercase().endsWith(".bin")) InstallError.PartOnly(name) else InstallError.UnreadImage(name)
         PkgArchive.PkgError.Incomplete, ZipArchive.ZipError.Incomplete, InnoSetup.InnoError.Incomplete -> InstallError.Incomplete(name)
         is InnoSetup.InnoError.MissingPart -> InstallError.MissingPart(e.name)
         InnoSetup.InnoError.NotInno -> InstallError.NotInstaller(name)
@@ -458,8 +614,7 @@ object Installer {
     /** How many more bytes an import needs than the phone has free, if any. A Mac installer
      *  unpacks through a temporary file (about three times its size); a Windows or Linux one
      *  streams straight out (about half again). */
-    private fun shortfall(item: File, ext: String, parts: List<File>, moving: Boolean): Long? {
-        val size = byteSize(item) + parts.sumOf(::byteSize)
+    private fun shortfall(size: Long, ext: String, moving: Boolean): Long? {
         val factor = if (moving) 0.05 else when (ext) { "pkg" -> 3.0; "zip" -> 2.2; "exe", "sh" -> 1.6; else -> 1.1 }
         return noRoom((size * factor).toLong())?.let { it.first - it.second }
     }
@@ -488,7 +643,8 @@ object Installer {
      *  From ScummVM's own detection tables. */
     val required: Map<String, List<String>> = mapOf(
         "sky" to listOf("sky.dsk", "sky.dnr"), "queen" to listOf("queen.1|queen.1c"), "drascula" to listOf("packet.001"),
-        "dreamweb" to listOf("dreamweb.r00"), "dw" to listOf("dw.scn|dw.gra"), "dw2" to listOf("dw2.scn"),
+        // (Discworld for the PlayStation: index.dat where the PC has index, or the one archive its German and Japanese discs keep everything in.)
+        "dreamweb" to listOf("dreamweb.r00"), "dw" to listOf("dw.scn|dw.gra|index.dat|discwld.lfd"), "dw2" to listOf("dw2.scn"),
         "sword1" to listOf("swordres.rif", "scripts.clu|scripts.clm", "text.clu|text.clm"), "sword2" to listOf("general.clu"),
     )
 
@@ -623,15 +779,16 @@ object Installer {
             "simon.voc", "simon2.wav", "simon.wav", "english.smp", "english1.smp", "digvoice.bun")
         if (voice.any { it in names } || names.any { it.endsWith(".smp") }) out += Feature.Voice
         // CD tracks, The Dig's music file, or the Monkey Island Special Editions' original score.
-        if (names.any { it.startsWith("track") && listOf(".fla", ".ogg", ".mp3", ".flac").any(it::endsWith) } ||
+        if (names.any(DiscImage::isTrack) ||
             "digmusic.bun" in names || "musicoriginal.xwb" in names) out += Feature.CdMusic
         return out
     }
 
-    /** Match the files in a folder against the catalog's signature files. */
-    fun detect(folder: File): Game? {
+    /** Match the files in a folder against the catalog's signature files.
+     *  `games`: only among these (the games that shared a folder's name: Library.rescan). */
+    fun detect(folder: File, games: List<Game> = Catalog.all): Game? {
         val names = allFiles(folder).map { it.lowercase() }.toSet()
-        return Catalog.all.firstOrNull { it.signed(names) }
+        return games.firstOrNull { it.signed(names) }
     }
 
     private fun allFiles(folder: File): List<String> = folder.walkTopDown().drop(1).map { it.name }.toList()

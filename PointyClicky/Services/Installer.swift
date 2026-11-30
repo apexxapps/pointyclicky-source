@@ -13,6 +13,7 @@ enum Installer {
     enum InstallError: LocalizedError {
         case notRecognised(String), missingFiles(String), notTheCopy(String), missingPart(String), partOnly(String), notInstaller(String)
         case incomplete(String), noSpace(Int64), noRoom(need: Int64, free: Int64), cantOpen(String), tooBig(String), failed(String), diskImage
+        case discPart(String), unreadImage(String), damagedImage(String)
         var errorDescription: String? {
             switch self {
             case .notRecognised(let n): return "\(n) doesn't look like a game PointyClicky knows."
@@ -30,6 +31,9 @@ enum Installer {
             case .tooBig(let n): return "\(n) is too big to open here. Unzip it in Files, then add the folder."
             case .failed(let n): return "Couldn't add \(n). Try again."
             case .diskImage: return "That's a disk image (.dmg), which PointyClicky can't open. On GOG, download the offline installer instead: Mac, Windows or Linux all work."
+            case .discPart(let f): return "The .cue file needs \(f) with it. Pick them together and try again."
+            case .unreadImage(let n): return "PointyClicky can't read disc images like \(n) yet. An .iso works, and so does a .bin with its .cue."
+            case .damagedImage(let n): return "\(n) is damaged or cut short, so nothing was added. Copy the disc again."
             }
         }
     }
@@ -62,12 +66,13 @@ enum Installer {
     /// Reset to a fresh install: the offer is back as on a first launch.
     @MainActor static func forgetWelcome() { welcomeUsed = false }
 
-    /// What the Files picker lets you choose: a folder, a zip, or any of
+    /// What the Files picker lets you choose: a folder, a zip, any of
     /// GOG's installers: Mac (.pkg), Windows (.exe, and the .bin parts a big
-    /// one comes with) or Linux (.sh).
+    /// one comes with) or Linux (.sh), or a disc image (DiscImage: an .iso, a
+    /// .bin with its .cue, and the kinds it knows by name and says it can't read).
     static let importTypes: [UTType] = [.zip, .folder, UTType("com.apple.installer-package-archive") ?? .package,
-                                        UTType("com.microsoft.windows-executable") ?? .data, .shellScript,
-                                        UTType(filenameExtension: "bin") ?? .data]
+                                        UTType("com.microsoft.windows-executable") ?? .data, .shellScript]
+        + DiscImage.named.sorted().compactMap { UTType(filenameExtension: $0) }
 
     /// "Free download" on a game's page.
     static func download(_ game: Game, into library: Library) async {
@@ -186,7 +191,9 @@ enum Installer {
         // The one import path, as a zip from the Files app: off the screen's
         // thread, free space checked, recognised by ScummVM's own detection.
         // Only while the install is still showing: nothing brings back a finished one.
-        let (found, error) = await take(file, consume: true, parts: parts, into: library) { s in
+        // The language asked of GOG, for an installer that holds several (a zip of them, a setup with a choice).
+        let language = expecting(gameID)?.language.flatMap(GameLanguage.of) ?? .english
+        let (found, error) = await take(file, consume: true, parts: parts, language: language, into: library) { s in
             if Installs.shared.stage[gameID] != nil { Installs.shared.stage[gameID] = s }
         }
         if let absent = absent(gameID, from: found, error: error) { throw absent }
@@ -194,25 +201,28 @@ enum Installer {
 
     // MARK: Files the player picked
 
-    /// "Import a zip": a zip, folder or installer chosen in the Files picker,
-    /// or handed to the app by iOS. The original is left where it is.
+    /// "Import a zip": a zip, folder, installer or disc image chosen in the
+    /// Files picker, or handed to the app by iOS. The original is left where it is.
+    /// `parts`: what was picked with it (a Windows installer's .bin parts, a cue sheet's files).
     /// `stage` hears how it's going (unpacking, recognising), for a screen that shows it.
     @discardableResult
     static func importItem(at url: URL, parts: [URL] = [], into library: Library,
                            stage: @escaping @MainActor @Sendable (Installs.Stage) -> Void = { _ in }) async -> [Game] {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        switch url.pathExtension.lowercased() {
-        case "bin": fail(.partOnly(url.lastPathComponent), into: library); return []
-        case "dmg": fail(.diskImage, into: library); return []
-        default: break
-        }
+        let scoped = ([url] + parts).filter { $0.startAccessingSecurityScopedResource() }
+        defer { for u in scoped { u.stopAccessingSecurityScopedResource() } }
+        _ = takeAfterWord()
+        // A .bin is a disc image or an installer's part: its bytes say which (unpack).
+        if url.pathExtension.lowercased() == "dmg" { fail(.diskImage, into: library); return [] }
         let (found, error) = await take(url, consume: false, parts: parts, into: library, stage: stage)
         if found.isEmpty {
             fail(error ?? .notRecognised(url.lastPathComponent), into: library)
         } else if let error {
             Sfx.play(.error)
             Toast.say("Installed \(found.map(\.shortTitle).joined(separator: ", ")). \(error.localizedDescription)", good: false)
+        } else if let word = takeAfterWord() {
+            // In, with something the player should know: that is the word, not a plain "Installed".
+            Sfx.play(.download)
+            Toast.say(found.count == 1 ? word : "Installed \(found.count) games. \(word)", good: false, arrived: found.count == 1 ? found[0].id : nil)
         } else {
             Sfx.play(.download)
             Toast.say(found.count == 1 ? "Installed \(found[0].title)" : "Installed \(found.count) games", arrived: found.count == 1 ? found[0].id : nil)
@@ -246,6 +256,16 @@ enum Installer {
         return await take(folder, consume: true, into: library, stage: stage)
     }
 
+    /// Files picked together on a game's page: the one to open (a cue sheet
+    /// before the image it names, a setup .exe before its parts), the rest with it.
+    @discardableResult
+    static func importPicked(_ urls: [URL], into library: Library) async -> [Game] {
+        func ext(_ u: URL) -> String { u.pathExtension.lowercased() }
+        guard let main = urls.first(where: { ext($0) == "cue" }) ?? urls.first(where: { ext($0) == "exe" })
+                ?? urls.first(where: { ext($0) != "bin" && !DiscImage.sheets.contains(ext($0)) }) ?? urls.first else { return [] }
+        return await importItem(at: main, parts: urls.filter { $0 != main }, into: library)
+    }
+
     private static func fail(_ error: InstallError, into library: Library) {
         Sfx.play(.error)
         Toast.say(error.localizedDescription, good: false)
@@ -256,19 +276,21 @@ enum Installer {
     /// `stage` hears the unpacking's percentage as it climbs, then recognising
     /// once the files are out. Its news goes through the main queue, in order,
     /// so it all arrives before this returns and never out of turn.
-    private static func take(_ item: URL, consume: Bool, parts: [URL] = [], into library: Library,
+    private static func take(_ item: URL, consume: Bool, parts: [URL] = [], language: GameLanguage = .english, into library: Library,
                              stage: @escaping @MainActor @Sendable (Installs.Stage) -> Void = { _ in }) async -> (games: [Game], error: InstallError?) {
         // A big installer takes a while: ask iOS for time to finish if the player leaves the app (Grace).
         let grace = Grace("import")
         defer { grace.end() }
         let tell: @Sendable (Installs.Stage) -> Void = { s in DispatchQueue.main.async { MainActor.assumeIsolated { stage(s) } } }
-        let result = await onItsOwnThread { unpack(item, consume: consume, parts: parts, tell: tell) }
+        let result = await onItsOwnThread { unpack(item, consume: consume, parts: parts, language: language, tell: tell) }
         let games = result.ids.compactMap(Catalog.game)
         for game in games { library.markInstalled(game, folder: game.folderName, origin: takeExpected(game.id)) }
         for game in games { warnIfFontsMissing(game) }
         for game in games where !game.addons.isEmpty { Task { await Addons.fetch(for: game) } }
         // Which copy each one is, as ScummVM sees it in place (Your version on its page).
         if !games.isEmpty { await library.identifyCopies() }
+        // A disc image that brought no music for a game that plays it from the disc.
+        if let music = result.music { for game in games { warnIfMusicMissing(game, music, in: library) } }
         // MT-32 files that came with it, offered for every game (an install that went all the way only).
         if !games.isEmpty, result.error == nil { MT32Harvest.shared.look() }
         return (games, result.error)
@@ -356,6 +378,59 @@ enum Installer {
         Toast.say("\(game.shortTitle) came without its Fonts folder, so its text will look plain. Copy the Fonts folder from the game's CD or install folder and add it again.", good: false)
     }
 
+    // MARK: Music on the disc
+
+    /// The games that play their music from the disc's audio tracks, each
+    /// with the copies that do (an edition's kind of `match`, against what
+    /// ScummVM's detection says of the copy; empty: every copy). From the
+    /// engines' own code (ScummVM 2026.4: every call to the audio CD manager
+    /// in the engines we build) and the supported list, 29 Nov 2026:
+    /// SCUMM's variants marked GF_AUDIOTRACKS (scumm/detection_tables.h; the
+    /// Special Editions and GOG's Loom bring the music as files of their own
+    /// and are other variants), Gob's CD releases (gob/sound/cdrom.cpp),
+    /// King's Quest VI on CD (sci/sound/audio.cpp) and The 7th Guest
+    /// (groovie/music.cpp). Discworld's and Simon the Sorcerer's `track`
+    /// files are not a disc's: they are the ScummVM Music Enhancement
+    /// Project's, numbered its own way, so a disc's tracks are never
+    /// written for them. (Loom for the PC Engine plays tracks too, but its
+    /// disc has no file system to read.)
+    /// The matches are parts of ScummVM's description of the copy, as it
+    /// names the real ones (each imported 29 Nov 2026): "(CD/DOS/English)",
+    /// "(FM-TOWNS/English)", "(CD v1.02/DOS/English (US))".
+    nonisolated static let cdAudio: [String: [String: String]] = [
+        "monkey": ["description": "(cd/|fm-towns|sega"], "loom": ["description": "(vga/|fm-towns"],
+        "indy3": ["description": "fm-towns"], "zak": ["description": "fm-towns"],
+        "gob1": ["description": "(cd"], "gob2": ["description": "(cd"], "gob3": ["description": "(cd"], "lit": ["description": "(cd"],
+        "kq6": ["description": "(cd"], "t7g": [:],
+    ]
+
+    /// Whether a folder already has a track ScummVM would play (DiscImage.isTrack), or Loom's CDDA.SOU.
+    nonisolated static func hasTracks(_ folder: URL) -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.map { $0.lowercased() } ?? []
+        return names.contains { $0 == "cdda.sou" || DiscImage.isTrack($0) }
+    }
+
+    /// What an import that worked still has to tell the player (a game in
+    /// without its music). A toast holds one line and the last one said wins,
+    /// so these wait here for whoever says how the import went (importItem,
+    /// FolderCheck.add) to say them in place of a plain "Installed".
+    private static var afterWords: [String] = []
+    static func takeAfterWord() -> String? {
+        defer { afterWords = [] }
+        return afterWords.isEmpty ? nil : afterWords.joined(separator: " ")
+    }
+
+    /// A game that plays its music from the disc's audio tracks came from an
+    /// image that gave none: said after the import, never a silent game
+    /// without a word (29 Nov 2026).
+    private static func warnIfMusicMissing(_ game: Game, _ music: DiscImage.Music, in library: Library) {
+        guard music != .tracks, let match = cdAudio[game.id], let copy = library.copy(of: game), GameEdition.fits(match, copy),
+              !hasTracks(Paths.game(for: game)) else { return }
+        afterWords.append(music == .needsCue
+                  ? "\(game.shortTitle) is in, but it has no music. That lives on the disc's audio tracks, and PointyClicky needs the .cue file to find them. Pick the image and its .cue together."
+                  : "\(game.shortTitle) is in, but it has no music. That lives on the disc's audio tracks, and this image doesn't hold them. Copy the disc as a .bin with its .cue and add those.")
+    }
+
     /// Opens one zip, installer or folder and files every game inside it.
     /// A game is only filed once its required files are all there. On any
     /// failure nothing is lost: a consumed folder goes back where it was, an
@@ -363,21 +438,27 @@ enum Installer {
     /// `tell` hears the unpacking's percentage, a few times a second at most
     /// (the readers report every megabyte, far more often than anyone reads),
     /// then recognising.
-    nonisolated private static func unpack(_ item: URL, consume: Bool, parts: [URL] = [], tell: (Installs.Stage) -> Void) -> (ids: [String], error: InstallError?) {
+    /// `music`: for a disc image, what it gave of the disc's audio tracks.
+    nonisolated private static func unpack(_ item: URL, consume: Bool, parts: [URL] = [], language: GameLanguage = .english, tell: (Installs.Stage) -> Void) -> (ids: [String], error: InstallError?, music: DiscImage.Music?) {
         let fm = FileManager.default
         let staging = Paths.staging.appendingPathComponent(UUID().uuidString)
+        // A disc's audio tracks, out of the image and not yet any game's.
+        let tracks = Paths.staging.appendingPathComponent(UUID().uuidString)
         let ext = item.pathExtension.lowercased()
-        let isArchive = ["zip", "pkg", "exe", "sh"].contains(ext)      // consumed by deleting, never moved
-        // A Windows installer's .bin parts: chosen with it, or beside it.
-        let parts = ext == "exe" ? parts + Downloads.parts(of: item).filter { p in !parts.contains { $0.lastPathComponent == p.lastPathComponent } } : []
+        // A disc image by its name; its bytes decide when it is opened (a .bin is also an installer's part).
+        let isImage = DiscImage.named.contains(ext)
+        let isArchive = ["zip", "pkg", "exe", "sh"].contains(ext) || isImage      // consumed by deleting, never moved
+        // A Windows installer's .bin parts: chosen with it, or beside it. A cue sheet's files: chosen with it (DiscImage looks beside it).
+        let parts = ext == "exe" ? parts + Downloads.parts(of: item).filter { p in !parts.contains { $0.lastPathComponent == p.lastPathComponent } } : isImage ? parts : []
         let name = item.lastPathComponent
-        var moved = false, ids: [String] = []
+        var moved = false, ids: [String] = [], music: DiscImage.Music?
         defer {
             // A folder moved in and not used goes back where it was.
             if moved, ids.isEmpty, !fm.fileExists(atPath: item.path) { try? fm.moveItem(at: staging, to: item) }
             try? fm.removeItem(at: staging)
+            try? fm.removeItem(at: tracks)
         }
-        if let short = shortfall(for: item, ext: ext, parts: parts, moving: consume && !isArchive) { return ([], .noSpace(short)) }
+        if let short = shortfall(for: item, ext: ext, parts: parts, moving: consume && !isArchive) { return ([], .noSpace(short), nil) }
         var shown = 0, last = DispatchTime.now().uptimeNanoseconds
         func progress(_ f: Double) {
             followPriority()
@@ -391,17 +472,25 @@ enum Installer {
             try fm.createDirectory(at: Paths.staging, withIntermediateDirectories: true)
             if ext == "zip" || ext == "sh" {                                           // a zip, or GOG's Linux download
                 let zip = try ZipArchive(url: item)
-                if ext == "zip", let inner = installerChoice(zip.entries.filter { !$0.isDirectory && !$0.isLink }.map(\.name)) {
-                    try openInstaller(inner, in: zip, to: staging, progress: progress)
+                let names = ext == "zip" ? zip.entries.filter { !$0.isDirectory && !$0.isLink }.map(\.name) : []
+                if let inner = installerChoice(names, language: language) {
+                    try openInstaller(inner, in: zip, to: staging, language: language, progress: progress)
+                } else if let inner = DiscImage.choice(names), let gave = try openImage(inner, in: zip, to: staging, tracks: tracks, progress: progress) {
+                    music = gave
                 } else {
                     try zip.extract(to: staging, progress: progress)
                 }
             }
-            else if ["pkg", "exe"].contains(ext) { try openInstaller(item, parts: parts, to: staging, progress: progress) }   // GOG's Mac or Windows download
+            else if ["pkg", "exe"].contains(ext) { try openInstaller(item, parts: parts, to: staging, language: language, progress: progress) }   // GOG's Mac or Windows download
+            else if isImage {                                                           // a disc image, read where it is
+                let disc = try DiscImage(url: item, parts: parts)
+                try disc.extract(to: staging, audio: tracks, progress: progress)
+                music = disc.music
+            }
             else if consume { try fm.moveItem(at: item, to: staging); moved = true }
             else { try fm.copyItem(at: item, to: staging) }
         } catch {
-            return ([], explain(error, name))
+            return ([], explain(error, name), nil)
         }
         followPriority()
         tell(.recognising)
@@ -410,24 +499,33 @@ enum Installer {
             // Stopped by the player while it unpacked: nothing is placed (Installs.stop).
             if Installs.isStopped(hit.game.id) { continue }
             if let gone = missing(for: hit.game, in: hit.folder) { problem = .missingFiles(gone); continue }
-            do { try place(hit.folder, as: hit.game); ids.append(hit.game.id) }
+            do {
+                // The disc's audio tracks go in with a game that plays them, and with no other.
+                if cdAudio[hit.game.id] != nil, !hasTracks(hit.folder) {
+                    for track in (try? fm.contentsOfDirectory(at: tracks, includingPropertiesForKeys: nil)) ?? [] {
+                        try fm.copyItem(at: track, to: hit.folder.appendingPathComponent(track.lastPathComponent))
+                    }
+                }
+                try place(hit.folder, as: hit.game); ids.append(hit.game.id)
+            }
             catch { problem = explain(error, hit.game.shortTitle) }
         }
         if consume, isArchive, !ids.isEmpty {
             try? fm.removeItem(at: item)
             for part in parts where part.deletingLastPathComponent() == item.deletingLastPathComponent() { try? fm.removeItem(at: part) }
         }
-        return (ids, problem)
+        return (ids, problem, music)
     }
 
     /// A Mac (.pkg), Windows (.exe with any .bin parts) or Linux (.sh) installer, unpacked into `staging`.
     /// `progress`: how much is written out, 0…1.
-    nonisolated private static func openInstaller(_ url: URL, parts: [URL] = [], to staging: URL, progress: (Double) -> Void) throws {
+    nonisolated private static func openInstaller(_ url: URL, parts: [URL] = [], to staging: URL, language: GameLanguage = .english, progress: (Double) -> Void) throws {
         switch url.pathExtension.lowercased() {
         case "pkg": try PkgArchive(url: url).extract(to: staging, progress: progress)
         case "exe":
             var setup = try InnoSetup(url: url)
             setup.extraParts = parts
+            setup.language = language
             try setup.extract(to: staging, progress: progress)
         default: try ZipArchive(url: url).extract(to: staging, progress: progress)
         }
@@ -436,32 +534,25 @@ enum Installer {
     /// GOG's legacy goodies are a zip around installers (Simon the Sorcerer's
     /// "Legacy version": a Mac .pkg per language, each with an .xml beside it,
     /// or one Windows setup .exe). Of a zip's entries, the installer to open,
-    /// English where there are several, then an .exe's .bin parts; nil when the
+    /// where there are several the one in `language` (English when there is none
+    /// in it), then an .exe's .bin parts; nil when the
     /// zip holds anything else (a game's own files, which may include programs).
-    nonisolated static func installerChoice(_ names: [String]) -> [String]? {
+    nonisolated static func installerChoice(_ names: [String], language: GameLanguage = .english) -> [String]? {
         func ext(_ n: String) -> String { (n as NSString).pathExtension.lowercased() }
         func base(_ n: String) -> String { (n as NSString).lastPathComponent.lowercased() }
         let files = names.filter { !$0.hasPrefix("__MACOSX") && !base($0).hasPrefix(".") && ext($0) != "xml" }
         guard !files.isEmpty, files.allSatisfy({ ["pkg", "exe", "sh", "bin"].contains(ext($0)) }) else { return nil }
         let mains = files.filter { ext($0) != "bin" }
-        guard let main = mains.first(where: mentionsEnglish) ?? mains.sorted().first else { return nil }
+        guard let main = mains.first(where: language.named) ?? mains.first(where: GameLanguage.english.named) ?? mains.sorted().first else { return nil }
         guard ext(main) == "exe" else { return [main] }
-        let stem = (base(main) as NSString).deletingPathExtension + "-"
-        return [main] + files.filter { ext($0) == "bin" && base($0).hasPrefix(stem) }.sorted()
-    }
-
-    /// An installer's path says it's the English one: an "english" or "en" folder, or GOG's enUS / en-US tag.
-    nonisolated static func mentionsEnglish(_ path: String) -> Bool {
-        let p = path.lowercased()
-        return p.split(separator: "/").dropLast().contains { $0 == "english" || $0 == "en" }
-            || p.contains("enus") || p.contains("en-us") || p.contains("_en_") || p.contains("_english")
+        return [main] + files.filter { Downloads.isPart(base($0), of: base(main)) }.sorted()
     }
 
     /// The chosen installer (and parts) out of the zip into a folder of their
     /// own, opened into `staging`, then gone: the other languages never leave the zip.
     /// `progress`, 0…1: taking the installer out of the zip is the first
     /// third (by bytes; it's mostly a copy), opening it the rest.
-    nonisolated private static func openInstaller(_ names: [String], in zip: ZipArchive, to staging: URL, progress: (Double) -> Void) throws {
+    nonisolated private static func openInstaller(_ names: [String], in zip: ZipArchive, to staging: URL, language: GameLanguage = .english, progress: (Double) -> Void) throws {
         let holder = Paths.staging.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: holder) }
         let entries = names.compactMap { name in zip.entries.first { $0.name == name } }
@@ -475,12 +566,52 @@ enum Installer {
             files.append(file)
         }
         guard let main = files.first else { throw ZipArchive.ZipError.corrupt }
-        try openInstaller(main, parts: Array(files.dropFirst()), to: staging) { progress(1.0 / 3 + 2.0 / 3 * $0) }
+        try openInstaller(main, parts: Array(files.dropFirst()), to: staging, language: language) { progress(1.0 / 3 + 2.0 / 3 * $0) }
     }
+
+    /// A disc image out of a zip into a folder of its own, read into `staging`
+    /// (its audio tracks into `tracks`), then gone. Nil when what the zip held
+    /// wasn't a disc image after all (a lone .bin of some other kind): nothing
+    /// was written, and the zip is opened as any other.
+    /// `progress`, 0…1: taking the image out of the zip is the first half, reading it the rest.
+    nonisolated private static func openImage(_ names: [String], in zip: ZipArchive, to staging: URL, tracks: URL, progress: (Double) -> Void) throws -> DiscImage.Music? {
+        let holder = Paths.staging.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: holder) }
+        let entries = names.compactMap { name in zip.entries.first { $0.name == name } }
+        let bytes = entries.reduce(0) { $0 + $1.uncompressedSize }
+        // The image out of the zip, then its files out of the image: both are on the phone for a moment.
+        if let no = noRoom(for: Int64(bytes) * 2) { throw NoRoom(short: no.need - no.free) }
+        let total = Double(max(1, bytes))
+        var done = 0
+        var files: [URL] = []
+        for entry in entries {
+            let file = holder.appendingPathComponent((entry.name as NSString).lastPathComponent)
+            try zip.extract(entry, to: file) { progress((Double(done) + $0 * Double(entry.uncompressedSize)) / total / 2) }
+            done += entry.uncompressedSize
+            files.append(file)
+        }
+        guard let main = files.first else { return nil }
+        do {
+            let disc = try DiscImage(url: main, parts: Array(files.dropFirst()))
+            try disc.extract(to: staging, audio: tracks) { progress(0.5 + $0 / 2) }
+            return disc.music
+        } catch DiscImage.DiscError.notADisc {
+            return nil
+        }
+    }
+
+    /// An import that found, part-way, that it won't fit.
+    private struct NoRoom: Error { let short: Int64 }
 
     /// What went wrong, in the player's words.
     nonisolated private static func explain(_ error: Error, _ name: String) -> InstallError {
         switch error {
+        case let no as NoRoom: return .noSpace(no.short)
+        case DiscImage.DiscError.damaged: return .damagedImage(name)
+        case DiscImage.DiscError.unread: return .unreadImage(name)
+        case DiscImage.DiscError.missingFile(let file): return .discPart(file)
+        // A .bin that isn't a disc image is what it always was here: an installer's part on its own.
+        case DiscImage.DiscError.notADisc: return name.lowercased().hasSuffix(".bin") ? .partOnly(name) : .unreadImage(name)
         case PkgArchive.PkgError.incomplete, ZipArchive.ZipError.incomplete, InnoSetup.InnoError.incomplete: return .incomplete(name)
         case InnoSetup.InnoError.missingPart(let part): return .missingPart(part)
         case InnoSetup.InnoError.notInno: return .notInstaller(name)
@@ -538,7 +669,8 @@ enum Installer {
     /// `a|b` means either. From ScummVM's own detection tables.
     nonisolated static let required: [String: [String]] = [
         "sky": ["sky.dsk", "sky.dnr"], "queen": ["queen.1|queen.1c"], "drascula": ["packet.001"],
-        "dreamweb": ["dreamweb.r00"], "dw": ["dw.scn|dw.gra"], "dw2": ["dw2.scn"],
+        // (Discworld for the PlayStation: index.dat where the PC has index, or the one archive its German and Japanese discs keep everything in.)
+        "dreamweb": ["dreamweb.r00"], "dw": ["dw.scn|dw.gra|index.dat|discwld.lfd"], "dw2": ["dw2.scn"],
         "sword1": ["swordres.rif", "scripts.clu|scripts.clm", "text.clu|text.clm"], "sword2": ["general.clu"],
     ]
 
@@ -703,14 +835,15 @@ enum Installer {
         let voice = ["monster.sof", "monster.sou", "monster.so3", "monster.sog", "monster.soa", "simon2.fla", "simon.fla", "simon2.voc", "simon.voc", "simon2.wav", "simon.wav", "english.smp", "english1.smp", "digvoice.bun"]
         if voice.contains(where: names.contains) || names.contains(where: { $0.hasSuffix(".smp") }) { out.append(.voice) }
         // CD tracks, The Dig's music file, or the Monkey Island Special Editions' original score.
-        if names.contains(where: { $0.hasPrefix("track") && ($0.hasSuffix(".fla") || $0.hasSuffix(".ogg") || $0.hasSuffix(".mp3") || $0.hasSuffix(".flac")) }) || names.contains("digmusic.bun") || names.contains("musicoriginal.xwb") { out.append(.cdMusic) }
+        if names.contains(where: DiscImage.isTrack) || names.contains("digmusic.bun") || names.contains("musicoriginal.xwb") { out.append(.cdMusic) }
         return out
     }
 
     /// Match the files in a folder against the catalog's signature files.
-    nonisolated static func detect(in folder: URL) -> Game? {
+    /// `games`: only among these (the games that shared a folder's name: Library.rescan).
+    nonisolated static func detect(in folder: URL, among games: [Game] = Catalog.all) -> Game? {
         let names = Set(allFiles(in: folder).map { $0.lowercased() })
-        return Catalog.all.first { $0.signed(by: names) }
+        return games.first { $0.signed(by: names) }
     }
 
     nonisolated private static func allFiles(in folder: URL) -> [String] {

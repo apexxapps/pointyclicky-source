@@ -43,9 +43,32 @@ struct LayoutRule: Codable, Hashable {
     let match: [String]
 }
 
+/// One GOG product that gives a game (Game.gogProducts): its id and which of its downloads to
+/// install from (`gog_files`, as Game.gogFiles: empty is GOG's installers).
+struct GOGProduct: Codable, Hashable {
+    let id: Int
+    var files: [String] = []
+    /// Its installers are the wrong game and no goodie is named (the game's `store_how` with
+    /// no `gog_files`): nothing of it installs from GOG. Never in the list: Game.gogProducts sets it.
+    var closed = false
+
+    private enum Keys: String, CodingKey { case id, files = "gog_files" }
+    init(id: Int, files: [String] = [], closed: Bool = false) { self.id = id; self.files = files; self.closed = closed }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: Keys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        files = try c.decodeIfPresent([String].self, forKey: .files) ?? []
+    }
+    func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: Keys.self)
+        try c.encode(id, forKey: .id)
+        if !files.isEmpty { try c.encode(files, forKey: .files) }
+    }
+}
+
 struct Game: Identifiable, Codable, Hashable {
     /// catalog.json: keys with sensible defaults (cover = "cover-<id>", engine, nativeSize as [w, h]).
-    private enum Keys: String, CodingKey { case id, title, year, developer, synopsis, cover, source, signatureFiles, engine, hasVoice, hours, buyNote, storeHow = "store_how", layout, nativeSize, saves, ownMenuUntilEngineSaves, continueMode = "continue", skip, awardString, gogFiles = "gog_files", experimental, gog, youGet = "you_get", versions, adds, addsOnly = "adds_only", renderer, keep, addons, mt32 }
+    private enum Keys: String, CodingKey { case id, title, year, developer, synopsis, cover, source, signatureFiles, engine, hasVoice, hours, buyNote, savesNote, storeHow = "store_how", layout, nativeSize, saves, ownMenuUntilEngineSaves, continueMode = "continue", skip, awardString, gogFiles = "gog_files", gogAlso = "gog_also", experimental, gog, youGet = "you_get", versions, adds, addsOnly = "adds_only", renderer, keep, addons, mt32, critic }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: Keys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -60,6 +83,7 @@ struct Game: Identifiable, Codable, Hashable {
         hasVoice = try c.decodeIfPresent(Bool.self, forKey: .hasVoice) ?? false
         hours = try c.decodeIfPresent(String.self, forKey: .hours) ?? ""
         buyNote = try c.decodeIfPresent(String.self, forKey: .buyNote) ?? ""
+        savesNote = try c.decodeIfPresent(String.self, forKey: .savesNote) ?? ""
         storeHow = try c.decodeIfPresent(String.self, forKey: .storeHow)
         layout = try c.decodeIfPresent([LayoutRule].self, forKey: .layout) ?? []
         if let wh = try c.decodeIfPresent([Int].self, forKey: .nativeSize), wh.count == 2 { nativeSize = CGSize(width: wh[0], height: wh[1]) }
@@ -72,6 +96,7 @@ struct Game: Identifiable, Codable, Hashable {
         skipAllowed = try c.decodeIfPresent(Bool.self, forKey: .skip) ?? !["sword1", "sword2"].contains(engineID)
         awardString = try c.decodeIfPresent(Int.self, forKey: .awardString) ?? (id == "atlantis" ? 30 : nil)
         gogFiles = try c.decodeIfPresent([String].self, forKey: .gogFiles) ?? []
+        gogAlso = (try? c.decodeIfPresent([GOGProduct].self, forKey: .gogAlso)) ?? []
         freeOnGOG = try c.decodeIfPresent(Int.self, forKey: .gog)
         youGet = try c.decodeIfPresent(String.self, forKey: .youGet)
         versions = try c.decodeIfPresent(GameVersions.self, forKey: .versions)
@@ -84,6 +109,7 @@ struct Game: Identifiable, Codable, Hashable {
         else { mt32 = (try? c.decodeIfPresent(Bool.self, forKey: .mt32)) ?? false }
         keep = try c.decodeIfPresent([String].self, forKey: .keep) ?? []
         addons = try c.decodeIfPresent([Addons.Addon].self, forKey: .addons) ?? []
+        critic = try? c.decodeIfPresent(Int.self, forKey: .critic)
     }
     func encode(to e: Encoder) throws {
         var c = e.container(keyedBy: Keys.self)
@@ -91,12 +117,13 @@ struct Game: Identifiable, Codable, Hashable {
         try c.encode(developer, forKey: .developer); try c.encode(synopsis, forKey: .synopsis); try c.encode(cover, forKey: .cover)
         try c.encode(source, forKey: .source); try c.encode(signatureFiles, forKey: .signatureFiles)
         try c.encode(engineID, forKey: .engine); try c.encode(hasVoice, forKey: .hasVoice); try c.encode(hours, forKey: .hours)
-        try c.encode(buyNote, forKey: .buyNote); try c.encodeIfPresent(storeHow, forKey: .storeHow); if !layout.isEmpty { try c.encode(layout, forKey: .layout) }; try c.encode([Int(nativeSize.width), Int(nativeSize.height)], forKey: .nativeSize)
+        try c.encode(buyNote, forKey: .buyNote); if !savesNote.isEmpty { try c.encode(savesNote, forKey: .savesNote) }; try c.encodeIfPresent(storeHow, forKey: .storeHow); if !layout.isEmpty { try c.encode(layout, forKey: .layout) }; try c.encode([Int(nativeSize.width), Int(nativeSize.height)], forKey: .nativeSize)
         if ownMenu { try c.encode("own-menu", forKey: .saves) }
         if ownMenuUntilEngineSaves { try c.encode(true, forKey: .ownMenuUntilEngineSaves) }
         if continueMode != .afterBoot { try c.encode(continueMode.rawValue, forKey: .continueMode) }
         try c.encode(skipAllowed, forKey: .skip); try c.encodeIfPresent(awardString, forKey: .awardString)
         if !gogFiles.isEmpty { try c.encode(gogFiles, forKey: .gogFiles) }
+        if !gogAlso.isEmpty { try c.encode(gogAlso, forKey: .gogAlso) }
         try c.encodeIfPresent(freeOnGOG, forKey: .gog)
         try c.encodeIfPresent(youGet, forKey: .youGet)
         try c.encodeIfPresent(versions, forKey: .versions)
@@ -107,6 +134,7 @@ struct Game: Identifiable, Codable, Hashable {
         if !mt32Match.isEmpty { try c.encode(mt32Match, forKey: .mt32) } else if mt32 { try c.encode(true, forKey: .mt32) }
         if !keep.isEmpty { try c.encode(keep, forKey: .keep) }
         if !addons.isEmpty { try c.encode(addons, forKey: .addons) }
+        try c.encodeIfPresent(critic, forKey: .critic)
     }
     init(id: String, title: String, year: Int, developer: String, synopsis: String, cover: String, source: GameSource,
          signatureFiles: [String], engineID: String = "", hasVoice: Bool = false, hours: String = "",
@@ -136,6 +164,10 @@ struct Game: Identifiable, Codable, Hashable {
     var hours: String = ""
     /// A line under the store button when the store's edition needs explaining.
     var buyNote: String = ""
+    /// A line about how this game saves, where the usual page would mislead (the game list's
+    /// `savesNote`; Gobliiins: a save is a level, docs/gob-saves.md). Shown in the game page's
+    /// saves section once the app's saves work for the copy; empty for nearly every game.
+    var savesNote: String = ""
     /// The GOG screen's step 2 when the usual one is wrong for this game (Broken Sword 1: the original is under Extras).
     var storeHow: String? = nil
     /// Where ScummVM expects this game's files, when copies often arrive laid
@@ -147,19 +179,21 @@ struct Game: Identifiable, Codable, Hashable {
 
     /// What each game needs, from the game list (content/details*.json), so a
     /// quirk the sign-off finds is fixed on the server, not in an app update:
-    /// `saves: "own-menu"` the game saves only from its own menu (Coktel; Sierra
-    /// games where the app's saves weren't proven): the app says so
+    /// `saves: "own-menu"` the game saves only from its own menu (a Sierra game
+    /// where the app's saves weren't proven; the Coktel games in 1.4.7 and earlier): the app says so
     /// instead of offering buttons that can't work.
     /// `ownMenuUntilEngineSaves: true` with it: only until this app's engine
     /// says it saves the game during play (`engineSaves`, learned the first
     /// time the game runs and kept by Library, where the views watch: ask
     /// `library.savesInOwnMenu(game)`). The Feeble Files: the engine of 1.4.5
     /// and earlier can't, so the list keeps "own-menu" for them (they ignore this key).
+    /// The six Coktel games the same (docs/gob-saves.md): the engine of 1.4.7 and
+    /// earlier can't, and this one only for the copies whose scripts it knows.
     func savesInOwnMenu(engineSaves: Bool) -> Bool { ownMenu && !(ownMenuUntilEngineSaves && engineSaves) }
     private var ownMenu = false
     private var ownMenuUntilEngineSaves = false
     /// Continue can open a save: false for own-menu games whose engine can't
-    /// load from outside either (Coktel). Those show PLAY and you load from the
+    /// load from outside either. Those show PLAY and you load from the
     /// game's own menu (9 Nov 2026). Own-menu games that open a save at
     /// start-up (`continue: "at-boot"`) still continue. Asked as `library.canContinue(game)`.
     func canContinue(engineSaves: Bool) -> Bool { !savesInOwnMenu(engineSaves: engineSaves) || continueMode == .atBoot }
@@ -175,6 +209,14 @@ struct Game: Identifiable, Codable, Hashable {
     /// account, in order (GOGAccount.choose): "mac" is the Mac installer,
     /// anything else a goodie's exact name. Empty means ["mac"].
     var gogFiles: [String] = []
+    /// `gog_also`: further GOG products that give the game we play, after the one the list
+    /// sells (`source.gog`): [{"id": 1207658699}], each with its own `gog_files` where its
+    /// downloads need naming (absent: GOG's installers, as for any game). The delisted
+    /// originals of Simon the Sorcerer 1 and 2 and The 7th Guest, still owned by those who
+    /// bought them before the 25th Anniversary Editions took their place. An account that owns
+    /// any of a game's products owns the game, and installs from the one it holds
+    /// (GOGAccount.held; `gogProducts` is the list in order). An app from before it ignores the key.
+    var gogAlso: [GOGProduct] = []
     /// `gog`: a free game that GOG also gives away (Steel Sky, Amazon Queen),
     /// by its GOG product id, so it shows in the player's GOG library and
     /// installs from GOG's own download there, like any GOG game (10 Nov 2026).
@@ -217,6 +259,10 @@ struct Game: Identifiable, Codable, Hashable {
     /// game's own resolution (Grim's 640x480), scaled up with hard pixels like
     /// every other game, instead of the phone's GPU at full screen sharpness.
     var renderer: String? = nil
+    /// The critics' score out of 100 (the game list's `critic`, from the master list's own
+    /// column: MobyGames' critics average, the number the list's 70% rule is checked
+    /// against). Nil from a game list without it: the page then shows no critics' score.
+    var critic: Int? = nil
     /// `experimental: true`: it runs, but not yet the way the list's games do
     /// (Grim Fandango while its PointyClicky Edition is finished). Its box and
     /// page carry an EXPERIMENTAL badge. (The list's old `controls: "tank"` for
@@ -239,8 +285,19 @@ struct Game: Identifiable, Codable, Hashable {
     /// The game's accent, from its theme (authored or derived from the cover).
     @MainActor var accentColor: Color { Theme.for(self).amber }
     /// The game's folder's name (Paths.games): "Monkey Island 2", "Beneath a Steel Sky".
-    var folderName: String {
-        shortTitle.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "").trimmingCharacters(in: .whitespaces)
+    /// One folder is one game: games whose short titles are the same (the three
+    /// Kyrandias, the two Indiana Joneses) each take their whole title
+    /// (Catalog.sharedFolders): "The Legend of Kyrandia Hand of Fate".
+    var folderName: String { folderName(shared: Catalog.sharedFolders) }
+    func folderName(shared: Set<String>) -> String {
+        shared.contains(shortFolderName.lowercased()) ? Game.folderName(title) : shortFolderName
+    }
+    /// The short title as a folder's name: every game's folder up to 1.4.7, when
+    /// games that share it were filed over each other (Paths.separate).
+    var shortFolderName: String { Game.folderName(shortTitle) }
+    /// A title as a folder's name.
+    static func folderName(_ title: String) -> String {
+        title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "").trimmingCharacters(in: .whitespaces)
     }
 
     /// The title before any colon or "and the", for places with one line:
@@ -297,6 +354,13 @@ struct InstalledGame: Codable, Hashable {
     var origin: InstallOrigin? = nil
     /// When the files now here were put in place (an import or download since "Your version").
     var placedAt: Date? = nil
+    /// The language chosen for this copy (a GameLanguage code): the player's choice among
+    /// those it holds, or the one asked of GOG. nil: as the copy comes (Library.language).
+    var language: String? = nil
+    /// The languages this copy can be played in, as ScummVM tells them and in its own
+    /// codes ("gb", "de": GameLanguage.playable): nil until asked (identifyCopies); two
+    /// or more languages is a choice on its page.
+    var languages: [String]? = nil
 }
 
 /// How Continue opens a save, per game (the game list's `continue`).

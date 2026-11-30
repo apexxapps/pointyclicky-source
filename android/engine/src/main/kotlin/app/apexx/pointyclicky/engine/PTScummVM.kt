@@ -85,6 +85,13 @@ object PTScummVM {
     val supportsSaves: Boolean get() = Native.supportsSaves()
     val maximumSaveSlot: Int get() = Native.maximumSaveSlot()
     val lastEngineMessage: String? get() = Native.lastEngineMessage()?.let(Native::game)
+    /** A game's own Save or Restore button, where it would open ScummVM's save chooser (never
+     *  shown here): called on the main thread (true its Save, false its Restore), and the game
+     *  goes on having written and read nothing, so the app does its own quick save or quick load
+     *  (Sierra's games, Drascula, DreamWeb, The 7th Guest). null (the default): the engine does
+     *  what it did before, a silent save to or load of slot 1. */
+    var gameAskedHandler: ((save: Boolean) -> Unit)? = null
+        set(v) { field = v; Native.setGameAsked(v != null) }
     suspend fun listSaves(): List<SaveInfo> = call<Array<Any>> { Native.listSaves(it) }.map { it as SaveInfo }
     suspend fun listSavesForGame(gameId: String, savePath: String): List<SaveInfo> =
         call<Array<Any>> { Native.listSavesForGame(gameId, savePath, it) }.map { it as SaveInfo }

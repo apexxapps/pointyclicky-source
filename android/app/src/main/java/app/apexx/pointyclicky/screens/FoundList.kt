@@ -113,7 +113,7 @@ fun FoundList(picked: List<Uri>, folder: Boolean, close: () -> Unit) {
             Overlay(dismiss = close) {
                 PixelDialog(title, footer = { TickFooter(if (items.isEmpty()) null else choice, close) }) {
                     PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
-                        if (items.isEmpty()) PixelText("No games, zips or installers in $place.", color = theme.muted)
+                        if (items.isEmpty()) PixelText("No games, zips, installers or disc images in $place.", color = theme.muted)
                         else TickList(choice) {
                             PixelHStack(spacing = Space.gap) {
                                 PixelCheckbox(tidy, { tidy = it })

@@ -50,9 +50,13 @@ enum Upgrades {
                 }
             }
         }
-        // GOG, only to those connected who own it, and only for GOG's best.
+        // GOG, only to those connected who own it, and only for GOG's best. Never over a copy
+        // that came from GOG in another language: that copy was the player's choice (GOG's
+        // German Fate of Atlantis has no voices; its English one does), and the language
+        // button under Your version is the way to the others.
         let gog = GOGAccount.shared
-        if gog.canInstall(game), let to = versions.gogBest, let here, !here.best {
+        let chosenCopy = library.origin(of: game)?.route == .gog && library.language(of: game) != .english
+        if gog.canInstall(game), let to = versions.gogBest, let here, !here.best, !chosenCopy {
             return Offer(route: .gog, from: here, to: to, master: nil, savesCarry: here.savesCarry(to: to))
         }
         return nil
@@ -100,13 +104,30 @@ enum Upgrades {
         if offer.savesCarry {
             OldSaves.keep(game, edition: label, move: false)
             // A new fingerprint, so the page doesn't warn about saves this copy is known to read.
-            try? FileManager.default.removeItem(at: Paths.saves(for: game).appendingPathComponent("edition.txt"))
+            try? FileManager.default.removeItem(at: Paths.saves(for: game).appendingPathComponent(Edition.file))
             if !SaveFiles.files(for: game).isEmpty { Edition.stamp(game) }
         } else if hasSaves(game, in: library) {
             OldSaves.keep(game, edition: label, move: true)
             await library.refreshSaves()
             Toast.say("\(game.shortTitle) is now the \(offer.to.name). Your \(label) saves are kept aside.")
         }
+    }
+
+    /// Another language's copy from GOG in place of the one here (the page's Language
+    /// button, after its question). The saves get an upgrade's care: a save made with one
+    /// copy may stop the other dead (Fate of Atlantis's English CD saves do, in GOG's
+    /// German copy: ScummVM gives up on them), so once the new copy is in place they are
+    /// moved aside, whole, for "Bring back your … saves". A download that fails, or that
+    /// brought the same language after all, leaves everything as it was.
+    static func otherLanguage(_ game: Game, in library: Library) async {
+        guard Installs.shared.stage[game.id] == nil else { return }
+        let started = Date.now, from = library.language(of: game)
+        await GOGAccount.shared.install(game, into: library)
+        guard let placed = library.placedAt(game), placed >= started, library.language(of: game) != from,
+              hasSaves(game, in: library) else { return }
+        OldSaves.keep(game, edition: from.name, move: true)
+        await library.refreshSaves()
+        Toast.say(LanguageWords.savesAside(game, from: from, to: library.language(of: game)))
     }
 
     // MARK: Home: once

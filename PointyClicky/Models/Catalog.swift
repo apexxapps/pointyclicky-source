@@ -42,9 +42,11 @@ enum Catalog {
     private final class Snapshot: Sendable {
         let file: File
         let byID: [String: Game]
+        let sharedFolders: Set<String>
         init(_ file: File) {
             self.file = file
             byID = Dictionary(file.games.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            sharedFolders = Catalog.sharedFolders(among: file.games)
         }
     }
     private static let lock = NSLock()
@@ -60,6 +62,19 @@ enum Catalog {
     /// The Hall of Fame: the games on the wall, box art first, in the wall's order.
     static var hallOfFame: [Game] { let s = snapshot; return s.file.wall.compactMap { s.byID[$0] } }
     static func game(_ id: String) -> Game? { snapshot.byID[id] }
+    /// Short folder names (lowercased: the phone's folders ignore case) that two or
+    /// more games would take. Those games' folders carry their whole titles (Game.folderName).
+    static var sharedFolders: Set<String> { snapshot.sharedFolders }
+    static func sharedFolders(among games: [Game]) -> Set<String> {
+        var seen: Set<String> = [], shared: Set<String> = []
+        for name in games.map({ $0.shortFolderName.lowercased() }) where !seen.insert(name).inserted { shared.insert(name) }
+        return shared
+    }
+    /// The games that would share this folder's name by their short titles (none: it is one game's).
+    static func sharers(ofFolder name: String) -> [Game] {
+        let s = snapshot, key = name.lowercased()
+        return s.sharedFolders.contains(key) ? s.file.games.filter { $0.shortFolderName.lowercased() == key } : []
+    }
     /// What to say beside a store's link when it's an affiliate link (from the feed; nil when it isn't).
     static func disclosure(for store: String) -> String? { snapshot.file.disclosures?[store] }
     /// The controls guide's families and games, as the feed has them (nil before a feed that carries them).

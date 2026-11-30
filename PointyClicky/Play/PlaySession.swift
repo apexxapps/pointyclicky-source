@@ -11,12 +11,18 @@ final class PlaySession {
     @ObservationIgnored let slot: Int?  // the save to load at boot (Continue), nil for a fresh start
     /// The copy on this device as ScummVM identified it (MT-32 sound asks).
     @ObservationIgnored let copy: DetectedCopy?
-    init(game: Game, slot: Int?, copy: DetectedCopy? = nil) { self.game = game; self.slot = slot; self.copy = copy }
-    @ObservationIgnored lazy var engine: any GameEngine = EngineFactory.make(for: game, continuing: slot, copy: copy)
+    /// The language the game is played in here (Library.language): what NudgeAI answers in.
+    @ObservationIgnored let language: GameLanguage
+    /// And the start's word for it, for a copy that holds several (Library.startLanguage).
+    @ObservationIgnored let startLanguage: String?
+    init(game: Game, slot: Int?, copy: DetectedCopy? = nil, language: GameLanguage = .english, startLanguage: String? = nil) {
+        self.game = game; self.slot = slot; self.copy = copy; self.language = language; self.startLanguage = startLanguage
+    }
+    @ObservationIgnored lazy var engine: any GameEngine = EngineFactory.make(for: game, continuing: slot, copy: copy, language: startLanguage)
     // Continue picks the journal up where it was; a fresh start wipes it.
     @ObservationIgnored lazy var recorder = Recorder(game: game.id, fresh: slot == nil)
-    @ObservationIgnored lazy var hints: HintMatcher? = HintBook.load(for: game.id).map { HintMatcher(book: $0, recorder: recorder) }
-    @ObservationIgnored lazy var nudgeAI = NudgeAI()
+    @ObservationIgnored lazy var hints: HintMatcher? = HintBook.load(for: game.id).map { HintMatcher(book: $0, recorder: recorder, otherLanguage: language != .english) }
+    @ObservationIgnored lazy var nudgeAI = NudgeAI(language: language)
 
     // MARK: Play time
 

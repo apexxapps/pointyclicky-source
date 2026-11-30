@@ -1,0 +1,19 @@
+--- a/gui/saveload.cpp
++++ b/gui/saveload.cpp
+@@ -95,6 +95,16 @@
+ 	if (!_impl)
+ 		return -1;
+ 
++	// PointyClicky: a hosted engine shows none of ScummVM's dialogs. A game whose
++	// own Save or Restore button comes here (Sierra's, and any engine that hands
++	// its save screen to ScummVM's chooser) has asked the host instead, which
++	// does its own quick save or quick load; the game is told "cancelled", so it
++	// writes and reads nothing itself. (A host that hasn't said it answers gets
++	// what there was before: the suppressed dialog answers slot 1, a save over
++	// whatever was there, a restore of whatever was there.)
++	if (g_hostSuppressModalDialogs && PtHost::gameAsked(_saveMode))
++		return -1;
++
+ #ifdef USE_CLOUD
+ 	_impl->runSaveSync(ConfMan.hasKey("savepath", target));
+ #endif

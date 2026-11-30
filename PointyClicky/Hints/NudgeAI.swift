@@ -3,8 +3,9 @@ import Foundation
 import Observation
 import DeviceCheck
 
-/// NudgeAI: the hints (named 8 Nov 2026); unlimited with PointyClicky+, three
-/// puzzles a week without it (FreeWeek, 11 Nov 2026). Through our server the
+/// NudgeAI: the hints (named 8 Nov 2026); unlimited with PointyClicky+ or, in
+/// one game, that game's Hint Pass; three puzzles a game without (FreePuzzles,
+/// from 1.5.0; docs/GAME-PASS.md). Through our server the
 /// model writes each rung (Nudge, Hint, Just Tell Me) as an outside advisor, in the game's tone, from
 /// the walkthrough step and the live game (where you are, what you carry, what
 /// you've pointed at). It only ever sees the frontier, finished steps as
@@ -25,13 +26,13 @@ final class NudgeAI {
         /// `reason` is the server's word for why (docs/HINTS.md, "When something
         /// fails"); `fellBack`: this phone couldn't prove itself and the
         /// subscription was sent instead.
-        /// `freeSpent`: no PointyClicky+, and this week's free puzzles are used (the sheet shows the offer).
+        /// `freeSpent`: no PointyClicky+ or pass, and this game's free puzzles are used (the sheet shows the offer).
         /// `offRoute`: the player is on a route the walkthrough doesn't cover: nothing is asked (the sheet says so).
         case locked, freeSpent, http(Int, reason: String?, message: String, fellBack: Bool), refused, empty, offRoute
         var errorDescription: String? {
             switch self {
             case .locked: return "NudgeAI comes with PointyClicky+"
-            case .freeSpent: return "This week's free puzzles are used"
+            case .freeSpent: return "This game's free puzzles are used"
             case .http(let code, let reason, let msg, _): return "API \(code) \(reason ?? "-"): \(msg)"
             case .refused: return "The hint engine wouldn't answer that one"
             case .empty: return "No answer came back"
@@ -39,6 +40,11 @@ final class NudgeAI {
             }
         }
     }
+
+    /// The language the game is played in: the answers come in it (docs/LANGUAGES.md).
+    /// English says nothing to the server, which then answers as it always has.
+    let language: GameLanguage
+    init(language: GameLanguage = .english) { self.language = language }
 
     private(set) var busy = false
     /// Running spend this device, in dollars, so the price is never a guess.
@@ -49,9 +55,10 @@ final class NudgeAI {
     func ask(_ what: Ask, matcher: HintMatcher) async throws -> Reply {
         // Off the routes the walkthrough covers: nothing to ask about, and no free puzzle spent.
         if matcher.offRoute != nil { throw Failure.offRoute }
-        // Without PointyClicky+, the week's free puzzles; once they're used the
-        // hint screen shows the offer instead. This is the backstop.
-        if Plus.shared.locked, let step = matcher.next, FreeWeek.shared.spent(FreeWeek.key(matcher.book.game, step.id)) { throw Failure.freeSpent }
+        // Without PointyClicky+ or the game's pass, the game's free puzzles; once they're
+        // used the hint screen shows the offer instead. This is the backstop.
+        let game = matcher.book.game
+        if !Plus.shared.unlimited(in: game), let step = matcher.next, FreePuzzles.shared.spent(game, step.id) { throw Failure.freeSpent }
         busy = true; defer { busy = false }
         let reply = try await viaServer(what, matcher: matcher)
         spent += reply.cost
@@ -70,15 +77,16 @@ final class NudgeAI {
             // The route (1.4.6): on, or undecided (NEXT decides a fork), so the server keeps to NEXT as written.
             "route": matcher.route.rawValue,
         ]
+        // A game played in another language: the answer in it (the server knows the code, or answers in English).
+        if language != .english { body["language"] = language.code }
         // Just Tell Me: the proven answer travels too, so the server can check the in-voice one keeps it.
         if what == .next, let step = matcher.next { body["answer"] = step.solution; body["objects"] = step.objects }
-        // The free week: which puzzle this is, when this phone's Sunday starts,
-        // and (without PointyClicky+) a DeviceCheck token, so a reinstall
-        // doesn't start a new week. All signed with the rest by App Attest.
-        let puzzle = matcher.next.map { FreeWeek.key(matcher.book.game, $0.id) }
+        // The free puzzles (`free: 2`, three a game for good: docs/GAME-PASS.md): which
+        // puzzle this is, and this phone's name for its count (Ledger), so a reinstall
+        // goes on where it was. All signed with the rest by App Attest.
         if let step = matcher.next {
-            body["free"] = 1; body["step"] = step.id; body["tz"] = FreeWeek.offsetMinutes
-            if Plus.shared.locked, let dc = await Self.deviceToken() { body["dc"] = dc }
+            body["free"] = 2; body["step"] = step.id
+            if let ledger = Ledger.id { body["ledger"] = ledger }
         }
         NSLog("nudgeai: asking %@ for %@, step %@", body["mode"] as? String ?? "-", matcher.book.game, matcher.next?.id ?? "-")
         let payload = try JSONSerialization.data(withJSONObject: body)
@@ -88,7 +96,7 @@ final class NudgeAI {
         while true {
             attempt += 1
             do {
-                return try await once(what, payload, puzzle: puzzle)
+                return try await once(what, payload, game: matcher.book.game, step: matcher.next?.id)
             } catch let error where attempt == 1 && Self.worthRetrying(error) {
                 NSLog("nudgeai: retrying after %@", "\(error)")
                 try await Task.sleep(for: .milliseconds(Int.random(in: 800...1500)))
@@ -97,8 +105,8 @@ final class NudgeAI {
     }
 
     /// One request and its answer.
-    private func once(_ what: Ask, _ payload: Data, puzzle: String?) async throws -> Reply {
-        let (data, code, response, fellBack) = try await send(payload)
+    private func once(_ what: Ask, _ payload: Data, game: String, step: String?) async throws -> Reply {
+        let (data, code, response, fellBack) = try await send(payload, game: game)
         // The server refused our key: make a fresh one next time (this answer
         // may still have come, through the subscription).
         if response?.value(forHTTPHeaderField: "X-PC-Reattest") == "1" { await AppProof.shared.forget() }
@@ -108,17 +116,17 @@ final class NudgeAI {
             let reason = json["reason"] as? String
             NSLog("nudgeai: server %d %@ (%@)%@", code, msg, reason ?? "-", fellBack ? " after proof fell back" : "")
             if code == 401 { await AppProof.shared.forget() }
-            if code == 402, reason == "free_spent" {
-                let week = json["free"] as? [String: Any]
-                FreeWeek.shared.usedUp(of: week?["of"] as? Int, resets: (week?["resets"] as? String).flatMap(Self.date))
+            if code == 402, reason == "game_spent" {
+                FreePuzzles.shared.usedUp(game: game, of: (json["access"] as? [String: Any])?["of"] as? Int)
                 throw Failure.freeSpent
             }
             throw code == 422 ? Failure.refused : Failure.http(code, reason: reason, message: msg, fellBack: fellBack)
         }
         guard let text = json["text"] as? String, !text.isEmpty else { throw Failure.empty }
         let cost = json["cost"] as? Double ?? 0
-        if let week = json["free"] as? [String: Any], let left = week["left"] as? Int, let puzzle {
-            FreeWeek.shared.heard(left: left, of: week["of"] as? Int ?? 3, resets: (week["resets"] as? String).flatMap(Self.date), puzzle: puzzle)
+        // How the server let this one through (`access`): from the game's free puzzles, what's left there.
+        if let access = json["access"] as? [String: Any], access["kind"] as? String == "free", let left = access["left"] as? Int, let step {
+            FreePuzzles.shared.heard(game: game, left: left, of: access["of"] as? Int ?? FreePuzzles.shared.of, step: step)
         }
         #if DEBUG   // a hint's cost is the studio's to read, never in a player's device log
         NSLog("nudgeai: %@ via %@ (%@) cost=$%.5f total=$%.4f", "\(what)", json["via"] as? String ?? "server",
@@ -161,7 +169,8 @@ final class NudgeAI {
     /// The request, proven by App Attest; or, when this phone can't prove
     /// itself, by the subscription alone (`X-PC-Proof: subscription; <why>`),
     /// so a paying player is never stopped by a key. Also says whether it fell back.
-    private func send(_ payload: Data) async throws -> (Data, Int, HTTPURLResponse?, Bool) {
+    /// The game's Hint Pass, when held, goes with it either way (X-PC-Pass).
+    private func send(_ payload: Data, game: String) async throws -> (Data, Int, HTTPURLResponse?, Bool) {
         var req = URLRequest(url: AppLinks.server.appendingPathComponent("v1/hint"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -184,7 +193,7 @@ final class NudgeAI {
             }
         }
         #if DEBUG
-        // Dev: `-free-as <name>` has the server count this simulator's free week
+        // Dev: `-free-as <name>` has the server count this simulator's free puzzles
         // as a phone of that name (with the dev token; the simulator can't attest).
         if let name = DevArgs.value("-free-as") { req.setValue(name, forHTTPHeaderField: "X-PC-Test-Device") }
         #endif
@@ -194,6 +203,7 @@ final class NudgeAI {
         if Plus.testingFree { receipt = nil }        // the server sees a phone without PointyClicky+
         #endif
         if let receipt { req.setValue(receipt, forHTTPHeaderField: "X-PC-Transaction") }
+        if Plus.shared.holdsPass(game), let pass = Plus.shared.passes[game] { req.setValue(pass, forHTTPHeaderField: "X-PC-Pass") }
         if let fellBack { req.setValue("subscription; \(fellBack)", forHTTPHeaderField: "X-PC-Proof") }
         req.httpBody = payload
         // The server may hand a busy model's question down to the next one
@@ -202,21 +212,6 @@ final class NudgeAI {
         let (data, response) = try await URLSession.shared.data(for: req)
         let http = response as? HTTPURLResponse
         return (data, http?.statusCode ?? 0, http, fellBack != nil)
-    }
-
-    /// The server's ISO dates, with milliseconds.
-    nonisolated private static func date(_ s: String) -> Date? {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
-    }
-
-    /// Apple's DeviceCheck token for this phone (nil in the simulator, or when
-    /// it can't make one). It says nothing about the player: the server only
-    /// asks Apple for the two bits Apple keeps for this device.
-    nonisolated private static func deviceToken() async -> String? {
-        guard DCDevice.current.isSupported else { return nil }
-        return try? await DCDevice.current.generateToken().base64EncodedString()
     }
 
     /// A short word for why proof failed, for the server's counts (nothing that identifies anyone).
@@ -274,23 +269,25 @@ final class NudgeAI {
         }
 
         let j = m.journal
+        // A copy in another language: the game's own words, with its accented letters put right.
+        let own: (String) -> String = m.otherLanguage ? GameLanguage.readable : { $0 }
         s += "\nJOURNAL\n"
         if let next, m.isHere(next) {
             s += "Where: standing exactly where the NEXT puzzle happens. Do not send me anywhere.\n"
         } else if let next, let place = m.place(of: next) {
             s += "Where: at \(m.hereName ?? "somewhere else"), not where the NEXT puzzle is; that is at \(place).\n"
         }
-        s += "Carrying: " + (j.inventory.isEmpty ? "nothing" : j.inventory.joined(separator: ", ")) + "\n"
+        s += "Carrying: " + (j.inventory.isEmpty ? "nothing" : j.inventory.map(own).joined(separator: ", ")) + "\n"
         // The game's list for this room, less what it hides (actors marked ~,
         // objects with no place on screen). Some listed may still be out of sight.
         let things = m.state.objects.filter { !$0.name.isEmpty && !$0.name.hasPrefix("~") && !$0.rect.isNull && !$0.rect.isEmpty }
         if !things.isEmpty {
-            s += "In this room (the game's list; not all may be in view): " + things.prefix(20).map(\.name).joined(separator: ", ") + "\n"
+            s += "In this room (the game's list; not all may be in view): " + things.prefix(20).map { own($0.name) }.joined(separator: ", ") + "\n"
         }
         // The sentence line shows what the pointer was over, not what was done.
-        let tried = j.tried.suffix(8).map(\.sentence)
+        let tried = j.tried.suffix(8).map { own($0.sentence) }
         if !tried.isEmpty { s += "Recently pointed at (not necessarily done): " + tried.joined(separator: "; ") + "\n" }
-        if !j.lines.isEmpty { s += "Recently heard: " + j.lines.suffix(6).joined(separator: " / ") + "\n" }
+        if !j.lines.isEmpty { s += "Recently heard: " + j.lines.suffix(6).map(own).joined(separator: " / ") + "\n" }
         return s
     }
 }

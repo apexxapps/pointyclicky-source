@@ -2,6 +2,7 @@
 // the version notes themselves come with the game's page)
 package app.apexx.pointyclicky.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.ui.semantics.semantics
 import app.apexx.pointyclicky.design.Fill
 import app.apexx.pointyclicky.design.FillingFromBottom
 import app.apexx.pointyclicky.design.LocalTheme
+import app.apexx.pointyclicky.design.PixelColumns
 import app.apexx.pointyclicky.design.PixelFace
 import app.apexx.pointyclicky.design.PixelIcon
 import app.apexx.pointyclicky.design.PixelImage
@@ -30,12 +32,14 @@ import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.services.Extras
 import app.apexx.pointyclicky.services.Feed
+import app.apexx.pointyclicky.services.Ratings
 import app.apexx.pointyclicky.services.StorePrices
 
 /** A game box on the shelf: cover art with a title underneath. `wall`: the Hall of Fame, only
- *  whether it's in the library, nothing else. */
+ *  whether it's in the library, nothing else. `scores`: All games, what it's rated, in a line
+ *  under its name (ScoreLine). */
 @Composable
-fun GameCard(game: Game, wall: Boolean = false) {
+fun GameCard(game: Game, wall: Boolean = false, scores: Boolean = false) {
     val theme = LocalTheme.current; val library = LocalLibrary.current
     // A game arriving for the first time fills its cover as it comes in, on the Library's shelf only.
     val fill = if (!wall && Installs.isArriving(game, library)) Installs.stage[game.id]?.bar else null
@@ -62,8 +66,10 @@ fun GameCard(game: Game, wall: Boolean = false) {
             else -> null
         }
     }
+    // The players' average for this game, where the server has one to show (Ratings).
+    val players = if (scores) Ratings.players[game.id] else null
     val spoken = game.title + (if (game.experimental) ", experimental" else "") + (if (library.isOnDevice(game)) ", in your library" else "") +
-        (Installs.stage[game.id]?.let { ", " + it.caption() } ?: "")
+        (Installs.stage[game.id]?.let { ", " + it.caption() } ?: "") + (if (scores) spokenScores(game.critic, players?.avg) else "")
     Column(Modifier.pixels(width = WIDTH_PIXELS).clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(ui(Space.row))) {
         Box(contentAlignment = Alignment.TopCenter) {
             Box(contentAlignment = Alignment.BottomEnd) {
@@ -76,11 +82,26 @@ fun GameCard(game: Game, wall: Boolean = false) {
         }
         // The same small face everywhere a box has a name under it.
         PixelText(game.shortTitle, face = PixelFace.Small, color = theme.cream, maxLines = 2, minLines = 2)
+        // Under the name, never on the box: its corner is the badge's and its top EXPERIMENTAL's.
+        if (scores) ScoreLine(game.critic, players?.avg)
     }
 }
 
+/** The score line, as TalkBack says it after the game's name. */
+fun spokenScores(critic: Int?, players: Double?): String =
+    (critic?.let { ", critics ${Ratings.percent(it)}" } ?: "") + (players?.let { ", players ${Ratings.average(it)} out of 5" } ?: "")
+
 /** A cover's width in pixels. */
 const val WIDTH_PIXELS = 56f
+
+/** The wall of boxes (Add's Hall of Fame and All games): three covers across, each one the way
+ *  to its game's page (`open`: Compose has no NavigationLink). Laid out here once.
+ *  `scores`: All games, each box's scores under its name. */
+@Composable
+fun GameWall(games: List<Game>, scores: Boolean = false, open: (Game) -> Unit) {
+    PixelColumns(count = 3, spacing = Space.header, rowSpacing = Space.panel,
+        items = games.map { g -> { Box(Modifier.clickable { open(g) }) { GameCard(g, wall = true, scores = scores) } } })
+}
 
 /** A game's cover while it comes in (14 Nov 2026): greyscale, filling with colour from the
  *  bottom up, in whole rows of the cover's own pixels. With no fill it is the plain cover. */

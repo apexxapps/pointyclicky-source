@@ -25,12 +25,14 @@ typedef void (*AndroidHostRunHandler)();
 extern AndroidHostErrorHandler android_hostErrorHandler;
 extern AndroidHostRunHandler android_hostRunHandler;
 void android_hostPushEvent(const Common::Event &event);
+// The save manager before a first game (android_host_savefile.patch): engine thread.
+void android_hostEnsureSavefileManager();
 
 namespace {
 
 JavaVM *g_vm = nullptr;
 jclass g_native = nullptr;          // app.apexx.pointyclicky.engine.Native
-jmethodID m_postMain, m_postIdle, m_launch, m_quitEvent, m_suspend, m_complete, m_log;
+jmethodID m_postMain, m_postIdle, m_launch, m_quitEvent, m_suspend, m_complete, m_log, m_gameAsked;
 jmethodID m_makeSave, m_makeState, m_makeImage, m_makeDetected;
 pt::Host *g_host = nullptr;
 
@@ -215,6 +217,7 @@ FN(nativeInit)(JNIEnv *e, jclass cls, jstring root) {
     m_suspend = e->GetStaticMethodID(cls, "suspend", "(Z)V");
     m_complete = e->GetStaticMethodID(cls, "complete", "(JLjava/lang/Object;)V");
     m_log = e->GetStaticMethodID(cls, "log", "(Ljava/lang/String;)V");
+    m_gameAsked = e->GetStaticMethodID(cls, "gameAsked", "(Z)V");
     m_makeSave = e->GetStaticMethodID(cls, "makeSave", "(I[BIIIIID[BIIZ)Ljava/lang/Object;");
     m_makeState = e->GetStaticMethodID(cls, "makeState", "([BI[B[I[[B[I[I[I[[B[I[[B[B[[BZ[[B[I[I[B[B[B[B)Ljava/lang/Object;");
     m_makeImage = e->GetStaticMethodID(cls, "makeImage", "([BII)Ljava/lang/Object;");
@@ -236,7 +239,15 @@ FN(runMain)(JNIEnv *, jclass, jlong ptr) {
     delete fn;
 }
 
+/// Idle work (a save listing, detection) on the engine thread, between sessions.
+/// The Android backend makes its save manager in initBackend(), which only a
+/// session's scummvm_main() calls, while g_system exists from the engine
+/// thread's start: so the shell makes it first, as iOS's does before the same
+/// calls (iOS7_hostEnsureSavefileManager), and a listing before the process's
+/// first game finds a manager where it once dereferenced null (a launch with a
+/// save the library hadn't met crashed in ScummMetaEngine::listSaves, 29 Nov 2026).
 FN(runIdle)(JNIEnv *, jclass, jlong ptr) {
+    android_hostEnsureSavefileManager();
     auto *fn = (std::function<void()> *)(intptr_t)ptr;
     (*fn)();
     delete fn;
@@ -284,6 +295,16 @@ FN(sendKey)(JNIEnv *, jclass, jint keycode, jint ascii) {
     };
     push(true);
     g_platform.toMainAfter(50, [push]() { if (g_host->isRunning()) push(false); });
+}
+/// The game's own Save or Restore button (pt_host.h, Host::setGameAsked; iOS:
+/// gameAskedHandler): on, Native.gameAsked(save) is called on the main thread and
+/// the app does its quick save or quick load; off, the engine does what it did before.
+FN(setGameAsked)(JNIEnv *, jclass, jboolean on) {
+    if (!on) { g_host->setGameAsked(nullptr); return; }
+    g_host->setGameAsked([](bool save) {
+        g_platform.log(std::string("PTScummVM: the game's own ") + (save ? "Save" : "Restore") + " button: the app's quick" + (save ? "save" : "load"));
+        env()->CallStaticVoidMethod(g_native, m_gameAsked, (jboolean)save);
+    });
 }
 FN(pause)(JNIEnv *, jclass, jboolean paused) { g_host->pause(paused); }
 FN(quit)(JNIEnv *, jclass) { g_host->quit(); }

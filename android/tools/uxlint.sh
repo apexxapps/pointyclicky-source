@@ -82,6 +82,12 @@ while IFS= read -r f; do
   fi
 done < <(find "$src" -name '*.kt')
 
+# Over a game the keyboard is ours (docs/DESIGN.md, "Typing into a game", rule 2): nothing in the
+# play screen or the type box may be a text field or ask for the system keyboard.
+while IFS= read -r f; do
+  check "$f" 'TextField|LocalSoftwareKeyboardController|InputMethodManager|rememberTextFieldState' "the system keyboard never appears over a game: the type box draws its own field and keys (components/TypeBox.kt)" || fail=1
+done < <(find "$src/play" -name '*.kt'; echo "$src/components/TypeBox.kt")
+
 # A shape that follows the screen's corners follows its real outline (Display.getShape(), API 34+),
 # the reported radius only as the fallback beneath: a Pixel's corner is no circle, and the radius's
 # circle sat off the glass along the whole curve (the studio's Pixel, 27 Nov 2026; Twin's corner row).
@@ -90,5 +96,22 @@ while IFS= read -r f; do
     echo "e: $f: UX lint: getRoundedCorner alone draws a circle; read the display's outline (display.shape, GlassCorner.of) and keep the radius for below API 34"; fail=1
   fi
 done < <(grep -rlE 'getRoundedCorner\(' "$src" --include='*.kt')
+
+# A class's `init` comes after every property it could reach. Kotlin gives properties their values
+# in the order they are written, and an `init` block takes its turn among them: a method it calls
+# finds every property written below it still null. Swift has no such order (every stored property
+# has its value before an init's body runs), so the iOS code shows nothing of it. Library's `init`
+# scanned the folders above its own caches: a launch that found a game's folder the record didn't
+# have (or had under another name: every folder two games shared, once the scan mended them)
+# crashed before the first screen, and at every launch after (found 29 Nov 2026, before it shipped).
+while IFS= read -r f; do
+  hits=$(awk -v F="$f" '
+    /^    init([ ]*)\{/ { at = NR; next }
+    /^}/ { at = 0 }
+    at && /^    (private |internal |protected )?(lateinit )?(val|var) [A-Za-z_]+[^(]*=/ && !/get\(\)/ && !/const / {
+      print "e: " F ":" NR ": UX lint: a property with a value below this class\x27s init (line " at "): put the init block last, so nothing it calls finds this null"
+    }' "$f")
+  if [ -n "$hits" ]; then echo "$hits"; fail=1; fi
+done < <(find "$src" ../android/engine/src/main -name '*.kt' 2>/dev/null)
 [ $fail -eq 0 ] && echo "UX lint: clean"
 exit $fail

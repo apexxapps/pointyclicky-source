@@ -1,3 +1,4 @@
+// Android: (no file of its own: the DEBUG sign-off runs on the simulator only)
 #if DEBUG
 import SwiftUI
 

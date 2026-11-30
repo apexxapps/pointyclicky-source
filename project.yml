@@ -14,7 +14,7 @@ settings:
     # Info.plist reads $(MARKETING_VERSION) / $(CURRENT_PROJECT_VERSION).
     # /release bumps MARKETING_VERSION here; Xcode Cloud's ci_scripts/ci_post_clone.sh
     # stamps CURRENT_PROJECT_VERSION. Never by hand.
-    MARKETING_VERSION: "1.4.7"
+    MARKETING_VERSION: "1.5.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: V7RQ5D655L
@@ -66,8 +66,9 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIUserInterfaceStyle: Dark
         # The player's data is the app's own (Paths): no PointyClicky folder in
-        # the Files app. Zips handed to the app still open (CFBundleDocumentTypes,
-        # RootView's onOpenURL): in place, or from iOS's copy in Documents/Inbox.
+        # the Files app. Zips and disc images (.iso) handed to the app still open
+        # (CFBundleDocumentTypes, RootView's onOpenURL): in place, or from iOS's
+        # copy in Documents/Inbox.
         UIFileSharingEnabled: false
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
@@ -76,6 +77,9 @@ targets:
           - CFBundleTypeName: Zip archive
             LSHandlerRank: Alternate
             LSItemContentTypes: ["public.zip-archive"]
+          - CFBundleTypeName: Disc image
+            LSHandlerRank: Alternate
+            LSItemContentTypes: ["public.iso-image"]
         # iCloud Drive: the PointyClicky folder, watched for games dropped in.
         NSUbiquitousContainers:
           iCloud.app.apexx.pointyclicky:

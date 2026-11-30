@@ -27,8 +27,11 @@ import app.apexx.pointyclicky.components.ConfirmDialog
 import app.apexx.pointyclicky.components.ContinueButton
 import app.apexx.pointyclicky.components.ExperimentalBadge
 import app.apexx.pointyclicky.components.InstallBar
+import app.apexx.pointyclicky.components.LanguageButton
+import app.apexx.pointyclicky.components.LanguageDialog
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelBadge
+import app.apexx.pointyclicky.services.Plus
 import app.apexx.pointyclicky.components.PixelButton
 import app.apexx.pointyclicky.components.PixelButtonStyle
 import app.apexx.pointyclicky.components.PixelDialog
@@ -60,9 +63,11 @@ import app.apexx.pointyclicky.design.pixelShadow
 import app.apexx.pointyclicky.hints.HintBook
 import app.apexx.pointyclicky.models.Edition
 import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.GameLanguage
 import app.apexx.pointyclicky.models.GameSource
 import app.apexx.pointyclicky.models.InstallOrigin
 import app.apexx.pointyclicky.models.Installs
+import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.models.SaveFiles
 import app.apexx.pointyclicky.models.Toast
@@ -78,7 +83,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The one dialog open over the page, if any: two can never be open at once. */
-private enum class Dialog { Remove, Reset, StartAgain, BringBack, Readme, GogGuide, WhyBest }
+private enum class Dialog { Remove, Reset, StartAgain, BringBack, Readme, GogGuide, WhyBest, Language }
 
 /** Where the player is with this game: not here (how to get it), here and not started, in play. */
 private enum class Phase { NotHere, Here, InPlay }
@@ -98,16 +103,21 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
     val onDevice = phase != Phase.NotHere
     val comingIn = Installs.stage[game.id] != null
     // "I have the files": the picker (Twin's mapping: SAF, read through the ContentResolver).
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) AppWork.launch("import") { Installer.importItem(uri, library) }
+    // Several at once, for the files that only work together: a cue sheet and its .bin, a setup .exe and its parts.
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) AppWork.launch("import") { Installer.importPicked(uris, library) }
     }
-    val addFiles = { picker.launch(arrayOf("*/*")) }
+    val addFiles = { picker.launch(Installer.importTypes) }
 
     LaunchedEffect(game.id) {
         library.refreshSaves(game)      // a save copied in shows up here, unplayed
         StorePrices.refresh(game)
         if (GOGAccount.owns(game)) GOGAccount.pick(game)     // can it come straight from GOG?
     }
+    // The languages GOG has for a copy that came from there (the language button, under Your
+    // version): asked once the account is known to own it, which may be after the page opens.
+    val askGOG = library.isOnDevice(game) && library.origin(game)?.route == InstallOrigin.Route.Gog && GOGAccount.canInstall(game)
+    LaunchedEffect(game.id, askGOG) { if (askGOG) GOGAccount.measure(game) }
     // An install landed while the page was open, by any route: the moment.
     LaunchedEffect(game.id) {
         var was = library.isOnDevice(game)
@@ -125,6 +135,7 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
         if (DevArgs.has("-readme")) dialog = Dialog.Readme
         if (DevArgs.has("-whats-best")) dialog = Dialog.WhyBest
         if (DevArgs.has("-ready")) ready = true
+        if (DevArgs.has("-language")) dialog = Dialog.Language
     }
 
     val upgrade = Upgrades.offer(game, library)
@@ -150,16 +161,18 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
                     comingIn -> InstallBar(game)
                     onDevice -> PlayActions(game, play, ready, { ready = false }, showEarlier, { showEarlier = !showEarlier },
                         showAllSaves, { showAllSaves = !showAllSaves }) { dialog = Dialog.StartAgain }
-                    else -> GetActions(game, addFiles) { dialog = Dialog.GogGuide }
+                    else -> GetActions(game, addFiles, { dialog = Dialog.Language }) { dialog = Dialog.GogGuide }
                 }
                 // A better copy than this one, by a route the player has: quiet, under the button.
                 if (upgrade != null && !comingIn) UpgradeNotice(upgrade, game, "A better copy is ready") {
                     AppWork.launch("upgrade") { Upgrades.start(upgrade, game, library) }
                 }
-                if (onDevice) Version(game, true, oldSaves?.second?.edition, { dialog = Dialog.WhyBest }) { dialog = Dialog.BringBack }
+                // What it's rated, and the player's own stars: any game, here or not (GameRatings).
+                GameRatings(game)
+                if (onDevice) Version(game, true, oldSaves?.second?.edition, { dialog = Dialog.WhyBest }, { dialog = Dialog.Language }) { dialog = Dialog.BringBack }
                 // A freeware game's licence travels with it: its readme, readable here.
                 if (game.readme != null) PixelButton("Readme and licence", icon = "external", style = PixelButtonStyle.Ghost) { dialog = Dialog.Readme }
-                if (!onDevice) Version(game, false, null, { dialog = Dialog.WhyBest }) {}
+                if (!onDevice) Version(game, false, null, { dialog = Dialog.WhyBest }, {}) {}
                 if (onDevice) {
                     // Two ways out, side by side: back to the start, or off the device.
                     PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
@@ -184,8 +197,9 @@ private fun Badges(game: Game, onDevice: Boolean) {
         if (game.hours.isNotEmpty()) PixelBadge(game.hours, color = theme.raised, ink = theme.cream)
         if (onDevice) library.features(game).forEach { PixelBadge(it.raw, color = theme.cyanDark, ink = theme.cream) }
         else if (game.hasVoice) PixelBadge("Voice", color = theme.raised, ink = theme.cream)
-        // What PointyClicky brings: a Master Walkthrough behind the hint button.
-        if (HintBook.exists(game.id)) PixelBadge("Hints", color = theme.cyan)
+        // What PointyClicky brings: a Master Walkthrough behind the hint button; with the game's
+        // Hint Pass held, unlimited (the badge says so).
+        if (HintBook.exists(game.id)) PixelBadge(if (Plus.holdsPass(game.id)) PassWords.NAME else "Hints", color = theme.cyan)
     }
 }
 
@@ -225,7 +239,11 @@ private fun PlayActions(
             if (library.savesInOwnMenu(game)) {
                 PixelText(if (library.canContinue(game)) "This game saves from its own menu. Continue opens your latest save."
                     else "This game saves from its own menu: load your saves from there once it's running.", face = PixelFace.Small, color = theme.muted)
-            } else if (slots.isNotEmpty()) {
+            } else if (game.savesNote.isNotEmpty()) {
+                // The game list's word on how this game saves (Gobliiins: by level), where the own-menu line stands for others.
+                PixelText(game.savesNote, face = PixelFace.Small, color = theme.muted)
+            }
+            if (!library.savesInOwnMenu(game) && slots.isNotEmpty()) {
                 PixelButton(if (showEarlier) "Hide" else "Rewind", icon = "clock", trailing = if (showEarlier) null else "chevron-right",
                     style = PixelButtonStyle.Ghost, fullWidth = true, action = toggleEarlier)
                 if (showEarlier) {
@@ -246,7 +264,7 @@ private fun PlayActions(
 
 /** Not here: the ways to get it (free, from a shop or GOG, the private collection, your own files). */
 @Composable
-private fun GetActions(game: Game, addFiles: () -> Unit, buy: () -> Unit) {
+private fun GetActions(game: Game, addFiles: () -> Unit, language: () -> Unit, buy: () -> Unit) {
     val theme = LocalTheme.current; val library = LocalLibrary.current
     val scope = rememberCoroutineScope()
     val source = game.source
@@ -265,21 +283,25 @@ private fun GetActions(game: Game, addFiles: () -> Unit, buy: () -> Unit) {
             SizeLine(game.downloadBytes(InstallOrigin.Route.Free))
         }
         source is GameSource.Shop -> PixelVStack(Modifier.fillMaxWidth(), spacing = Space.row) {
-            // What GOG sells is the best version: its button wears the star (13 Nov 2026).
-            val gogIsBest = game.versions?.gogBest != null
-            if (GOGAccount.canInstall(game)) {
+            // What GOG sells is the best version: its button wears the star (13 Nov 2026). In the
+            // language that would come (GOGAccount.language): GOG's German Fate of Atlantis has no voices, and no star.
+            val gogIsBest = game.versions?.gogBest(GOGAccount.language(game)) != null
+            // Owned on a connected GOG account, with a file we can open: straight from the library
+            // (and never the shop's button for a game owned as another edition: GOGAccount.offersInstall).
+            if (GOGAccount.offersInstall(game)) {
                 LaunchedEffect(game.id) { GOGAccount.measure(game) }     // the line below waits for GOG's own count
                 PixelButton("Install from GOG", icon = "download", trailing = if (gogIsBest) "star" else null, style = PixelButtonStyle.Primary, fullWidth = true, big = true) {
                     AppWork.launch("GOG install") { GOGAccount.install(game, library) }
                 }
                 SizeLine(game.downloadBytes(InstallOrigin.Route.Gog), SizeWords.From("From your GOG library"))
+                if (GOGAccount.languages(game).size > 1) LanguageButton(GOGAccount.language(game), language)
             } else {
                 PixelButton("Buy from ${source.store}", icon = "external", trailing = if (source.store == "GOG" && gogIsBest) "star" else null,
                     detail = StorePrices.price(game), style = PixelButtonStyle.Primary, fullWidth = true, big = true, action = buy)
             }
             privateDownload()
             PixelButton("I have the files", icon = "folder", style = PixelButtonStyle.Secondary, fullWidth = true, action = addFiles)
-            PixelText(game.buyNote.ifEmpty { "Already own it? Bring ${source.store}'s installer for Mac, Windows or Linux, a zip or your CD's files, and PointyClicky sets it up." },
+            PixelText(game.buyNote.ifEmpty { "Already own it? Bring ${source.store}'s installer for Mac, Windows or Linux, a zip, a disc image or your CD's files, and PointyClicky sets it up." },
                 face = PixelFace.Small, color = theme.muted)
         }
         source is GameSource.Unavailable -> PixelVStack(Modifier.fillMaxWidth(), spacing = Space.row) {
@@ -294,23 +316,33 @@ private fun GetActions(game: Game, addFiles: () -> Unit, buy: () -> Unit) {
 /** Your version: which copy this is and what it lacks, the best version and where to get it, and
  *  what we add on top. Facts about versions, never a pitch. */
 @Composable
-private fun Version(game: Game, onDevice: Boolean, oldEdition: String?, why: () -> Unit, bringBack: () -> Unit) {
+private fun Version(game: Game, onDevice: Boolean, oldEdition: String?, why: () -> Unit, language: () -> Unit, bringBack: () -> Unit) {
     val library = LocalLibrary.current
+    val languageChoice = onDevice && (library.languages(game).isNotEmpty() || otherCopies(game, library).isNotEmpty())
     val copy = if (onDevice) library.copy(game) else null
     val edition = if (onDevice) library.edition(game) else null
     val showBest = edition?.best != true
     val adds = game.adds(edition, onDevice)
-    if (copy == null && !(showBest && game.bestNote != null) && adds.isEmpty() && oldEdition == null) return
+    if (copy == null && !(showBest && game.bestNote != null) && adds.isEmpty() && oldEdition == null && !languageChoice) return
     PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
         SectionHeader(if (onDevice) "Your version" else "Which version is best?")
         PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.row) {
             if (copy != null) YourVersionNote(game, copy, library.standing(game), onWhy = if (game.why == null) null else why)
             if (showBest) game.bestNote?.let { BestVersionNote(it, lead = onDevice) }
             if (adds.isNotEmpty()) WeAddNote(adds)
+            if (languageChoice) LanguageButton(library.language(game), language)
             if (onDevice && oldEdition != null)
                 PixelButton("Bring back your $oldEdition saves", icon = "clock", style = PixelButtonStyle.Ghost, fullWidth = true, action = bringBack)
         }
     }
+}
+
+/** The languages GOG has this game in as copies of their own, beyond what the copy here holds:
+ *  only for a copy that came from GOG (another route's copy may be another edition). */
+private fun otherCopies(game: Game, library: Library): List<GameLanguage> {
+    if (library.origin(game)?.route != InstallOrigin.Route.Gog || !GOGAccount.canInstall(game)) return emptyList()
+    val here = library.languages(game)
+    return GOGAccount.languages(game).filter { it !in here && it != library.language(game) }
 }
 
 /** The dialog over the page; each closes by setting `dialog` back to null. */
@@ -323,6 +355,22 @@ private fun DialogOver(game: Game, which: Dialog, oldEdition: String?, play: (Ga
             GOGGuide(game, shop.store, shop.url, StorePrices.price(game), playNow = { close(); play(game, null) }, close = close)
         }
         Dialog.WhyBest -> WhatMakesItBest(game, close)
+        Dialog.Language -> {
+            val onDevice = library.isOnDevice(game)
+            LanguageDialog(game, current = if (onDevice) library.language(game) else GOGAccount.language(game),
+                here = if (onDevice) library.languages(game).ifEmpty { listOf(library.language(game)) } else emptyList(),
+                onGOG = if (onDevice) otherCopies(game, library) else GOGAccount.languages(game), installed = onDevice,
+                pick = { l ->
+                    if (onDevice) library.setLanguage(l, game) else GOGAccount.choose(l, game)
+                    close()
+                },
+                download = { l ->
+                    GOGAccount.choose(l, game)
+                    close()
+                    AppWork.launch("another language's copy") { Upgrades.otherLanguage(game, library) }
+                },
+                close = close)
+        }
         Dialog.Readme -> game.readme?.let { readme ->
             Overlay {
                 PixelDialog("Readme", footer = { PixelButton("Close", style = PixelButtonStyle.Secondary, fullWidth = true, action = close) }) {

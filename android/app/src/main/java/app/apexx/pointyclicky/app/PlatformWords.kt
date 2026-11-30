@@ -1,4 +1,4 @@
-// Twin: the iOS lines that name Apple's mechanisms (HintSheet.swift's Restore Purchases and App
+// Twin: the iOS lines that name Apple's mechanisms (HintSheet.swift's Restore purchases and App
 // Attest lines, AddGamesView.swift's "from Files", the App Store's terms and name, Files, the
 // Downloads watch), in Android's own words, and the lines only Android has (its download
 // notification, a download that stops when the app is left). The one home for them (Twin's
@@ -8,30 +8,40 @@
 // lines keep their words.
 package app.apexx.pointyclicky.app
 
+import app.apexx.pointyclicky.screens.PassWords
+
 object PlatformWords {
-    /** iOS: "Restore Purchases" (the button under a hint refused for want of a subscription).
+    /** iOS: `PassWords.restore`, on the button under a hint refused for want of a purchase.
      *  Android asks Google Play again for this account's purchases (Plus.restore). */
     const val CHECK_STORE = "Check Google Play"
+    /** The sentence that sends the player to that button (iOS: `PassWords.tryRestore`): said
+     *  once, for every line that names it. */
+    const val TRY_CHECK_STORE = "Try the $CHECK_STORE button."
 
     /** A hint refused (402, the proof failed and the subscription didn't confirm either).
-     *  iOS: "This iPhone couldn't vouch for the app, and your PointyClicky+ couldn't be confirmed either. Try Restore Purchases." */
-    const val NO_PROOF_NO_PLUS = "This phone couldn't prove the app is genuine, and your PointyClicky+ couldn't be confirmed either. Try the $CHECK_STORE button."
+     *  iOS: "This iPhone couldn't vouch for the app, and your PointyClicky+ couldn't be confirmed either. Try Restore purchases." */
+    const val NO_PROOF_NO_PLUS = "This phone couldn't prove the app is genuine, and your PointyClicky+ couldn't be confirmed either. $TRY_CHECK_STORE"
 
     /** A hint refused (402): the subscription didn't confirm.
-     *  iOS: "Couldn't confirm your PointyClicky+ subscription. Try Restore Purchases." */
-    const val PLUS_UNCONFIRMED = "Couldn't confirm your PointyClicky+ subscription. Try the $CHECK_STORE button."
+     *  iOS: "Couldn't confirm your PointyClicky+ subscription. Try Restore purchases." (`PassWords.plusUnconfirmed`) */
+    const val PLUS_UNCONFIRMED = "Couldn't confirm your PointyClicky+ subscription. $TRY_CHECK_STORE"
 
-    /** A free player's hint refused (401, no proof): the free week can't count.
+    /** A hint refused as this game's free puzzles being used, while the phone holds the game's pass
+     *  and the server didn't take it (a refund it has heard of, a token it couldn't read).
+     *  iOS: "Couldn't confirm your Hint Pass for this game. Try Restore purchases." (`PassWords.passUnconfirmed`) */
+    const val PASS_UNCONFIRMED = "Couldn't confirm your ${PassWords.NAME} for this game. $TRY_CHECK_STORE"
+
+    /** A free player's hint refused (401, no proof): the free puzzles can't be counted.
      *  iOS: "This iPhone couldn't vouch for the app, so its free puzzles can't be counted just now. Try again later, or PointyClicky+ works without it." */
     const val NO_PROOF_FREE = "This phone couldn't prove the app is genuine, so its free puzzles can't be counted just now. Try again later, or PointyClicky+ works without it."
 
     /** A hint refused (401, no proof, and no subscription came with it).
-     *  iOS: "This iPhone couldn't vouch for the app, and no PointyClicky+ came with the question. Try Restore Purchases." */
-    const val NO_PROOF_NO_PLUS_SENT = "This phone couldn't prove the app is genuine, and no PointyClicky+ came with the question. Try the $CHECK_STORE button."
+     *  iOS: "This iPhone couldn't vouch for the app, and no PointyClicky+ came with the question. Try Restore purchases." */
+    const val NO_PROOF_NO_PLUS_SENT = "This phone couldn't prove the app is genuine, and no PointyClicky+ came with the question. $TRY_CHECK_STORE"
 
     /** Under Add's Check a folder: what it takes, and where from.
-     *  iOS: "A folder, a zip or a GOG installer, from Files." */
-    const val CHECK_A_FOLDER_NOTE = "A folder, a zip or a GOG installer, from your files."
+     *  iOS: "A folder, a zip, a GOG installer or a disc image, from Files." */
+    const val CHECK_A_FOLDER_NOTE = "A folder, a zip, a GOG installer or a disc image, from your files."
 
     // MARK: Google Play, where iOS names the App Store
 
@@ -41,13 +51,23 @@ object PlatformWords {
     /** iOS: "PointyClicky+ couldn't be loaded from the App Store just now." (PlusOffer.swift) */
     const val PLUS_NOT_LOADED = "PointyClicky+ couldn't be loaded from Google Play just now."
 
-    /** Under the Subscribe button: Play's renewal terms. iOS: "Renews automatically each month
-     *  unless cancelled at least 24 hours before the period ends. Cancel anytime in Settings ›
-     *  Apple ID › Subscriptions. Your games and saves are yours either way." (PlusOffer.swift)
-     *  Play has no "24 hours before" rule (its terms: cancel any time before the period ends, and
-     *  the subscription runs to the end of what's paid for), so Android's line doesn't say it;
-     *  Play's policy asks the line to say it renews, that it's charged each month and how to cancel. */
-    const val STORE_TERMS = "Renews automatically each month, and you're charged each time, until you cancel. Cancel anytime in Google Play › Payments & subscriptions › Subscriptions, and you keep PointyClicky+ for the time you've paid for. Your games and saves are yours either way."
+    /** PointyClicky+'s renewal terms, said once: under the hint sheet's two offers and under
+     *  Setup's Subscribe button (iOS: `PassWords.renewal`, "PointyClicky+ renews automatically
+     *  until you cancel in Settings › your name › Subscriptions."). As short as Play's policy
+     *  allows: it renews, it's charged each month, how to cancel. Play has no "24 hours before"
+     *  rule and the line never claimed one. Through the copy editor, 29 Nov 2026. (Until 30 Nov
+     *  Setup had a longer line of its own, as iOS's Setup did.) */
+    const val RENEWAL = "PointyClicky+ renews and charges you each month until you cancel in Google Play › Payments & subscriptions › Subscriptions."
+
+    // Setup's "Your purchases" (iOS: PassWords, which names the Apple Account). On Android a
+    // purchase belongs to the Google Account signed in to Google Play (Plus.restore asks it again);
+    // through the copy editor, 29 Nov 2026 ("Google Account" as Google's own screens write it).
+    /** iOS: "Nothing yet. PointyClicky+ and any Hint Pass bought with this Apple Account will show here." */
+    const val NOTHING_BOUGHT = "Nothing yet. PointyClicky+ and any Hint Pass bought with this Google Account will show here."
+    /** iOS: "Restored from your Apple Account." */
+    const val RESTORED = "Restored from your Google Account."
+    /** iOS: "Nothing to restore on this Apple Account." */
+    const val NOTHING_TO_RESTORE = "Nothing to restore on this Google Account."
 
     // MARK: The phone's files, where iOS names Files and Downloads
 

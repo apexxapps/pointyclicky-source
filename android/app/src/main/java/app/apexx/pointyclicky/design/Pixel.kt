@@ -221,7 +221,9 @@ fun PixelText(
             layout(w, p.height) { p.place(-kotlin.math.floor(left).toInt(), 0) }
         },
         style = pixelStyle(face, px * scale, LocalDensity.current, color ?: theme.cream, align),
-        maxLines = maxLines, minLines = minLines, softWrap = softWrap, overflow = TextOverflow.Clip,
+        maxLines = maxLines, minLines = minLines, softWrap = softWrap,
+        // A text held to a number of lines ends a cut line with "…", as SwiftUI's `.lineLimit` does (Twin's mapping).
+        overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
         onTextLayout = { laid[0] = it },
     )
 }

@@ -174,8 +174,8 @@ typedef NS_OPTIONS(NSInteger, PTGrimState) {
 /// Known once the engine is up or after the first listSaves:.
 @property (readonly, nonatomic) BOOL supportsSaves;
 /// The running game's highest save slot (MetaEngine::getMaximumSaveSlot: 99 for
-/// most, 24 for Groovie, 95 for SAGA, 0 for an engine without saves). 0 until
-/// the engine is up; known at the same time as supportsSaves.
+/// most, 24 for Groovie, 95 for SAGA, 0 for an engine without saves). 0 from each
+/// start until that game's engine is up; known at the same time as supportsSaves.
 @property (readonly, nonatomic) NSInteger maximumSaveSlot;
 /// Lists the saves of the running game, or of the last game started in this
 /// process when nothing runs (`startGame:` only records the target; the
@@ -223,6 +223,13 @@ typedef NS_OPTIONS(NSInteger, PTGrimState) {
 /// own dialogs; the text lands here (and in the log as "PTScummVM:") instead.
 /// Read after a failed save/load; nil when there was none.
 @property (readonly, nonatomic, copy, nullable) NSString *lastEngineMessage;
+/// A game's own Save or Restore button, where it would open ScummVM's save
+/// chooser (never shown here): the block is called on the main thread (save:
+/// YES its Save, NO its Restore) and the game goes on having written and read
+/// nothing, so the app does its own quick save or quick load (Sierra's games,
+/// Drascula, DreamWeb, The 7th Guest; pt_host.h, setGameAskedHandler). nil (the
+/// default): the engine does what it did before, a silent save to or load of slot 1.
+@property (nonatomic, copy, nullable) void (^gameAskedHandler)(BOOL save);
 
 // MARK: Audio
 

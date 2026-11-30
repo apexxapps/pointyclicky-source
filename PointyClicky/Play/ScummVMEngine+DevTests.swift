@@ -1,3 +1,4 @@
+// Android: (no file of its own: DEBUG engine tests on the simulator only)
 #if DEBUG
 import Foundation
 import UIKit
@@ -276,6 +277,27 @@ extension ScummVMEngine {
                 await wait(3); await capture("play \(i)")
             }
             await saves("saves at end")
+        }
+    }
+}
+
+/// `-steps-live`: a game steered while it runs, a step at a time, for a screen
+/// whose next move depends on what it shows (a quiz, a hero's sheet). Each line
+/// written to Documents/live-mouse.txt is run as `-mouse-steps` (ScummVMEngine),
+/// each line of Documents/live-type.txt as `-type-steps` (PlayView+TypeSteps;
+/// there `quicksave`, `quickload`, `pause` and `tray` press those buttons). A file is taken when
+/// it is read, and "live: done <file>" is logged when its lines have run.
+@MainActor
+enum LiveSteps {
+    static func follow(_ name: String, run: @escaping (String) async -> Void) async {
+        let file = Paths.documents.appendingPathComponent(name)
+        while !Task.isCancelled {
+            if let text = try? String(contentsOf: file, encoding: .utf8) {
+                try? FileManager.default.removeItem(at: file)
+                for line in text.split(separator: "\n") { await run(line.trimmingCharacters(in: .whitespaces)) }
+                NSLog("live: done %@", name)
+            }
+            try? await Task.sleep(for: .milliseconds(300))
         }
     }
 }

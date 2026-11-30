@@ -106,11 +106,12 @@ fun PixelButton(
 /** The one press (STYLE.md: "it physically presses down one pixel"): a bevelled key that goes
  *  down a pixel onto its shadow, with the key feel (`keyFeel`: a firm tick down, a soft one up).
  *  PixelButton and RevealRow wear it; the tap's sound is the action's. No `fill`: no chrome, as a
- *  ghost button; no `shadow`: a key lying flat. */
+ *  ghost button; no `shadow`: a key lying flat. `margin`: clear pixels round the key that are
+ *  still its touch (the type box's caps, a pixel inside their cells). */
 @Composable
 fun PixelKey(
     modifier: Modifier = Modifier, fill: Color? = null, light: Color? = null, dark: Color? = null, shadow: Color? = null,
-    fullWidth: Boolean = false, enabled: Boolean = true, onClick: () -> Unit, content: @Composable () -> Unit,
+    fullWidth: Boolean = false, enabled: Boolean = true, margin: Float = 0f, onClick: () -> Unit, content: @Composable () -> Unit,
 ) {
     val px = LocalPx.current
     val source = remember { MutableInteractionSource() }
@@ -119,8 +120,9 @@ fun PixelKey(
     Box(
         modifier
             .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
-            .drawBehind { if (shadow != null) pixelFill(NotchedRect.path(Size(size.width, size.height - px), px, Offset(0f, px)), shadow) }
             .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(ui(margin))
+            .drawBehind { if (shadow != null) pixelFill(NotchedRect.path(Size(size.width, size.height - px), px, Offset(0f, px)), shadow) }
             .padding(bottom = ui(1f)),   // room for the shadow
     ) {
         Box(

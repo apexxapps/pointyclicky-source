@@ -1,6 +1,8 @@
 // Twin: PlayChrome.swift (HUDButton; SaveThumb is in SaveCard.kt), RevealRow.swift
 package app.apexx.pointyclicky.components
 
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -42,7 +44,7 @@ import app.apexx.pointyclicky.services.Sfx
 
 /** A corner button that belongs to the game, not to us: dark glass, a one-pixel edge in the
  *  game's own colour, an optional one-word label. Drawn small to keep off the picture; touched as
- *  a little more (`TOUCH`, iOS's 7 points round it). */
+ *  a little more (`TOUCH`, iOS's 7 points round it), which takes no room in the layout. */
 @Composable
 fun HUDButton(icon: String, tint: Color, modifier: Modifier = Modifier, label: String? = null, active: Boolean = false,
               spoken: String? = null, action: () -> Unit) {
@@ -53,6 +55,13 @@ fun HUDButton(icon: String, tint: Color, modifier: Modifier = Modifier, label: S
     val edge = tint.copy(alpha = if (active) 1f else 0.55f)
     Box(
         modifier
+            // The touch's margin takes no room (iOS's `contentShape` inset: Twin's mapping): the button
+            // is laid out at its drawn size, so a tray's rows stand a row's space apart, as iOS's.
+            .layout { m, c ->
+                val t = (TOUCH * px).roundToInt()
+                val p = m.measure(c)
+                layout(p.width - t - t, p.height - t - t) { p.place(-t, -t) }
+            }
             .clickable(source, null, role = Role.Button) { Sfx.play(Sfx.Tap); action() }
             .semantics { contentDescription = spoken ?: label ?: SPOKEN[icon] ?: icon }
             .padding(ui(TOUCH)),
@@ -68,7 +77,7 @@ fun HUDButton(icon: String, tint: Color, modifier: Modifier = Modifier, label: S
 
 /** What an icon-only HUD button is called out loud. */
 private val SPOKEN = mapOf("pause" to "Pause", "bolt" to "Quick actions", "close" to "Close",
-    "disk" to "Quicksave", "folder" to "Quickload", "skip" to "Skip", "bulb" to "Hint")
+    "disk" to "Quicksave", "folder" to "Quickload", "skip" to "Skip", "keys" to "Type", "bulb" to "Hint")
 /** The touch's margin round a HUD button, in pixels (iOS's 7 points, at 2 points a pixel). */
 private const val TOUCH = 3f
 

@@ -24,9 +24,14 @@ final class ScummVMEngine: GameEngine {
     /// The copy as ScummVM identified it (an edition without MT-32 music never gets it).
     let copy: DetectedCopy?
 
-    init(game: Game, continuing slot: Int? = nil, copy: DetectedCopy? = nil) {
+    /// The language to start in (ScummVM's code), for a copy that holds several and a player
+    /// who chose one (Library.startLanguage); nil starts the copy as it comes, as ever.
+    let language: String?
+
+    init(game: Game, continuing slot: Int? = nil, copy: DetectedCopy? = nil, language: String? = nil) {
         self.game = game
         self.copy = copy
+        self.language = language
         bootSlot = game.continueMode == .atBoot ? slot : nil
         nativeSize = game.nativeSize
         vm.nativeSize = nativeSize
@@ -38,7 +43,9 @@ final class ScummVMEngine: GameEngine {
         exitCode = nil
         started = true
         Sfx.gameAudio(true)
-        vm.extraArgs = game.renderer.map { ["--renderer=\($0)"] }
+        // ScummVM's own per-game language setting, as its launcher's would be (docs/LANGUAGES.md).
+        let args = (game.renderer.map { ["--renderer=\($0)"] } ?? []) + (language.map { ["--language=\($0)"] } ?? [])
+        vm.extraArgs = args.isEmpty ? nil : args
         // Grim Mouse: Grim played by the trackpad is point-and-click, the pointer and
         // buttons as a mouse. Chosen at boot: a save carries the mode it was made in.
         if game.engineID == "grim" {
@@ -48,6 +55,15 @@ final class ScummVMEngine: GameEngine {
             if DevArgs.has("-grimmousedebug") { vm.extraSettings?["grim_mouse_debug"] = "true" }
             #endif
         }
+        #if DEBUG
+        // `-vm-set key=value[,key=value]`: ScummVM settings of this start alone. The type box's
+        // proof on a Sierra game is `originalsaveload=true`: Sierra's own save screen, which
+        // ScummVM otherwise swaps for its own dialog (and the host shows none).
+        for pair in (DevArgs.value("-vm-set") ?? "").split(separator: ",") {
+            let kv = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            if kv.count == 2 { vm.extraSettings = (vm.extraSettings ?? [:]).merging([kv[0]: kv[1]]) { $1 } }
+        }
+        #endif
         // MT-32 sound from Setup, for a game whose music was arranged for it (MT32.status).
         vm.mt32Path = MT32.playsFromSetup(game, copy: copy) ? MT32.folder.path : nil
         vm.bootSaveFile = bootSlot.flatMap { SaveFiles.files(for: game)[$0]?.path }
@@ -61,19 +77,24 @@ final class ScummVMEngine: GameEngine {
         else if DevArgs.has("-vmtest") { runSelfTest() }
         else if DevArgs.has("-vmsentence") { runSentenceCheck() }
         if let steps = DevArgs.value("-mouse-steps") { Task { await runMouseSteps(steps) } }
+        if DevArgs.has("-steps-live") { Task { await LiveSteps.follow("live-mouse.txt") { await self.runMouseSteps($0) } } }
         #endif
     }
 
     #if DEBUG
-    /// `-mouse-steps "wait:30 key:27 move:320/300 shot:hover click:320/300 dbl:320/300 right:320/300"`:
+    /// `-mouse-steps "wait:30 key:27 press:286 move:320/300 shot:hover click:320/300 dbl:320/300 right:320/300"`:
     /// pointer moves, left / double / right clicks (game pixels) and keys (ScummVM
-    /// codes), with the game's frame saved as Documents/mouse-NN-<label>.png. For
+    /// codes; `press` goes through ScummVM's key mapper, `key` past it), with the game's frame saved as Documents/mouse-NN-<label>.png. For
     /// proving Grim Mouse (or any pointer game) without a finger.
     private func runMouseSteps(_ steps: String) async {
         var n = 0
         func point(_ a: String) -> CGPoint? {
             let v = a.split(separator: "/").compactMap { Double($0) }
             return v.count == 2 ? CGPoint(x: v[0], y: v[1]) : nil
+        }
+        /// The character a key code types: its own, ScummVM's for F1...F12 (282...293; Common::ASCII_F1 = 315), else none.
+        func typed(_ code: Int32) -> Int32 {
+            code < 256 ? code : (282...293).contains(code) ? code + Int32(PTScummVMKey.asciiF1.rawValue - PTScummVMKey.keyF1.rawValue) : 0
         }
         for step in steps.split(separator: " ") {
             let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
@@ -93,7 +114,9 @@ final class ScummVMEngine: GameEngine {
                     hover(at: p); try? await Task.sleep(for: .milliseconds(100))
                     click(.left, at: p); try? await Task.sleep(for: .milliseconds(180)); click(.left, at: p)
                 }
-            case "key": if let code = Int32(arg) { vm.key(code, ascii: code < 256 ? code : 0, down: true); try? await Task.sleep(for: .milliseconds(80)); vm.key(code, ascii: code < 256 ? code : 0, down: false) }
+            case "press":   // press:<code>, through the backend as Skip's Escape goes: ScummVM's key mapper sees it (Steel Sky's and Discworld's F5 are mapped actions, which `key`, an event of the event manager's own, never reaches)
+                if let code = Int32(arg) { vm.sendKey(code, ascii: typed(code)) }
+            case "key": if let code = Int32(arg) { vm.key(code, ascii: typed(code), down: true); try? await Task.sleep(for: .milliseconds(80)); vm.key(code, ascii: typed(code), down: false) }
             case "save":    // save:<slot>, as the app's quicksave does
                 let ok = await withCheckedContinuation { c in vm.save(toSlot: Int32(arg) ?? 20, name: "mouse-steps") { c.resume(returning: $0) } }
                 NSLog("mouse-steps: save %@ %@", arg, ok ? "ok" : "refused")
@@ -140,6 +163,8 @@ final class ScummVMEngine: GameEngine {
     func press(_ button: PointerButton, down: Bool, at p: CGPoint) {
         vm.button(button == .left ? .left : .right, down: down, x: Int32(p.x), y: Int32(p.y))
     }
+
+    func key(_ code: Int, ascii: Int, down: Bool) { vm.key(Int32(code), ascii: Int32(ascii), down: down) }
 
     func releaseKeys() { vm.releaseAllKeys() }
 
@@ -200,6 +225,10 @@ final class ScummVMEngine: GameEngine {
     // MARK: Saves — the engine's own slots, laid out by SaveFiles, our UI.
 
     var supportsSaves: Bool { vm.supportsSaves }
+    var onGameAsked: ((_ save: Bool) -> Void)? {
+        get { vm.gameAskedHandler.map { handler in { handler($0) } } }
+        set { vm.gameAskedHandler = newValue.map { answer in { answer($0) } } }
+    }
 
     var maxSaveSlot: Int { vm.maximumSaveSlot }
 

@@ -1,12 +1,13 @@
 // Android: screens/SettingsView.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
-/// Setup: the small, plain screen behind the cog. About and the links Apple
+/// Setup: the small, plain screen behind the cog. GOG, the preferred game
+/// language, About and the links Apple
 /// wants, the version, MT-32 sound, a wipe, and the Apexx Apps mark at the
 /// bottom. Seven taps on the mark ask for a password, which the server checks (Extras).
 struct SettingsView: View {
     /// A section to open at (a game's page links to MT-32 sound).
-    enum Focus: Hashable { case mt32 }
+    enum Focus: Hashable { case mt32, purchases }
     var focus: Focus? = nil
     @Environment(\.theme) private var theme
     @Environment(Library.self) private var library
@@ -19,6 +20,7 @@ struct SettingsView: View {
     @State private var resetCloud = false
     @State private var gogStep: GOGStep?
     @State private var removingROM: MT32.Slot?
+    @State private var choosingLanguage = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -29,9 +31,12 @@ struct SettingsView: View {
                     ScreenTitle("Setup")
                     GOGPanel { gogStep = $0 }
                         .pixelCard()
+                    language
                     // Always there outside Xcode: App Review's builds count as beta (sandbox
                     // receipt), and Amya's 2.3 rejection was a subscription the reviewer couldn't find.
                     if Plus.shared.product != nil || Plus.shared.active || !Plus.isDebug || previewPrice != nil { plus }
+                    purchases
+                        .id(Focus.purchases)
                     #if DEBUG
                     devFree
                     #endif
@@ -48,6 +53,10 @@ struct SettingsView: View {
             }
             // Once the page is laid out (on appear it isn't yet, and the scroll goes nowhere).
             .task {
+                var focus = focus
+                #if DEBUG
+                if DevArgs.has("-purchases") { focus = .purchases }   // dev: Setup, open at Your purchases
+                #endif
                 guard let focus else { return }
                 try? await Task.sleep(for: .milliseconds(150))
                 withAnimation { proxy.scrollTo(focus, anchor: .top) }
@@ -57,13 +66,27 @@ struct SettingsView: View {
             if let removingROM { removeROMPrompt(removingROM) }
             if confirmWipe { wipePrompt }
             if let gogStep { GOGFlow(step: gogStep) { self.gogStep = nil } }
+            if choosingLanguage { PreferredLanguageDialog { choosingLanguage = false } }
         }
         #if DEBUG
-        .onAppear {                                       // dev: GOG's sign-in, or the owned list
+        .onAppear {                                       // dev: GOG's sign-in, the owned list, or the preferred language's choice
             if DevArgs.has("-gog-signin") { gogStep = .signIn }
             if DevArgs.has("-gog-library") { gogStep = .library }
+            else if DevArgs.has("-preferred-language") { choosingLanguage = true }
         }
         #endif
+    }
+
+    // MARK: The preferred game language (docs/LANGUAGES.md)
+
+    /// The one language setting: what games from GOG come in. Its words and its choice are LanguageChoice's.
+    private var language: some View {
+        PixelVStack(alignment: .leading, spacing: Space.header) {
+            SectionHeader(title: LanguageWords.preferred)
+            PreferredLanguageButton(named: false) { choosingLanguage = true }
+            PixelText(LanguageWords.preferredNote, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .pixelCard()
     }
 
     // MARK: PointyClicky+
@@ -97,8 +120,40 @@ struct SettingsView: View {
         .pixelCard()
     }
 
+    // MARK: What's been bought
+
+    /// What Restore purchases found, to say so (nil: not pressed).
+    @State private var restored: Bool?
+
+    /// What this Apple Account holds (PointyClicky+, each game's Hint Pass), and Restore
+    /// purchases, always in view: a pass bought on another iPhone arrives by itself, and
+    /// this is the button for when it hasn't.
+    private var purchases: some View {
+        let p = Plus.shared
+        let held = p.heldPasses.map { Catalog.game($0)?.title ?? $0 }.sorted()
+        return PixelVStack(alignment: .leading, spacing: Space.header) {
+            SectionHeader(title: "Your purchases")
+            if p.active { PixelText("PointyClicky+", color: theme.cream) }
+            ForEach(held, id: \.self) { title in
+                PixelText(PassWords.held(title), color: theme.cream).fixedSize(horizontal: false, vertical: true)
+            }
+            if !p.active && held.isEmpty {
+                PixelText(PassWords.nothingBought, color: theme.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            PixelButton(PassWords.restore, style: .secondary, fullWidth: true) { Task { restored = await p.restore() } }
+            if let restored {
+                PixelText(restored ? PassWords.restored : PassWords.nothingToRestore, face: .small, color: theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .pixelCard()
+        #if DEBUG
+        .task { if DevArgs.has("-restore") { restored = await p.restore() } }   // dev: Restore purchases, pressed
+        #endif
+    }
+
     #if DEBUG
-    /// Xcode builds only: try the free week on a phone that has PointyClicky+.
+    /// Xcode builds only: try the free puzzles on a phone that has PointyClicky+.
     @State private var testingFree = Plus.testingFree
     private var devFree: some View {
         PixelVStack(alignment: .leading, spacing: Space.header) {
@@ -107,7 +162,7 @@ struct SettingsView: View {
                 PixelCheckbox(on: Binding(get: { testingFree }, set: { testingFree = $0; Plus.testingFree = $0 }))
                 PixelText("Test as a free player", color: theme.cream)
             }
-            PixelText("Only in builds from Xcode. NudgeAI treats this phone as having no PointyClicky+: three puzzles this week, then the offer.",
+            PixelText("Only in builds from Xcode. NudgeAI treats this phone as having bought nothing: three puzzles in each game, then the offer.",
                       face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
         }
         .pixelCard()

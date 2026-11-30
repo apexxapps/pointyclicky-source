@@ -27,6 +27,8 @@ enum DevLaunch {
         if DevArgs.has("-sync-test") { SaveSyncTest.run() }
         // `-matcher-test` (and `-sync-test`) runs the hint matcher's shared cases and writes matcher-test.txt.
         if DevArgs.has("-sync-test") || DevArgs.has("-matcher-test") { MatcherTest.run() }
+        // `-disc-test` (and `-sync-test`) runs the disc image reader's cases on images made there and writes disc-test.txt.
+        if DevArgs.has("-sync-test") || DevArgs.has("-disc-test") { DiscImageTest.run() }
         // `-mt32-add <path>[|<path>…]` (paths, or inside Documents: files, folders, zips) goes
         // through Setup's Add MT-32 files as if picked in Files; `-mt32-remove control|pcm` empties
         // a box. What was kept goes in mt32-test.txt.
@@ -99,6 +101,69 @@ enum DevLaunch {
         }
         // `-gog-test` runs the GOG account's checks that need no sign-in and writes gog-test.txt.
         if DevArgs.has("-gog-test") { GOGAccountTest.run() }
+        // `-set-language <game>:<code>` picks a language the copy here holds, as its page's Language
+        // button does (docs/LANGUAGES.md). `-gog-install <game>[:<code>]` presses Install from GOG
+        // (a signed-in account that owns it; `-gog-token-file` signs in for the run), in that
+        // language when one is named. Each says how it went in language-test.txt, with the copy's
+        // edition and star (which never follow the language) and the preferred language (which no
+        // choice for one game changes). `-gameLanguage <code>` is the preferred language for the
+        // run (the setting's own key, read from the command line as any default is).
+        func said(_ line: String) {
+            NSLog("language: %@", line)
+            let out = Paths.documents.appendingPathComponent("language-test.txt")
+            try? (((try? String(contentsOf: out, encoding: .utf8)) ?? "") + line + "\n").write(to: out, atomically: true, encoding: .utf8)
+        }
+        func state(_ g: Game) -> String {
+            "\(g.id): language \(library.language(of: g).code), start \(library.startLanguage(of: g) ?? "-"), holds \(library.languages(of: g).map(\.code)), copy \(library.copy(of: g)?.description ?? "-"), edition \(library.edition(of: g).map { "\($0.id)\($0.best ? " (best)" : "")" } ?? "-"), star \(library.standing(of: g).star), preferred \(GameLanguage.preferred.code)"
+        }
+        if let arg = DevArgs.value("-set-language") {
+            let parts = arg.split(separator: ":").map(String.init)
+            if parts.count == 2, let g = Catalog.game(parts[0]), let l = GameLanguage.of(parts[1]) {
+                Task {
+                    for _ in 0..<20 where library.languages(of: g).isEmpty { try? await Task.sleep(for: .milliseconds(500)) }   // ScummVM is asked at launch
+                    library.setLanguage(l, for: g)
+                    try? await Task.sleep(for: .seconds(3))
+                    said("set \(arg) -> " + state(g))
+                }
+            }
+        }
+        if let arg = DevArgs.value("-gog-install") {
+            let parts = arg.split(separator: ":").map(String.init)
+            if let g = Catalog.game(parts[0]) {
+                Task {
+                    let gog = GOGAccount.shared
+                    await gog.refresh()
+                    await gog.checkOwnership(of: g)
+                    await gog.measure(g)
+                    said("gog \(arg): connected \(gog.connected), owns \(gog.owns(g)), GOG has \(gog.languages(g).map(\.code))")
+                    if parts.count == 2, let l = GameLanguage.of(parts[1]) { gog.choose(l, for: g) }
+                    // Over a copy that's here, as the Language dialog's Download does (the saves go aside).
+                    if library.isOnDevice(g) {
+                        await Upgrades.otherLanguage(g, in: library)
+                        said("gog \(arg): in place of the copy here -> " + state(g) + ", saves aside: \(OldSaves.newestMoved(g)?.note.edition ?? "none")")
+                    } else {
+                        let outcome = await gog.install(g, into: library)
+                        said("gog \(arg): \(outcome) -> " + state(g))
+                    }
+                }
+            }
+        }
+        // `-prefer <code>` sets the preferred game language, as Setup's choice does. `-gog-choose
+        // <game>:<code>` picks a language for one game not yet installed, as its Language button
+        // (its page's, or its line's in your GOG games) does: that game's alone.
+        if let l = GameLanguage.of(DevArgs.value("-prefer")) {
+            GOGAccount.shared.preferred = l
+            said("prefer \(l.code) -> preferred \(GameLanguage.preferred.code)")
+        }
+        if let parts = DevArgs.value("-gog-choose")?.split(separator: ":").map(String.init), parts.count == 2,
+           let g = Catalog.game(parts[0]), let l = GameLanguage.of(parts[1]) {
+            Task {
+                let gog = GOGAccount.shared
+                await gog.measure(g)
+                gog.choose(l, for: g)
+                said("choose \(parts[0]):\(l.code) -> comes in \(gog.language(for: g).code) of \(gog.languages(g).map(\.code)), preferred \(GameLanguage.preferred.code)")
+            }
+        }
         // `-reset <game>` / `-undo-reset <game>` press those buttons on launch.
         if let g = DevArgs.value("-reset").flatMap(Catalog.game) { library.resetProgress(g) }
         if let g = DevArgs.value("-undo-reset").flatMap(Catalog.game) { library.undoReset(g) }
@@ -119,6 +184,11 @@ enum DevLaunch {
             try? out.write(to: Paths.documents.appendingPathComponent("hint-context.txt"), atomically: true, encoding: .utf8)
         }
         if let price = DevArgs.value("-plus-preview") { Plus.previewPrice = price }
+        // `-buy-pass <game>` presses the offer's Hint Pass button (run from Xcode: bought through StoreKit's
+        // local store, Plus.storekit; with `-pass-fail`: the purchase failing). `-buy-plus` presses PointyClicky+'s (with `-plus-fail`: failing; `-pass-wait`, `-plus-wait`: left waiting for approval). (`-restore` presses Setup's Restore purchases: SettingsView.)
+        if let game = DevArgs.value("-buy-pass") { Task { NSLog("plus: -buy-pass %@ -> %@", game, "\(await Plus.shared.buyPass(game))") } }
+        if DevArgs.has("-buy-plus") { Task { NSLog("plus: -buy-plus -> %@", "\(await Plus.shared.buy())") } }
+
         if DevArgs.has("-home-upgrades") { Upgrades.forgetShownOnHome() }
         // `-bring-back <game>` presses "Bring back your … saves" (and its confirm).
         if let g = DevArgs.value("-bring-back").flatMap(Catalog.game) {

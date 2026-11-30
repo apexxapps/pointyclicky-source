@@ -51,6 +51,10 @@ enum GOGContent {
         let timestamp: String     // gen 1's build timestamp (its secure link's path)
         let root: String          // the keep list's root in the build ("" at the top)
         let files: [File]         // only those kept
+        /// The language these files are in (English when the build hasn't the one asked for),
+        /// and every language the build has files of its own for (English first; none: no choice).
+        var language = GameLanguage.english
+        var languages: [GameLanguage] = []
         var bytes: Int64 { files.reduce(0) { $0 + $1.size } }
         var download: Int64 { files.reduce(0) { $0 + $1.download } }
     }
@@ -70,13 +74,13 @@ enum GOGContent {
         }
     }
 
-    /// Games fetched this way: a keep list, sold by GOG, and GOG's own game
-    /// (not a goodie, as Broken Sword's original or The 7th Guest's legacy
-    /// version are: those stay on the installer route).
-    static func suits(_ game: Game) -> Bool {
-        guard !game.keep.isEmpty, game.gogID != nil else { return false }
-        if game.storeHow != nil, game.gogFiles.isEmpty { return false }
-        if let first = game.gogFiles.first, !GOGAccount.installers.contains(first) { return false }
+    /// Games fetched this way from one of their GOG products (Game.gogProducts): a keep
+    /// list, and the product's own game (not a goodie, as Broken Sword's original or the
+    /// 25th Anniversary Editions' legacy versions are: those stay on the installer route,
+    /// while Simon's and The 7th Guest's delisted originals come this way).
+    static func suits(_ game: Game, _ product: GOGProduct) -> Bool {
+        guard !game.keep.isEmpty, !product.closed else { return false }
+        if let first = product.files.first, !GOGAccount.installers.contains(first) { return false }
         return true
     }
 
@@ -160,9 +164,27 @@ enum GOGContent {
         return j
     }
 
-    /// Depots in English (or any language).
-    static func english(_ langs: [String]) -> Bool {
-        langs.contains { ["*", "en", "en-us", "english", "neutral"].contains($0.lowercased()) }
+    /// A depot's files are for this language: GOG names it, or the depot is for every language.
+    static func speaks(_ langs: [String], _ language: GameLanguage) -> Bool {
+        GameLanguage.everyone(langs) || language.among(langs)
+    }
+
+    /// The languages a build offers as a choice, from its depots' language lists (GOG's own
+    /// depots left out): each one whose depots differ from English's, English first. A build
+    /// with one copy for every language (Beneath a Steel Sky's: one depot naming seven)
+    /// offers none: that copy's languages are switched in the game (Library.languages).
+    static func languages(ofDepots depots: [[String]]) -> [GameLanguage] {
+        func set(_ l: GameLanguage) -> [Int] { depots.indices.filter { speaks(depots[$0], l) } }
+        let english = set(.english)
+        let others = GameLanguage.all.filter { l in
+            l != .english && depots.contains { l.among($0) } && set(l) != english
+        }
+        return others.isEmpty ? [] : [.english] + others
+    }
+
+    /// The language a build is fetched in: the one asked for when it's on offer, else English.
+    static func language(_ wanted: GameLanguage, ofDepots depots: [[String]]) -> GameLanguage {
+        languages(ofDepots: depots).contains(wanted) ? wanted : .english
     }
 
     /// A gen 2 depot manifest's files (support files and directories left out).
@@ -220,22 +242,48 @@ enum GOGContent {
     /// can't tell: every Sierra game in a pack has one).
     /// The game list's id (the pack's) stays the one owned; owning a pack is
     /// owning the games in it, which is what the secure link asks.
-    static func plan(for game: Game) async throws -> Plan {
-        guard let product = game.gogID, !game.keep.isEmpty else { throw Problem.noFiles }
-        do { return try await plan(product: product, game: game) } catch {
+    ///
+    /// `from`: which of the game's GOG products (GOGAccount.product(of:): the
+    /// one the account holds).
+    ///
+    /// `language`: the copy asked for, where the build has one of its own
+    /// (languages(ofDepots:)); English otherwise, and when that copy hasn't the
+    /// keep list's files. The plan says which it is.
+    static func plan(for game: Game, from: GOGProduct, language: GameLanguage = .english) async throws -> Plan {
+        let product = from.id
+        guard !game.keep.isEmpty else { throw Problem.noFiles }
+        do { return try await plan(product: product, game: game, language: language) } catch {
             let included = (try? await includedGames(in: product)) ?? []
             guard !included.isEmpty else { throw error }
             for id in included.sorted(by: { names(game, $0) && !names(game, $1) }) {
-                if let p = try? await plan(product: id, game: game), names(game, id) || holdsSignature(p, game) { return p }
+                if let p = try? await plan(product: id, game: game, language: language), names(game, id) || holdsSignature(p, game) { return p }
             }
             throw error
         }
     }
 
-    private static func plan(product: Int, game: Game) async throws -> Plan {
+    /// The game's plan in each language GOG has files of its own for: English first, then
+    /// each other language whose kept files really differ from English's (depots that
+    /// differ only in what the keep list leaves out are one copy: no choice).
+    /// One plan, English's: no choice before the download.
+    static func plans(for game: Game, from: GOGProduct) async throws -> [Plan] {
+        let english = try await plan(for: game, from: from)
+        var all = [english]
+        for l in english.languages where l != .english {
+            if let p = try? await plan(for: game, from: from, language: l), p.language == l, p.files != english.files { all.append(p) }
+        }
+        return all
+    }
+
+    private static func plan(product: Int, game: Game, language: GameLanguage) async throws -> Plan {
         var last: Error = Problem.noBuild
         for os in ["windows", "osx"] {
-            do { return try await plan(product: product, os: os, game: game) } catch { last = error }
+            do {
+                // Another language's copy that hasn't the keep list's files is no reason to
+                // leave the build: the English one, as before there was a choice.
+                if language != .english, let p = try? await plan(product: product, os: os, game: game, language: language) { return p }
+                return try await plan(product: product, os: os, game: game)
+            } catch { last = error }
         }
         throw last
     }
@@ -261,7 +309,7 @@ enum GOGContent {
         game.signed(by: Set(plan.files.map { ($0.path.split(separator: "/").last.map(String.init) ?? $0.path).lowercased() }))
     }
 
-    static func plan(product: Int, os: String, game: Game) async throws -> Plan {
+    static func plan(product: Int, os: String, game: Game, language wanted: GameLanguage = .english) async throws -> Plan {
         let builds = try json(try await fetch(buildsURL(product, os: os)))
         let items = (builds["items"] as? [[String: Any]]) ?? []
         guard let build = items.first(where: { $0["branch"] is NSNull || $0["branch"] == nil }) ?? items.first,
@@ -269,19 +317,25 @@ enum GOGContent {
         let generation = (build["generation"] as? Int) ?? 2
         let manifest = try json(try await fetch(link))
         var all: [File] = [], timestamp = ""
+        // The game's own depots (not GOG's, not another product's), each with the languages GOG names for it.
+        let depots: [[String: Any]]
         if generation == 2 {
             let base = "\(manifest["baseProductId"] ?? product)"
-            for d in (manifest["depots"] as? [[String: Any]]) ?? [] {
-                guard (d["isGogDepot"] as? Bool) != true, english((d["languages"] as? [String]) ?? []),
-                      "\(d["productId"] ?? base)" == base, let hash = d["manifest"] as? String else { continue }
-                all += files(fromDepot: try json(try await fetch(metaURL(hash))))
+            depots = ((manifest["depots"] as? [[String: Any]]) ?? []).filter {
+                ($0["isGogDepot"] as? Bool) != true && "\($0["productId"] ?? base)" == base && $0["manifest"] is String
             }
         } else {
             guard let p = manifest["product"] as? [String: Any] else { throw Problem.notJSON }
             timestamp = "\(p["timestamp"] ?? "")"
-            for d in (p["depots"] as? [[String: Any]]) ?? [] {
-                guard let name = d["manifest"] as? String, english((d["languages"] as? [String]) ?? []),
-                      let game = (d["gameIDs"] as? [Any])?.first else { continue }
+            depots = ((p["depots"] as? [[String: Any]]) ?? []).filter { $0["manifest"] is String && ($0["gameIDs"] as? [Any])?.first != nil }
+        }
+        let spoken = depots.map { ($0["languages"] as? [String]) ?? [] }
+        let language = Self.language(wanted, ofDepots: spoken)
+        for (d, langs) in zip(depots, spoken) where speaks(langs, language) {
+            guard let name = d["manifest"] as? String else { continue }
+            if generation == 2 {
+                all += files(fromDepot: try json(try await fetch(metaURL(name))))
+            } else if let game = (d["gameIDs"] as? [Any])?.first {
                 let url = URL(string: "https://gog-cdn-fastly.gog.com/content-system/v1/manifests/\(game)/\(os)/\(timestamp)/\(name)")!
                 all += files(fromV1Depot: try json(try await fetch(url)))
             }
@@ -291,7 +345,8 @@ enum GOGContent {
         let keep = Set(kept)
         let files = all.filter { keep.contains($0.path) && $0.path.hasPrefix(root) }
         guard !files.isEmpty else { throw Problem.noFiles }
-        return Plan(productID: product, os: os, generation: generation, timestamp: timestamp, root: root, files: files)
+        return Plan(productID: product, os: os, generation: generation, timestamp: timestamp, root: root, files: files,
+                    language: language, languages: languages(ofDepots: spoken))
     }
 
     // MARK: Fetching
@@ -302,12 +357,17 @@ enum GOGContent {
 
     /// The whole thing, for GOGAccount.install. `.unavailable` means try the
     /// installer; every other outcome has been ended with Installer.finish.
-    @MainActor static func install(_ game: Game, into library: Library, account: GOGAccount) async -> Outcome {
+    @MainActor static func install(_ game: Game, from: GOGProduct, into library: Library, account: GOGAccount, language: GameLanguage = .english) async -> Outcome {
         let plan: Plan
-        do { plan = try await GOGContent.plan(for: game) } catch {
+        do { plan = try await GOGContent.plan(for: game, from: from, language: language) } catch {
             return .unavailable(error.localizedDescription)
         }
-        NSLog("GOGContent: \(game.id) from build gen\(plan.generation) (\(plan.os)): \(plan.files.count) files, \(plan.bytes / 1_000_000) MB, download \(plan.download / 1_000_000) MB")
+        // The build has the game, but not in the language asked for: GOG's installers may (GOGAccount's own route).
+        if plan.language != language, plan.languages.isEmpty, await account.hasInstaller(game, in: language) {
+            return .unavailable("the build is \(plan.language.name) only")
+        }
+        Installer.expect(InstallOrigin(route: .gog, language: plan.language.code), for: game.id)    // the language that is coming, said by the plan
+        NSLog("GOGContent: \(game.id) from build gen\(plan.generation) (\(plan.os)) in \(plan.language.code): \(plan.files.count) files, \(plan.bytes / 1_000_000) MB, download \(plan.download / 1_000_000) MB")
         account.measured(game, bytes: plan.download)
         // Room for the files; the importer's move after is on the same volume (no copy).
         if let short = Installer.noRoom(for: plan.bytes) {
@@ -356,6 +416,15 @@ enum GOGContent {
         return .installed
     }
 
+    /// A generation 1 file's pieces: its bytes within main.bin, in order, none left out, none twice.
+    /// 8 MiB a piece, four in flight: each piece is held whole in memory, and the bar moves once
+    /// per batch. At 64 MiB, Larry 6's 508 MB RESOURCE.AUD asked for 256 MB at once: more than an
+    /// Android app's heap, and the install stood at 4% for good (a player, 29 Nov 2026).
+    static let pieceSize: Int64 = 8 << 20
+    static func ranges(of size: Int64, at offset: Int64) -> [ClosedRange<Int64>] {
+        stride(from: Int64(0), to: size, by: Int64.Stride(pieceSize)).map { (offset + $0)...(offset + min($0 + pieceSize, size) - 1) }
+    }
+
     /// One file: its chunks (gen 2) or its byte ranges (gen 1), in order,
     /// to `<name>.part`, checked, then renamed. Four pieces in flight.
     private static func fetch(_ file: File, to target: URL, gameID: String, generation: Int, endpoints: [Endpoint],
@@ -375,13 +444,7 @@ enum GOGContent {
         if generation == 2 {
             pieces = file.chunks.map { Piece(sub: galaxyPath($0.compressedMd5), range: nil, chunk: $0, bytes: $0.compressedSize) }
         } else {
-            let step: Int64 = 64 << 20
-            var at: Int64 = 0
-            while at < file.size {
-                let n = min(step, file.size - at)
-                pieces.append(Piece(sub: "main.bin", range: (file.offset + at)...(file.offset + at + n - 1), chunk: nil, bytes: n))
-                at += n
-            }
+            pieces = ranges(of: file.size, at: file.offset).map { Piece(sub: "main.bin", range: $0, chunk: nil, bytes: Int64($0.count)) }
         }
         var written: Int64 = 0
         var index = 0

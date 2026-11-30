@@ -172,6 +172,45 @@ enum Paths {
         (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
     }
 
+    // MARK: One folder is one game (up to 1.4.7 games with the same short title shared one)
+
+    /// Up to 1.4.7 games whose short titles are the same (the three Kyrandias,
+    /// the two Indiana Joneses) were filed in one folder: each install replaced
+    /// the last one's Game files, their saves sat together, and at the next
+    /// launch the library kept one of them by chance. `root` is such a folder,
+    /// `game` the one its Game files are and `sharers` every game that had its
+    /// name (Library.rescan): each game's things go to its own folder
+    /// (`folder`), by rename, nothing overwritten or deleted (adopt).
+    /// Saves and their pictures carry their game's name. Journals and the
+    /// edition stamp don't: they go with the game whose files are here, unless
+    /// it has no save here and exactly one other game has (then they're that one's).
+    nonisolated static func separate(_ root: URL, holding game: Game, sharers: [Game], folder: (Game) -> URL = Paths.root(for:)) {
+        let saves = root.appendingPathComponent(savesFolder)
+        func same(_ a: URL, _ b: URL) -> Bool { a.standardizedFileURL.path.lowercased() == b.standardizedFileURL.path.lowercased() }
+        func own(_ g: Game) -> [String] {
+            SaveFiles.files(gameID: g.id, in: saves).flatMap { slot, file in
+                [savesFolder + "/" + file.lastPathComponent, SaveFiles.picture(slot, gameID: g.id)]
+            }
+        }
+        let mine = own(game)
+        let others = sharers.filter { $0.id != game.id }.map { (game: $0, files: own($0)) }.filter { !$0.files.isEmpty }
+        let journalsOf = mine.isEmpty && others.count == 1 ? others[0].game : game
+        let journals = [journalFolder, savesFolder + "/" + Edition.file]
+        func move(_ paths: [String], to g: Game) {
+            let dest = folder(g)
+            guard !same(dest, root) else { return }
+            for path in paths { adopt(root.appendingPathComponent(path), as: dest.appendingPathComponent(path)) }
+            NSLog("Paths: %@ had %@'s things in it; moved to %@", root.lastPathComponent, g.id, dest.lastPathComponent)
+        }
+        for other in others { move(other.files + (journalsOf.id == other.game.id ? journals : []), to: other.game) }
+        // The game's own: the whole folder, unless another's saves live on in it (this is that game's folder).
+        if others.contains(where: { same(folder($0.game), root) }) {
+            move([gameFolder] + mine + (journalsOf.id == game.id ? journals : []), to: game)
+        } else if !same(folder(game), root) {
+            adopt(root, as: folder(game))
+        }
+    }
+
     // MARK: The first layout (before 4 Nov 2026): Games/<id>, one Saves/, journals in App Support.
 
     static let legacyGames = documents.appendingPathComponent("Games")

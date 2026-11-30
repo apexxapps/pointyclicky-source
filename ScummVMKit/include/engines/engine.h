@@ -821,6 +821,36 @@ public:
 #define ChainedGamesMan ChainedGamesManager::instance()
 /** @} */
 /** Current workaround for MidiEmu & error(). */ //FIXME
+/**
+ * PointyClicky: what a hosted engine tells its host (ScummVMKit/bridge/pt_host.cpp
+ * reads them; nothing here changes an engine on its own).
+ *
+ * A save an engine has accepted but writes at its next safe moment (the Coktel
+ * games write between two frames of a screen's own loop): the host waits for
+ * it before it looks for the file, and hears if it was given up.
+ */
+namespace PtHost {
+/** The engine will write the save it has just accepted within `ms`. */
+void deferSave(uint32 ms);
+/** The deferred save was written (or given up: the host reports a failed save). */
+void deferredSaveDone(bool written);
+/**
+ * A game's own Save or Restore button asked for ScummVM's save chooser, which a
+ * hosted engine never shows (gui/saveload.cpp answers "cancelled"): the host is
+ * told, and does its own quick save or quick load.
+ */
+bool gameAsked(bool save);   // false: this host has no answer (pt_gameAskedHandler unset), nothing changes
+}
+extern "C" {
+/** 1 while an accepted save is still to be written (the host waits), else 0. */
+int pt_deferredSave(void);
+/** 1, once, if the last deferred save was given up. */
+int pt_deferredSaveFailed(void);
+/** The host's answer to PtHost::gameAsked (engine thread; save: 1 a save, 0 a restore). Unset: no answer. */
+typedef void (*PtGameAskedHandler)(int save);
+extern PtGameAskedHandler pt_gameAskedHandler;
+}
+
 extern Engine *g_engine;
 /** @} */
 #endif

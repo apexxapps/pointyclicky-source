@@ -39,6 +39,7 @@ class PointyClickyApp : Application() {
         ScummVMEngine.install(this)     // the engine's filesystem is Paths' root; detection and saves ask it
         GameAudio.start(this)
         AppProof.start(this)
+        app.apexx.pointyclicky.hints.Ledger.start(this)   // this phone's name for its free count (FreePuzzles)
         Plus.start(this)                // listen for Play purchases from the first moment
         Usage.entitled = { Plus.entitled }
         DownloadKeeper.start(this)

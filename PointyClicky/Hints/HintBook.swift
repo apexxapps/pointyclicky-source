@@ -208,6 +208,20 @@ struct HintBook: Codable, ShelfItem {
     var forks: [Fork] = []
     /// (v2) What the game settles at a new game.
     var facts: [Fact] = []
+    /// (v2) The items the steps' `needs` name, lowercased -> the game's own numbers for each
+    /// (every item the game calls that, read from its data by books.py): how a needed item
+    /// is told, in every language (HintMatcher.carries; docs/HINTS.md). A book without it
+    /// reads names only.
+    var items: [String: [Int]] = [:]
+    /// An item's numbers as a book writes them: a list, or one number alone (Sam & Max's
+    /// book of 28 Nov 2026, published before the lists).
+    private struct Numbers: Decodable {
+        let all: [Int]
+        init(from d: Decoder) throws {
+            let c = try d.singleValueContainer()
+            all = try (try? c.decode([Int].self)) ?? [c.decode(Int.self)]
+        }
+    }
     let chapters: [Chapter]
     let steps: [Step]
 
@@ -222,6 +236,7 @@ struct HintBook: Codable, ShelfItem {
         chaptersClose = try c.decodeIfPresent(Bool.self, forKey: .chaptersClose) ?? false
         forks = try c.decodeIfPresent([Fork].self, forKey: .forks) ?? []
         facts = try c.decodeIfPresent([Fact].self, forKey: .facts) ?? []
+        items = Dictionary((try c.decodeIfPresent([String: Numbers].self, forKey: .items) ?? [:]).map { ($0.key.lowercased(), $0.value.all) }) { a, _ in a }
         chapters = try c.decode([Chapter].self, forKey: .chapters)
         steps = try c.decode([Step].self, forKey: .steps)
         // A v1 book's paths: the fork `path`, decided the old way (unless the book declares one).

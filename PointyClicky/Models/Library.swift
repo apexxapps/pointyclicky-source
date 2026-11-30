@@ -52,7 +52,6 @@ final class Library {
     func rescan() -> [Game] {
         // Without a catalogue nothing can be recognised; don't mistake that for games gone.
         guard !Catalog.isEmpty else { return [] }
-        let fm = FileManager.default
         var found: [Game] = []
         var present: Set<String> = []
         // Folders the library already filed keep their game: the import used
@@ -61,10 +60,19 @@ final class Library {
         // the next launch, and so could Sierra's and Coktel's games).
         let filed = Dictionary(owned.values.map { ($0.folder, $0.gameID) }, uniquingKeysWith: { a, _ in a })
         for root in Paths.gameRoots {
-            let known = filed[root.lastPathComponent].flatMap(Catalog.game)
-            guard let game = known ?? Installer.detect(in: root.appendingPathComponent(Paths.gameFolder)) else { continue }
-            if root.lastPathComponent != game.folderName, !fm.fileExists(atPath: Paths.root(for: game).path) {
-                try? fm.moveItem(at: root, to: Paths.root(for: game))
+            let name = root.lastPathComponent, files = root.appendingPathComponent(Paths.gameFolder)
+            let known = filed[name].flatMap(Catalog.game)
+            // A folder games with the same short title were all filed in, up to 1.4.7 (the
+            // three Kyrandias, the two Indiana Joneses: each install replaced the last one's
+            // files, and the record names any of them): its files say whose it is, and each
+            // game's saves go to its own folder (Paths.separate).
+            let sharers = Catalog.sharers(ofFolder: name)
+            guard let game = Installer.detect(in: files, among: sharers) ?? known ?? Installer.detect(in: files) else { continue }
+            if !sharers.isEmpty {
+                Paths.separate(root, holding: game, sharers: sharers)
+            } else if name != game.folderName {
+                // A folder under another name takes the game's own; what is already there stays (adopt).
+                Paths.adopt(root, as: Paths.root(for: game))
             }
             present.insert(game.id)
             // Files laid out before a game had layout rules get moved where it expects them (does nothing once in place).
@@ -72,7 +80,10 @@ final class Library {
             // Games installed before the keep lists (or before a list changed): trimmed once.
             Trim.onceForInstalled(game)
             if !Addons.missing(for: game).isEmpty { Task { await Addons.fetch(for: game) } }
-            if !isOnDevice(game) { markInstalled(game, folder: game.folderName); found.append(game) }
+            let new = !isOnDevice(game)
+            // (A folder that took its game's name is recorded under it: `filed` goes by the record.)
+            if new || owned[game.id]?.folder != game.folderName { markInstalled(game, folder: game.folderName) }
+            if new { found.append(game) }
         }
         let gone = owned.keys.filter { !present.contains($0) }
         if !gone.isEmpty { for id in gone { owned[id] = nil }; persist() }
@@ -266,12 +277,13 @@ final class Library {
         sizeCache[game.id] = nil; featureCache[game.id] = nil
         if var entry = owned[game.id] {
             entry.onDevice = true; entry.folder = folder
-            if let origin { entry.origin = origin; entry.copy = nil; entry.placedAt = .now }
+            // New files: their language is the one asked of GOG, until ScummVM has looked (identifyCopies).
+            if let origin { entry.origin = origin; entry.copy = nil; entry.placedAt = .now; entry.language = origin.language; entry.languages = nil }
             owned[game.id] = entry
         } else {
             owned[game.id] = InstalledGame(gameID: game.id, installedAt: .now, folder: folder,
                                            lastPlayed: nil, totalPlayTime: 0, onDevice: true, origin: origin,
-                                           placedAt: origin == nil ? nil : .now)
+                                           placedAt: origin == nil ? nil : .now, language: origin?.language)
         }
         persist()
     }
@@ -294,14 +306,32 @@ final class Library {
         guard !identifying else { return }
         identifying = true
         defer { identifying = false }
-        let games = self.games.filter { owned[$0.id]?.copy == nil }
+        // (A copy identified before the library kept its languages is asked once more, for those alone.)
+        // And one whose language was just changed, for the copy ScummVM names in that language.
+        let games = self.games.filter { owned[$0.id]?.copy == nil || owned[$0.id]?.languages == nil || relook.contains($0.id) }
         guard !games.isEmpty else { return }
+        relook = []
         let folders = games.map { Paths.game(for: $0) }
         let found = await Task.detached(priority: .utility) { ScummVMDetection.detect(folders) }.value
         var changed = false
         for (game, copies) in zip(games, found) {
             // ScummVM sees the game it was filed as (a folder can hold a demo or an add-on too).
-            guard let copy = copies.first(where: { $0.game == game.id }) ?? copies.first, var entry = owned[game.id] else { continue }
+            let mine = copies.contains { $0.game == game.id } ? copies.filter { $0.game == game.id } : copies
+            guard let first = mine.first, var entry = owned[game.id] else { continue }
+            // The languages it can be played in: one of ScummVM's answers each, or the engine's own switch.
+            let fresh = entry.copy == nil
+            entry.languages = GameLanguage.playable(mine)
+            let speaks = GameLanguage.ordered(entry.languages ?? []).map(\.code)
+            if !fresh {
+                // An identified copy stays as it was named, unless the player has chosen one of its languages since.
+                if let chosen = entry.language, let match = mine.first(where: { GameLanguage.of($0.language)?.code == chosen }) { entry.copy = match }
+                owned[game.id] = entry; changed = true; continue
+            }
+            // Newly placed files: the language asked of GOG holds if the copy has it; if ScummVM
+            // names others and not that one, the copy is what it is (language(of:) reads it off).
+            // (A copy ScummVM names no language for is taken at GOG's word.)
+            if let asked = entry.language, !speaks.isEmpty, !speaks.contains(asked) { entry.language = nil }
+            let copy = mine.first { GameLanguage.of($0.language)?.code == entry.language } ?? first
             entry.copy = copy
             owned[game.id] = entry
             changed = true
@@ -311,6 +341,45 @@ final class Library {
         if changed { persist() }
     }
     @ObservationIgnored private var identifying = false
+    @ObservationIgnored private var relook: Set<String> = []
+
+    // MARK: Languages (docs/LANGUAGES.md)
+
+    /// The language this game is played in here: the one chosen, else the copy's own as ScummVM
+    /// names it, else English. What its page says, and what NudgeAI answers in.
+    func language(of game: Game) -> GameLanguage {
+        guard let entry = owned[game.id] else { return .english }
+        return entry.language.flatMap(GameLanguage.of) ?? GameLanguage.of(entry.copy?.language) ?? .english
+    }
+    /// The languages the copy here can be played in, where there are two or more (English first when it has it).
+    func languages(of game: Game) -> [GameLanguage] {
+        let all = GameLanguage.ordered(owned[game.id]?.languages ?? [])
+        return all.count > 1 ? all : []
+    }
+    /// The start's word for the language (ScummVM's `--language`, in the copy's own code):
+    /// the one chosen among those a copy holds; or a copy's one language when that isn't
+    /// English, which is what ScummVM's launcher sets for it (without it Broken Sword,
+    /// Simon and Kyrandia put English text and letters over a German copy's speech).
+    /// An English copy, and one ScummVM names no language for, starts as it always has.
+    func startLanguage(of game: Game) -> String? {
+        guard let entry = owned[game.id] else { return nil }
+        if let chosen = entry.language, languages(of: game).count > 1,
+           let own = entry.languages?.first(where: { GameLanguage.of($0)?.code == chosen }) { return own }
+        if let own = entry.copy?.language, let l = GameLanguage.of(own), l != .english { return own }
+        return nil
+    }
+
+    /// The player's choice among the languages the copy here holds: this game's alone (Setup's
+    /// preferred language is not touched). Saves are not touched.
+    /// ScummVM is asked again which copy this is, in that language (Your version).
+    @MainActor func setLanguage(_ language: GameLanguage, for game: Game) {
+        guard var entry = owned[game.id], languages(of: game).contains(language) else { return }
+        entry.language = language.code
+        owned[game.id] = entry
+        persist()
+        relook.insert(game.id)
+        Task { await identifyCopies() }
+    }
 
     /// Takes the game out of the library and frees the space: the Game files
     /// go, the folder with its saves and journal stays, so adding the game

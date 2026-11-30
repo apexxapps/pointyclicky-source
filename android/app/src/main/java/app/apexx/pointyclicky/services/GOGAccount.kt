@@ -8,12 +8,16 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.models.Catalog
+import app.apexx.pointyclicky.components.LanguageWords
+import app.apexx.pointyclicky.models.GOGProduct
 import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.GameLanguage
 import app.apexx.pointyclicky.models.GameSource
 import app.apexx.pointyclicky.models.InstallOrigin
 import app.apexx.pointyclicky.models.Installs
@@ -39,8 +43,15 @@ import javax.crypto.spec.GCMParameterSpec
 /** What a GOG install came to. */
 enum class GOGInstallOutcome { Installed, NoFile, Failed }
 
-/** The game's GOG product id, from the game list's source. */
+/** The game's GOG product id, from the game list's source: the one GOG sells (the shop's link
+ *  and price). Ownership and installs ask `gogProducts` through GOGAccount.held. */
 val Game.gogID: Int? get() = (source as? GameSource.Shop)?.gogID ?: freeOnGOG
+
+/** Every GOG product that gives this game, in the list's order: the one it sells, with the
+ *  game's `gog_files` (and nothing to install where `store_how` says its installers are the wrong
+ *  game and no goodie is named), then `gog_also`'s. */
+val Game.gogProducts: List<GOGProduct>
+    get() = listOfNotNull(gogID?.let { GOGProduct(it, gogFiles, closed = storeHow != null && gogFiles.isEmpty()) }) + gogAlso
 
 /** The player's GOG account, connected once in Setup (or on Add): then the games they own on GOG
  *  install from their library with a tap. GOG Galaxy's own client id, signed in on GOG's own page
@@ -89,8 +100,16 @@ object GOGAccount {
     private val files = mutableStateMapOf<Int, Pick?>()
     /** What installing each game from GOG downloads, by game id, once GOG has said. */
     private val downloads = mutableStateMapOf<String, Long>()
-    private val measuring = HashSet<String>()
+    /** The languages GOG has each game in, with what each downloads, by game id, once GOG has
+     *  said (measure): one or none, no choice. */
+    private val offered = mutableStateMapOf<String, List<Pair<GameLanguage, Long>>>()
+    /** The language chosen for one game not yet installed, by game id (this run): that game's
+     *  alone, over Setup's preferred language (`preferred`). */
+    private val chosen = mutableStateMapOf<String, GameLanguage>()
+    private val measuring = HashMap<String, CompletableDeferred<Unit>>()
     private var fake by mutableStateOf(false)
+    /** The tokens are a file's, for this run (`-gog-token-file`): never kept, never refreshed. */
+    private var borrowed = false
     private var tokensKnown by mutableStateOf(false)
     val connected: Boolean get() = tokensKnown || fake
 
@@ -111,14 +130,27 @@ object GOGAccount {
      *  called once MainActivity has read the launch's extras, which come after the process starts
      *  (iOS has its arguments from the first moment). */
     fun devLaunch() {
-        if (app.apexx.pointyclicky.BuildConfig.DEBUG && DevArgs.has("-gog-fake")) { fake = true; username = "guybrush"; fillFake() }
+        if (!app.apexx.pointyclicky.BuildConfig.DEBUG) return
+        if (DevArgs.has("-gog-fake")) { fake = true; username = "guybrush"; fillFake() }
+        // `-gog-token-file <name>`: signed in for this run with a GOG token reply kept in a file in
+        // the dev mailbox, for a real install without the sign-in page. Never written to the
+        // Vault, never refreshed from here (GOG's refresh uses the token up: the file's keeper
+        // refreshes it), so a stale one is simply not signed in.
+        DevArgs.paths("-gog-token-file").firstOrNull()?.let { file ->
+            val t = runCatching { Tokens.reply(JSONObject(file.readText()), now = file.lastModified()) }.getOrNull() ?: return@let
+            if (t.expires > System.currentTimeMillis() + 300_000) { tokens = t; tokensKnown = true; borrowed = true }
+        }
     }
 
-    /** The made-up library (the feed may land after launch, so it's filled again on refresh). */
+    /** The made-up library (the feed may land after launch, so it's filled again on refresh).
+     *  `-gog-own <game>` adds one, to see the GOG screen find a purchase; `-gog-owns a,b,c` is the whole library:
+     *  each a game (the product the list sells) or a GOG product id (`1207658699`: an account that
+     *  holds only Simon the Sorcerer's delisted original). */
     private fun fillFake() {
-        val ids = listOf("monkey", "monkey2", "tentacle", "ft", "simon1", "samnmax").mapNotNull { Catalog.game(it)?.gogID }.toMutableSet()
-        DevArgs.value("-gog-own")?.let(Catalog::game)?.gogID?.let { ids += it }
-        owned = ids
+        val games = DevArgs.value("-gog-owns")?.split(",")?.filter { it.isNotEmpty() } ?: listOf("monkey", "monkey2", "tentacle", "ft", "simon1", "samnmax")
+        val all = games.mapNotNull { it.toIntOrNull() ?: Catalog.game(it)?.gogID }.toMutableSet()
+        DevArgs.value("-gog-own")?.let(Catalog::game)?.gogID?.let { all += it }
+        own(all)
     }
 
     // MARK: Connecting
@@ -133,7 +165,7 @@ object GOGAccount {
     }
 
     fun disconnect() {
-        tokens = null; tokensKnown = false; username = null; owned = emptySet(); files.clear(); downloads.clear(); fake = false; lost = false
+        tokens = null; tokensKnown = false; username = null; owned = emptySet(); files.clear(); downloads.clear(); offered.clear(); chosen.clear(); fake = false; lost = false
         Vault.delete()
         Prefs.remove(NAME_KEY); Prefs.remove(OWNED_KEY)
     }
@@ -144,21 +176,51 @@ object GOGAccount {
         if (!connected) return
         runCatching { getJSON(userURL) }.getOrNull()?.optString("username")?.takeIf { it.isNotEmpty() }?.let { username = it; Prefs.set(NAME_KEY, it) }
         runCatching { getJSON(ownedURL) }.getOrNull()?.optJSONArray("owned")?.let { a ->
-            owned = (0 until a.length()).map(a::getInt).toSet()
+            own((0 until a.length()).map(a::getInt).toSet())
             Prefs.set(OWNED_KEY, a.toString())
         }
     }
 
     // MARK: Games
 
-    /** Asks GOG about one game directly: the owned list lags a purchase by a minute or two. */
+    /** Asks GOG about one game directly. The owned-games list lags a minute or two behind a
+     *  purchase (the studio's MI2 test, 10 Nov 2026); a product's own details answer for an account as
+     *  soon as it owns it, and with nothing that reads before (an empty list, 29 Nov 2026). Each
+     *  of the game's products is asked, in the list's order, until one is owned. */
     suspend fun checkOwnership(game: Game) {
-        val id = game.gogID ?: return
-        if (!connected || id in owned) return
-        if (runCatching { getJSON("https://embed.gog.com/account/gameDetails/$id.json") }.isSuccess) owned = owned + id
+        if (!connected || held(game) != null) return
+        for (product in game.gogProducts) {
+            // (An empty list is no JSON object: `getJSON` throws on it, as iOS's decoding does.)
+            if (runCatching { getJSON("https://embed.gog.com/account/gameDetails/${product.id}.json") }.isSuccess) {
+                own(owned + product.id)
+                return
+            }
+        }
     }
 
-    fun owns(game: Game): Boolean = game.gogID?.let { it in owned } ?: false
+    /** The one rule for "which GOG product does this account hold for this game": the first of
+     *  the game's products (Game.gogProducts: the one the list sells, then `gog_also`) that it
+     *  owns. Everything that asks whether a game is owned, or what to install it from, asks here. */
+    fun held(products: List<GOGProduct>, owned: Set<Int>): GOGProduct? = products.firstOrNull { it.id in owned }
+    fun held(game: Game): GOGProduct? = held(game.gogProducts, owned)
+
+    /** The product a question about this game is asked of: the one held, or, for a game not
+     *  owned, the one the list sells (what a purchase would bring). */
+    fun product(game: Game): GOGProduct? = held(game) ?: game.gogProducts.firstOrNull()
+
+    fun owns(game: Game): Boolean = held(game) != null
+
+    /** What the account owns, set here alone once it is running: a game whose held product
+     *  changed (the other edition bought, or gone) is measured again, since its languages and
+     *  size were another product's. */
+    private fun own(ids: Set<Int>) {
+        val before = owned
+        if (ids == before) return
+        owned = ids
+        for (game in Catalog.all) if (game.gogProducts.size > 1 && held(game.gogProducts, before) != held(game)) {
+            offered.remove(game.id); downloads.remove(game.id)
+        }
+    }
     /** The catalogue's games this account owns. */
     val ownedGames: List<Game> get() = Catalog.all.filter(::owns)
 
@@ -169,26 +231,131 @@ object GOGAccount {
     /** The file this game installs from, or null when GOG has none we can open. Asked once per
      *  product and remembered for the run. */
     suspend fun pick(game: Game): Pick? {
-        val id = game.gogID ?: return null
-        if (files.containsKey(id)) return files[id]
-        val product = runCatching { getJSON(productURL(id), auth = connected && !fake) }.getOrNull() ?: return null
-        val p = if (game.storeHow != null && game.gogFiles.isEmpty()) null else choose(product, game.gogFiles)
-        files[id] = p
+        val from = product(game) ?: return null
+        if (files.containsKey(from.id)) return files[from.id]
+        val product = product(from.id) ?: return null
+        // A game whose usual GOG download is the wrong one (it has its own store_how) never
+        // installs from GOG's installers by default: only from what its gog_files names (GOGProduct.closed).
+        val p = if (from.closed) null else choose(product, from.files)
+        files[from.id] = p
         return p
     }
+
+    /** GOG's answer about a product, asked once and kept for the run. */
+    private suspend fun product(id: Int): JSONObject? {
+        products[id]?.let { return it }
+        val product = runCatching { getJSON(productURL(id), auth = connected && !fake) }.getOrNull() ?: return null
+        products[id] = product
+        return product
+    }
+    private val products = HashMap<Int, JSONObject>()
+
+    // MARK: Languages (docs/LANGUAGES.md)
+
+    /** The languages GOG has this game in, where there is a choice (two or more, English first);
+     *  empty until GOG has said (measure), and for a game GOG has in one language or as one copy
+     *  that holds them all. */
+    fun languages(game: Game): List<GameLanguage> {
+        val all = offered[game.id]?.map { it.first } ?: emptyList()
+        return if (all.size > 1) all else emptyList()
+    }
+
+    /** Setup's "Game language" (GameLanguage.preferred keeps it), as the screens watch
+     *  it: the language a game comes in from GOG where GOG has that game in it, English where it
+     *  hasn't. Only the setting's own choice writes it. */
+    var preferred: GameLanguage
+        get() = preferredSeen.let { GameLanguage.preferred }
+        set(value) {
+            GameLanguage.preferred = value
+            preferredSeen++
+            for (id in offered.keys.toList()) Catalog.game(id)?.let(::size)      // other copies, other sizes
+        }
+    /** Counts the setting's changes, so a screen that read `preferred` is drawn again (iOS's
+     *  `access` / `withMutation` on the same value: the prefs file tells nobody). */
+    private var preferredSeen by mutableIntStateOf(0)
+
+    /** What a game not yet installed comes in from GOG, and how its row says it (the GOG sheet's
+     *  label, the game page's button): the one rule, for every install. */
+    data class Coming(
+        /** The language it will install in. */
+        val language: GameLanguage,
+        /** GOG has it as several copies: the language is a choice for this game. */
+        val choice: Boolean,
+        /** The preferred language, when it isn't English, none was chosen for this game and GOG
+         *  hasn't the game in it: said, so English is never a surprise. */
+        val lacks: GameLanguage?,
+    )
+
+    /** The rule: the language chosen for this game where GOG has it; else the preferred language
+     *  where GOG has the game in it; else English. `offered` is what GOG has it in, where there
+     *  is a choice (`languages`): empty for one copy. */
+    fun coming(offered: List<GameLanguage>, chosen: GameLanguage?, preferred: GameLanguage): Coming {
+        if (chosen != null) return Coming(if (chosen in offered) chosen else GameLanguage.english, offered.isNotEmpty(), null)
+        val language = if (offered.isEmpty()) GameLanguage.english else GameLanguage.first(offered, preferred)
+        return Coming(language, offered.isNotEmpty(), if (preferred != GameLanguage.english && language != preferred) preferred else null)
+    }
+
+    /** What this game would come in, once GOG has said which languages it has it in (measure);
+     *  null until then: nothing is claimed that GOG hasn't said. */
+    fun coming(game: Game): Coming? =
+        if (offered[game.id] == null) null else coming(languages(game), chosen[game.id], preferred)
+
+    /** The language this game would install in (`coming`'s rule; English until GOG has answered). */
+    fun language(game: Game): GameLanguage = coming(languages(game), chosen[game.id], preferred).language
+
+    /** The player's choice for one game: that game's alone, never the preferred language. */
+    fun choose(language: GameLanguage, game: Game) {
+        chosen[game.id] = language
+        size(game)                             // another copy, another size
+    }
+
+    /** The tests: the choice they made for a game, taken back (GOGAccountTest.swift's `forgetChoice`). */
+    internal fun forgetChoice(game: Game) { chosen.remove(game.id); size(game) }
 
     /** What installing this game from GOG downloads, in bytes: null until GOG has said. */
     fun downloadBytes(game: Game): Long? = downloads[game.id]
 
-    /** Asks GOG what installing this game downloads, the way `install` would fetch it. */
+    /** Asks GOG what installing this game downloads, the way `install` would fetch it, in each
+     *  language GOG has it in: the kept files' compressed bytes (GOGContent's plans), else the
+     *  installer's. Kept for the run once GOG has answered (asked again next time if it hasn't);
+     *  an install that takes the other route says its own (`measured`). Asked once at a time:
+     *  whoever asks meanwhile waits for the same answer (an install must know the languages). */
     suspend fun measure(game: Game) {
-        if (game.gogID == null || downloads[game.id] != null || game.id in measuring) return
-        measuring += game.id
-        try {
-            val plan = if (GOGContent.suits(game)) runCatching { GOGContent.plan(game) }.getOrNull() else null
-            if (plan != null && plan.download > 0) downloads[game.id] = plan.download
-            else pick(game)?.takeIf { it.bytes > 0 }?.let { downloads[game.id] = it.bytes }
-        } finally { measuring -= game.id }
+        if (product(game) == null || offered[game.id] != null) return
+        measuring[game.id]?.let { it.await(); return }
+        val running = CompletableDeferred<Unit>()
+        measuring[game.id] = running
+        try { ask(game) } finally { measuring.remove(game.id); running.complete(Unit) }
+    }
+
+    private suspend fun ask(game: Game) {
+        // Each language GOG has the game in, and its size: the kept files' plans, one a language;
+        // where the build is one language only, GOG's installers, which may still come in several (Myst's do).
+        var all: List<Pair<GameLanguage, Long>> = emptyList()
+        // Asked of the product the account holds (`product(game)`): another edition has other downloads.
+        val from = product(game) ?: return
+        val installers = if (!from.closed) product(from.id) else null
+        fun fromInstallers(languages: List<GameLanguage>): List<Pair<GameLanguage, Long>> =
+            if (installers == null) emptyList() else languages.mapNotNull { l -> choose(installers, from.files, l)?.let { l to it.bytes } }
+        val plans = if (GOGContent.suits(game, from)) runCatching { GOGContent.plans(game, from) }.getOrNull() else null
+        if (plans != null && plans[0].download > 0) {
+            all = plans.map { it.language to it.download }
+            if (plans.size == 1 && plans[0].languages.isEmpty() && installers != null)
+                all = all + fromInstallers(languages(installers, from.files).filter { it != GameLanguage.english })
+        } else if (installers != null) {
+            val languages = languages(installers, from.files)
+            all = fromInstallers(languages.ifEmpty { listOf(GameLanguage.english) })
+        }
+        if (all.isEmpty() || product(game) != from) return   // GOG hasn't answered, or the answer is another product's: asked again next time
+        offered[game.id] = all
+        size(game)
+    }
+
+    /** The size of the copy that would install: the chosen language's (or the preferred one's, or English's). */
+    private fun size(game: Game) {
+        val l = language(game)
+        val bytes = offered[game.id]?.firstOrNull { it.first == l }?.second ?: offered[game.id]?.firstOrNull()?.second
+        if (bytes != null && bytes > 0) downloads[game.id] = bytes
     }
 
     /** The route an install took knows its download exactly: that's the size from now on. */
@@ -196,13 +363,20 @@ object GOGAccount {
 
     /** Whether this game can come straight from GOG: null until asked. */
     fun installable(game: Game): Boolean? {
-        val id = game.gogID ?: return null
-        if (!files.containsKey(id)) return null
-        return files[id] != null
+        val from = product(game) ?: return null
+        if (!files.containsKey(from.id)) return null
+        return files[from.id] != null
     }
 
     /** Connected, owned, and not known to lack a file we can open. */
     fun canInstall(game: Game): Boolean = connected && owns(game) && installable(game) != false
+
+    /** The game's page shows Install from GOG, not the shop's button: `canInstall`, and also a
+     *  game owned as another product than the one on sale even once GOG is known to have no
+     *  download of it we can open (a tap says so, `install`'s own words): the shop's button would
+     *  sell the player a game they own. */
+    fun offersInstall(game: Game): Boolean =
+        canInstall(game) || (connected && held(game)?.let { it.id != game.gogID } == true)
 
     /** The owned games that could come in from GOG now. */
     fun waiting(library: Library): List<Game> = ownedGames.filter { !library.isOnDevice(it) && canInstall(it) }
@@ -210,15 +384,14 @@ object GOGAccount {
     val installers = listOf("mac", "linux", "windows")
 
     /** The game list's `gog_files`, in order: "mac", "linux" and "windows" are GOG's installers
-     *  (English first), anything else a goodie by its exact name. Absent: Mac, Linux, Windows. */
-    fun choose(product: JSONObject, wants: List<String>): Pick? {
+     *  (English first), anything else a goodie by its exact name. Absent: Mac, Linux, Windows.
+     *  `language`: the installer in that language where GOG has one, else English, else the first. */
+    fun choose(product: JSONObject, wants: List<String>, language: GameLanguage = GameLanguage.english): Pick? {
         val d = product.optJSONObject("downloads")
-        fun list(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }
-        fun filesOf(o: JSONObject) = list(o.optJSONArray("files"))
         for (want in wants.ifEmpty { installers }) {
             if (want in installers) {
-                val all = list(d?.optJSONArray("installers")).filter { it.optString("os") == want && filesOf(it).isNotEmpty() && (want == "windows" || filesOf(it).size == 1) }
-                val i = all.firstOrNull { it.optString("language") == "en" } ?: all.firstOrNull() ?: continue
+                val all = usable(list(d?.optJSONArray("installers")), want)
+                val i = all.firstOrNull { language.among(listOf(it.optString("language"))) } ?: all.firstOrNull { GameLanguage.english.among(listOf(it.optString("language"))) } ?: all.firstOrNull() ?: continue
                 val fs = filesOf(i)
                 val bytes = fs.sumOf { it.optLong("size", 0) }
                 val name = when (want) { "mac" -> "Mac installer"; "linux" -> "Linux installer"; else -> "Windows installer" }
@@ -233,6 +406,37 @@ object GOGAccount {
         return null
     }
 
+    private fun list(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }
+    private fun filesOf(o: JSONObject) = list(o.optJSONArray("files"))
+
+    /** GOG's installers for one system that the importer opens (a Mac or Linux one is one file). */
+    private fun usable(all: List<JSONObject>, os: String) =
+        all.filter { it.optString("os") == os && filesOf(it).isNotEmpty() && (os == "windows" || filesOf(it).size == 1) }
+
+    /** The languages of the installers `choose` picks among: those of the first system in `wants`
+     *  GOG has any for. Empty for one language, and for a goodie (a named file is what it is). */
+    fun languages(product: JSONObject, wants: List<String>): List<GameLanguage> {
+        val d = product.optJSONObject("downloads")
+        for (want in wants.ifEmpty { installers }) {
+            if (want !in installers) {
+                if (list(d?.optJSONArray("bonus_content")).any { it.optString("name").equals(want, ignoreCase = true) && filesOf(it).size == 1 }) return emptyList()
+                continue
+            }
+            val all = usable(list(d?.optJSONArray("installers")), want)
+            if (all.isEmpty()) continue
+            val found = GameLanguage.ordered(all.mapNotNull { GameLanguage.gog(it.optString("language"))?.code })
+            return if (found.size > 1 && GameLanguage.english in found) found else emptyList()
+        }
+        return emptyList()
+    }
+
+    /** GOG has an installer of this game in this language (GOGContent asks, when its build is in one language only). */
+    suspend fun hasInstaller(game: Game, language: GameLanguage): Boolean {
+        val from = product(game) ?: return false
+        val product = product(from.id) ?: return false
+        return language in languages(product, from.files)
+    }
+
     /** Kinds of file the importer can't open: GOG's link to one of these is never followed. */
     fun opensHere(url: String): Boolean =
         runCatching { java.net.URI(url).path }.getOrNull()?.substringAfterLast('.', "")?.lowercase() !in setOf("dmg", "deb", "tar", "gz", "rar", "7z")
@@ -240,7 +444,21 @@ object GOGAccount {
     /** Downloads and installs a game the player owns. Every way it can end is said here, unless
      *  the caller has its own next step (`quietIfNoFile`). */
     suspend fun install(game: Game, library: Library, quietIfNoFile: Boolean = false): GOGInstallOutcome {
-        val outcome = fetch(game, library)
+        // The language to ask GOG for: the one chosen for this game, or Setup's preferred one
+        // where GOG has the game in it (GOG says which it has: measure). English otherwise.
+        if (offered[game.id] == null) measure(game)
+        // A copy being replaced (an upgrade) keeps the language it's played in, unless another was just chosen.
+        if (chosen[game.id] == null && library.isOnDevice(game)) chosen[game.id] = library.language(game)
+        val wanted = language(game)
+        val outcome = fetch(game, library, wanted)
+        // A copy that isn't English is said, never silent (it may have come unasked: a purchase
+        // installs itself in the preferred language): the language it's in, or that it isn't
+        // the one asked for (GOG's build hadn't the files).
+        if (outcome == GOGInstallOutcome.Installed && wanted != GameLanguage.english) {
+            val got = library.language(game)
+            if (got == wanted) Toast.say(LanguageWords.ready(game, got))
+            else Toast.say(LanguageWords.fellBack(game, wanted, got), good = false)
+        }
         if (outcome == GOGInstallOutcome.NoFile && !quietIfNoFile)
             Toast.say("GOG has no download of ${game.shortTitle} that PointyClicky can open. Bring the files instead.", good = false)
         return outcome
@@ -248,20 +466,31 @@ object GOGAccount {
 
     /** The install itself. A split Windows installer's .bin parts come down first, each into its
      *  own Arrived folder ("<game>~part1" …), where the importer finds them with the setup .exe. */
-    private suspend fun fetch(game: Game, library: Library): GOGInstallOutcome {
+    private suspend fun fetch(game: Game, library: Library, language: GameLanguage): GOGInstallOutcome {
         if (Installs.stage[game.id] != null) return GOGInstallOutcome.Failed   // already on its way
         Installs.stage[game.id] = Installs.Stage.Downloading(0.0)
-        Installer.expect(InstallOrigin(InstallOrigin.Route.Gog), game.id)
+        Installer.expect(InstallOrigin(InstallOrigin.Route.Gog, language = language.code), game.id)     // Your version: this copy came from GOG
         if (fake) return fakeInstall(game)
         Installer.begin(game.id)
-        if (GOGContent.suits(game)) {
-            when (val r = GOGContent.install(game, library)) {
+        // Only the files the game plays, fetched one by one from GOG's content system (GOGContent),
+        // when the game list says which and GOG's build has them; otherwise, and for games whose
+        // files are a goodie, the installer. All of it from the product the account holds
+        // (`product(game)`), decided once for the install.
+        val from = product(game) ?: return if (Installer.finish(game.id, Installer.End.Quiet)) GOGInstallOutcome.Failed else GOGInstallOutcome.NoFile
+        if (GOGContent.suits(game, from)) {
+            when (val r = GOGContent.install(game, from, library, language)) {
                 GOGContent.Outcome.Installed -> return GOGInstallOutcome.Installed
                 GOGContent.Outcome.Failed -> return GOGInstallOutcome.Failed
                 is GOGContent.Outcome.Unavailable -> Log.i("gog", "GOGContent: ${game.id}: ${r.why}; using GOG's installer instead")
             }
         }
-        val pick = pick(game) ?: return if (Installer.finish(game.id, Installer.End.Quiet)) GOGInstallOutcome.Failed else GOGInstallOutcome.NoFile
+        var pick = pick(game) ?: return if (Installer.finish(game.id, Installer.End.Quiet)) GOGInstallOutcome.Failed else GOGInstallOutcome.NoFile
+        // Another language's installer, where GOG has one (the pick kept for the run is the English one).
+        val other = if (language != GameLanguage.english && hasInstaller(game, language))
+            product(from.id)?.let { choose(it, from.files, language) } else null
+        if (other != null) pick = other
+        else if (language != GameLanguage.english)
+            Installer.expect(InstallOrigin(InstallOrigin.Route.Gog, language = GameLanguage.english.code), game.id)   // GOG has no such installer: English
         measured(game, pick.bytes)
         var fetched = 0L
         for ((n, part) in pick.parts.withIndex()) {
@@ -275,14 +504,14 @@ object GOGAccount {
                     kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch { Installs.stage[game.id] = Installs.Stage.Downloading((before + written).toDouble() / total) }
                 }
                 fetched += file.length()
-            } catch (e: Exception) {
+            } catch (e: Throwable) {        // an install always ends
                 Installer.finish(game.id, Installer.End.Failed(e)); return GOGInstallOutcome.Failed     // the parts that came down go with it (Downloader.clear)
             }
         }
         val link = runCatching { getJSON(pick.downlink).getString("downlink") }.getOrNull()
             ?: run { Installer.finish(game.id, Installer.End.Failed(Installer.Said("GOG didn't hand over ${game.shortTitle}. Try again."))); return GOGInstallOutcome.Failed }
         if (!opensHere(link)) {
-            game.gogID?.let { files[it] = null }
+            files[from.id] = null
             return if (Installer.finish(game.id, Installer.End.Quiet)) GOGInstallOutcome.Failed else GOGInstallOutcome.NoFile
         }
         // The setup file's bar carries on from the parts; Installer.download ends the install.
@@ -352,6 +581,7 @@ object GOGAccount {
     private suspend fun freshTokens(force: Boolean = false): Tokens? {
         val t = tokens ?: return null
         if (!force && t.expires > System.currentTimeMillis() + 60_000) return t
+        if (borrowed) return null
         refreshing?.let { return it.await() }
         val task = CompletableDeferred<Tokens?>()
         refreshing = task
@@ -368,7 +598,7 @@ object GOGAccount {
         } finally { refreshing = null }
     }
 
-    private fun keep(t: Tokens) { tokens = t; tokensKnown = true; Vault.write(t.encode()) }
+    private fun keep(t: Tokens) { tokens = t; tokensKnown = true; if (!borrowed) Vault.write(t.encode()) }
 
     /** The Keychain's twin: one item, this phone only. An AES key in the Android Keystore
      *  encrypts the tokens into a prefs file of their own that no backup carries (Backup.kt takes

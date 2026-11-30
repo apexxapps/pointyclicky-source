@@ -1,0 +1,94 @@
+--- a/backends/platform/android/android.cpp
++++ b/backends/platform/android/android.cpp
+@@ -347,6 +347,7 @@
+ 	// re-entered. The managers survive the previous session (scummvm_main only
+ 	// tears down its own singletons); just clear the sticky quit flags.
+ 	if (android_hosted && _eventManager) {
++		_ptLogged = 0;          // PointyClicky: each session has its own ceiling on the log
+ 		_eventManager->resetQuit();
+ 		_eventManager->resetReturnToLauncher();
+ 		BaseBackend::initBackend();
+@@ -891,6 +892,14 @@
+ 	}
+ 
+ 	// Then log into file (via the logger)
++	// PointyClicky: up to the ceiling (PT_LOG_CEILING_IN_BYTES); errors are always written.
++	if (_logger && type != LogMessageType::kError) {
++		if (_ptLogged > PT_LOG_CEILING_IN_BYTES)
++			return;
++		_ptLogged += strlen(message);
++		if (_ptLogged > PT_LOG_CEILING_IN_BYTES)
++			message = "PointyClicky: the log has reached its ceiling for this session; only errors are written from here on\n";
++	}
+ 	if (_logger)
+ 		_logger->print(message);
+ 
+--- a/backends/platform/android/android.h
++++ b/backends/platform/android/android.h
+@@ -103,6 +103,10 @@
+ // and the engine thread parked instead of abort()ing, and no on-screen controls,
+ // virtual keyboard or OSD messages are shown (the host's Java side ignores them).
+ extern bool android_hosted;
++// PointyClicky: a ceiling on what one game session writes to the log file. A
++// runaway (a dialog asked for again and again, 29 Nov 2026) wrote 16 MB a
++// second until the app was ended; past the ceiling only errors are written.
++#define PT_LOG_CEILING_IN_BYTES (1024 * 1024)
+ typedef void (*AndroidHostErrorHandler)(const char *message);
+ typedef void (*AndroidHostRunHandler)();
+ extern AndroidHostErrorHandler android_hostErrorHandler;
+@@ -188,6 +192,7 @@
+ 	Common::String _systemSDKdetectedStr;
+ 
+ 	Backends::Log::Log *_logger;
++	uint32 _ptLogged = 0;   // PointyClicky: bytes logged to the file this session (PT_LOG_CEILING_IN_BYTES)
+ 
+ #if defined(USE_OPENGL) && defined(USE_GLAD)
+ 	// Cached dlopen object
+--- a/backends/platform/ios7/ios7_osys_main.cpp
++++ b/backends/platform/ios7/ios7_osys_main.cpp
+@@ -164,6 +164,7 @@
+ 	// re-entered. The managers survive the previous session (scummvm_main only
+ 	// tears down its own singletons); just clear the sticky quit flags.
+ 	if (iOS7_hosted && _eventManager) {
++		_ptLogged = 0;          // PointyClicky: each session has its own ceiling on the log
+ 		hostSessionRestart();
+ 		_eventManager->resetQuit();
+ 		_eventManager->resetReturnToLauncher();
+--- a/backends/platform/ios7/ios7_osys_main.h
++++ b/backends/platform/ios7/ios7_osys_main.h
+@@ -39,6 +39,10 @@
+ #define WAVE_BUFFER_SIZE 2048
+ #define AUDIO_SAMPLE_RATE 44100
+ #define MAX_IOS7_SCUMMVM_LOG_FILESIZE_IN_BYTES (100*1024)
++// PointyClicky: a ceiling on what one game session writes to the log file. A
++// runaway (a dialog asked for again and again, 29 Nov 2026) wrote 16 MB a
++// second until the app was ended; past the ceiling only errors are written.
++#define PT_LOG_CEILING_IN_BYTES (1024 * 1024)
+ 
+ typedef void (*SoundProc)(void *param, byte *buf, int len);
+ typedef int (*TimerProc)(int interval);
+@@ -73,6 +77,8 @@
+ 
+ 	Common::String _lastErrorMessage;
+ 
++	uint32 _ptLogged = 0;   // PointyClicky: bytes logged this session (PT_LOG_CEILING_IN_BYTES)
++
+ 	Common::String _chrootBasePath;
+ 
+ public:
+--- a/backends/platform/ios7/ios7_osys_video.mm
++++ b/backends/platform/ios7/ios7_osys_video.mm
+@@ -78,6 +78,13 @@
+ 		_lastErrorMessage = message;
+ 		NSString *messageString = [NSString stringWithUTF8String:message];
+ 		NSLog(@"%@", messageString);
++	} else {
++		// PointyClicky: the ceiling (PT_LOG_CEILING_IN_BYTES); errors are always written.
++		if (_ptLogged > PT_LOG_CEILING_IN_BYTES)
++			return;
++		_ptLogged += strlen(message);
++		if (_ptLogged > PT_LOG_CEILING_IN_BYTES)
++			message = "PointyClicky: the log has reached its ceiling for this session; only errors are written from here on\n";
+ 	}
+ 
+ 	fputs(message, output);

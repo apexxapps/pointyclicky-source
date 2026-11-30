@@ -7,7 +7,9 @@ import UniformTypeIdentifiers
 /// and game folders, each a row (the Downloads folder, a USB stick, a pile
 /// of games). A folder that is itself a game is one row. Picked files are
 /// rows of their own; a game's loose files picked together are one row.
-/// Nothing is opened to build the list; the game's own files decide on import.
+/// A disc image is one row with the files it goes with (a cue sheet's .bin).
+/// Nothing is unpacked to build the list (a cue sheet is read for the files
+/// it names, a .bin's first bytes for what it is); the game's own files decide on import.
 @MainActor
 enum FolderCheck {
     /// What the picker offers: a folder, or any file (a game's own files have no type of their own).
@@ -18,22 +20,54 @@ enum FolderCheck {
     static func scan(_ picked: [URL]) -> [Downloads.Candidate] {
         var rows: [Downloads.Candidate] = [], loose: [URL] = []
         let bins = picked.filter { $0.pathExtension.lowercased() == "bin" }
-        for url in picked where url.pathExtension.lowercased() != "bin" {
+        let claimed = withImages(picked)
+        for url in picked where claimed[url] == nil {
             if isFolder(url) {
                 rows += inside(url)
             } else if var c = Downloads.describe(url) {
                 // Files only lets the app read what was picked, so a Windows installer's parts come from the pick.
                 if c.kind == .windows {
-                    let stem = url.deletingPathExtension().lastPathComponent.lowercased() + "-"
-                    c.parts = bins.filter { $0.lastPathComponent.lowercased().hasPrefix(stem) }
+                    c.parts = bins.filter { Downloads.isPart($0.lastPathComponent, of: url.lastPathComponent) }
                 }
-                rows.append(c)
-            } else if !url.lastPathComponent.hasPrefix(".") {
+                rows.append(with(c, parts: claimed))
+            } else if !url.lastPathComponent.hasPrefix("."), url.pathExtension.lowercased() != "bin" {
+                // (A .bin that is no disc image is an installer's part: never a game's loose file.)
                 loose.append(url)
             }
         }
         if !loose.isEmpty { rows.append(group(loose)) }
         return rows
+    }
+
+    /// The files that go with a disc image among these, each with the image
+    /// it belongs to: a cue sheet's .bin and sound files, the sheets beside an
+    /// image that aren't read. They are the image's row, not rows of their own.
+    private static func withImages(_ files: [URL]) -> [URL: URL] {
+        var out: [URL: URL] = [:]
+        // A cue sheet's claim comes first: the .bin it names is its, whatever else shares the name.
+        let images = files.filter { DiscImage.read.contains($0.pathExtension.lowercased()) }
+            .sorted { ($0.pathExtension.lowercased() == "cue" ? 0 : 1) < ($1.pathExtension.lowercased() == "cue" ? 0 : 1) }
+        for image in images where out[image] == nil {
+            for part in DiscImage.companions(of: image, among: files) where out[part] == nil { out[part] = image }
+        }
+        return out
+    }
+
+    /// A disc image's row with its files: counted in its size, in iCloud if any of them is.
+    private static func with(_ row: Downloads.Candidate, parts claimed: [URL: URL]) -> Downloads.Candidate {
+        guard row.kind == .disc else { return row }
+        let parts = claimed.filter { $0.value == row.url }.map(\.key).sorted { $0.path < $1.path }
+        guard !parts.isEmpty else { return row }
+        var bytes = row.bytes, inCloud = row.inCloud
+        for p in parts {
+            let v = try? p.resourceValues(forKeys: [.fileSizeKey, .ubiquitousItemDownloadingStatusKey])
+            bytes += Int64(v?.fileSize ?? 0)
+            if (v?.ubiquitousItemDownloadingStatus).map({ $0 != .current }) ?? false { inCloud = true }
+        }
+        var c = Downloads.Candidate(url: row.url, name: row.name, bytes: bytes, kind: row.kind, game: row.game, growing: row.growing, modified: row.modified)
+        c.inCloud = inCloud; c.taken = row.taken
+        c.parts = parts
+        return c
     }
 
     /// One picked folder's rows.
@@ -42,7 +76,8 @@ enum FolderCheck {
         if let g = game(in: dir, depth: 0), var c = Downloads.describe(dir) { c.game = g; return [c] }
         let kids = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         var rows: [Downloads.Candidate] = []
-        for kid in kids {
+        let claimed = withImages(kids)
+        for kid in kids where claimed[kid] == nil {
             if isFolder(kid) {
                 // A folder in a folder is only a row if a game is in it: Downloads is full of other things.
                 // (Looked at before it's measured: measuring is the slow part.)
@@ -50,7 +85,7 @@ enum FolderCheck {
                 c.game = g
                 rows.append(c)
             } else if let c = Downloads.describe(kid) {
-                rows.append(c)
+                rows.append(with(c, parts: claimed))
             }
         }
         // Nothing we know by name, but there are files: the folder itself, to try.
@@ -110,7 +145,8 @@ enum FolderCheck {
     static func add(_ chosen: [Downloads.Candidate], tidy: Bool, into library: Library,
                     fetching: (String?) -> Void = { _ in },
                     stage: @escaping @MainActor @Sendable (Installs.Stage) -> Void = { _ in }) async -> Outcome {
-        var out = Outcome()
+        var out = Outcome(), words: [String] = []
+        _ = Installer.takeAfterWord()
         for c in chosen {
             if c.inCloud {
                 fetching(c.game?.shortTitle ?? c.name)
@@ -123,6 +159,7 @@ enum FolderCheck {
                 ? await Installer.takeIn(c.url, consume: false, parts: c.parts, into: library, stage: stage)
                 : await Installer.takeIn(files: c.files, into: library, stage: stage)
             if let error { out.problem = error }
+            if let word = Installer.takeAfterWord() { words.append(word) }
             if found.isEmpty { out.failed.append(c.name); continue }
             out.games += found
             if tidy { Downloads.shared.delete(c) }
@@ -131,6 +168,9 @@ enum FolderCheck {
         switch (out.games.count, out.failed.count) {
         case (0, _) where out.problem != nil: Toast.say(out.problem!.localizedDescription, good: false)
         case (0, _): Toast.say("Didn't recognise \(out.failed.joined(separator: ", "))", good: false)
+        // In, with something the player should know (a game without its music): that is the word.
+        case (let n, 0) where !words.isEmpty:
+            Toast.say((n == 1 ? "" : "Installed \(n) games. ") + words.joined(separator: " "), good: false, arrived: n == 1 ? out.games[0].id : nil)
         case (let n, 0): Toast.say(n == 1 ? "Installed \(out.games[0].title)" : "Installed \(n) games", arrived: n == 1 ? out.games[0].id : nil)
         default: Toast.say("Installed \(out.games.map(\.shortTitle).joined(separator: ", ")); didn't recognise \(out.failed.joined(separator: ", "))", good: false)
         }
@@ -140,7 +180,7 @@ enum FolderCheck {
     /// The rows ticked to start with: ready to come in, not in the library yet.
     static func startsTicked(_ c: Downloads.Candidate, in library: Library) -> Bool {
         guard !c.growing, !(c.game.map(library.isOnDevice) ?? false) else { return false }
-        return c.game != nil || [.pkg, .windows, .linux].contains(c.kind)
+        return c.game != nil || [.pkg, .windows, .linux, .disc].contains(c.kind)
     }
 
     #if DEBUG

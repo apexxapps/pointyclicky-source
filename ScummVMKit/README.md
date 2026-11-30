@@ -514,6 +514,44 @@ If you re-run the header dependency check after touching the bridge:
   Oracle is up: Continue). The Oracle's list shows every save, highest slot
   first (it used to stop at the first gap), and a new one goes after the
   highest, never over another.
+- `gob_saves.patch` (29 Nov 2026): the six Coktel games save and load through
+  ScummVM's standard calls (docs/gob-saves.md has each game's places and the
+  reasons). The engine had none of it: every game saves from its own menu. A
+  save runs the game's own save routines in its main script (`MENU.TOT`) at a
+  moment the game's menu could open, into the slot and under the name the host
+  gave; a load raises the game's own load request (the menu's own values while
+  a screen is up; straight to the main script before that, the intro skipped),
+  and the script reads the file itself. The files are the game's own
+  (`<game>.sNN`), shared with its menu both ways. Gobliiins, which has only a
+  code per level, saves the level and loads it the way a right code does (the
+  level's start, with the energy the level was entered with). The game's own
+  list gets a short form of a long host name (`ptMenuName`), and the screen's
+  "hotspot answered" variable is put back after a save. Listing, deleting and `--save-slot` in the MetaEngine. Only
+  the copies whose main script the places were read from (its size is
+  checked); any other keeps "can't save during play".
+- `engine_host_signals.patch` (29 Nov 2026), `engines/engine.h/.cpp`: what a
+  hosted engine tells its host. `PtHost::deferSave` / `deferredSaveDone` and
+  `pt_deferredSave()` / `pt_deferredSaveFailed()`: a save accepted now and
+  written at the engine's next safe moment (the Coktel games, between two
+  frames of a screen's loop); the bridge waits for it as for SCUMM's
+  (`pt::engine::saveLoadPending`) and reports one given up as failed.
+  `PtHost::gameAsked` and `pt_gameAskedHandler`: see the next.
+- `gui_saveload.cpp.patch` (29 Nov 2026): a game's own Save or Restore button
+  that opens ScummVM's save chooser (Sierra's games, SCI and SCI32; Drascula;
+  DreamWeb; The 7th Guest) asks the host instead, when the host has given a
+  handler (`pt::engine::setGameAskedHandler`; iOS: `PTScummVM.gameAskedHandler`),
+  and is told "cancelled": the game writes and reads nothing, and the app does
+  its Quicksave or Quickload. Before, the suppressed chooser answered slot 1:
+  a save over an autosave, a restore of one. Without a handler, as before.
+- `log_ceiling.patch` (29 Nov 2026), both backends' `logMessage`: one game
+  session writes at most 1 MB to `scummvm.log`, then one line saying so, then
+  only errors (a runaway wrote 16 MB a second). Written on top of the ios7 and
+  android patches of the same files.
+- `android_host_savefile.patch` (29 Nov 2026): `android_hostEnsureSavefileManager()`,
+  the twin of iOS's: the save manager before the first game session, so a save
+  listing then needs no refusal in the JNI shell (which calls it first; its
+  refusal is gone, Twin, 29 Nov). Written on top of
+  `android_android.cpp/.h.patch`.
 
 Every backend change is behind `bool iOS7_hosted` (declared in `ios7_common.h`,
 set to `true` by `PTScummVM`), so the stock standalone ScummVM app is unaffected.

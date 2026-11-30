@@ -2,6 +2,7 @@
 // through PCDecode (cpp/pc_decode_jni.c): shared, not ported.
 package app.apexx.pointyclicky.services
 
+import app.apexx.pointyclicky.models.GameLanguage
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -104,6 +105,8 @@ class InnoSetup(val file: File) {
     private val baseNames: List<String>
     /** .bin parts given by hand (picked alongside the .exe); otherwise looked for beside it. */
     var extraParts: List<File> = emptyList()
+    /** The language to take where the installer holds several (GameLanguage; English when it hasn't this one). */
+    var language: GameLanguage = GameLanguage.english
 
     init {
         val h = RandomAccessFile(file, "r")
@@ -158,7 +161,8 @@ class InnoSetup(val file: File) {
     data class Planned(val path: String, val parts: List<Pair<Int, Long?>>)
 
     /** The files of the game itself: everything installed under the game's own folder
-     *  ({app}), English where the installer holds several languages. */
+     *  ({app}); where the installer holds several languages, `language`'s files (English's when
+     *  it has none for that one). */
     fun plan(): List<Planned> {
         val out = ArrayList<Planned>()
         var i = 0
@@ -185,12 +189,14 @@ class InnoSetup(val file: File) {
                 i++
             }
         }
-        val english = kept.any { mentionsEnglish(it.first) }
+        // The language whose files are taken: the one asked for if any file is marked for it, else
+        // English if any is marked for that; null when no file names either (every file is taken).
+        val taken = listOf(language, GameLanguage.english).firstOrNull { l -> kept.any { mentions(it.first, l) } }
         for ((f, parts) in kept) {
             // A GOG part's real name may come without the {app} prefix: it's still the game's.
             val named = if (f.destination.startsWith("{")) f.destination else "{app}\\" + f.destination
             val rel = appPath(named) ?: continue
-            if (english && !wantedInEnglish(f)) continue
+            if (taken != null && !wanted(f, taken)) continue
             if (!parts.all { it.first < data.size }) continue
             out += Planned(rel, parts)
         }
@@ -951,13 +957,14 @@ class InnoSetup(val file: File) {
             }
             return out
         }
-        private fun isEnglish(n: String) = n == "english" || n == "en" || n.startsWith("en-") || n.startsWith("en_")
-        private fun mentionsEnglish(f: FileEntry) = languages(f).any { isEnglish(it.first) }
-        private fun wantedInEnglish(f: FileEntry): Boolean {
+        /** The file names this language (GameLanguage.says: the table decides which word is which). */
+        private fun mentions(f: FileEntry, l: GameLanguage) = languages(f).any { l.says(it.first) }
+        /** A file is for this language: marked for none, for it, or only against others. */
+        private fun wanted(f: FileEntry, language: GameLanguage): Boolean {
             val l = languages(f)
             if (l.isEmpty()) return true
-            if (l.any { isEnglish(it.first) && !it.second }) return true
-            return l.all { it.second } && l.none { isEnglish(it.first) }
+            if (l.any { language.says(it.first) && !it.second }) return true
+            return l.all { it.second } && l.none { language.says(it.first) }
         }
 
         /** The arguments of a Pascal call like before_install('abc', 'name.dat', 3). */

@@ -28,11 +28,22 @@ struct EngineSave: Identifiable, Hashable {
 protocol GameEngine: AnyObject, Observable {
     var nativeSize: CGSize { get }
 
+    /// The game's own Save (true) or Restore (false) button, where the engine
+    /// would open a save screen of its own that the app never shows (Sierra's
+    /// games, Drascula, DreamWeb, The 7th Guest): the game writes and reads
+    /// nothing, and the play screen does its Quicksave or Quickload. nil: the
+    /// engine does what it did before (PTScummVM.h, gameAskedHandler).
+    var onGameAsked: ((_ save: Bool) -> Void)? { get set }
+
     func hover(at p: CGPoint)
     func click(_ button: PointerButton, at p: CGPoint)
     /// Press or release a button without the other half (a held button).
     func press(_ button: PointerButton, down: Bool, at p: CGPoint)
-    /// Lets go of every key held down (the dev rig's keys): the game paused or the app left the front.
+    /// One half of a key press (ScummVM's Common::KeyCode, and the character it
+    /// types or 0): what the type box sends (Typing.swift paces the two halves).
+    func key(_ code: Int, ascii: Int, down: Bool)
+    /// Lets go of every key held down (the dev rig's keys, a key the type box
+    /// has down): the game paused or the app left the front.
     func releaseKeys()
     /// Grim Fandango at one look (empty for any other game): the coat open (a tap
     /// goes by where the finger lands, TouchLayer), something in Manny's hand (a
@@ -104,7 +115,7 @@ struct EngineSurface: UIViewRepresentable {
 /// never needs to know which engine a game id maps to.
 enum EngineFactory {
     @MainActor
-    static func make(for game: Game, continuing slot: Int? = nil, copy: DetectedCopy? = nil) -> any GameEngine { ScummVMEngine(game: game, continuing: slot, copy: copy) }
+    static func make(for game: Game, continuing slot: Int? = nil, copy: DetectedCopy? = nil, language: String? = nil) -> any GameEngine { ScummVMEngine(game: game, continuing: slot, copy: copy, language: language) }
 
     /// Whether the files are actually there to run.
     static func canPlay(_ game: Game) -> Bool {

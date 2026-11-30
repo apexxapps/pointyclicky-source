@@ -14,6 +14,7 @@ import app.apexx.pointyclicky.hints.Recorder
 import app.apexx.pointyclicky.models.ContinueMode
 import app.apexx.pointyclicky.models.DetectedCopy
 import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.GameLanguage
 import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.Paths
 import app.apexx.pointyclicky.models.SaveFiles
@@ -32,12 +33,18 @@ import java.time.format.FormatStyle
 /** Owns one play screen's engine, journal and hints, and the two things every part of the screen
  *  must agree on: whether the game is paused, and how a save or load is done. Process-wide while
  *  the game runs (PlayHost), never the Activity's (Twin's mapping R2). */
-class PlaySession(val game: Game, val slot: Int?, val copy: DetectedCopy? = null) {
-    val engine: GameEngine by lazy { EngineFactory.make(game, slot, copy) }
+class PlaySession(
+    val game: Game, val slot: Int?, val copy: DetectedCopy? = null,
+    /** The language the game is played in here (Library.language): what NudgeAI answers in. */
+    val language: GameLanguage = GameLanguage.english,
+    /** And the start's word for it, for a copy that holds several (Library.startLanguage). */
+    val startLanguage: String? = null,
+) {
+    val engine: GameEngine by lazy { EngineFactory.make(game, slot, copy, startLanguage) }
     // Continue picks the journal up where it was; a fresh start wipes it.
     val recorder: Recorder by lazy { Recorder.live(game.id, fresh = slot == null) }
-    val hints: HintMatcher? by lazy { HintBook.load(game.id)?.let { HintMatcher(it, recorder) } }
-    val nudgeAI by lazy { NudgeAI() }
+    val hints: HintMatcher? by lazy { HintBook.load(game.id)?.let { HintMatcher(it, recorder, otherLanguage = language != GameLanguage.english) } }
+    val nudgeAI by lazy { NudgeAI(language) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     // MARK: Play time

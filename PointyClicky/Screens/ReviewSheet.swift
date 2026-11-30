@@ -1,7 +1,7 @@
 // Android: screens/ReviewSheet.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
-/// The review sheet (ReviewAsk): five stars, gold when chosen. 4–5 go to the
+/// The review sheet (ReviewAsk): five stars, gold when chosen (StarPicker). 4–5 go to the
 /// App Store; 1–3 move on to a note that comes to us, with the App Store a
 /// tap away for anyone who'd still rather say it there. Setup's "Something
 /// wrong? Tell us" opens straight at the note.
@@ -34,16 +34,7 @@ struct ReviewSheet: View {
             PixelVStack(spacing: Space.screen) {
                 PixelText("How many stars would you give it?", color: theme.cream)
                     .fixedSize(horizontal: false, vertical: true)
-                PixelHStack(spacing: Space.gap) {
-                    ForEach(1...5, id: \.self) { n in
-                        PixelImage(n <= stars ? "mark-star-regular" : "mark-star-unlit")
-                            .touchable()
-                            .onTapGesture { choose(n) }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(n == 1 ? "1 star" : "\(n) stars")
-                            .accessibilityAddTraits(.isButton)
-                    }
-                }
+                StarPicker(stars: stars, choose: choose)
             }
             .frame(maxWidth: .infinity)
         }

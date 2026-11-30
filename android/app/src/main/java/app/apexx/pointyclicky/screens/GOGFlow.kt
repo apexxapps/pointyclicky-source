@@ -30,10 +30,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.viewinterop.AndroidView
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.app.Shot
 import app.apexx.pointyclicky.components.BlinkCursor
+import app.apexx.pointyclicky.components.LanguageDialog
+import app.apexx.pointyclicky.components.LanguageWords
+import app.apexx.pointyclicky.components.PreferredLanguageButton
+import app.apexx.pointyclicky.components.PreferredLanguageDialog
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelButton
 import app.apexx.pointyclicky.components.PixelButtonStyle
@@ -49,6 +54,7 @@ import app.apexx.pointyclicky.design.PixelIcon
 import app.apexx.pointyclicky.design.PixelText
 import app.apexx.pointyclicky.design.PixelVStack
 import app.apexx.pointyclicky.design.Space
+import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.Format
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.InstallOrigin
@@ -146,6 +152,9 @@ private fun Owned(close: () -> Unit) {
     var checked by remember { mutableStateOf(false) }
     // Ticked to install. Nothing is ticked to start with (10 Nov 2026).
     var ticked by remember { mutableStateOf(setOf<String>()) }
+    // The language choice over the list: one game's own, or the preferred language's.
+    var languageOf by remember { mutableStateOf<Game?>(null) }
+    var preferring by remember { mutableStateOf(false) }
     val games = gog.ownedGames
     val waiting = gog.waiting(library)
     LaunchedEffect(Unit) {
@@ -154,6 +163,9 @@ private fun Owned(close: () -> Unit) {
         checked = true
         if (DevArgs.has("-gog-tick-all")) ticked = gog.waiting(library).map { it.id }.toSet()   // the store shot
         for (g in gog.waiting(library)) gog.measure(g)
+        // The language choice over the list: one game's (`-gog-language <game>`), or the preferred language's.
+        DevArgs.value("-gog-language")?.let(Catalog::game)?.let { languageOf = it }   // its dialog, open
+        if (DevArgs.has("-preferred-language")) preferring = true
         Shot.reach(Shot.Mark.GogSizes)
     }
     fun status(game: Game): String = Installs.stage[game.id].let { stage ->
@@ -164,10 +176,16 @@ private fun Owned(close: () -> Unit) {
             null -> "Checking…"
         }
     }
+    // One game in the tick-list: tickable while it's waiting to come in, and then with the language
+    // it comes in once GOG has said what it has (GOGAccount.coming): a control where GOG has the
+    // game as a copy a language, plain words where it hasn't.
     val choice = TickChoice(
         rows = games.map { g ->
             val ink: Color = if (library.isOnDevice(g)) theme.amber else if (gog.installable(g) == false) theme.dim else theme.muted
-            TickRow(g.id, g, g.shortTitle, status(g), ink, tickable = waiting.any { it.id == g.id }, bytes = g.downloadBytes(InstallOrigin.Route.Gog))
+            val tickable = waiting.any { it.id == g.id }
+            val coming = if (tickable) gog.coming(g) else null
+            TickRow(g.id, g, g.shortTitle, status(g), ink, tickable = tickable, bytes = g.downloadBytes(InstallOrigin.Route.Gog),
+                note = coming?.let(LanguageWords::coming), noteAction = if (coming?.choice == true) ({ languageOf = g }) else null)
         },
         ticked = ticked, setTicked = { ticked = it }, busy = gog.installingAll,
     ) { ids ->
@@ -176,17 +194,26 @@ private fun Owned(close: () -> Unit) {
         ticked = emptySet()
         AppWork.launch("GOG install") { gog.install(chosen, library) }
     }
-    Overlay(dismiss = close) {
-        PixelDialog("Your GOG games", footer = { TickFooter(if (checked && games.isNotEmpty()) choice else null, close) }) {
-            PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
-                when {
-                    !checked -> PixelHStack(spacing = Space.gap) { BlinkCursor(); PixelText("Looking at your GOG library…", color = theme.muted) }
-                    games.isEmpty() -> PixelText("None of the games PointyClicky plays are in your GOG library yet.", color = theme.muted)
-                    else -> TickList(choice)
+    val over = languageOf
+    // The list under a language choice is covered: nothing of it for TalkBack (Twin's mapping).
+    Box(if (over != null || preferring) Modifier.clearAndSetSemantics {} else Modifier) {
+        Overlay(dismiss = close) {
+            PixelDialog("Your GOG games", footer = { TickFooter(if (checked && games.isNotEmpty()) choice else null, close) }) {
+                PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
+                    when {
+                        !checked -> PixelHStack(spacing = Space.gap) { BlinkCursor(); PixelText("Looking at your GOG library…", color = theme.muted) }
+                        games.isEmpty() -> PixelText("None of the games PointyClicky plays are in your GOG library yet.", color = theme.muted)
+                        // The language the games come in, where a waiting game says its own below.
+                        else -> TickList(choice, lead = { if (waiting.isNotEmpty()) PreferredLanguageButton { preferring = true } })
+                    }
                 }
             }
         }
     }
+    if (over != null) {
+        LanguageDialog(over, current = gog.language(over), here = emptyList(), onGOG = gog.languages(over), installed = false,
+            pick = { gog.choose(it, over); languageOf = null }, download = {}, close = { languageOf = null })
+    } else if (preferring) PreferredLanguageDialog(explain = true) { preferring = false }
 }
 
 sealed class SignInOutcome { data class Code(val code: String) : SignInOutcome(); data object Cancelled : SignInOutcome(); data object Failed : SignInOutcome() }

@@ -7,7 +7,7 @@ import CoreImage
 /// so each game feels like it owns the phone rather than sitting in a window.
 ///
 /// Corners: pause (top-left), the actions tray (top-right: quicksave,
-/// quickload, skip), the controls guide (bottom-left, unless hidden from the
+/// quickload, skip, the type box), the controls guide (bottom-left, unless hidden from the
 /// guide itself), hints (bottom-right, on games with a walkthrough).
 /// Saving (decided 8 Nov 2026, see SaveFiles): Quicksave and Quickload in the
 /// tray; Save this moment and Rewind in the pause menu; autosaves behind the
@@ -32,6 +32,10 @@ struct PlayView: View {
     @State private var notice: Notice?                   // "Quicksaved" and friends, shown over the game
     private struct Notice: Equatable { let text: String; let icon: String; let good: Bool; let id = UUID() }
     @State private var showActions = false
+    /// The type box is open (the tray's Type): our keyboard and field over the
+    /// game, which runs on underneath and hears only what Send and Clear send.
+    /// Not private: the DEBUG type steps (PlayView+TypeSteps.swift) open it.
+    @State var typist: Typist?
     @State private var rewinding = false
     /// The controls guide (the bottom-left button or the pause menu).
     @State private var showControls = false
@@ -62,12 +66,12 @@ struct PlayView: View {
     @State private var quitting = false
     /// Leaving: the bar on the shutdown card, emptying from full (15 Nov 2026).
     @State private var unloading = 1.0
-    init(game: Game, slot: Int? = nil, copy: DetectedCopy? = nil) {
+    init(game: Game, slot: Int? = nil, copy: DetectedCopy? = nil, language: GameLanguage = .english, startLanguage: String? = nil) {
         self.game = game
         // SwiftUI constructs this view on every re-render of its parent and keeps
         // only the first @State. The session box is cheap; the engine inside it
         // is made once, on first use, so no throwaway engine ever exists.
-        _session = State(initialValue: PlaySession(game: game, slot: slot, copy: copy))
+        _session = State(initialValue: PlaySession(game: game, slot: slot, copy: copy, language: language, startLanguage: startLanguage))
     }
 
     var body: some View {
@@ -90,6 +94,7 @@ struct PlayView: View {
                 // never by where it lands. Every game, Grim too. The HUD sits above it.
                 TouchLayer(engine: engine, scale: scale, onTouch: touched)
                     .frame(width: geo.size.width, height: geo.size.height)
+                    .allowsHitTesting(typist == nil)     // no pointer, no click while the type box is open
                 hud(gutter: (geo.size.width - size.width) / 2)
                 if let notice {
                     PixelVStack {
@@ -99,6 +104,9 @@ struct PlayView: View {
                     }
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .allowsHitTesting(false)
+                }
+                if let typist {
+                    Overlay { TypeBox(title: "Type into the game", field: typist.field, busy: typist.sending, press: typist.press) }
                 }
                 if !booted { BootScreen(game: game) { cardDone = true; booted = cardDone && engineUp && !continuing } }
                 if session.paused, !rewinding, !showHints, !showControls, failedSlot == nil { pauseMenu }
@@ -141,6 +149,12 @@ struct PlayView: View {
         .sensoryFeedback(.impact(flexibility: .soft), trigger: session.paused)
         .sensoryFeedback(trigger: outcome) { _, o in o.ok ? .success : .error }
         .onChange(of: rewinding) { _, r in if r { session.pause() } else { session.resume() } }
+        // A paused game takes no keys: the type box shuts with it (the app left the front),
+        // and what it was still sending stops there.
+        .onChange(of: session.paused) { _, paused in if paused { shutTypeBox() } }
+        // The own-menu rule changes on a game's first run, once its engine has said whether it
+        // saves during play (library.remember): the game's own buttons follow it from then.
+        .onChange(of: library.savesInOwnMenu(game)) { _, _ in answerGameAsked() }
         .onChange(of: showHints) { _, h in
             guard h else { return }
             session.pause()
@@ -159,6 +173,12 @@ struct PlayView: View {
             session.bankTime(library)
         }
         .onAppear {
+            // The game's own Save and Restore buttons (Sierra's, and any engine that
+            // would open a save screen the app never shows) are the tray's Quicksave
+            // and Quickload: the same slots, notice and journal, nothing written by
+            // the game itself (29 Nov 2026). Not where the game saves only from
+            // its own menu: there its button is the only save there is.
+            answerGameAsked()
             #if DEBUG
             // Dev shortcuts for screenshots: `-rewind`, `-tray`.
             if DevArgs.has("-rewind") { rewinding = true }
@@ -168,6 +188,27 @@ struct PlayView: View {
                 Task { try? await Task.sleep(for: .seconds(secs)); await quicksave() }
             }
             if DevArgs.has("-hints") { showHints = true }
+            // `-typebox`: the type box open once the game is up; `-type-steps "…"`: its keys pressed (PlayView+TypeSteps).
+            if DevArgs.has("-typebox") { Task { try? await Task.sleep(for: .seconds(6)); openTypeBox() } }
+            if let steps = DevArgs.value("-type-steps") { Task { await runTypeSteps(steps) } }
+            // `-steps-live` (LiveSteps): the type box's steps as they are written to
+            // Documents/live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `pause`, `resume`, `tray` or `quit` presses that button.
+            if DevArgs.has("-steps-live") {
+                Task {
+                    await LiveSteps.follow("live-type.txt") { line in
+                        switch line {
+                        case "quicksave": await quicksave()
+                        case "quickload": await quickload()
+                        case "moment": await keepMoment()
+                        case "quit": quit()
+                        case "pause": session.pause()
+                        case "resume": session.resume()
+                        case "tray": showActions.toggle()
+                        default: await runTypeSteps(line)
+                        }
+                    }
+                }
+            }
             // `-play <game> -guide`: the controls guide over the game, as the corner button opens it.
             if DevArgs.has("-guide") { Task { try? await Task.sleep(for: .seconds(3)); openGuide() } }
             // `-quickload-after N`: press Quickload after N seconds.
@@ -222,6 +263,11 @@ struct PlayView: View {
                 if Date.now.timeIntervalSince(start) > (engine.supportsState ? 8 : 3.5) { engineUp = true; break }
                 try? await Task.sleep(for: .milliseconds(200))
             }
+            // What the engine can do (supportsSaves, maxSaveSlot) arrives a moment
+            // after the engine itself; an engine that names its room at once (the
+            // Coktel games) is "up" before it has: wait for it, so Continue isn't
+            // passed over and the note below isn't lost (five seconds at most).
+            for _ in 0..<50 where engine.maxSaveSlot == 0 { try? await Task.sleep(for: .milliseconds(100)) }
             // Continue: load the save now, while the card still covers the
             // game's own opening, and hold the card until the scene has changed.
             if let slot = session.slot, engine.supportsSaves {
@@ -342,7 +388,8 @@ struct PlayView: View {
         .animation(.easeOut(duration: 0.3), value: stuck)
     }
 
-    /// Everything the keyboard used to be for, as a few buttons that fold out.
+    /// Everything the keyboard used to be for, as a few buttons that fold out,
+    /// and for the odd thing a game wants typed, our own keyboard (Type).
     /// Quicksave and Quickload, the way emulators do them: one tap each, five
     /// rotating quicksaves, Quickload the newest. Kept moments and Rewind live
     /// in the pause menu.
@@ -351,15 +398,41 @@ struct PlayView: View {
             HUDButton(icon: showActions ? "close" : "bolt", tint: tint, active: showActions) { showActions.toggle() }
             if showActions {
                 Group {
-                    if engine.supportsSaves {
+                    // Not where the game saves only from its own menu (a Sierra game the list
+                    // marks so has an engine that could, and the buttons could only say "failed").
+                    if engine.supportsSaves, !library.savesInOwnMenu(game) {
                         trayRow("Quicksave", icon: "disk", tint: tint) { Task { await quicksave() } }
                         trayRow("Quickload", icon: "folder", tint: tint) { Task { await quickload() } }
                     }
                     if engine.canSkip { trayRow("Skip", icon: "skip", tint: tint) { engine.skip() } }
+                    // Every game: one that asks for a name, a code or a save's title is never a dead end.
+                    trayRow("Type", icon: "keys", tint: tint) { openTypeBox() }
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+    }
+
+    /// Whether the game's own Save and Restore buttons are ours to answer, as the rule stands
+    /// now. No answer (nil) is the engine's cue to carry on by itself, so the rule is set
+    /// here each time it changes, never asked inside the handler.
+    private func answerGameAsked() {
+        guard !quitting else { return }
+        engine.onGameAsked = library.savesInOwnMenu(game) ? nil : { save in
+            Task { if save { await quicksave() } else { await quickload() } }
+        }
+    }
+
+    /// The type box, over the running game (docs/DESIGN.md, "Typing into a game").
+    func openTypeBox() {
+        showActions = false
+        typist = Typist(engine: engine) { shutTypeBox() }
+    }
+
+    /// The one way the type box goes: its queue stopped, then dropped.
+    func shutTypeBox() {
+        typist?.stop()
+        typist = nil
     }
 
     /// One tray action: the label sits to the left of its button, in the game's colour.
@@ -416,7 +489,7 @@ struct PlayView: View {
         PixelVStack(spacing: Space.row) {
             PixelButton("Resume", icon: "play", style: .primary, fullWidth: true) { session.resume() }
             if library.savesInOwnMenu(game) {
-                PixelText("This game saves from its own menu.", face: .small, color: theme.muted)
+                PixelText("This game saves from its own menu. When it asks for a name or a code, tap Type.", face: .small, color: theme.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             } else if engine.supportsSaves {
@@ -578,6 +651,8 @@ struct PlayView: View {
 
     func quit() {
         quitting = true
+        shutTypeBox()
+        engine.onGameAsked = nil
         // The bar runs down as the game shuts; the last notch waits for the save to be done.
         let bar = Task { await TitleCard.run(from: TitleCard.notches - 1, to: 1) { unloading = $0 } }
         Task {

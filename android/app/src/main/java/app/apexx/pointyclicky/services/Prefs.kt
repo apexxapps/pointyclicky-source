@@ -13,13 +13,16 @@ object Prefs {
     private lateinit var staying: SharedPreferences
 
     /** Keys that stay on this phone (a new phone asks again or learns them anew). */
-    private val deviceOnly = listOf("usageInstall", "attestKeyID", "feedETag", "booksETag", "books2ETag", "mapsETag", "installOrigins", "storePrices")
+    private val deviceOnly = listOf("usageInstall", "attestKeyID", "feedETag", "booksETag", "books2ETag", "mapsETag", "installOrigins", "storePrices", "freePuzzles")
     private fun store(key: String) = if (deviceOnly.any { key == it || key.startsWith("$it.") }) staying else moving
 
     fun start(context: Context) {
         moving = context.getSharedPreferences("prefs", Context.MODE_PRIVATE)
         staying = context.getSharedPreferences("device", Context.MODE_PRIVATE)
     }
+
+    /** The tests' own stores in place of a phone's (GOGTest: the preferred language). */
+    internal fun start(moving: SharedPreferences, staying: SharedPreferences) { this.moving = moving; this.staying = staying }
 
     fun string(key: String): String? = store(key).getString(key, null)
     fun int(key: String): Int? = store(key).let { if (it.contains(key)) it.getInt(key, 0) else null }

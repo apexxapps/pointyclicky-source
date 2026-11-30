@@ -26,11 +26,21 @@ interface GameEngine {
     val nativeWidth: Int
     val nativeHeight: Int
 
+    /** The game's own Save (true) or Restore (false) button, where the engine would open a save
+     *  screen of its own that the app never shows (Sierra's games, Drascula, DreamWeb, The 7th
+     *  Guest): the game writes and reads nothing, and the play screen does its Quicksave or
+     *  Quickload. null: the engine does what it did before (PTScummVM.gameAskedHandler). */
+    var onGameAsked: ((save: Boolean) -> Unit)?
+
     fun hover(at: PointF)
     fun click(button: PointerButton, at: PointF)
     /** Press or release a button without the other half (a held button). */
     fun press(button: PointerButton, down: Boolean, at: PointF)
-    /** Lets go of every key held down: the game paused or the app left the front. */
+    /** One half of a key press (ScummVM's Common::KeyCode, and the character it types or 0): what
+     *  the type box sends (Typing.kt paces the two halves). */
+    fun key(code: Int, ascii: Int, down: Boolean)
+    /** Lets go of every key held down (the dev rig's keys, a key the type box has down): the game
+     *  paused or the app left the front. */
     fun releaseKeys()
     /** Grim Fandango at one look (0 for any other game): the coat open, something in Manny's
      *  hand (GrimState's bits). */
@@ -76,7 +86,7 @@ interface GameEngine {
 /** Every game runs in ScummVM. One factory so the play screen never needs to know which engine
  *  a game id maps to. */
 object EngineFactory {
-    fun make(game: Game, continuing: Int? = null, copy: DetectedCopy? = null): GameEngine = ScummVMEngine(game, continuing, copy)
+    fun make(game: Game, continuing: Int? = null, copy: DetectedCopy? = null, language: String? = null): GameEngine = ScummVMEngine(game, continuing, copy, language)
 
     /** Whether the files are actually there to run. */
     fun canPlay(game: Game): Boolean = Paths.game(game).exists()

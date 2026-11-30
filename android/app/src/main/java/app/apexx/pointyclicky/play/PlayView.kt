@@ -41,6 +41,7 @@ import app.apexx.pointyclicky.components.HUDButton
 import app.apexx.pointyclicky.components.GlassLabel
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelButton
+import app.apexx.pointyclicky.components.TypeBox
 import app.apexx.pointyclicky.components.PixelButtonStyle
 import app.apexx.pointyclicky.components.PixelDialog
 import app.apexx.pointyclicky.components.PixelToast
@@ -77,8 +78,8 @@ import kotlinx.coroutines.launch
  *  any phone, any game resolution); around it the screen glows with the colours of the scene
  *  itself, so each game feels like it owns the phone rather than sitting in a window.
  *
- *  Corners: pause (top-left), the actions tray (top-right: quicksave, quickload, skip), the
- *  controls guide (bottom-left, unless hidden from the guide itself), hints (bottom-right, on games
+ *  Corners: pause (top-left), the actions tray (top-right: quicksave, quickload, skip, the type
+ *  box), the controls guide (bottom-left, unless hidden from the guide itself), hints (bottom-right, on games
  *  with a walkthrough). Saving (SaveFiles): Quicksave and Quickload in the tray; Save this moment
  *  and Rewind in the pause menu; autosaves behind the scenes on entering a new room, on quitting
  *  and on leaving the app. Android's Back opens the pause menu and Back again resumes; it never
@@ -100,6 +101,9 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     var engineUp by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<Notice?>(null) }
     var showActions by remember { mutableStateOf(false) }
+    // The type box is open (the tray's Type): our keyboard and field over the game, which runs on
+    // underneath and hears only what Send and Clear send.
+    var typist by remember { mutableStateOf<Typist?>(null) }
     var rewinding by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(false) }
     var guideResumes by remember { mutableStateOf(false) }
@@ -164,11 +168,25 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     /** Loads a save at boot (or an older one after a failure) and confirms it took. */
     suspend fun continueFrom(slot: Int) = session.load(slot, force = !booted, verify = true, library = library)
 
+    /** The one way the type box goes: its queue stopped, then dropped. */
+    fun shutTypeBox() {
+        typist?.stop()
+        typist = null
+    }
+
+    /** The type box, over the running game (docs/DESIGN.md, "Typing into a game"). */
+    fun openTypeBox() {
+        showActions = false
+        typist = Typist(engine) { shutTypeBox() }
+    }
+
     fun openGuide() { if (!session.paused) { session.pause(); guideResumes = true }; showControls = true }
 
     fun quit() {
         if (quitting) return
         quitting = true
+        shutTypeBox()
+        engine.onGameAsked = null
         // The bar runs down as the game shuts; the last notch waits for the save to be done.
         val bar = scope.launch { TitleCard.run(TitleCard.NOTCHES - 1, 1) { unloading = it } }   // view-only: the card's own bar running down
         AppWork.launch("leave the game") {
@@ -214,6 +232,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     BackHandler(enabled = true) {
         when {
             quitting || !booted -> {}
+            typist != null -> shutTypeBox()      // Back shuts the type box, as its Close (android/DECISIONS.md)
             showHints -> { showHints = false; session.resume() }
             rewinding -> rewinding = false
             showControls -> { showControls = false; if (guideResumes) { guideResumes = false; session.resume() } }
@@ -226,6 +245,9 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     // Sheets and hints pause without saving (opening Load must not replace the save you came to load).
     LaunchedEffect(session.paused) { if (booted) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK) }
     LaunchedEffect(rewinding) { if (rewinding) session.pause() }
+    // A paused game takes no keys: the type box shuts with it (the app left the front),
+    // and what it was still sending stops there.
+    LaunchedEffect(session.paused) { if (session.paused) shutTypeBox() }
     LaunchedEffect(showHints) {
         if (!showHints || hints == null) return@LaunchedEffect
         session.pause()
@@ -234,11 +256,45 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     }
     LaunchedEffect(notice) { if (notice != null) { delay(2200); notice = null } }
 
+    // The game's own Save and Restore buttons (Sierra's, and any engine that would open a save
+    // screen the app never shows) are the tray's Quicksave and Quickload: the same slots,
+    // notice and journal, nothing written by the game itself (29 Nov 2026). Not where
+    // the game saves only from its own menu: there its button is the only save there is.
+    // Whether they are ours to answer, as the rule stands now: no answer (null) is the engine's
+    // cue to carry on by itself, so the rule is set here as the screen appears and each time it
+    // changes (on a game's first run, once its engine has said whether it saves during play:
+    // library.remember), never asked inside the handler.
+    val ownMenu = library.savesInOwnMenu(game)
+    LaunchedEffect(ownMenu) {
+        if (quitting) return@LaunchedEffect
+        engine.onGameAsked = if (ownMenu) null else { save ->
+            AppWork.launch("the game's own save button") { if (save) quicksave() else quickload() }
+        }
+    }
     // Dev shortcuts (PlayView.swift's onAppear): DEBUG launch extras only (DevArgs is empty in release).
     LaunchedEffect(Unit) {
         if (DevArgs.has("-rewind")) rewinding = true
         if (DevArgs.has("-tray")) showActions = true
         if (DevArgs.has("-hints")) showHints = true
+        // `-typebox`: the type box open once the game is up; `-type-steps "…"`: its keys pressed (Typing.kt).
+        if (DevArgs.has("-typebox")) scope.launch { delay(6000); openTypeBox() }   // view-only: opens this screen's own box
+        DevArgs.value("-type-steps")?.let { steps -> AppWork.launch("dev -type-steps") { runTypeSteps(steps, { typist }, ::openTypeBox) } }
+        // `-steps-live` (LiveSteps): the type box's steps as they are written to the dev mailbox's
+        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `pause`, `resume`, `tray` or `quit` presses that button.
+        if (DevArgs.has("-steps-live")) AppWork.launch("dev -steps-live") {
+            LiveSteps.follow("live-type.txt") { line ->
+                when (line) {
+                    "quicksave" -> quicksave()
+                    "quickload" -> quickload()
+                    "moment" -> keepMoment()
+                    "quit" -> quit()
+                    "pause" -> session.pause()
+                    "resume" -> session.resume()
+                    "tray" -> showActions = !showActions
+                    else -> runTypeSteps(line, { typist }, ::openTypeBox)
+                }
+            }
+        }
         // Each `-x-after N` waits N seconds, then does it: one task each, as PlayView.swift's onAppear.
         fun secs(flag: String) = DevArgs.value(flag)?.toDoubleOrNull()?.let { (it * 1000).toLong() }
         secs("-quicksave-after")?.let { ms -> AppWork.launch("dev -quicksave-after") { delay(ms); quicksave() } }
@@ -300,6 +356,10 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
             if (System.currentTimeMillis() - start > if (engine.supportsState) 8000 else 3500) { engineUp = true; break }
             delay(200)
         }
+        // What the engine can do (supportsSaves, maxSaveSlot) arrives a moment after the engine
+        // itself; an engine that names its room at once (the Coktel games) is "up" before it has:
+        // wait for it, so Continue isn't passed over and the note below isn't lost (five seconds at most).
+        for (i in 0 until 50) { if (engine.maxSaveSlot != 0) break; delay(100) }
         // Continue: load the save now, while the card still covers the game's own opening, and
         // hold the card until the scene has changed.
         val slot = session.slot
@@ -357,7 +417,8 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 EngineSurface(Modifier.fillMaxSize()) { engine.start() }
                 CRTOverlay(scale, Modifier.fillMaxSize())
             }
-            // The trackpad is the whole screen, glow and all, not only the picture (14 Nov            // 2026). The HUD sits above it. The sides are kept from Android's back gesture.
+            // The trackpad is the whole screen, glow and all, not only the picture (14 Nov            // 2026). The HUD sits above it. The sides are kept from Android's back gesture. (No
+            // pointer, no click while the type box is open: its Overlay's dim takes every touch.)
             TouchLayer(engine, scale) { if (showActions) showActions = false }
             Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().pixels(width = EDGE_STRIP).systemGestureExclusion())
             Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().pixels(width = EDGE_STRIP).systemGestureExclusion())
@@ -368,18 +429,23 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Top, spacing = 0f) {
                     HUDButton("pause", tint, Modifier.gutterInset(Edges.Leading, gutter)) { session.pause() }
                     PixelSpacer()
-                    // Everything the keyboard used to be for, as a few buttons that fold out.
+                    // Everything the keyboard used to be for, as a few buttons that fold out, and for
+                    // the odd thing a game wants typed, our own keyboard (Type).
                     PixelVStack(Modifier.gutterInset(Edges.Trailing, gutter), alignment = Alignment.End, spacing = Space.row) {
                         HUDButton(if (showActions) "close" else "bolt", tint, active = showActions) { showActions = !showActions }
                         AnimatedVisibility(showActions, enter = slideInVertically() + fadeIn(), exit = slideOutVertically() + fadeOut()) {
                             PixelVStack(alignment = Alignment.End, spacing = Space.row) {
                                 @Composable fun tray(label: String, icon: String, action: () -> Unit) =
                                     PixelHStack(spacing = Space.gap) { GlassLabel(label); HUDButton(icon, tint, action = action) }
-                                if (engine.supportsSaves) {
+                                // Not where the game saves only from its own menu (a Sierra game the list
+                                // marks so has an engine that could, and the buttons could only say "failed").
+                                if (engine.supportsSaves && !library.savesInOwnMenu(game)) {
                                     tray("Quicksave", "disk") { AppWork.launch("quicksave") { quicksave() } }
                                     tray("Quickload", "folder") { AppWork.launch("quickload") { quickload() } }
                                 }
                                 if (engine.canSkip) tray("Skip", "skip") { engine.skip() }
+                                // Every game: one that asks for a name, a code or a save's title is never a dead end.
+                                tray("Type", "keys") { openTypeBox() }
                             }
                         }
                     }
@@ -408,6 +474,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 val n = notice ?: return@AnimatedVisibility
                 PixelToast(n.text, icon = n.icon, color = if (n.good) theme.amber else theme.red)
             }
+            typist?.let { t -> Overlay { TypeBox("Type into the game", t.field, busy = t.sending, press = t::press) } }
             if (!booted) BootScreen(game, portraitHeld) { cardDone = true; booted = cardDone && engineUp && !continuing }
             LaunchedEffect(cardDone, engineUp, continuing) { if (cardDone && engineUp && !continuing && !booted) booted = true }
 
@@ -418,7 +485,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                         PixelVStack(Modifier.fillMaxWidth(), spacing = Space.row) {
                             PixelButton("Resume", icon = "play", style = PixelButtonStyle.Primary, fullWidth = true) { session.resume() }
                             if (library.savesInOwnMenu(game)) {
-                                PixelText("This game saves from its own menu.", face = PixelFace.Small, color = theme.muted, align = TextAlign.Center)
+                                PixelText("This game saves from its own menu. When it asks for a name or a code, tap Type.", face = PixelFace.Small, color = theme.muted, align = TextAlign.Center)
                             } else if (engine.supportsSaves) {
                                 PixelHStack(Modifier.fillMaxWidth(), spacing = Space.row) {
                                     PixelButton("Save this moment", Modifier.weight(1f), icon = "star", fullWidth = true, label = "Save this moment, save game") {

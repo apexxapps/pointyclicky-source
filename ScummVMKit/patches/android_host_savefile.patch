@@ -1,0 +1,50 @@
+--- a/backends/platform/android/android.cpp
++++ b/backends/platform/android/android.cpp
+@@ -327,6 +327,17 @@
+ //         Upon calling launcherDialog() the transient domain configuration options are cleared!
+ //       According to comments in main.cpp:
+ //         "Those that affect the graphics mode and the others (like bootparam etc.) should not blindly be passed to the first game launched from the launcher."
++void OSystem_Android::hostEnsureSavefileManager() {
++	if (!_savefileManager)
++		_savefileManager = new AndroidSaveFileManager(Common::Path(JNI::getScummVMBasePath(), Common::Path::kNativeSeparator).joinInPlace("saves"));
++}
++
++void android_hostEnsureSavefileManager() {
++	OSystem_Android *system = dynamic_cast<OSystem_Android *>(g_system);
++	if (system)
++		system->hostEnsureSavefileManager();
++}
++
+ void OSystem_Android::initBackend() {
+ 	ENTER();
+ 
+@@ -442,7 +453,7 @@
+ 
+ 	Common::String basePath = JNI::getScummVMBasePath();
+ 
+-	_savefileManager = new AndroidSaveFileManager(Common::Path(basePath, Common::Path::kNativeSeparator).joinInPlace("saves"));
++	hostEnsureSavefileManager();    // may already exist when hosted (the library listed saves first)
+ 	// TODO remove the debug message eventually
+ 	LOGD("Setting DefaultSaveFileManager path to: %s", ConfMan.getPath("savepath").toString(Common::Path::kNativeSeparator).c_str());
+ 
+--- a/backends/platform/android/android.h
++++ b/backends/platform/android/android.h
+@@ -110,6 +110,10 @@
+ // Hosted: an event into the backend's own queue, as a touch or a key from Android
+ // would arrive (the keymapper sees it, unlike EventManager::pushEvent's). Any thread.
+ void android_hostPushEvent(const Common::Event &event);
++// Hosted: the save manager before the first game session (initBackend() makes
++// it, and only a session's start calls that), so the host can list a game's
++// saves at any time: the twin of iOS7_hostEnsureSavefileManager. Engine thread.
++void android_hostEnsureSavefileManager();
+ 
+ class OSystem_Android : public ModularGraphicsBackend, public ModularMixerBackend, Common::EventSource {
+ private:
+@@ -221,6 +225,7 @@
+ 	virtual ~OSystem_Android();
+ 
+ 	void initBackend() override;
++	void hostEnsureSavefileManager();   // PointyClicky, see android_hostEnsureSavefileManager
+ 	void engineInit() override;
+ 	void engineDone() override;
+ 

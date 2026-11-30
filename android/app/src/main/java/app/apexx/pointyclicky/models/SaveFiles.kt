@@ -69,9 +69,11 @@ object SaveFiles {
     /** Every save file of a game by slot. Engines name them differently: LucasArts and Queen
      *  `<game>.s05`; most others `<game>.005`; Steel Sky `SKY-VM.005`; DreamWeb `DREAMWEB.D05`;
      *  Bud Tucker "tucker.6"; Myst "myst-006.mys"; The Longest Journey "tlj-006.tlj"; Grim "grim06.gsv". */
-    fun files(game: Game): Map<Int, File> {
-        val files = Paths.saves(game).listFiles() ?: return emptyMap()
-        val id = Regex.escape(game.id.lowercase())
+    fun files(game: Game): Map<Int, File> = files(game.id, Paths.saves(game))
+    /** The same in any Saves folder (a folder two games were filed in: Paths.separate). */
+    fun files(gameID: String, saves: File): Map<Int, File> {
+        val files = saves.listFiles() ?: return emptyMap()
+        val id = Regex.escape(gameID.lowercase())
         val regexes = listOf("^$id\\.s(\\d{2})$", "^$id\\.(\\d{1,3})$", "^sky-vm\\.(\\d{3})$", "^dreamweb\\.d(\\d{2})$", "^myst-(\\d{3})\\.mys$",
             "^$id-(\\d{3})\\.tlj$", "^$id(\\d{2})\\.gsv$").map(::Regex)
         val out = HashMap<Int, File>()
@@ -85,8 +87,8 @@ object SaveFiles {
         // Steel Sky and DreamWeb name saves without the game id: only theirs count.
         return out.filterValues { f ->
             val n = f.name.lowercase()
-            !(game.id != "sky" && n.startsWith("sky-vm.")) && !(game.id != "dreamweb" && n.startsWith("dreamweb.d")) &&
-                !(!game.id.startsWith("myst") && n.startsWith("myst-"))
+            !(gameID != "sky" && n.startsWith("sky-vm.")) && !(gameID != "dreamweb" && n.startsWith("dreamweb.d")) &&
+                !(!gameID.startsWith("myst") && n.startsWith("myst-"))
         }
     }
 
@@ -169,7 +171,9 @@ object Edition {
         return out.sorted().joinToString("\n")
     }
 
-    private fun file(game: Game) = File(Paths.saves(game), "edition.txt")
+    /** The stamp's name, in Saves/. */
+    const val FILE = "edition.txt"
+    private fun file(game: Game) = File(Paths.saves(game), FILE)
 
     /** Written with the first save; kept after, so it names the copy that made them. */
     fun stamp(game: Game) {

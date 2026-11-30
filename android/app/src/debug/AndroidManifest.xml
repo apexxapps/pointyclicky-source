@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only (android/DECISIONS.md, 28 Nov 2026): `-server http://10.0.2.2:<port>` points a
+     debug run at a local Worker (`wrangler dev` on the Mac), which speaks plain http. iOS lets
+     http through to a bare host or address; Android refuses all of it unless the app says
+     otherwise, so the debug build says so for the emulator's name for the Mac, and for nothing
+     else. The release manifest has no such line (twin.py manifest reads the merged one). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/debug_network" />
+</manifest>

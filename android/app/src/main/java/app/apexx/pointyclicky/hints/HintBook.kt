@@ -7,6 +7,7 @@ import app.apexx.pointyclicky.models.bool
 import app.apexx.pointyclicky.models.int
 import app.apexx.pointyclicky.models.obj
 import app.apexx.pointyclicky.models.str
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** The master hint file for one game: compiled once from several walkthroughs into our own
@@ -28,6 +29,11 @@ class HintBook(
     val forks: List<Fork>,
     /** (v2) What the game settles at a new game. */
     val facts: List<Fact>,
+    /** (v2) The items the steps' `needs` name, lowercased -> the game's own numbers for each
+     *  (every item the game calls that, read from its data by books.py): how a needed item is
+     *  told, in every language (HintMatcher.carries; docs/HINTS.md). A book without it reads
+     *  names only. */
+    val items: Map<String, List<Int>>,
     val chapters: List<Chapter>,
     val steps: List<Step>,
 ) {
@@ -155,8 +161,17 @@ class HintBook(
                 probe = Json.stringMap(o.obj("probe")), chaptersClose = o.bool("chaptersClose") ?: false,
                 forks = forks,
                 facts = Json.objects(o.arr("facts")).map { Fact(req(it, "id"), it.str("title"), Condition.of(it.obj("when"))) },
+                items = HashMap<String, List<Int>>().also { m -> o.obj("items")?.let { i -> i.keys().forEach { k -> m.putIfAbsent(k.lowercase(), numbers(i.opt(k))) } } },
                 chapters = chapters, steps = steps,
             )
+        }
+
+        /** An item's numbers as a book writes them: a list, or one number alone (Sam & Max's
+         *  book of 28 Nov 2026, published before the lists). */
+        private fun numbers(v: Any?): List<Int> = when (v) {
+            is JSONArray -> Json.ints(v)
+            is Number -> listOf(v.toInt())
+            else -> emptyList()
         }
 
         /** Does this game have a book on this device? Books come from the server (Shelves.books). */

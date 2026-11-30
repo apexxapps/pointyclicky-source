@@ -1,3 +1,4 @@
+// Android: FoldersTest.kt (android/app/src/test/java/app/apexx/pointyclicky/): part 6, "One folder is one game", case for case, and part 7, the list's savesNote; the sync's own parts have no twin (android/DECISIONS.md, Q2)
 #if DEBUG
 import Foundation
 
@@ -84,6 +85,61 @@ enum SaveSyncTest {
               && SaveFiles.slot(ofSavePath: "Saves/tucker.6") == 6 && SaveFiles.slot(ofSavePath: "Saves/myst-006.mys") == 6)
         check("renaming keeps the engine's digits", SaveFiles.renamed("Saves/SKY-VM.012", slot: 3) == "Saves/SKY-VM.003" && SaveFiles.renamed("Saves/monkey2.s05", slot: 11) == "Saves/monkey2.s11"
               && SaveFiles.renamed("Saves/myst-006.mys", slot: 12) == "Saves/myst-012.mys")
+
+        // 6. One folder is one game (a player's three Kyrandias, 22 Nov 2026: each install replaced
+        // the last one's files and the library dropped two of them at the next launch).
+        let names = Catalog.all.map { $0.folderName.lowercased() }
+        check("the game list is here", !names.isEmpty)
+        check("no two games share a folder", Set(names).count == names.count)
+        check("a game alone in its short title keeps it", Catalog.game("monkey2")?.folderName == "Monkey Island 2")
+        if let k1 = Catalog.game("kyra1"), let k2 = Catalog.game("kyra2"), let k3 = Catalog.game("kyra3"),
+           let atlantis = Catalog.game("atlantis"), let indy3 = Catalog.game("indy3") {
+            check("games with one short title take their whole titles", k1.folderName == "The Legend of Kyrandia"
+                  && k2.folderName == "The Legend of Kyrandia Hand of Fate" && k3.folderName == "The Legend of Kyrandia Book 3 - Malcolm's Revenge"
+                  && atlantis.folderName == "Indiana Jones and the Fate of Atlantis" && indy3.folderName.hasPrefix("Indiana Jones and the Last Crusade"))
+            check("and are found by the folder they shared", Set(Catalog.sharers(ofFolder: "the legend of kyrandia").map(\.id)) == ["kyra1", "kyra2", "kyra3"]
+                  && Catalog.sharers(ofFolder: "Monkey Island 2").isEmpty)
+            func separated(_ tag: String, shared: String, sharers: [Game], files: [String]) -> (games: URL, holds: Game?) {
+                let games = base.appendingPathComponent(tag), root = games.appendingPathComponent(shared)
+                for f in files { write(root, f, f, age: 10) }
+                let holds = Installer.detect(in: root.appendingPathComponent(Paths.gameFolder), among: sharers)
+                if let holds { Paths.separate(root, holding: holds, sharers: sharers) { games.appendingPathComponent($0.folderName) } }
+                return (games, holds)
+            }
+            // Book 3 was installed last; Book 1 had been played before it, Book 3 since.
+            var s = separated("k", shared: "The Legend of Kyrandia", sharers: [k1, k2, k3],
+                              files: ["Game/ONETIME.PAK", "Saves/kyra3.001", "Saves/kyra3-1.png", "Saves/kyra1.002", "Saves/kyra1-2.png", "Journal/j01.json", "Saves/edition.txt"])
+            check("a shared folder's files say whose it is", s.holds?.id == "kyra3")
+            check("the game there moves to its own folder with its saves and journal",
+                  read(s.games, "\(k3.folderName)/Game/ONETIME.PAK") != nil && read(s.games, "\(k3.folderName)/Saves/kyra3.001") != nil
+                  && read(s.games, "\(k3.folderName)/Saves/kyra3-1.png") != nil && read(s.games, "\(k3.folderName)/Journal/j01.json") != nil
+                  && read(s.games, "\(k3.folderName)/Saves/edition.txt") != nil)
+            check("another game's saves stay in its own folder, with no Game there",
+                  read(s.games, "\(k1.folderName)/Saves/kyra1.002") != nil && read(s.games, "\(k1.folderName)/Saves/kyra1-2.png") != nil
+                  && !fm.fileExists(atPath: s.games.appendingPathComponent("\(k1.folderName)/Game").path) && read(s.games, "\(k1.folderName)/Saves/kyra3.001") == nil)
+            // Book 1 was played, then Book 2 installed over it and never saved in: the journals are Book 1's.
+            s = separated("k2", shared: "The Legend of Kyrandia", sharers: [k1, k2, k3], files: ["Game/FATE.PAK", "Saves/kyra1.001", "Journal/j01.json", "Journal/live.json"])
+            check("journals go with the only game that has saves", s.holds?.id == "kyra2" && read(s.games, "\(k2.folderName)/Game/FATE.PAK") != nil
+                  && !fm.fileExists(atPath: s.games.appendingPathComponent("\(k2.folderName)/Journal").path)
+                  && read(s.games, "\(k1.folderName)/Saves/kyra1.001") != nil && read(s.games, "\(k1.folderName)/Journal/j01.json") != nil)
+            // Fate of Atlantis's files under Last Crusade's saves: neither keeps the shared name.
+            s = separated("i", shared: "Indiana Jones", sharers: [atlantis, indy3], files: ["Game/ATLANTIS.000", "Saves/indy3.s01", "Journal/j01.json"])
+            check("two games leave a name neither keeps", s.holds?.id == "atlantis" && read(s.games, "\(atlantis.folderName)/Game/ATLANTIS.000") != nil
+                  && read(s.games, "\(indy3.folderName)/Saves/indy3.s01") != nil && read(s.games, "\(indy3.folderName)/Journal/j01.json") != nil
+                  && !fm.fileExists(atPath: s.games.appendingPathComponent("Indiana Jones").path))
+            // A save already in the game's own folder is never written over: the one in the shared folder stays there.
+            write(base.appendingPathComponent("o"), "\(k2.folderName)/Saves/kyra2.001", "mine", age: 5)
+            s = separated("o", shared: "The Legend of Kyrandia", sharers: [k1, k2, k3], files: ["Game/GEMCUT.PAK", "Saves/kyra2.001"])
+            check("nothing is written over", read(s.games, "\(k2.folderName)/Saves/kyra2.001") == "mine"
+                  && read(s.games, "The Legend of Kyrandia/Saves/kyra2.001") == "Saves/kyra2.001" && read(s.games, "The Legend of Kyrandia/Game/GEMCUT.PAK") != nil)
+        } else {
+            check("the Kyrandias and Indiana Joneses are in the game list", false)
+        }
+
+        // 7. The game list's `savesNote` (a line about how a game saves; Gobliiins: by level): read when there, empty when not.
+        let noted = try? JSONDecoder().decode(Game.self, from: Data(#"{"id": "x", "title": "X", "savesNote": "Saves by level."}"#.utf8))
+        let plain = try? JSONDecoder().decode(Game.self, from: Data(#"{"id": "x", "title": "X"}"#.utf8))
+        check("the list's savesNote is read, and empty without one", noted?.savesNote == "Saves by level." && plain?.savesNote == "")
 
         log.append(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         try? log.joined(separator: "\n").write(to: Paths.documents.appendingPathComponent("sync-test.txt"), atomically: true, encoding: .utf8)

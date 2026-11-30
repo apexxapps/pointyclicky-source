@@ -74,13 +74,21 @@ final class GOGAccount {
     private(set) var files: [Int: Pick?] = [:]
     /// What installing each game from GOG downloads, in bytes, by game id, once GOG has said (measure).
     private var downloads: [String: Int64] = [:]
-    @ObservationIgnored private var measuring: Set<String> = []
+    /// The languages GOG has each game in, with what each downloads, by game id, once GOG has
+    /// said (measure): one or none, no choice.
+    private var offered: [String: [(language: GameLanguage, bytes: Int64)]] = [:]
+    /// The language chosen for one game not yet installed, by game id (this run): that
+    /// game's alone, over Setup's preferred language (`preferred`).
+    private var chosen: [String: GameLanguage] = [:]
+    @ObservationIgnored private var measuring: [String: Task<Void, Never>] = [:]
     private var fake = false
+    /// The tokens are a file's, for this run (`-gog-token-file`): never kept, never refreshed.
+    @ObservationIgnored private var borrowed = false
 
     var connected: Bool { tokens != nil || fake }
 
     private init() {
-        tokens = Keychain.read().flatMap { try? JSONDecoder().decode(Tokens.self, from: $0) }
+        tokens = Self.keychain.read().flatMap { try? JSONDecoder().decode(Tokens.self, from: $0) }
         username = UserDefaults.standard.string(forKey: Self.nameKey)
         owned = Set(UserDefaults.standard.array(forKey: Self.ownedKey) as? [Int] ?? [])
         if tokens == nil { username = nil; owned = [] }
@@ -89,16 +97,30 @@ final class GOGAccount {
         if DevArgs.has("-gog-fake") {
             fake = true; username = "guybrush"; fillFake()
         }
+        // `-gog-token-file <path>`: signed in for this run with a GOG token reply kept in a file on
+        // the Mac (the simulator reads it), for a real install without the sign-in page. Never
+        // written to the Keychain, never refreshed from here (GOG's refresh uses the token up: the
+        // file's keeper refreshes it), so a stale one is simply not signed in.
+        if let file = DevArgs.paths("-gog-token-file").first, let data = try? Data(contentsOf: file),
+           let reply = try? JSONDecoder().decode(TokenReply.self, from: data),
+           let written = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
+            let t = reply.tokens(now: written)
+            if t.expires > Date().addingTimeInterval(300) { tokens = t; borrowed = true }
+        }
         #endif
     }
     private static let nameKey = "gogUsername", ownedKey = "gogOwned"
 
     #if DEBUG
     /// The made-up library (the feed may land after launch, so it's filled again on refresh).
-    /// `-gog-own <game>` adds one, to see the GOG screen find a purchase.
+    /// `-gog-own <game>` adds one, to see the GOG screen find a purchase; `-gog-owns a,b,c` is the whole library:
+    /// each a game (the product the list sells) or a GOG product id (`1207658699`: an account that
+    /// holds only Simon the Sorcerer's delisted original).
     private func fillFake() {
-        owned = Set(["monkey", "monkey2", "tentacle", "ft", "simon1", "samnmax"].compactMap { Catalog.game($0)?.gogID })
-        if let extra = DevArgs.value("-gog-own").flatMap(Catalog.game)?.gogID { owned.insert(extra) }
+        let games = DevArgs.value("-gog-owns")?.split(separator: ",").map(String.init) ?? ["monkey", "monkey2", "tentacle", "ft", "simon1", "samnmax"]
+        var all = Set(games.compactMap { Int($0) ?? Catalog.game($0)?.gogID })
+        if let extra = DevArgs.value("-gog-own").flatMap(Catalog.game)?.gogID { all.insert(extra) }
+        own(all)
     }
     #endif
 
@@ -114,8 +136,8 @@ final class GOGAccount {
     }
 
     func disconnect() {
-        tokens = nil; username = nil; owned = []; files = [:]; downloads = [:]; fake = false; lost = false
-        Keychain.delete()
+        tokens = nil; username = nil; owned = []; files = [:]; downloads = [:]; offered = [:]; chosen = [:]; fake = false; lost = false
+        Self.keychain.delete()
         UserDefaults.standard.removeObject(forKey: Self.nameKey)
         UserDefaults.standard.removeObject(forKey: Self.ownedKey)
     }
@@ -134,7 +156,7 @@ final class GOGAccount {
             UserDefaults.standard.set(name, forKey: Self.nameKey)
         }
         if let o: Owned = try? await get(Self.ownedURL) {
-            owned = Set(o.owned)
+            own(Set(o.owned))
             UserDefaults.standard.set(o.owned, forKey: Self.ownedKey)
         }
     }
@@ -142,17 +164,46 @@ final class GOGAccount {
     // MARK: Games
 
     /// Asks GOG about one game directly. The owned-games list lags a minute
-    /// or two behind a purchase (the studio's MI2 test, 10 Nov 2026); a game's own
-    /// details answer for an account as soon as it owns it, and 404 before.
+    /// or two behind a purchase (the studio's MI2 test, 10 Nov 2026); a product's own
+    /// details answer for an account as soon as it owns it, and with nothing that
+    /// reads before (an empty list, 29 Nov 2026). Each of the game's products is
+    /// asked, in the list's order, until one is owned.
     func checkOwnership(of game: Game) async {
-        guard connected, let id = game.gogID, !owned.contains(id) else { return }
+        guard connected, held(game) == nil else { return }
         struct Details: Decodable { let title: String? }
-        if let _: Details = try? await get(URL(string: "https://embed.gog.com/account/gameDetails/\(id).json")!) {
-            owned.insert(id)
+        for product in game.gogProducts {
+            if let _: Details = try? await get(URL(string: "https://embed.gog.com/account/gameDetails/\(product.id).json")!) {
+                own(owned.union([product.id]))
+                return
+            }
         }
     }
 
-    func owns(_ game: Game) -> Bool { game.gogID.map(owned.contains) ?? false }
+    /// The one rule for "which GOG product does this account hold for this game": the first of
+    /// the game's products (Game.gogProducts: the one the list sells, then `gog_also`) that it
+    /// owns. Everything that asks whether a game is owned, or what to install it from, asks here.
+    nonisolated static func held(_ products: [GOGProduct], owned: Set<Int>) -> GOGProduct? {
+        products.first { owned.contains($0.id) }
+    }
+    func held(_ game: Game) -> GOGProduct? { Self.held(game.gogProducts, owned: owned) }
+
+    /// The product a question about this game is asked of: the one held, or, for a game
+    /// not owned, the one the list sells (what a purchase would bring).
+    func product(of game: Game) -> GOGProduct? { held(game) ?? game.gogProducts.first }
+
+    func owns(_ game: Game) -> Bool { held(game) != nil }
+
+    /// What the account owns, set here alone once it is running: a game whose held product
+    /// changed (the other edition bought, or gone) is measured again, since its languages and
+    /// size were another product's.
+    private func own(_ ids: Set<Int>) {
+        let before = owned
+        guard ids != before else { return }
+        owned = ids
+        for game in Catalog.all where game.gogProducts.count > 1 && Self.held(game.gogProducts, owned: before) != held(game) {
+            offered[game.id] = nil; downloads[game.id] = nil
+        }
+    }
 
     /// The catalogue's games this account owns (a pack counts for every game in it).
     var ownedGames: [Game] { Catalog.all.filter(owns) }
@@ -170,35 +221,139 @@ final class GOGAccount {
     /// The file this game installs from, or nil when GOG has none we can open.
     /// Asked once per product and remembered for the run.
     func pick(for game: Game) async -> Pick? {
-        guard let id = game.gogID else { return nil }
-        if let known = files[id] { return known }
-        guard let product: Product = try? await get(Self.productURL(id), auth: connected && !fake) else { return nil }
+        guard let from = product(of: game) else { return nil }
+        if let known = files[from.id] { return known }
+        guard let product = await product(from.id) else { return nil }
         // A game whose usual GOG download is the wrong one (it has its own
         // store_how) never installs from GOG's installers by default: only
-        // from what its gog_files names.
-        let p = game.storeHow != nil && game.gogFiles.isEmpty ? nil : Self.choose(product, wants: game.gogFiles)
-        files[id] = .some(p)
+        // from what its gog_files names (GOGProduct.closed).
+        let p = from.closed ? nil : Self.choose(product, wants: from.files)
+        files[from.id] = .some(p)
         return p
     }
+
+    /// GOG's answer about a product, asked once and kept for the run.
+    private func product(_ id: Int) async -> Product? {
+        if let known = products[id] { return known }
+        guard let product: Product = try? await get(Self.productURL(id), auth: connected && !fake) else { return nil }
+        products[id] = product
+        return product
+    }
+    @ObservationIgnored private var products: [Int: Product] = [:]
+
+    // MARK: Languages (docs/LANGUAGES.md)
+
+    /// The languages GOG has this game in, where there is a choice (two or
+    /// more, English first); empty until GOG has said (measure), and for a
+    /// game GOG has in one language or as one copy that holds them all.
+    func languages(_ game: Game) -> [GameLanguage] {
+        let all = offered[game.id]?.map(\.language) ?? []
+        return all.count > 1 ? all : []
+    }
+
+    /// Setup's "Game language" (GameLanguage.preferred keeps it), as the screens
+    /// watch it: the language a game comes in from GOG where GOG has that game in it, English
+    /// where it hasn't. Only the setting's own choice writes it.
+    var preferred: GameLanguage {
+        get { access(keyPath: \.preferred); return GameLanguage.preferred }
+        set {
+            withMutation(keyPath: \.preferred) { GameLanguage.preferred = newValue }
+            for id in offered.keys { Catalog.game(id).map(size) }      // other copies, other sizes
+        }
+    }
+
+    /// What a game not yet installed comes in from GOG, and how its row says it (the GOG
+    /// sheet's label, the game page's button): the one rule, for every install.
+    struct Coming: Equatable {
+        /// The language it will install in.
+        let language: GameLanguage
+        /// GOG has it as several copies: the language is a choice for this game.
+        let choice: Bool
+        /// The preferred language, when it isn't English, none was chosen for this game and
+        /// GOG hasn't the game in it: said, so English is never a surprise.
+        let lacks: GameLanguage?
+    }
+
+    /// The rule: the language chosen for this game where GOG has it; else the preferred
+    /// language where GOG has the game in it; else English. `offered` is what GOG has it in,
+    /// where there is a choice (`languages`): empty for one copy.
+    nonisolated static func coming(offered: [GameLanguage], chosen: GameLanguage?, preferred: GameLanguage) -> Coming {
+        if let chosen { return Coming(language: offered.contains(chosen) ? chosen : .english, choice: !offered.isEmpty, lacks: nil) }
+        let language = offered.isEmpty ? GameLanguage.english : GameLanguage.first(among: offered, preferred: preferred)
+        return Coming(language: language, choice: !offered.isEmpty, lacks: preferred != .english && language != preferred ? preferred : nil)
+    }
+
+    /// What this game would come in, once GOG has said which languages it has it in
+    /// (measure); nil until then: nothing is claimed that GOG hasn't said.
+    func coming(_ game: Game) -> Coming? {
+        offered[game.id] == nil ? nil : Self.coming(offered: languages(game), chosen: chosen[game.id], preferred: preferred)
+    }
+
+    /// The language this game would install in (`coming`'s rule; English until GOG has answered).
+    func language(for game: Game) -> GameLanguage {
+        Self.coming(offered: languages(game), chosen: chosen[game.id], preferred: preferred).language
+    }
+
+    /// The player's choice for one game: that game's alone, never the preferred language.
+    func choose(_ language: GameLanguage, for game: Game) {
+        chosen[game.id] = language
+        size(game)                             // another copy, another size
+    }
+
+    #if DEBUG
+    /// `-gog-test`: the choice it made for a game, taken back.
+    func forgetChoice(for game: Game) { chosen[game.id] = nil; size(game) }
+    #endif
 
     /// What installing this game from GOG downloads, in bytes: nil until GOG
     /// has said (measure). The one GOG size the app shows (Game.downloadBytes).
     func downloadBytes(_ game: Game) -> Int64? { downloads[game.id] }
 
     /// Asks GOG what installing this game downloads, the way `install` would
-    /// fetch it: the kept files' compressed bytes (GOGContent's plan), else the
-    /// installer's (pick). Kept for the run once GOG has answered (asked
-    /// again next time if it hasn't); an install that takes the other route
-    /// says its own (`measured`).
+    /// fetch it, in each language GOG has it in: the kept files' compressed bytes
+    /// (GOGContent's plans), else the installer's. Kept for the run once GOG has
+    /// answered (asked again next time if it hasn't); an install that takes the
+    /// other route says its own (`measured`). Asked once at a time: whoever asks
+    /// meanwhile waits for the same answer (an install must know the languages).
     func measure(_ game: Game) async {
-        guard game.gogID != nil, downloads[game.id] == nil, !measuring.contains(game.id) else { return }
-        measuring.insert(game.id)
-        defer { measuring.remove(game.id) }
-        if GOGContent.suits(game), let plan = try? await GOGContent.plan(for: game), plan.download > 0 {
-            downloads[game.id] = plan.download
-        } else if let p = await pick(for: game), p.bytes > 0 {
-            downloads[game.id] = p.bytes
+        guard product(of: game) != nil, offered[game.id] == nil else { return }
+        if let running = measuring[game.id] { return await running.value }
+        let task = Task { await ask(game) }
+        measuring[game.id] = task
+        await task.value
+        measuring[game.id] = nil
+    }
+
+    private func ask(_ game: Game) async {
+        // Each language GOG has the game in, and its size: the kept files' plans, one a language;
+        // where the build is one language only, GOG's installers, which may still come in several (Myst's do).
+        var all: [(language: GameLanguage, bytes: Int64)] = []
+        // Asked of the product the account holds (`product(of:)`): another edition has other downloads.
+        guard let from = product(of: game) else { return }
+        var installers: Product?
+        if !from.closed { installers = await product(from.id) }
+        func fromInstallers(_ languages: [GameLanguage]) -> [(language: GameLanguage, bytes: Int64)] {
+            guard let installers else { return [] }
+            return languages.compactMap { l in Self.choose(installers, wants: from.files, language: l).map { (l, $0.bytes) } }
         }
+        if GOGContent.suits(game, from), let plans = try? await GOGContent.plans(for: game, from: from), plans[0].download > 0 {
+            all = plans.map { ($0.language, $0.download) }
+            if plans.count == 1, plans[0].languages.isEmpty, let installers {
+                all += fromInstallers(Self.languages(installers, wants: from.files).filter { $0 != .english })
+            }
+        } else if let installers {
+            let languages = Self.languages(installers, wants: from.files)
+            all = fromInstallers(languages.isEmpty ? [.english] : languages)
+        }
+        guard !all.isEmpty, product(of: game) == from else { return }   // GOG hasn't answered, or the answer is another product's: asked again next time
+        offered[game.id] = all
+        size(game)
+    }
+
+    /// The size of the copy that would install: the chosen language's (or the preferred one's, or English's).
+    private func size(_ game: Game) {
+        let l = language(for: game)
+        if let bytes = offered[game.id]?.first(where: { $0.language == l })?.bytes ?? offered[game.id]?.first?.bytes, bytes > 0 { downloads[game.id] = bytes }
     }
 
     /// The route an install took knows its download exactly: that's the size from now on.
@@ -206,7 +361,7 @@ final class GOGAccount {
 
     /// Whether this game can come straight from GOG: nil until asked.
     func installable(_ game: Game) -> Bool? {
-        guard let id = game.gogID, let known = files[id] else { return nil }
+        guard let from = product(of: game), let known = files[from.id] else { return nil }
         return known != nil
     }
 
@@ -215,6 +370,14 @@ final class GOGAccount {
     /// Install at once; one with no usable file says so when tapped). The game
     /// page's Install from GOG and the GOG upgrade (Upgrades) both ask this.
     func canInstall(_ game: Game) -> Bool { connected && owns(game) && installable(game) != false }
+
+    /// The game's page shows Install from GOG, not the shop's button: `canInstall`, and also a
+    /// game owned as another product than the one on sale even once GOG is known to have no
+    /// download of it we can open (a tap says so, `install`'s own words): the shop's button
+    /// would sell the player a game they own.
+    func offersInstall(_ game: Game) -> Bool {
+        canInstall(game) || (connected && held(game).map { $0.id != game.gogID } == true)
+    }
 
     /// The owned games that could come in from GOG now: not on the phone, and
     /// `canInstall`. Setup's "Your GOG games (N)" and the GOG sheet's tickable rows.
@@ -237,12 +400,13 @@ final class GOGAccount {
     /// setup .exe and .bin parts, all fetched.
     nonisolated static let installers = ["mac", "linux", "windows"]
 
-    nonisolated static func choose(_ product: Product, wants: [String]) -> Pick? {
+    /// `language`: the installer in that language where GOG has one, else English, else the first.
+    nonisolated static func choose(_ product: Product, wants: [String], language: GameLanguage = .english) -> Pick? {
         let d = product.downloads
         for want in wants.isEmpty ? installers : wants {
             if installers.contains(want) {
-                let all = (d?.installers ?? []).filter { $0.os == want && !$0.files.isEmpty && (want == "windows" || $0.files.count == 1) }
-                if let i = all.first(where: { $0.language == "en" }) ?? all.first {
+                let all = usable(d?.installers ?? [], os: want)
+                if let i = all.first(where: { language.among([$0.language]) }) ?? all.first(where: { GameLanguage.english.among([$0.language]) }) ?? all.first {
                     let bytes = i.files.reduce(Int64(0)) { $0 + ($1.size ?? 0) }
                     let name = want == "mac" ? "Mac installer" : want == "linux" ? "Linux installer" : "Windows installer"
                     return Pick(downlink: i.files[0].downlink, bytes: bytes > 0 ? bytes : i.total_size ?? 0, name: name,
@@ -253,6 +417,34 @@ final class GOGAccount {
             }
         }
         return nil
+    }
+
+    /// GOG's installers for one system that the importer opens (a Mac or Linux one is one file).
+    nonisolated private static func usable(_ all: [Product.Installer], os: String) -> [Product.Installer] {
+        all.filter { $0.os == os && !$0.files.isEmpty && (os == "windows" || $0.files.count == 1) }
+    }
+
+    /// The languages of the installers `choose` picks among: those of the first
+    /// system in `wants` GOG has any for. Empty for one language, and for a goodie
+    /// (a named file is what it is).
+    nonisolated static func languages(_ product: Product, wants: [String]) -> [GameLanguage] {
+        for want in wants.isEmpty ? installers : wants {
+            guard installers.contains(want) else {
+                if product.downloads?.bonus_content?.contains(where: { $0.name.caseInsensitiveCompare(want) == .orderedSame && $0.files.count == 1 }) == true { return [] }
+                continue
+            }
+            let all = usable(product.downloads?.installers ?? [], os: want)
+            guard !all.isEmpty else { continue }
+            let found = GameLanguage.ordered(all.compactMap { GameLanguage.gog($0.language)?.code })
+            return found.count > 1 && found.contains(.english) ? found : []
+        }
+        return []
+    }
+
+    /// GOG has an installer of this game in this language (GOGContent asks, when its build is in one language only).
+    func hasInstaller(_ game: Game, in language: GameLanguage) async -> Bool {
+        guard let from = product(of: game), let product = await product(from.id) else { return false }
+        return Self.languages(product, wants: from.files).contains(language)
     }
 
     /// Kinds of file the importer can't open: GOG's link to one of these is never followed.
@@ -270,7 +462,21 @@ final class GOGAccount {
     /// watching Downloads).
     @discardableResult
     func install(_ game: Game, into library: Library, quietIfNoFile: Bool = false) async -> Outcome {
-        let outcome = await fetch(game, into: library)
+        // The language to ask GOG for: the one chosen for this game, or Setup's preferred one
+        // where GOG has the game in it (GOG says which it has: measure). English otherwise.
+        if offered[game.id] == nil { await measure(game) }
+        // A copy being replaced (an upgrade) keeps the language it's played in, unless another was just chosen.
+        if chosen[game.id] == nil, library.isOnDevice(game) { chosen[game.id] = library.language(of: game) }
+        let wanted = language(for: game)
+        let outcome = await fetch(game, into: library, language: wanted)
+        // A copy that isn't English is said, never silent (it may have come unasked: a purchase
+        // installs itself in the preferred language): the language it's in, or that it isn't
+        // the one asked for (GOG's build hadn't the files).
+        if outcome == .installed, wanted != .english {
+            let got = library.language(of: game)
+            if got == wanted { Toast.say(LanguageWords.ready(game, in: got)) }
+            else { Toast.say(LanguageWords.fellBack(game, wanted: wanted, got: got), good: false) }
+        }
         if outcome == .noFile, !quietIfNoFile {
             Toast.say("GOG has no download of \(game.shortTitle) that PointyClicky can open. Bring the files instead.", good: false)
         }
@@ -281,10 +487,10 @@ final class GOGAccount {
     /// first, each into its own Arrived folder ("<game>~part1" …), where the
     /// importer finds them when the setup .exe lands (after a relaunch too, if
     /// only the .exe was still to come: nothing asks for a missing part again).
-    private func fetch(_ game: Game, into library: Library) async -> Outcome {
+    private func fetch(_ game: Game, into library: Library, language: GameLanguage) async -> Outcome {
         guard Installs.shared.stage[game.id] == nil else { return .failed }   // already on its way
         Installs.shared.stage[game.id] = .downloading(0)
-        Installer.expect(InstallOrigin(route: .gog), for: game.id)     // Your version: this copy came from GOG
+        Installer.expect(InstallOrigin(route: .gog, language: language.code), for: game.id)     // Your version: this copy came from GOG
         #if DEBUG
         if fake { return await fakeInstall(game) }
         #endif
@@ -292,14 +498,23 @@ final class GOGAccount {
         // Only the files the game plays, fetched one by one from GOG's content
         // system (GOGContent), when the game list says which and GOG's build has
         // them; otherwise, and for games whose files are a goodie, the installer.
-        if GOGContent.suits(game) {
-            switch await GOGContent.install(game, into: library, account: self) {
+        // All of it from the product the account holds (`product(of:)`), decided once for the install.
+        guard let from = product(of: game) else { return Installer.finish(game.id, .quiet) ? .failed : .noFile }
+        if GOGContent.suits(game, from) {
+            switch await GOGContent.install(game, from: from, into: library, account: self, language: language) {
             case .installed: return .installed
             case .failed: return .failed
             case .unavailable(let why): NSLog("GOGContent: \(game.id): \(why); using GOG's installer instead")
             }
         }
-        guard let pick = await pick(for: game) else { return Installer.finish(game.id, .quiet) ? .failed : .noFile }
+        guard var pick = await pick(for: game) else { return Installer.finish(game.id, .quiet) ? .failed : .noFile }
+        // Another language's installer, where GOG has one (the pick kept for the run is the English one).
+        if language != .english, await hasInstaller(game, in: language), let product = await product(from.id),
+           let other = Self.choose(product, wants: from.files, language: language) {
+            pick = other
+        } else if language != .english {
+            Installer.expect(InstallOrigin(route: .gog, language: GameLanguage.english.code), for: game.id)   // GOG has no such installer: English
+        }
         measured(game, bytes: pick.bytes)
         struct Link: Decodable { let downlink: URL }
         var fetched: Int64 = 0
@@ -321,7 +536,7 @@ final class GOGAccount {
             Installer.finish(game.id, .failed(Installer.Said("GOG didn't hand over \(game.shortTitle). Try again."))); return .failed
         }
         guard Self.opensHere(link.downlink) else {
-            if let id = game.gogID { files[id] = .some(nil) }
+            files[from.id] = .some(nil)
             return Installer.finish(game.id, .quiet) ? .failed : .noFile
         }
         // The setup file's bar carries on from the parts (it doesn't start again at nothing);
@@ -400,6 +615,7 @@ final class GOGAccount {
     private func freshTokens(force: Bool = false) async throws -> Tokens? {
         guard let t = tokens else { return nil }
         if !force, t.expires > Date().addingTimeInterval(60) { return t }
+        if borrowed { return nil }
         if let running = refreshing { return await running.value }
         let task = Task<Tokens?, Never> {
             var req = URLRequest(url: Self.refreshURL(t.refresh))
@@ -421,38 +637,26 @@ final class GOGAccount {
 
     private func keep(_ t: Tokens) {
         tokens = t
-        if let data = try? JSONEncoder().encode(t) { Keychain.write(data) }
+        if borrowed { return }
+        if let data = try? JSONEncoder().encode(t) { Self.keychain.write(data) }
     }
 
     // MARK: The Keychain
 
     /// One item, this device only, readable after the first unlock (so a
     /// download iOS finishes in the background can still be filed).
-    enum Keychain {
-        private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                                   kSecAttrService as String: "app.apexx.pointyclicky.gog",
-                                                   kSecAttrAccount as String: "tokens"]
-        static func read() -> Data? {
-            var q = query
-            q[kSecReturnData as String] = true
-            q[kSecMatchLimit as String] = kSecMatchLimitOne
-            var out: CFTypeRef?
-            return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
-        }
-        static func write(_ data: Data) {
-            let update: [String: Any] = [kSecValueData as String: data]
-            if SecItemUpdate(query as CFDictionary, update as CFDictionary) == errSecItemNotFound {
-                var add = query
-                add[kSecValueData as String] = data
-                add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-                SecItemAdd(add as CFDictionary, nil)
-            }
-        }
-        static func delete() { SecItemDelete(query as CFDictionary) }
-    }
+    private static let keychain = KeychainItem(service: "app.apexx.pointyclicky.gog", account: "tokens")
 }
 
 extension Game {
-    /// The game's GOG product id, from the game list's source.
+    /// The game's GOG product id, from the game list's source: the one GOG sells (the shop's
+    /// link and price). Ownership and installs ask `gogProducts` through GOGAccount.held.
     var gogID: Int? { if case .shop(_, _, let id) = source { return id }; return freeOnGOG }
+
+    /// Every GOG product that gives this game, in the list's order: the one it sells, with the
+    /// game's `gog_files` (and nothing to install where `store_how` says its installers are the
+    /// wrong game and no goodie is named), then `gog_also`'s.
+    var gogProducts: [GOGProduct] {
+        (gogID.map { [GOGProduct(id: $0, files: gogFiles, closed: storeHow != nil && gogFiles.isEmpty)] } ?? []) + gogAlso
+    }
 }

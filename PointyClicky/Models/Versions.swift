@@ -58,6 +58,10 @@ struct GameVersions: Codable, Hashable, Sendable {
     /// Which edition GOG's download gives (an edition id), where GOG sells the game:
     /// what a connected GOG account that owns it would install.
     var gog: String? = nil
+    /// Where GOG's copy in another language is another edition (a GameLanguage code -> an
+    /// edition id; `gog_in` in the list): GOG's German, French, Italian and Spanish Fate of
+    /// Atlantis is the floppy game, without the CD's voices. A language not named is `gog`'s.
+    var gogIn: [String: String]? = nil
     /// What we haven't confirmed: a note for us, never shown.
     var unconfirmed: String? = nil
     /// Why this edition is the best, for this game, in a fan's words (Game.why):
@@ -69,15 +73,21 @@ struct GameVersions: Codable, Hashable, Sendable {
     /// GOG's edition when it is the best there is (`gog` marked best): the star on
     /// the game page's GOG button and the GOG upgrade (Upgrades) both ask this.
     var gogBest: GameEdition? { gog.flatMap(edition).flatMap { $0.best ? $0 : nil } }
+    /// The same for GOG's copy in a language: the star is the edition's to earn, never the
+    /// language's (28 Nov 2026: a copy without voices isn't the best in any language).
+    func gogBest(in language: GameLanguage) -> GameEdition? {
+        (gogIn?[language.code] ?? gog).flatMap(edition).flatMap { $0.best ? $0 : nil }
+    }
     /// The edition a detected copy is, if the list knows it: the first whose match fits.
     func edition(of copy: DetectedCopy) -> GameEdition? { editions.first { $0.matches(copy) } }
 
-    private enum Keys: String, CodingKey { case best, editions, gog, unconfirmed, why }
+    private enum Keys: String, CodingKey { case best, editions, gog, gogIn = "gog_in", unconfirmed, why }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: Keys.self)
         best = try c.decode(String.self, forKey: .best)
         editions = try c.decodeIfPresent([GameEdition].self, forKey: .editions) ?? []
         gog = try c.decodeIfPresent(String.self, forKey: .gog)
+        gogIn = try c.decodeIfPresent([String: String].self, forKey: .gogIn)
         unconfirmed = try c.decodeIfPresent(String.self, forKey: .unconfirmed)
         why = try c.decodeIfPresent(String.self, forKey: .why)
     }
@@ -139,4 +149,7 @@ struct InstallOrigin: Codable, Hashable, Sendable {
     var route: Route
     /// The private collection's master version, as the server's grant named it at the time.
     var master: String? = nil
+    /// The language asked of GOG for this copy (a GameLanguage code), when one was; the
+    /// library keeps what the copy turned out to be (Library.language).
+    var language: String? = nil
 }

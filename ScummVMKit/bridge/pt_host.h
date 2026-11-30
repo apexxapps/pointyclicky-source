@@ -150,6 +150,12 @@ public:
     int maximumSaveSlot = 0;
     std::string lastEngineMessage;
 
+    /// The game's own Save (true) or Restore (false) button was used
+    /// (engine::setGameAskedHandler): `answer` runs on the main thread, and the
+    /// shell does the app's quick save or quick load. Empty (the default): the
+    /// engine isn't told the host answers, and does what it did before.
+    void setGameAsked(std::function<void(bool save)> answer);
+
     // Saves (completions on the main thread).
     void listSaves(std::function<void(std::vector<Save>)> done);
     void listSavesForGame(const std::string &gameId, const std::string &savePath, std::function<void(std::vector<Save>)> done);
@@ -210,9 +216,21 @@ bool inPlay();
 bool saveAllowed(std::string &why);
 /// Requests the save; true if the engine accepted it.
 bool requestSave(int slot, const std::string &desc, std::string &log);
+/// A save or load the engine has accepted is still to be performed: SCUMM does
+/// both on its next frame, and an engine may write a save at its next safe
+/// moment (engine_host_signals.patch; the Coktel games, between two frames of a
+/// screen's own loop). The shells wait for it (runOnEngineWhenSettled).
 bool saveLoadPending();
-/// The save of `slot` is on disk (the engine's name, or its MetaEngine's).
+/// The save of `slot` is on disk (the engine's name, or its MetaEngine's), and
+/// the engine didn't give up a save it had put off.
 bool saveWritten(int slot, std::string &name);
+/// A game's own Save or Restore button that would open ScummVM's save chooser
+/// (which a hosted engine never shows) calls `handler` instead, on the engine
+/// thread (save: 1 its Save, 0 its Restore), and goes back to the game having
+/// written and read nothing: the host does its own quick save or quick load.
+/// nullptr: no answer, the engine does what it did before (the suppressed
+/// chooser answers slot 1). Sierra's games, Drascula, DreamWeb, The 7th Guest.
+void setGameAskedHandler(void (*handler)(int save));
 std::string takeEngineMessage();
 /// supports saves, max slot, supports state; false while no engine object exists.
 bool features(bool &saves, int &maxSlot, bool &state);

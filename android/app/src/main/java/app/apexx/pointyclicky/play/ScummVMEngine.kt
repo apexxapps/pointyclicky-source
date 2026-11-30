@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.engine.Button
 import app.apexx.pointyclicky.engine.EngineState
+import app.apexx.pointyclicky.engine.Key
 import app.apexx.pointyclicky.engine.PTScummVM
 import app.apexx.pointyclicky.engine.SaveInfo
 import app.apexx.pointyclicky.hints.GameState
@@ -28,14 +29,22 @@ import app.apexx.pointyclicky.services.ScummVMDetection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.Instant
 
 /** The real thing: a classic running inside ScummVM (the `:engine` module), driven by our
  *  TouchLayer. Every gesture ends up as a mouse move, a click or a key. The engine is the
  *  process's, never the play Activity's (Twin's mapping R2): this object only steers it. */
-class ScummVMEngine(val game: Game, continuing: Int? = null, val copy: DetectedCopy? = null) : GameEngine {
+class ScummVMEngine(
+    val game: Game, continuing: Int? = null, val copy: DetectedCopy? = null,
+    /** The language to start in (ScummVM's code), for a copy that holds several and a player who
+     *  chose one (Library.startLanguage); null starts the copy as it comes, as ever. */
+    val language: String? = null,
+) : GameEngine {
     override val nativeWidth = game.nativeWidth
     override val nativeHeight = game.nativeHeight
 
@@ -50,6 +59,9 @@ class ScummVMEngine(val game: Game, continuing: Int? = null, val copy: DetectedC
     private val vm = PTScummVM
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    /** The bridge has this game's book values (captureState). */
+    private var valuesNamed = false
+
     init { vm.nativeSize = Size(nativeWidth, nativeHeight) }
 
     /** Boots the game. Called once the surface has a size; safe to call again (the bridge
@@ -59,7 +71,8 @@ class ScummVMEngine(val game: Game, continuing: Int? = null, val copy: DetectedC
         started = true
         GameAudio.playing(true)
         vm.nativeSize = Size(nativeWidth, nativeHeight)
-        vm.extraArgs = game.renderer?.let { listOf("--renderer=$it") }
+        // ScummVM's own per-game language setting, as its launcher's would be (docs/LANGUAGES.md).
+        vm.extraArgs = (listOfNotNull(game.renderer?.let { "--renderer=$it" }) + listOfNotNull(language?.let { "--language=$it" })).ifEmpty { null }
         // Grim Mouse: Grim played by the trackpad is point-and-click, the pointer and buttons as
         // a mouse. Chosen at boot: a save carries the mode it was made in. No hover labels, ever.
         if (game.engineID == "grim") {
@@ -67,17 +80,28 @@ class ScummVMEngine(val game: Game, continuing: Int? = null, val copy: DetectedC
             if (DevArgs.has("-grimmousedebug")) s["grim_mouse_debug"] = "true"
             vm.extraSettings = s
         }
+        // `-vm-set key=value[,key=value]` (DEBUG: DevArgs is empty in a release): ScummVM settings of
+        // this start alone. The type box's proof on a Sierra game is `originalsaveload=true`: Sierra's
+        // own save screen, which ScummVM otherwise swaps for its own dialog (and the host shows none).
+        for (pair in (DevArgs.value("-vm-set") ?: "").split(",")) {
+            val kv = pair.split("=", limit = 2)
+            if (kv.size == 2) vm.extraSettings = (vm.extraSettings ?: emptyMap()) + (kv[0] to kv[1])
+        }
         // MT-32 sound from Setup, for a game whose music was arranged for it (MT32.status).
         vm.mt32Path = if (MT32.playsFromSetup(game, copy)) MT32.folder.path else null
         vm.bootSaveFile = bootSlot?.let { SaveFiles.files(game)[it]?.path }
         vm.startGame(game.id, Paths.game(game).path, Paths.saves(game).path, bootSlot ?: -1) { code -> exitCode = code }
         DevArgs.value("-mouse-steps")?.let { steps -> scope.launch { runMouseSteps(steps) } }
+        if (DevArgs.has("-steps-live")) scope.launch { LiveSteps.follow("live-mouse.txt") { runMouseSteps(it) } }
     }
 
-    /** `-mouse-steps "wait:30 key:27 move:320/300 click:320/300 dbl:320/300 right:320/300 save:20 load:20"`:
-     *  the iOS rig's pointer script, for proving a pointer game without a finger. */
+    /** `-mouse-steps "wait:30 key:27 press:286 move:320/300 click:320/300 dbl:320/300 right:320/300 save:20 load:20"`:
+     *  the iOS rig's pointer script, for proving a pointer game without a finger. Keys are ScummVM's
+     *  codes; `press` goes through ScummVM's key mapper, `key` past it. */
     private suspend fun runMouseSteps(steps: String) {
         fun point(a: String) = a.split("/").mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 2 }?.let { PointF(it[0], it[1]) }
+        /** The character a key code types: its own, ScummVM's for F1...F12 (282...293; Common::ASCII_F1 = 315), else none. */
+        fun typed(code: Int) = if (code < 256) code else if (code in Key.F1..Key.F1 + 11) code + (Key.ASCII_F1 - Key.F1) else 0
         for (step in steps.split(" ")) {
             val parts = step.split(":", limit = 2); val arg = parts.getOrElse(1) { "" }
             when (parts[0]) {
@@ -86,7 +110,10 @@ class ScummVMEngine(val game: Game, continuing: Int? = null, val copy: DetectedC
                 "click" -> point(arg)?.let { hover(it); delay(100); click(PointerButton.Left, it) }
                 "right" -> point(arg)?.let { hover(it); delay(100); click(PointerButton.Right, it) }
                 "dbl" -> point(arg)?.let { hover(it); delay(100); click(PointerButton.Left, it); delay(180); click(PointerButton.Left, it) }
-                "key" -> arg.toIntOrNull()?.let { c -> vm.key(c, if (c < 256) c else 0, true); delay(80); vm.key(c, if (c < 256) c else 0, false) }
+                // press:<code>, through the backend as Skip's Escape goes: ScummVM's key mapper sees it (Steel
+                // Sky's and Discworld's F5 are mapped actions, which `key`, an event of the event manager's own, never reaches)
+                "press" -> arg.toIntOrNull()?.let { c -> vm.sendKey(c, typed(c)) }
+                "key" -> arg.toIntOrNull()?.let { c -> vm.key(c, typed(c), true); delay(80); vm.key(c, typed(c), false) }
                 "save" -> Log.i("mouse-steps", "save $arg ${if (vm.saveToSlot(arg.toIntOrNull() ?: 20, "mouse-steps")) "ok" else "refused"}")
                 "load" -> Log.i("mouse-steps", "load $arg ${if (vm.loadSlot(arg.toIntOrNull() ?: 20, true)) "ok" else "refused"}")
                 else -> Log.i("mouse-steps", "unknown step $step")
@@ -110,6 +137,8 @@ class ScummVMEngine(val game: Game, continuing: Int? = null, val copy: DetectedC
     override fun press(button: PointerButton, down: Boolean, at: PointF) =
         vm.button(if (button == PointerButton.Left) Button.LEFT else Button.RIGHT, down, at.x.toInt(), at.y.toInt())
 
+    override fun key(code: Int, ascii: Int, down: Boolean) = vm.key(code, ascii, down)
+
     override fun releaseKeys() = vm.releaseAllKeys()
 
     override suspend fun grimState(): Int = if (game.engineID == "grim") vm.grimControlState() else 0
@@ -126,9 +155,6 @@ class ScummVMEngine(val game: Game, continuing: Int? = null, val copy: DetectedC
     // MARK: Game state for hints
 
     override val supportsState: Boolean get() = vm.supportsState
-    /** The bridge has this game's book values (captureState). */
-    private var valuesNamed = false
-
     override suspend fun currentRoom(): Int = vm.currentRoom()
 
     /** One trip to the engine thread: the state and every variable, bit, object state and owner
@@ -144,6 +170,9 @@ class ScummVMEngine(val game: Game, continuing: Int? = null, val copy: DetectedC
     // MARK: Saves: the engine's own slots, laid out by SaveFiles, our UI.
 
     override val supportsSaves: Boolean get() = vm.supportsSaves
+    override var onGameAsked: ((save: Boolean) -> Unit)?
+        get() = vm.gameAskedHandler
+        set(v) { vm.gameAskedHandler = v }
     override val maxSaveSlot: Int get() = vm.maximumSaveSlot
 
     override suspend fun listSaves(): List<EngineSave> = vm.listSaves().map(::engineSave)
@@ -198,6 +227,26 @@ class ScummVMEngine(val game: Game, continuing: Int? = null, val copy: DetectedC
                 raw = st.rawVars ?: emptyList(), bits = st.bits ?: ByteArray(0), objectStates = st.objectStates ?: ByteArray(0),
                 owners = st.owners ?: ByteArray(0), awards = st.stringBytes ?: ByteArray(0),
             )
+        }
+    }
+}
+
+/** `-steps-live` (DEBUG: DevArgs is empty in a release; iOS's `LiveSteps`, ScummVMEngine+DevTests.swift):
+ *  a game steered while it runs, a step at a time, for a screen whose next move depends on what it
+ *  shows (a quiz, a hero's sheet). Each line written to the dev mailbox's live-mouse.txt
+ *  (Paths.documents) is run as `-mouse-steps` (above), each line of live-type.txt as `-type-steps`
+ *  (Typing.kt; there `quicksave`, `quickload`, `pause` and `tray` press those buttons, PlayView).
+ *  A file is taken when it is read, and "done <file>" is logged (tag `live`) when its lines have run. */
+object LiveSteps {
+    suspend fun follow(name: String, run: suspend (String) -> Unit) {
+        val file = File(Paths.documents, name)
+        while (currentCoroutineContext().isActive) {
+            runCatching { file.readText() }.getOrNull()?.let { text ->
+                file.delete()
+                for (line in text.split("\n")) if (line.isNotBlank()) run(line.trim())
+                Log.i("live", "done $name")
+            }
+            delay(300)
         }
     }
 }

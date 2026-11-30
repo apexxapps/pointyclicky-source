@@ -1,0 +1,1326 @@
+--- a/engines/gob/game.cpp
++++ b/engines/gob/game.cpp
+@@ -684,6 +684,7 @@
+ 				break;
+ 
+ 			_curTotFile = _totToLoad;
++			_vm->ptHandOver(_curTotFile);   // PointyClicky: a load waiting goes to the main script
+ 
+ 		}
+ 	} else {
+@@ -944,8 +945,28 @@
+ }
+ 
+ // flagbits: 0 = freeInterVariables, 1 = function -1
++// PointyClicky: see pt_saves.cpp.
++bool Game::ptInScreenOf(const char *master) const {
++	return _numEnvironments >= 1 && _curEnvironment == _numEnvironments &&
++		_environments.getTotFile(_numEnvironments - 1).equalsIgnoreCase(master) &&
++		!_curTotFile.equalsIgnoreCase(master);
++}
++
++bool Game::ptRunning(const char *master) const {
++	if (_curTotFile.equalsIgnoreCase(master))
++		return true;
++	for (int8 env = 0; env < _numEnvironments; env++)
++		if (_environments.getTotFile(env).equalsIgnoreCase(master))
++			return true;
++	return false;
++}
++
+ void Game::totSub(int8 flags, const Common::String &totFile) {
+ 	int8 curBackupPos;
++
++	// PointyClicky: a load asked from outside goes to the game's own load.
++	if (_vm->ptRaiseLoad())
++		return;
+ 
+ 	if ((flags == 16) || (flags == 17)) {
+ 		// Prefetch tot data + delete prefetched data
+@@ -1064,9 +1085,11 @@
+ 	}
+ 
+ 	_vm->_global->_inter_animDataSize = _script->getAnimDataSize();
++
++	_vm->ptLeftSub();   // PointyClicky: a load waiting, on its way out of the opening's sub-scripts
+ }
+ 
+-void Game::switchTotSub(int16 index, int16 function) {
++void Game::switchTotSub(int16 index, int32 function) {
+ 	int16 backupedCount;
+ 	int16 curBackupPos;
+ 
+--- a/engines/gob/game.h
++++ b/engines/gob/game.h
+@@ -200,7 +200,7 @@
+ 	void start();
+ 
+ 	void totSub(int8 flags, const Common::String &totFile);
+-	void switchTotSub(int16 index, int16 function);
++	void switchTotSub(int16 index, int32 function);   // PointyClicky: int32, a routine past 32767 (Woodruff)
+ 
+ 	void deletedVars(Variables *variables);
+ 
+@@ -218,6 +218,11 @@
+ 
+ 	Common::Stack<FuncCall> _globalFuncCallStack; // for debugging only
+ 
++	// PointyClicky: the current script is a screen called by `master` (pt_saves.cpp).
++	bool ptInScreenOf(const char *master) const;
++	// PointyClicky: `master` is running (the current script, or one that called it).
++	bool ptRunning(const char *master) const;
++
+ protected:
+ 	GobEngine *_vm;
+ 
+--- a/engines/gob/gob.h
++++ b/engines/gob/gob.h
+@@ -283,6 +283,64 @@
+ 	 * is missing
+ 	 */
+ 	const char *getGameVersion() const;
++
++	// PointyClicky: saving and loading from outside (pt_saves.cpp).
++	bool canSaveGameStateCurrently(Common::U32String *msg = nullptr) override;
++	bool canLoadGameStateCurrently(Common::U32String *msg = nullptr) override;
++	Common::Error saveGameState(int slot, const Common::String &desc, bool isAutosave = false) override;
++	Common::Error loadGameState(int slot) override;
++	Common::String getSaveStateName(int slot) const override;
++
++	struct PtRecipe {
++		GameType type;
++		const char *master;     // the script that runs the whole game
++		uint32 masterSize;      // its size in the copy the recipe was read from
++		uint32 loadVar;         // the variable that asks the main script for a load...
++		int32 loadBase;         // ...and the value that asks (the menu adds its slot)
++		int menuFunction;       // the main script's function a screen calls to open the menu
++		uint32 saveSubs[3];     // the main script's save routines (the menu's), in order
++		uint32 passMapVar;      // where its screens keep their walking map (Map_v2::loadMapObjects), 0: none
++		uint32 menuName;        // the longest save name its own Load and Save lists show (a longer one is a blank line there)
++		void (*prep)(GobEngine *vm);   // what the menu has set by the time it calls them
++		bool (*calm)(GobEngine *vm);   // the screen's own test before it opens the menu
++		void (*ask)(GobEngine *vm);    // what the menu's Load sets to leave the screen for a load
++		void (*opening)(GobEngine *vm);   // the answer to a question the opening script asks, if it asks one
++	};
++	static const PtRecipe kPtRecipes[];
++	static const int kPtSlotKey = 1000;   // a slot the host named, to the save handlers
++	const PtRecipe *_ptRecipe = nullptr;
++	bool _ptRecipeChecked = false;
++	const PtRecipe *ptRecipe();
++	void ptHandOver(Common::String &tot);
++	bool ptOpeningChoice();
++	byte *ptPassMap();
++	void ptMenuName(char *name, uint32 room) const;
++	bool ptLevels() const { return _gameType == kGameTypeGob1; }   // Gobliiins: a save is a level
++	bool ptInLevel() const;
++	int _ptLevel = -1;               // Gobliiins: the level a load is taking the game to
++	int _ptEnergy = -1;              // ...and the energy it was entered with (-1: not known, the bar is left)
++	bool ptOpening() const { return _ptLoadSlot >= 0 && isCurrentTot(_startTot); }
++	bool ptCalm();
++	bool ptRaiseLoad();
++	void ptLeftSub();
++	void ptBoot();
++
++	void ptIdle();
++	bool ptSaveNow(int slot, const Common::String &desc);
++
++	bool _ptEvalWait = false;        // the script is waiting for the player's move (Hotspots::evaluate)
++	uint32 _ptCalmAt = 0;            // when the game's menu could last be opened (0: not since the screen came up)
++	uint32 _ptPolls = 0;             // ...and how many times the game has looked for input since
++	int _ptLaterSlot = -1;           // a save accepted between two such moments, written at the next
++	Common::String _ptLaterDesc;
++	uint32 _ptLaterUntil = 0;
++	int _ptLoadSlot = -1;            // a load asked from outside, until the game's own load has read it
++	int _ptLoadSkips = 0;
++	bool _ptAskLater = false;        // ...asked between two turns of a screen's loop: raised at the next
++	uint32 _ptAskUntil = 0;
++	int _ptSaveSlot = -1;            // a save asked from outside, while the game's own save writes it
++	Common::String _ptSaveDesc;
++	bool _ptSaveOk = false;
+ };
+ 
+ } // End of namespace Gob
+--- a/engines/gob/hotspots.cpp
++++ b/engines/gob/hotspots.cpp
+@@ -516,8 +516,40 @@
+ 	return true;
+ }
+ 
++// PointyClicky: does a hotspot in front of the player run `code` when entered
++// or clicked (the first lines of its function)? See pt_saves.cpp.
++bool Hotspots::ptReaches(const byte *code, uint32 size) const {
++	Script *script = _vm->_game->_script;
++	if (!script || !script->isLoaded())
++		return false;
++	const int32 total = script->getSize();
++	const uint32 kLook = 256;
++	for (int i = 0; i < kHotspotCount && !_hotspots[i].isEnd(); i++) {
++		const Hotspot &spot = _hotspots[i];
++		if (!spot.isFilledEnabled())
++			continue;
++		if (spot.scriptFuncLeave && spot.scriptFuncLeave != script)
++			continue;
++		const uint16 funcs[2] = { spot.funcEnter, spot.funcLeave };
++		for (uint16 func : funcs) {
++			if (func < 128 || (int32)(func + size) > total)
++				continue;
++			const byte *at = script->getData(func);
++			uint32 n = MIN<uint32>(kLook, total - func);
++			for (uint32 k = 0; k + size <= n; k++)
++				if (!memcmp(at + k, code, size))
++					return true;
++		}
++	}
++	return false;
++}
++
+ void Hotspots::call(uint16 offset) {
+ 	debugC(4, kDebugHotspots, "Calling hotspot function %d", offset);
++
++	// PointyClicky: a hotspot's own script runs: not waiting for the player.
++	bool ptWait = _vm->_ptEvalWait;
++	_vm->_ptEvalWait = false;
+ 
+ 	_vm->_game->_script->call(offset);
+ 
+@@ -535,6 +567,8 @@
+ 	_vm->_game->_script->pop();
+ 
+ 	recalculate(false);
++
++	_vm->_ptEvalWait = ptWait;
+ }
+ 
+ void Hotspots::enter(uint16 index) {
+@@ -822,6 +856,8 @@
+ 			return 0;
+ 		}
+ 
++		_vm->ptIdle();   // PointyClicky: a moment the game's own menu could open
++
+ 		// Anything changed?
+ 		checkHotspotChanged();
+ 
+@@ -1721,7 +1757,11 @@
+ 	_vm->_game->_forceHandleMouse = 0;
+ 	_vm->_util->clearKeyBuf();
+ 
+-	while ((id == 0) && !_vm->_inter->_terminate && !_vm->shouldQuit()) {
++	// PointyClicky: a save waiting to be opened answers the opening's question itself.
++	if (_vm->ptOpeningChoice())
++		finishedDuration = true;
++
++	while ((id == 0) && !finishedDuration && !_vm->_inter->_terminate && !_vm->shouldQuit()) {
+ 		uint16 key = 0;
+ 		if (hasInput) {
+ 			// Input
+@@ -1737,9 +1777,12 @@
+ 				findFirstInputLeave(id, inputId, index);
+ 				break;
+ 			}
+-		} else
++		} else {
+ 			// Normal move or click check
++			_vm->_ptEvalWait = true;      // PointyClicky: waiting for the player's move
+ 			key = check(_vm->_game->_handleMouse, -duration, id, index);
++			_vm->_ptEvalWait = false;
++		}
+ 
+ 		key = convertSpecialKey(key);
+ 
+--- a/engines/gob/hotspots.h
++++ b/engines/gob/hotspots.h
+@@ -41,6 +41,9 @@
+ public:
+ 	static const int kHotspotCount = 250;
+ 
++	// PointyClicky: one of the current script's live hotspots calls `code` (pt_saves.cpp).
++	bool ptReaches(const byte *code, uint32 size) const;
++
+ 	enum Type {
+ 		kTypeNone              =  0,
+ 		kTypeMove              =  1,
+--- a/engines/gob/init.cpp
++++ b/engines/gob/init.cpp
+@@ -159,6 +159,8 @@
+ 		delete infFile;
+ 	}
+ 
++	_vm->ptBoot();   // PointyClicky: a save to open at the start
++
+ 	if (_vm->_dataIO->hasFile(_vm->_startTot)) {
+ 		_vm->_inter->allocateVars(Script::getVariablesCount(_vm->_startTot.c_str(), _vm));
+ 
+@@ -168,7 +170,9 @@
+ 		_vm->_sound->cdLoadLIC("gob.lic");
+ 
+ 		// Search for a Coktel logo animation or image to display
+-		if (_vm->_dataIO->hasFile("coktel.imd")) {
++		if (_vm->_ptLoadSlot >= 0) {
++			// PointyClicky: a save to open at the start: no logo first
++		} else if (_vm->_dataIO->hasFile("coktel.imd")) {
+ 			_vm->_draw->initScreen();
+ 			_vm->_draw->_cursorIndex = -1;
+ 
+--- a/engines/gob/inter_v1.cpp
++++ b/engines/gob/inter_v1.cpp
+@@ -666,7 +666,8 @@
+ 	_vm->_util->longDelay(1);
+ 
+ 	int pos = _vm->_sound->cdGetTrackPos();
+-	if (pos == -1)
++	// PointyClicky: ...nor wait for its music (ptOpening).
++	if (pos == -1 || _vm->ptOpening())
+ 		pos = 32767;
+ 	WRITE_VAR(5, pos);
+ }
+@@ -1412,6 +1413,9 @@
+ 		break;
+ 
+ 	default:
++		// PointyClicky: a save waiting to be opened doesn't sit through the opening's pauses.
++		if (_vm->ptOpening())
++			break;
+ 		_vm->_sound->speakerOnUpdate(cmd);
+ 		if (cmd < 20) {
+ 			_vm->_util->delay(cmd);
+--- a/engines/gob/map_v2.cpp
++++ b/engines/gob/map_v2.cpp
+@@ -173,6 +173,12 @@
+ 		for (int i = 0; i < mapHeight; i++)
+ 			for (int j = 0; j < mapWidth; j++)
+ 				setPass(j, i, mapData.readSByte());
++	} else if (!_passMap) {
++		// PointyClicky: a screen entered after a load calls this without the place
++		// of its walking map: the map stays where the screen before left it (in
++		// the variables, which the load has just read). After a load at the very
++		// start (Continue) there was no screen before: the game's place for it.
++		_passMap = (int8 *)_vm->ptPassMap();
+ 	}
+ 	mapData.seek(tmpPos);
+ 
+--- a/engines/gob/metaengine.cpp
++++ b/engines/gob/metaengine.cpp
+@@ -31,6 +31,8 @@
+ #include "common/hashmap.h"
+ 
+ #include "common/translation.h"
++#include "common/savefile.h"
++#include "common/system.h"
+ 
+ #include "gob/gameidtotype.h"
+ #include "gob/gob.h"
+@@ -75,6 +77,13 @@
+ 
+ 	bool hasFeature(MetaEngineFeature f) const override;
+ 
++	// PointyClicky: the saves seen from outside (engines/gob/pt_saves.cpp).
++	SaveStateList listSaves(const char *target) const override;
++	int getMaximumSaveSlot() const override { return 99; }
++	int getAutosaveSlot() const override { return -1; }   // slot 0 is the game's own first slot, nobody's autosave
++	bool removeSaveState(const char *target, int slot) const override;
++	Common::String getSavegameFile(int saveGameIdx, const char *target = nullptr) const override;
++
+ 	Common::Error createInstance(OSystem *syst, Engine **engine, const Gob::GOBGameDescription *desc) const override;
+ 
+ 	const ADExtraGuiOptionsMap *getAdvancedExtraGuiOptions() const override {
+@@ -83,14 +92,76 @@
+ };
+ 
+ bool GobMetaEngine::hasFeature(MetaEngineFeature f) const {
+-	return false;
++	// PointyClicky
++	return
++		(f == kSupportsListSaves) ||
++		(f == kSupportsLoadingDuringStartup) ||
++		(f == kSupportsDeleteSave);
+ }
+ 
+ bool Gob::GobEngine::hasFeature(EngineFeature f) const {
++	// PointyClicky: the games pt_saves.cpp has a recipe for save and load during play.
++	if (f == kSupportsSavingDuringRuntime || f == kSupportsLoadingDuringRuntime)
++		return const_cast<Gob::GobEngine *>(this)->ptRecipe() != nullptr;
+ 	return
+ 		(f == kSupportsReturnToLauncher);
+ }
+ 
++// PointyClicky: the games' own slot files, <target>.s00 to .s99 (the game's
++// menu uses the first few; the host any), each named in its first part.
++Common::String GobMetaEngine::getSavegameFile(int saveGameIdx, const char *target) const {
++	if (!target)
++		target = getName();
++	if (saveGameIdx == kSavegameFilePattern)
++		return Common::String::format("%s.s##", target);
++	return Common::String::format("%s.s%02d", target, saveGameIdx);
++}
++
++static bool ptSaveName(const Common::String &file, Common::String &name) {
++	Common::InSaveFile *in = g_system->getSavefileManager()->openForLoading(file);
++	if (!in)
++		return false;
++	bool ok = false;
++	// The container's header (20 bytes), its part count and sizes, then the
++	// first part: its header (20), the game, version, endianness and variable
++	// count (13), the name's length and the name.
++	if (in->readUint32BE() == MKTAG(0, 'S', 'C', 'V') && in->readUint32BE() == MKTAG('M', 'G', 'O', 'B')) {
++		in->skip(12);
++		uint32 parts = in->readUint32LE();
++		if (parts >= 1 && parts <= 8) {
++			in->skip(4 * parts + 8);
++			if (in->readUint32BE() == MKTAG('I', 'N', 'F', 'O')) {
++				in->skip(8 + 13);
++				uint32 len = in->readUint32LE();
++				if (len <= 256) {
++					char buf[257];
++					uint32 got = in->read(buf, len);
++					buf[got] = 0;
++					name = buf;
++					name.trim();
++					ok = !in->err();
++				}
++			}
++		}
++	}
++	delete in;
++	return ok;
++}
++
++SaveStateList GobMetaEngine::listSaves(const char *target) const {
++	SaveStateList list;
++	for (int slot = 0; slot <= getMaximumSaveSlot(); slot++) {
++		Common::String name;
++		if (ptSaveName(getSavegameFile(slot, target), name))
++			list.push_back(SaveStateDescriptor(this, slot, name));
++	}
++	return list;
++}
++
++bool GobMetaEngine::removeSaveState(const char *target, int slot) const {
++	return g_system->getSavefileManager()->removeSavefile(getSavegameFile(slot, target));
++}
++
+ Common::Error GobMetaEngine::createInstance(OSystem *syst, Engine **engine, const Gob::GOBGameDescription *gd) const {
+ 	Gob::GobEngine *gobEngine = new Gob::GobEngine(syst);
+ 	*engine = gobEngine;
+--- a/engines/gob/module.mk
++++ b/engines/gob/module.mk
+@@ -64,6 +64,7 @@
+ 	mult_v1.o \
+ 	mult_v2.o \
+ 	palanim.o \
++	pt_saves.o \
+ 	resources.o \
+ 	rxyfile.o \
+ 	scenery.o \
+--- a/engines/gob/mult.cpp
++++ b/engines/gob/mult.cpp
+@@ -214,6 +214,9 @@
+ 			_vm->_util->processInput();
+ 			if (checkEscape && (_vm->_util->checkKey() == kKeyEscape))
+ 				stop = true;
++			// PointyClicky: a save waiting to be opened doesn't sit through the opening's film.
++			if (checkEscape && _vm->ptOpening())
++				stop = true;
+ 
+ 			_vm->_util->waitEndFrame();
+ 		} while (!stop && stopNoClear && ttsMan && ttsMan->isSpeaking());
+diff --git a/engines/gob/pt_saves.cpp b/engines/gob/pt_saves.cpp
+new file mode 100644
+--- /dev/null
++++ b/engines/gob/pt_saves.cpp
+@@ -0,0 +1,558 @@
++/* PointyClicky: saving and loading the Coktel games from outside (ScummVM's
++ * saveGameState / loadGameState), which the engine never had: each game saves
++ * from its own menu, by its own script.
++ *
++ * Every one of them but Gobliiins works the same way. One script (MENU.TOT)
++ * runs the whole game and calls each screen as a sub-script. A save is the
++ * script's whole block of variables, written by routines of that script; a
++ * load is that script reading the block back when its "load asked" variable
++ * says so, and then entering the screen the block names. Nothing else is kept.
++ *
++ * So a save from outside runs the game's own save routines (the ones its menu
++ * calls), at a moment the game's menu could be opened, and a load from outside
++ * raises the game's own load request: the script reads the file itself and
++ * goes on exactly as after its menu's Load. The only things changed are which
++ * file the game's read and write land in (the slot the host named, in place of
++ * the one the menu picked) and the name (the host's, in place of a typed one).
++ * The files are the game's own (<target>.sNN, ScummVM's format for them): the
++ * game's menu lists and loads the host's saves and the host the menu's.
++ *
++ * Gobliiins has no saves, only a code per level: a save from outside holds the
++ * level, a load enters it the way a typed code does (the level's start).
++ *
++ * What each game needs is in kPtRecipes, read from its scripts (docs/gob-saves.md
++ * in PointyClicky). A copy whose main script is not the one a recipe was read
++ * from is left alone: no saving from outside, the game's own menu as before.
++ */
++
++#include "common/config-manager.h"
++#include "common/events.h"
++#include "common/savefile.h"
++#include "common/system.h"
++
++#include "gob/gob.h"
++#include "gob/dataio.h"
++#include "gob/game.h"
++#include "gob/global.h"
++#include "gob/hotspots.h"
++#include "gob/inter.h"
++#include "gob/script.h"
++#include "gob/variables.h"
++#include "gob/save/saveload.h"
++#include "gob/save/savefile.h"
++#include "gob/save/savehandler.h"
++
++namespace Gob {
++
++namespace {
++
++int32 v32(GobEngine *vm, uint32 offset) { return (int32)vm->_inter->_variables->readOff32(offset); }
++
++void setString(GobEngine *vm, uint32 offset, const char *s) {
++	char *at = vm->_inter->_variables->getAddressOffString(offset);
++	memcpy(at, s, strlen(s) + 1);
++}
++
++// --- Gobliins 2 -----------------------------------------------------------
++// The strip along the top of the screen opens the menu when the goblin in
++// hand is free (each screen's own test before o2_switchTotSub(0, 4)).
++bool calmGob2(GobEngine *vm) {
++	int32 who = v32(vm, 5600);
++	return (who == 0 && v32(vm, 1896) == 0) || (who == 1 && v32(vm, 5628) == 0);
++}
++void prepGob2(GobEngine *vm) {
++	vm->_inter->_variables->writeOff32(3028, 0);          // the menu's slot
++}
++
++void askGob2(GobEngine *vm) {
++	vm->_inter->_variables->writeOff32(240, 1);           // leave the screen
++	vm->_inter->_variables->writeOff32(64, 200);
++	vm->_inter->_variables->writeOff32(3160, 1000);       // a load is asked
++}
++
++// --- Goblins Quest 3 --------------------------------------------------------
++// The top of the screen opens the menu when nothing is moving (the four
++// "busy" values at -1), no object is in use and no text is up.
++bool calmGob3(GobEngine *vm) {
++	return v32(vm, 72) == -1 && v32(vm, 76) == -1 && v32(vm, 80) == -1 && v32(vm, 84) == -1 &&
++		v32(vm, 240) == 0 && v32(vm, 4072) == 0;
++}
++void prepGob3(GobEngine *vm) {
++	setString(vm, 248, "CAT.INF");                          // the file the menu's save names
++	vm->_inter->_variables->writeOff16(3666, 0);          // the menu's slot
++}
++
++void askGob3(GobEngine *vm) {
++	vm->_inter->_variables->writeOff8(3670, 1);
++	vm->_inter->_variables->writeOff32(64, 200);
++	vm->_inter->_variables->writeOff32(652, 1000);
++}
++
++// --- Lost in Time ---------------------------------------------------------------
++bool calmLit(GobEngine *vm) {
++	return true;                                            // the menu's hotspot is all it takes
++}
++void prepLit(GobEngine *vm) {
++	setString(vm, 248, "CAT.INF");
++	vm->_inter->_variables->writeOff16(13362, 0);
++}
++
++void askLit(GobEngine *vm) {
++	vm->_inter->_variables->writeOff8(13366, 1);
++	vm->_inter->_variables->writeOff32(64, 200);
++	vm->_inter->_variables->writeOff32(652, 1000);
++}
++
++// --- Woodruff ------------------------------------------------------------------
++// The top of the screen opens the menu when nothing is in hand or in use and
++// no text or talk is up (each screen's own test; never in the screen EMAP2043).
++bool calmWoodruff(GobEngine *vm) {
++	Variables *v = vm->_inter->_variables;
++	return v32(vm, 240) == 0 && v->readOff16(3518) == 0xFFFF && v32(vm, 244) == -1 &&
++		v32(vm, 10308) == -1 && v32(vm, 10300) == -1 && v32(vm, 10304) == -1 &&
++		scumm_stricmp(v->getAddressOffString(2116), "EMAP2043") != 0;
++}
++void prepWoodruff(GobEngine *vm) {
++	vm->_inter->_variables->writeOff16(3462, 0);
++}
++
++void askWoodruff(GobEngine *vm) {
++	vm->_inter->_variables->writeOff8(3466, 1);
++	vm->_inter->_variables->writeOff32(64, 200);
++	vm->_inter->_variables->writeOff32(452, 1000);
++}
++
++// --- Bargon Attack ----------------------------------------------------------
++// A screen opens the menu when no object is in hand.
++bool calmBargon(GobEngine *vm) {
++	return v32(vm, 312) == -1;
++}
++void prepBargon(GobEngine *vm) {
++	vm->_inter->_variables->writeOff32(836, 0);
++}
++void askBargon(GobEngine *vm) {
++	vm->_inter->_variables->writeOff32(240, 1);
++	vm->_inter->_variables->writeOff32(64, 200);
++	vm->_inter->_variables->writeOff32(1048, 1000);
++}
++// Its opening script asks GAME or DEMO first: GAME (what F1 answers).
++void openingBargon(GobEngine *vm) {
++	vm->_inter->_variables->writeOff32(240, 2);
++}
++
++} // End of anonymous namespace
++
++const GobEngine::PtRecipe GobEngine::kPtRecipes[] = {
++	// game                 main script  its size  load var, asks  menu  save routines   walking map  menu name  before a save  the menu could open   its Load   the opening
++	{ kGameTypeGob2,        "menu.tot",  16787,    3160, 1000,     4,    { 13210, 0, 0 },       252, 10, prepGob2,   calmGob2,   askGob2,   nullptr },
++	{ kGameTypeGob3,        "menu.tot",  33674,     652, 1000,     4,    { 19031, 17743, 0 }, 16900, 15, prepGob3,   calmGob3,   askGob3,   nullptr },
++	{ kGameTypeLostInTime,  "menu.tot",  41723,     652, 1000,     4,    { 18074, 17536, 0 },     0, 10, prepLit,    calmLit,    askLit,    nullptr },
++	{ kGameTypeWoodruff,    "menu.tot",  70561,     452, 1000,     4,    { 39600, 0, 0 },     25216, 23, prepWoodruff, calmWoodruff, askWoodruff, nullptr },
++	// Gobliiins: no main script and no saves; INTER.TOT enters a level from its number (see ptInLevel).
++	{ kGameTypeGob1,        "inter.tot", 16243,    1144,  100,     0,    { 0, 0, 0 },             0,  0, nullptr,    nullptr,    nullptr,   nullptr },
++	{ kGameTypeBargon,      "menu.tot",  15997,    1048, 1000,     3,    { 11315, 0, 0 },      9968, 10, prepBargon, calmBargon, askBargon, openingBargon },
++};
++
++const GobEngine::PtRecipe *GobEngine::ptRecipe() {
++	if (_ptRecipeChecked)
++		return _ptRecipe;
++	const PtRecipe *found = nullptr;
++	for (const PtRecipe &r : kPtRecipes)
++		if (r.type == _gameType && (_platform == Common::kPlatformDOS || _platform == Common::kPlatformWindows) && !isDemo())
++			found = &r;
++	if (!found) {
++		_ptRecipeChecked = true;
++		return nullptr;
++	}
++	// The recipe holds places in one build of the game's script: only that build.
++	if (!_dataIO || !_dataIO->hasFile(found->master))
++		return found;                    // its archive isn't open yet: asked again later
++	_ptRecipeChecked = true;
++	int32 size = _dataIO->fileSize(found->master);
++	if (size == (int32)found->masterSize)
++		_ptRecipe = found;
++	else
++		warning("PointyClicky: %s is %d bytes, not the %u the saves were read from; this copy saves from its own menu only",
++		        found->master, (int)size, (uint)found->masterSize);
++	return _ptRecipe;
++}
++
++// The game's main script is running and the player has a screen of it in front
++// of them, waiting for a move, with the game's own menu one move away.
++bool GobEngine::ptCalm() {
++	const PtRecipe *r = ptRecipe();
++	if (!r || !_ptRecipeChecked || !_ptEvalWait || !_inter || !_inter->_variables || _inter->_terminate)
++		return false;
++	if (ptLevels())
++		return ptInLevel();
++	if (!_game->ptInScreenOf(r->master))
++		return false;
++	// One of the hotspots in front of the player opens the menu (calls the
++	// main script's menu function), and the screen's own test for it holds.
++	const byte call[5] = { 0x41, 0, 0, (byte)r->menuFunction, 0 };   // o2_switchTotSub(0, menu)
++	return _game->_hotspots->ptReaches(call, sizeof(call)) && r->calm(this);
++}
++
++// Each turn of the wait for the player's move (Hotspots::check). A screen's
++// own loop leaves that wait for every frame of its animation and comes back, so
++// "could the menu open" is asked here and remembered for a moment (in time, or
++// in how far the game has moved on: a game the host paused between two turns
++// is still between them when it wakes, however long that was), and a save
++// accepted between two turns is written at the next one.
++void GobEngine::ptIdle() {
++	if (!ptCalm())
++		return;
++	if (_ptAskLater) {
++		_ptAskLater = false;
++		if (_system->getMillis() <= _ptAskUntil)
++			_ptRecipe->ask(this);
++		else
++			_ptLoadSlot = -1;
++		return;
++	}
++	if (_ptLoadSlot >= 0)
++		return;
++	_ptCalmAt = _system->getMillis();
++	_ptPolls = 0;
++	if (_ptLaterSlot >= 0) {
++		int slot = _ptLaterSlot;
++		_ptLaterSlot = -1;
++		bool ok = _ptCalmAt <= _ptLaterUntil && ptSaveNow(slot, _ptLaterDesc);
++		if (!ok)
++			warning("PointyClicky: the save to slot %d was given up", slot);
++		PtHost::deferredSaveDone(ok);
++	}
++}
++
++static const uint32 kPtCalmFor = 400;     // a screen's loop comes back well inside this...
++static const uint32 kPtCalmPolls = 24;    // ...or this many looks for input (a game the host paused makes none: its clock runs on, the game doesn't)
++static const uint32 kPtLaterFor = 1000;   // a save not written by then is given up
++
++bool GobEngine::canSaveGameStateCurrently(Common::U32String *msg) {
++	if (_ptLoadSlot >= 0)
++		return false;
++	if (ptLevels())
++		return ptInLevel();
++	if (ptCalm())
++		return true;
++	// Between two turns of a screen's loop (a frame of its animation).
++	return _ptRecipe && _ptCalmAt && _inter && !_inter->_terminate &&
++		_game->ptInScreenOf(_ptRecipe->master) &&
++		(_system->getMillis() - _ptCalmAt < kPtCalmFor || _ptPolls < kPtCalmPolls);
++}
++
++// A load: before the game's main script is up (the opening, the start), at any
++// time; once it is, where the game's own menu could ask for one.
++bool GobEngine::canLoadGameStateCurrently(Common::U32String *msg) {
++	const PtRecipe *r = ptRecipe();
++	if (!r || !_inter)
++		return false;
++	if (ptLevels() || !_ptRecipeChecked || !_game->ptRunning(r->master))
++		return true;
++	return canSaveGameStateCurrently();
++}
++
++Common::String GobEngine::getSaveStateName(int slot) const {
++	return Common::String::format("%s.s%02d", _targetName.c_str(), slot);
++}
++
++// The game's own save routines, in its main script (the screen is a sub-script
++// of it), each called the way the screen's script calls the menu there.
++bool GobEngine::ptSaveNow(int slot, const Common::String &desc) {
++	const PtRecipe *r = _ptRecipe;
++	_ptSaveSlot = slot;
++	_ptSaveDesc = desc;
++	_ptSaveOk = false;
++	bool wait = _ptEvalWait;
++	_ptEvalWait = false;
++	// The routines leave their own answers in variable 64 (the free memory they
++	// ask for, o2_getFreeMem), which is also where a screen finds the hotspot
++	// the player chose. The game's menu clears it before the screen goes on; left
++	// as it was, the screen took it for a click (Bargon Attack: the hero walked
++	// off to the pointer after every save). Back as the screen had it.
++	uint32 answered = _inter->_variables->readOff32(64);
++	r->prep(this);
++	for (uint32 sub : r->saveSubs)
++		if (sub && !_inter->_terminate)
++			_game->switchTotSub(0, sub);
++	_inter->_variables->writeOff32(64, answered);
++	_ptEvalWait = wait;
++	_ptSaveSlot = -1;
++	return _ptSaveOk;
++}
++
++// --- Gobliiins ----------------------------------------------------------------
++// The game keeps nothing of a level in its variables (its goblins, its things
++// and its map live in the engine and no script of the game ever writes them
++// out): what it gives the player is a code per level, typed under LOAD, which
++// starts that level afresh. A level is one script (AVTnnn.TOT), entered by
++// INTER.TOT from the level's number (variable 1144, then 3012 while it plays);
++// a right code sets 1144 to the number + 100, clears three values and loads
++// INTER.TOT (its sub_2589). A save from outside is the variables as they are,
++// for the number in them; a load does what the right code does.
++//
++// A code also holds the energy the level is entered with (INTER.TOT works it
++// out of the letters into variable 1184, the energy bar), and each level keeps
++// that in 1792 as it starts (what the game's own AGAIN gives back after a game
++// over). A load sets the bar from the save's 1792, so the level comes back with
++// the energy it was entered with: not the bar as it stands at the load (empty
++// after a game over), nor a full one at a Continue.
++bool GobEngine::ptInLevel() const {
++	return _ptRecipe && _inter && _inter->_variables && !_inter->_terminate &&
++		_game->_curTotFile.hasPrefixIgnoreCase("avt");
++}
++
++static Common::Error ptSaveLevel(GobEngine *vm, int slot, const Common::String &desc) {
++	uint32 varSize = SaveHandler::getVarSize(vm);
++	SaveWriter writer(2, slot, vm->getSaveStateName(slot));
++	SavePartInfo info(40, (uint32)vm->getGameType(), 0, vm->getEndianness(), varSize);
++	SavePartVars vars(vm, varSize);
++	info.setDesc((const byte *)desc.c_str(), desc.size());
++	if (!varSize || !vars.readFrom(0, 0, varSize) || !writer.writePart(0, &info) || !writer.writePart(1, &vars))
++		return Common::Error(Common::kWritingFailed, "the level was not written");
++	return Common::kNoError;
++}
++
++static int ptSavedLevel(GobEngine *vm, int slot, int &energy) {
++	energy = -1;
++	uint32 varSize = SaveHandler::getVarSize(vm);
++	SaveReader reader(2, slot, vm->getSaveStateName(slot));
++	SavePartInfo info(40, (uint32)vm->getGameType(), 0, vm->getEndianness(), varSize);
++	SavePartVars vars(vm, varSize);
++	if (!varSize || !reader.load() || !reader.readPart(0, &info) || !reader.readPart(1, &vars))
++		return -1;
++	int32 level = (int32)READ_LE_UINT32(vars.data() + 3012);
++	int32 entered = (int32)READ_LE_UINT32(vars.data() + 1792);
++	if (entered >= 1 && entered <= 10)
++		energy = entered;
++	return ((level >= 0 && level <= 22) || level == 100) ? level : -1;
++}
++
++Common::Error GobEngine::saveGameState(int slot, const Common::String &desc, bool isAutosave) {
++	if (slot < 0 || slot > 99 || !canSaveGameStateCurrently())
++		return Common::Error(Common::kUnknownError, "not now");
++	if (ptLevels())
++		return ptSaveLevel(this, slot, desc);
++	if (ptCalm()) {
++		if (!ptSaveNow(slot, desc))
++			return Common::Error(Common::kWritingFailed, "the game's save routine wrote nothing");
++		return Common::kNoError;
++	}
++	// Between two turns: at the next one (ptIdle), and the host is told to wait.
++	if (_ptLaterSlot >= 0)
++		PtHost::deferredSaveDone(false);
++	_ptLaterSlot = slot;
++	_ptLaterDesc = desc;
++	_ptLaterUntil = _system->getMillis() + kPtLaterFor;
++	PtHost::deferSave(kPtLaterFor);
++	return Common::kNoError;
++}
++
++Common::Error GobEngine::loadGameState(int slot) {
++	const PtRecipe *r = ptRecipe();
++	if (!r || !_inter)
++		return Common::Error(Common::kUnknownError, "not now");
++	if (slot < 0 || slot > 99 || !_saveFileMan->exists(getSaveStateName(slot)))
++		return Common::Error(Common::kReadingFailed, "no such save");
++
++	if (_ptLaterSlot >= 0) {
++		_ptLaterSlot = -1;
++		PtHost::deferredSaveDone(false);
++	}
++	_ptLoadSkips = 0;
++	_ptAskLater = false;
++
++	if (ptLevels()) {
++		if (!_inter->_variables)
++			return Common::Error(Common::kUnknownError, "not now");
++		_ptLevel = ptSavedLevel(this, slot, _ptEnergy);
++		if (_ptLevel < 0)
++			return Common::Error(Common::kReadingFailed, "no level in that save");
++		_ptLoadSlot = slot;
++		// As a right code: to INTER.TOT (ptHandOver sets its values). The opening
++		// script is left to hand over itself (it sets the pointer up).
++		if (_game->_script && _game->_script->isLoaded() && !isCurrentTot(_startTot)) {
++			_game->_totToLoad = r->master;
++			_inter->_terminate = 2;
++		}
++		return Common::kNoError;
++	}
++
++	if (_ptRecipeChecked && _game->ptRunning(r->master)) {
++		// The main script is up: as the menu's Load does it. The screen's own
++		// loop sees its "leave" value and ends the way it always ends, the main
++		// script finds its load request (ptRaiseLoad, or the value itself) and
++		// reads the save.
++		if (!canSaveGameStateCurrently())
++			return Common::Error(Common::kUnknownError, "not now");
++		_ptLoadSlot = slot;
++		if (ptCalm()) {
++			r->ask(this);
++		} else {
++			_ptAskLater = true;
++			_ptAskUntil = _system->getMillis() + kPtLaterFor;
++		}
++		_ptCalmAt = 0;
++		return Common::kNoError;
++	}
++
++	// Not up yet (the opening): the game goes straight to its main script, as
++	// the opening's last line does, and that finds the load asked for
++	// (ptRaiseLoad) and reads the save itself. The opening script itself is
++	// left to finish (it opens the game's archives): what it calls is skipped
++	// (ptRaiseLoad), its pauses are not sat through (ptOpening) and what it
++	// hands over to becomes the main script (ptHandOver).
++	_ptLoadSlot = slot;
++	_ptCalmAt = 0;
++	if (_game->_script && _game->_script->isLoaded() && !isCurrentTot(_startTot) && _ptRecipeChecked) {
++		if (_game->ptRunning(_startTot.c_str())) {
++			// A sub-script of the opening (an intro it plays): out of it, and the
++			// opening goes on with its own lines (ptLeftSub for one further in).
++			_inter->_terminate = 1;
++		} else {
++			_game->_totToLoad = r->master;
++			_inter->_terminate = 2;
++		}
++	}
++	return Common::kNoError;
++}
++
++// A sub-script has ended with a load waiting: if that was inside the opening's
++// own sub-scripts, on out until the opening script itself has the floor.
++void GobEngine::ptLeftSub() {
++	if (_ptLoadSlot < 0 || ptLevels() || !_inter || _inter->_terminate || isCurrentTot(_startTot))
++		return;
++	const PtRecipe *r = ptRecipe();
++	if (r && _game->ptRunning(_startTot.c_str()) && !_game->ptRunning(r->master))
++		_inter->_terminate = 1;
++}
++
++// A save to open at the start (ScummVM's --save-slot).
++void GobEngine::ptBoot() {
++	if (_ptLoadSlot >= 0 || !ConfMan.hasKey("save_slot") || !ptRecipe())
++		return;
++	int slot = ConfMan.getInt("save_slot");
++	if (slot >= 0 && slot <= 99 && _saveFileMan->exists(getSaveStateName(slot))) {
++		_ptLoadSlot = slot;
++		_ptLoadSkips = 0;
++		_ptLevel = -1;       // Gobliiins: read when the opening hands over (the variables exist by then)
++	}
++}
++
++// A script is about to call a sub-script with a load waiting. The main script
++// (about to show a screen): the game's own load request is raised instead. The
++// opening script (about to play the intro): skipped.
++bool GobEngine::ptRaiseLoad() {
++	if (_ptLoadSlot < 0 || ptLevels())
++		return false;
++	const PtRecipe *r = ptRecipe();
++	if (!r) {
++		_ptLoadSlot = -1;
++		return false;
++	}
++	if (++_ptLoadSkips > 40) {
++		warning("PointyClicky: the game never read save %d; left as it is", _ptLoadSlot);
++		_ptLoadSlot = -1;
++		return false;
++	}
++	if (isCurrentTot(r->master)) {
++		_inter->_variables->writeOff32(r->loadVar, r->loadBase);
++		// A pointer that has never moved is at the top left corner, and the top
++		// of the screen is where these games open their menu: the screen about
++		// to come up would open it at once. The pointer starts in the middle.
++		Common::EventManager *events = _system->getEventManager();
++		if (events->getMousePos().y < 16) {
++			Common::Event move;
++			move.type = Common::EVENT_MOUSEMOVE;
++			move.mouse = Common::Point(_width / 2, _height / 2);
++			events->pushEvent(move);
++		}
++		return true;
++	}
++	return isCurrentTot(_startTot);
++}
++
++// The opening script waits for a choice with a load waiting: answered for it.
++bool GobEngine::ptOpeningChoice() {
++	if (!ptOpening())
++		return false;
++	const PtRecipe *r = ptRecipe();
++	if (r && r->opening && _inter->_variables)
++		r->opening(this);
++	return true;
++}
++
++byte *GobEngine::ptPassMap() {
++	if (!_ptRecipe || !_ptRecipe->passMapVar || !_inter->_variables)
++		return nullptr;
++	return _inter->_variables->getAddressOff8(_ptRecipe->passMapVar);
++}
++
++// The game's own Load and Save lists are built from each slot's name, and each
++// game shows only names as long as its own Save lets a player type: a longer
++// one is a blank line there, which its Load calls a file that doesn't exist and
++// its Save offers as free (seen in Gobliins 2, Bargon Attack and Lost in Time:
++// ten letters). The host's names are longer ("Quicksave · iPhone · 12:34"). The
++// file keeps the host's name whole (the host lists by it); the game's list gets
++// its opening words, up to the first letter the game's font lacks.
++void GobEngine::ptMenuName(char *name, uint32 room) const {
++	if (!_ptRecipe || !_ptRecipe->menuName)
++		return;
++	uint32 most = MIN<uint32>(_ptRecipe->menuName, room - 1);
++	uint32 length = 0, words = 0;
++	// The host's names are UTF-8; a letter typed in the game's own menu is one
++	// byte of the game's own set and stays.
++	auto hosts = [&](uint32 at) {
++		return (byte)name[at] >= 0xC2 && (byte)name[at] <= 0xF4 && at + 1 < room && ((byte)name[at + 1] & 0xC0) == 0x80;
++	};
++	while (length < room && name[length] && !hosts(length)) {
++		if (length < most && name[length] == ' ')
++			words = length;                                  // the last space the game's list has room for
++		length++;
++	}
++	bool whole = length < room && !name[length];            // no letter the font lacks
++	if (whole && length <= most)
++		return;
++	uint32 keep = MIN(length, most);
++	if (length > most && name[most] != ' ' && words)
++		keep = words;                                       // not in the middle of a word
++	while (keep && name[keep - 1] == ' ')
++		keep--;
++	if (!keep) {
++		const char *plain = "Save";
++		keep = strlen(plain);
++		memcpy(name, plain, keep);
++	}
++	memset(name + keep, 0, room - keep);
++}
++
++// A script hands over to another with a load waiting: to the main script.
++void GobEngine::ptHandOver(Common::String &tot) {
++	if (_ptLoadSlot < 0)
++		return;
++	const PtRecipe *r = ptRecipe();
++	if (!r || !_ptRecipeChecked) {
++		_ptLoadSlot = -1;
++		return;
++	}
++	if (ptLevels()) {
++		// Gobliiins: what a right code sets, then INTER.TOT enters the level.
++		if (_ptLevel < 0)
++			_ptLevel = ptSavedLevel(this, _ptLoadSlot, _ptEnergy);
++		_ptLoadSlot = -1;
++		if (_ptLevel < 0)
++			return;
++		Variables *v = _inter->_variables;
++		v->writeOff32(r->loadVar, _ptLevel + r->loadBase);
++		v->writeOff32(512, 0);
++		v->writeOff32(1740, 0);
++		v->writeOff32(1704, 0);
++		if (_ptEnergy > 0)
++			v->writeOff32(1184, _ptEnergy);                   // the energy bar, as the level was entered
++		_ptLevel = -1;
++		_ptEnergy = -1;
++	}
++	tot = r->master;
++}
++
++} // End of namespace Gob
+--- a/engines/gob/util.cpp
++++ b/engines/gob/util.cpp
+@@ -86,7 +86,7 @@
+ 		_vm->_video->waitRetrace();
+ 		processInput();
+ 		delay(15);
+-	} while (!_vm->shouldQuit() &&
++	} while (!_vm->shouldQuit() && !_vm->ptOpening() &&   // PointyClicky: nor a pause already begun (ptOpening)
+ 	         ((g_system->getMillis() * _vm->_global->_speedFactor) < time));
+ }
+ 
+@@ -96,6 +96,8 @@
+ }
+ 
+ void Util::processInput(bool scroll) {
++	_vm->_ptPolls++;   // PointyClicky: how far the game has moved on since its menu could last open (pt_saves.cpp)
++
+ 	Common::Event event;
+ 	Common::EventManager *eventMan = g_system->getEventManager();
+ 	int16 x = 0, y = 0;
+--- a/engines/gob/videoplayer.cpp
++++ b/engines/gob/videoplayer.cpp
+@@ -878,7 +878,9 @@
+ void VideoPlayer::checkAbort(Video &video, Properties &properties) {
+ 	_vm->_util->processInput();
+ 
+-	if (_vm->shouldQuit()) {
++	// PointyClicky: a save waiting to be opened doesn't sit through the opening's
++	// films (the Coktel logo, played before the first script; ptOpening).
++	if (_vm->shouldQuit() || _vm->ptOpening()) {
+ 		video.decoder->disableSound();
+ 
+ 		properties.canceled = true;
+--- a/engines/gob/save/savehandler.cpp
++++ b/engines/gob/save/savehandler.cpp
+@@ -105,6 +105,9 @@
+ 
+ 			delete[] desc;
+ 
++			// PointyClicky: a name the host gave, as the game's menu can show it.
++			_vm->ptMenuName((char *) buffer, descLength);
++
+ 			longest = MAX<uint32>(longest, strlen((const char *) buffer));
+ 
+ 		} else
+--- a/engines/gob/save/saveload_v2.cpp
++++ b/engines/gob/save/saveload_v2.cpp
+@@ -117,7 +117,15 @@
+ 
+ 		debugC(2, kDebugSaveLoad, "Loading from slot %d", slot);
+ 
+-		if ((slot >= kSlotCount) || (slotRem != 0) ||
++		// PointyClicky: a load asked from outside reads the slot the host named.
++		int ptSlot = _vm->_ptLoadSlot;
++		_vm->_ptLoadSlot = -1;
++		if (ptSlot >= 0) {
++			slot = ptSlot;
++			slotRem = 0;
++		}
++
++		if (((ptSlot < 0) && (slot >= kSlotCount)) || (slotRem != 0) ||
+ 		    (dataVar != 0) || (((uint32) size) != varSize)) {
+ 
+ 			warning("Invalid loading procedure (%d, %d, %d, %d, %d)",
+@@ -125,7 +133,7 @@
+ 			return false;
+ 		}
+ 
+-		Common::String slotFile = _slotFile->build(slot);
++		Common::String slotFile = (ptSlot >= 0) ? _vm->getSaveStateName(ptSlot) : _slotFile->build(slot);
+ 
+ 		SaveReader *reader = nullptr;
+ 		SaveConverter_v2 converter(_vm, slotFile);
+@@ -203,7 +211,15 @@
+ 
+ 		debugC(2, kDebugSaveLoad, "Saving to slot %d", slot);
+ 
+-		if ((slot >= kSlotCount) || (slotRem != 0) ||
++		// PointyClicky: a save asked from outside goes to the slot the host
++		// named, under the host's name (no index: nobody typed one).
++		int ptSlot = _vm->_ptSaveSlot;
++		if (ptSlot >= 0) {
++			slot = ptSlot;
++			slotRem = 0;
++		}
++
++		if (((ptSlot < 0) && (slot >= kSlotCount)) || (slotRem != 0) ||
+ 		    (dataVar != 0) || (((uint32) size) != varSize)) {
+ 
+ 			warning("Invalid saving procedure (%d, %d, %d, %d, %d)",
+@@ -212,14 +228,14 @@
+ 		}
+ 
+ 		// An index is needed for the save slot description
+-		if (!_hasIndex) {
++		if ((ptSlot < 0) && !_hasIndex) {
+ 			warning("No index written yet");
+ 			return false;
+ 		}
+ 
+ 		_hasIndex = false;
+ 
+-		Common::String slotFile = _slotFile->build(slot);
++		Common::String slotFile = (ptSlot >= 0) ? _vm->getSaveStateName(ptSlot) : _slotFile->build(slot);
+ 
+ 		SaveWriter writer(2, slot, slotFile);
+ 		SavePartInfo info(kSlotNameLength, (uint32) _vm->getGameType(), 0,
+@@ -227,7 +243,10 @@
+ 		SavePartVars vars(_vm, varSize);
+ 
+ 		// Write the description
+-		info.setDesc(_index + (slot * kSlotNameLength), kSlotNameLength);
++		if (ptSlot >= 0)
++			info.setDesc((const byte *)_vm->_ptSaveDesc.c_str(), _vm->_ptSaveDesc.size());
++		else
++			info.setDesc(_index + (slot * kSlotNameLength), kSlotNameLength);
+ 		// Write all variables
+ 		if (!vars.readFrom(0, 0, varSize))
+ 			return false;
+@@ -236,6 +255,9 @@
+ 			return false;
+ 		if (!writer.writePart(1, &vars))
+ 			return false;
++
++		if (ptSlot >= 0)
++			_vm->_ptSaveOk = true;
+ 	}
+ 
+ 	return true;
+--- a/engines/gob/save/saveload_v3.cpp
++++ b/engines/gob/save/saveload_v3.cpp
+@@ -152,7 +152,15 @@
+ 
+ 		debugC(2, kDebugSaveLoad, "Loading from slot %d", slot);
+ 
+-		if ((slot >= kSlotCount) || (slotRem != 0) ||
++		// PointyClicky: a load asked from outside reads the slot the host named.
++		int ptSlot = _vm->_ptLoadSlot;
++		_vm->_ptLoadSlot = -1;
++		if (ptSlot >= 0) {
++			slot = GobEngine::kPtSlotKey + ptSlot;
++			slotRem = 0;
++		}
++
++		if (((ptSlot < 0) && (slot >= kSlotCount)) || (slotRem != 0) ||
+ 		    (dataVar != 0) || (((uint32) size) != varSize)) {
+ 
+ 			warning("Invalid saving procedure (%d, %d, %d, %d, %d)",
+@@ -227,7 +235,15 @@
+ 
+ 		debugC(2, kDebugSaveLoad, "Saving to slot %d", slot);
+ 
+-		if ((slot >= kSlotCount) || (slotRem != 0) ||
++		// PointyClicky: a save asked from outside goes to the slot the host
++		// named, under the host's name (no index: nobody typed one).
++		int ptSlot = _vm->_ptSaveSlot;
++		if (ptSlot >= 0) {
++			slot = GobEngine::kPtSlotKey + ptSlot;
++			slotRem = 0;
++		}
++
++		if (((ptSlot < 0) && (slot >= kSlotCount)) || (slotRem != 0) ||
+ 		    (dataVar != 0) || (((uint32) size) != varSize)) {
+ 
+ 			warning("Invalid saving procedure (%d, %d, %d, %d, %d)",
+@@ -236,7 +252,7 @@
+ 		}
+ 
+ 		// An index is needed for the save slot description
+-		if (!_hasIndex) {
++		if ((ptSlot < 0) && !_hasIndex) {
+ 			warning("No index written yet");
+ 			return false;
+ 		}
+@@ -251,7 +267,10 @@
+ 		SavePartVars vars(_vm, varSize);
+ 
+ 		// Write the description
+-		info.setDesc(_index + (slot * kSlotNameLength), kSlotNameLength);
++		if (ptSlot >= 0)
++			info.setDesc((const byte *)_vm->_ptSaveDesc.c_str(), _vm->_ptSaveDesc.size());
++		else
++			info.setDesc(_index + (slot * kSlotNameLength), kSlotNameLength);
+ 		// Write all variables
+ 		if (!vars.readFrom(0, 0, varSize))
+ 			return false;
+@@ -302,9 +321,12 @@
+ 	if (slot < 0)
+ 		return (_reader != nullptr);
+ 
+-	if (!_reader || (_reader->getSlot() != ((uint32) slot))) {
+-		Common::String slotFile = _slotFile->build(slot);
++	// PointyClicky: a slot the host named (any of 0 to 99) is read afresh each time.
++	bool ptSlot = slot >= GobEngine::kPtSlotKey;
+ 
++	if (ptSlot || !_reader || (_reader->getSlot() != ((uint32) slot))) {
++		Common::String slotFile = ptSlot ? _vm->getSaveStateName(slot - GobEngine::kPtSlotKey) : _slotFile->build(slot);
++
+ 		if (slotFile.empty())
+ 			return false;
+ 
+@@ -338,11 +360,17 @@
+ 		return (_writer != nullptr);
+ 
+ 	if (!_writer || (_writer->getSlot() != ((uint32) slot))) {
+-		Common::String slotFile = _slotFile->build(slot);
++		// PointyClicky: a slot the host named (any of 0 to 99).
++		Common::String slotFile = (slot >= GobEngine::kPtSlotKey) ?
++			_vm->getSaveStateName(slot - GobEngine::kPtSlotKey) : _slotFile->build(slot);
+ 
+ 		if (slotFile.empty())
+ 			return false;
+ 
++		// PointyClicky: what was read from this file before is out of date.
++		delete _reader;
++		_reader = nullptr;
++
+ 		delete _writer;
+ 		_writer = new SaveWriter(_usesScreenshots ? 3 : 2, slot, slotFile);
+ 	}
+@@ -474,6 +502,12 @@
+ 		uint32 slot = _file->getSlot(offset);
+ 		int slotRem = _file->getSlotRemainder(offset);
+ 
++		// PointyClicky: the picture of a save asked from outside, into its slot.
++		if (_vm->_ptSaveSlot >= 0) {
++			_vm->_ptSaveOk = _gameHandler->saveScreenshot(GobEngine::kPtSlotKey + _vm->_ptSaveSlot, _sprite);
++			return _vm->_ptSaveOk;
++		}
++
+ 		if ((slot >= kSlotCount) || (slotRem != 0))
+ 			return false;
+ 
+--- a/engines/gob/save/saveload_v4.cpp
++++ b/engines/gob/save/saveload_v4.cpp
+@@ -160,7 +160,15 @@
+ 
+ 		debugC(2, kDebugSaveLoad, "Loading from slot %d", slot);
+ 
+-		if ((slot >= kSlotCount) || (slotRem != 0) ||
++		// PointyClicky: a load asked from outside reads the slot the host named.
++		int ptSlot = _vm->_ptLoadSlot;
++		_vm->_ptLoadSlot = -1;
++		if (ptSlot >= 0) {
++			slot = GobEngine::kPtSlotKey + ptSlot;
++			slotRem = 0;
++		}
++
++		if (((ptSlot < 0) && (slot >= kSlotCount)) || (slotRem != 0) ||
+ 		    (dataVar != 0) || (((uint32) size) != varSize)) {
+ 
+ 			warning("Invalid saving procedure (%d, %d, %d, %d, %d)",
+@@ -236,7 +244,15 @@
+ 
+ 		debugC(2, kDebugSaveLoad, "Saving to slot %d", slot);
+ 
+-		if ((slot >= kSlotCount) || (slotRem != 0) ||
++		// PointyClicky: a save asked from outside goes to the slot the host
++		// named, under the host's name (no index: nobody typed one).
++		int ptSlot = _vm->_ptSaveSlot;
++		if (ptSlot >= 0) {
++			slot = GobEngine::kPtSlotKey + ptSlot;
++			slotRem = 0;
++		}
++
++		if (((ptSlot < 0) && (slot >= kSlotCount)) || (slotRem != 0) ||
+ 		    (dataVar != 0) || (((uint32) size) != varSize)) {
+ 
+ 			warning("Invalid saving procedure (%d, %d, %d, %d, %d)",
+@@ -245,7 +261,7 @@
+ 		}
+ 
+ 		// An index is needed for the save slot description
+-		if (!_hasIndex) {
++		if ((ptSlot < 0) && !_hasIndex) {
+ 			warning("No index written yet");
+ 			return false;
+ 		}
+@@ -260,7 +276,10 @@
+ 		SavePartVars vars(_vm, varSize);
+ 
+ 		// Write the description
+-		info.setDesc(_index + (slot * kSlotNameLength), kSlotNameLength);
++		if (ptSlot >= 0)
++			info.setDesc((const byte *)_vm->_ptSaveDesc.c_str(), _vm->_ptSaveDesc.size());
++		else
++			info.setDesc(_index + (slot * kSlotNameLength), kSlotNameLength);
+ 		// Write all variables
+ 		if (!vars.readFrom(0, 0, varSize))
+ 			return false;
+@@ -285,6 +304,12 @@
+ 	if (!mem.readFrom(props, 0, 256000))
+ 		return false;
+ 
++	// PointyClicky: the screens' state completes a save asked from outside.
++	if (slot >= GobEngine::kPtSlotKey) {
++		_vm->_ptSaveOk = _writer->writePart(2, &mem);
++		return _vm->_ptSaveOk;
++	}
++
+ 	return _writer->writePart(2, &mem);
+ }
+ 
+@@ -325,9 +350,12 @@
+ 	if (slot < 0)
+ 		return (_reader != nullptr);
+ 
+-	if (!_reader || (_reader->getSlot() != ((uint32) slot))) {
+-		Common::String slotFile = _slotFile->build(slot);
++	// PointyClicky: a slot the host named (any of 0 to 99) is read afresh each time.
++	bool ptSlot = slot >= GobEngine::kPtSlotKey;
+ 
++	if (ptSlot || !_reader || (_reader->getSlot() != ((uint32) slot))) {
++		Common::String slotFile = ptSlot ? _vm->getSaveStateName(slot - GobEngine::kPtSlotKey) : _slotFile->build(slot);
++
+ 		if (slotFile.empty())
+ 			return false;
+ 
+@@ -361,11 +389,17 @@
+ 		return (_writer != nullptr);
+ 
+ 	if (!_writer || (_writer->getSlot() != ((uint32) slot))) {
+-		Common::String slotFile = _slotFile->build(slot);
++		// PointyClicky: a slot the host named (any of 0 to 99).
++		Common::String slotFile = (slot >= GobEngine::kPtSlotKey) ?
++			_vm->getSaveStateName(slot - GobEngine::kPtSlotKey) : _slotFile->build(slot);
+ 
+ 		if (slotFile.empty())
+ 			return false;
+ 
++		// PointyClicky: what was read from this file before is out of date.
++		delete _reader;
++		_reader = nullptr;
++
+ 		delete _writer;
+ 		_writer = new SaveWriter(3, slot, slotFile);
+ 	}

@@ -43,20 +43,28 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- A zip handed to PointyClicky (Quick Share, the Files app's "Open with"): iOS's
-                 CFBundleDocumentTypes + onOpenURL (Twin's mapping). -->
+            <!-- A zip or a disc image (.iso) handed to PointyClicky (Quick Share, the Files app's
+                 "Open with"): iOS's CFBundleDocumentTypes + onOpenURL (Twin's mapping). The
+                 types are the ones iOS registers (public.zip-archive, public.iso-image) by
+                 Android's names for them: an .iso is application/x-iso9660-image to Android's
+                 own table, application/x-cd-image to some file managers. A .bin and its .cue
+                 have no type of their own on either platform: those come through the picker. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-iso9660-image" />
+                <data android:mimeType="application/x-cd-image" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-iso9660-image" />
+                <data android:mimeType="application/x-cd-image" />
             </intent-filter>
         </activity>
         <!-- The game in play (Twin's mapping R2): landscape, never recreated under a running engine

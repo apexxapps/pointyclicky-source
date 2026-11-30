@@ -1,3 +1,4 @@
+// Android: (no file of its own: saves don't sync between Android devices, android/DECISIONS.md Q2; the folder checks are FoldersTest)
 import Foundation
 import os
 
@@ -117,7 +118,7 @@ enum SaveSync {
     nonisolated static func files(in root: URL, cloud: Bool = false) -> [String: String] {
         let fm = FileManager.default
         var out: [String: String] = [:]
-        for (folder, keep) in [(Paths.savesFolder, { (n: String) in n != "edition.txt" && !n.hasPrefix(".") }),
+        for (folder, keep) in [(Paths.savesFolder, { (n: String) in n != Edition.file && !n.hasPrefix(".") }),
                                (Paths.journalFolder, SaveFiles.isSaveJournal)] {
             let dir = root.appendingPathComponent(folder)
             for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {

@@ -26,7 +26,7 @@ object PlayHost {
     /** Opens the play screen over the shelf: its own Activity, landscape, no animation in or out
      *  (15 Nov 2026: "that would never have happened in the 90s"). */
     fun present(from: Activity, game: Game, slot: Int?, onDismissed: () -> Unit) {
-        session = PlaySession(game, slot, Library.shared.copy(game))
+        session = PlaySession(game, slot, Library.shared.copy(game), Library.shared.language(game), Library.shared.startLanguage(game))
         this.onDismissed = onDismissed
         from.startActivity(Intent(from, PlayActivity::class.java))
         noTransition(from, opening = true)

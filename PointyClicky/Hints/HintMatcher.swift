@@ -29,9 +29,14 @@ final class HintMatcher {
         set { recorder.journal = newValue }
     }
 
-    init(book: HintBook, recorder: Recorder) {
+    /// The copy isn't in the book's language (docs/LANGUAGES.md): an item the book has
+    /// no number for can't be told by its name (`carries`).
+    let otherLanguage: Bool
+
+    init(book: HintBook, recorder: Recorder, otherLanguage: Bool = false) {
         self.book = book
         self.recorder = recorder
+        self.otherLanguage = otherLanguage
     }
 
     // MARK: Feeding it
@@ -185,8 +190,20 @@ final class HintMatcher {
     /// within the chapters the player has reached.
     var open: [HintBook.Step] {
         candidates.filter { step in
-            step.needs.done.allSatisfy(settled) && step.needs.inventory.allSatisfy { state.has($0) }
+            step.needs.done.allSatisfy(settled) && step.needs.inventory.allSatisfy(carries)
         }
+    }
+
+    /// An item a step needs is carried when one of the game's own numbers for it is (the
+    /// book's `items`), in every language. Only an item the book has no number for (a v1
+    /// book; a title the game writes at run time) is still read by name, and in another
+    /// language's copy, where the name says nothing, it doesn't hold the step shut (the
+    /// steps before it still do, and what's done is told by the game's numbers as ever).
+    private func carries(_ item: String) -> Bool {
+        if let numbers = book.items[item.lowercased().trimmingCharacters(in: .whitespaces)], !numbers.isEmpty {
+            return numbers.contains(where: state.inventoryIds.contains)
+        }
+        return state.has(item) || otherLanguage
     }
 
     /// Steps that can never open: they need (directly or through others) a lost step.

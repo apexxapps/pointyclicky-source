@@ -58,16 +58,6 @@ class Library {
         engineSaves = if (saves) engineSaves + gameID else engineSaves - gameID
     }
 
-    init {
-        Paths.prepare()
-        store.load()?.let { state ->
-            // A game is in the library only while its files are here.
-            owned = state.installed.filterValues { it.onDevice }
-            saves = state.saves
-        }
-        rescan()
-    }
-
     /** The folders are the truth: every top-level folder with a Game/ inside is in the library,
      *  and nothing else is. A folder with the wrong name is renamed to the game's own. Returns the
      *  games newly found. */
@@ -79,16 +69,30 @@ class Library {
         // Folders the library already filed keep their game (the import used ScummVM's own detection).
         val filed = HashMap<String, String>().also { m -> owned.values.forEach { m.putIfAbsent(it.folder, it.gameID) } }
         for (root in Paths.gameRoots) {
-            val known = filed[root.name]?.let(Catalog::game)
-            val game = known ?: Installer.detect(File(root, Paths.GAME_FOLDER)) ?: continue
-            if (root.name != game.folderName && !Paths.root(game).exists()) root.renameTo(Paths.root(game))
+            val name = root.name; val files = File(root, Paths.GAME_FOLDER)
+            val known = filed[name]?.let(Catalog::game)
+            // A folder games with the same short title were all filed in, up to 1.4.7 (the three
+            // Kyrandias, the two Indiana Joneses: each install replaced the last one's files, and
+            // the record names any of them): its files say whose it is, and each game's saves go
+            // to its own folder (Paths.separate).
+            val sharers = Catalog.sharers(name)
+            val game = Installer.detect(files, sharers) ?: known ?: Installer.detect(files) ?: continue
+            if (sharers.isNotEmpty()) {
+                Paths.separate(root, game, sharers)
+            } else if (name != game.folderName) {
+                // A folder under another name takes the game's own; what is already there stays (adopt).
+                Paths.adopt(root, Paths.root(game))
+            }
             present += game.id
             // Files laid out before a game had layout rules get moved where it expects them.
             if (game.layout.isNotEmpty()) Installer.arrange(Paths.game(game), game)
             // Games installed before the keep lists (or before a list changed): trimmed once.
             Trim.onceForInstalled(game)
             if (Addons.missing(game).isNotEmpty()) scope.launch(Dispatchers.IO) { Addons.fetch(game) }
-            if (!isOnDevice(game)) { markInstalled(game, game.folderName); found += game }
+            val new = !isOnDevice(game)
+            // (A folder that took its game's name is recorded under it: `filed` goes by the record.)
+            if (new || owned[game.id]?.folder != game.folderName) markInstalled(game, game.folderName)
+            if (new) found += game
         }
         val gone = owned.keys.filter { it !in present }
         if (gone.isNotEmpty()) { owned = owned - gone.toSet(); persist() }
@@ -243,9 +247,10 @@ class Library {
         val now = Instant.now()
         val entry = owned[game.id]?.let { e ->
             var n = e.copy(onDevice = true, folder = folder)
-            if (origin != null) n = n.copy(origin = origin, copy = null, placedAt = now)
+            // New files: their language is the one asked of GOG, until ScummVM has looked (identifyCopies).
+            if (origin != null) n = n.copy(origin = origin, copy = null, placedAt = now, language = origin.language, languages = null)
             n
-        } ?: InstalledGame(game.id, now, folder, null, 0.0, true, origin = origin, placedAt = if (origin == null) null else now)
+        } ?: InstalledGame(game.id, now, folder, null, 0.0, true, origin = origin, placedAt = if (origin == null) null else now, language = origin?.language)
         owned = owned + (game.id to entry)
         persist()
     }
@@ -266,20 +271,80 @@ class Library {
         if (identifying) return
         identifying = true
         try {
-            val todo = games.filter { owned[it.id]?.copy == null }
+            // (A copy identified before the library kept its languages is asked once more, for those alone.)
+            // And one whose language was just changed, for the copy ScummVM names in that language.
+            val todo = games.filter { owned[it.id]?.copy == null || owned[it.id]?.languages == null || it.id in relook }
             if (todo.isEmpty()) return
+            relook.clear()
             val found = withContext(Dispatchers.IO) { ScummVMDetection.detect(todo.map { Paths.game(it) }) }
             var changed = false
             for ((game, copies) in todo.zip(found)) {
                 // ScummVM sees the game it was filed as (a folder can hold a demo or an add-on too).
-                val copy = copies.firstOrNull { it.game == game.id } ?: copies.firstOrNull() ?: continue
-                val entry = owned[game.id] ?: continue
+                val mine = if (copies.any { it.game == game.id }) copies.filter { it.game == game.id } else copies
+                val first = mine.firstOrNull() ?: continue
+                var entry = owned[game.id] ?: continue
+                // The languages it can be played in: one of ScummVM's answers each, or the engine's own switch.
+                val fresh = entry.copy == null
+                entry = entry.copy(languages = GameLanguage.playable(mine))
+                val speaks = GameLanguage.ordered(entry.languages ?: emptyList()).map { it.code }
+                if (!fresh) {
+                    // An identified copy stays as it was named, unless the player has chosen one of its languages since.
+                    entry.language?.let { chosen -> mine.firstOrNull { GameLanguage.of(it.language)?.code == chosen } }?.let { entry = entry.copy(copy = it) }
+                    owned = owned + (game.id to entry); changed = true; continue
+                }
+                // Newly placed files: the language asked of GOG holds if the copy has it; if ScummVM
+                // names others and not that one, the copy is what it is (language(of:) reads it off).
+                // (A copy ScummVM names no language for is taken at GOG's word.)
+                entry.language?.let { asked -> if (speaks.isNotEmpty() && asked !in speaks) entry = entry.copy(language = null) }
+                val copy = mine.firstOrNull { GameLanguage.of(it.language)?.code == entry.language } ?: first
                 owned = owned + (game.id to entry.copy(copy = copy))
                 changed = true
                 Log.i("library", "${game.id} is ${copy.description} -> ${game.versions?.edition(copy)?.id ?: "no edition in the game list"}")
             }
             if (changed) persist()
         } finally { identifying = false }
+    }
+    private val relook = HashSet<String>()
+
+    // MARK: Languages (docs/LANGUAGES.md)
+
+    /** The language this game is played in here: the one chosen, else the copy's own as ScummVM
+     *  names it, else English. What its page says, and what NudgeAI answers in. */
+    fun language(game: Game): GameLanguage {
+        val entry = owned[game.id] ?: return GameLanguage.english
+        return entry.language?.let(GameLanguage::of) ?: GameLanguage.of(entry.copy?.language) ?: GameLanguage.english
+    }
+    /** The languages the copy here can be played in, where there are two or more (English first when it has it). */
+    fun languages(game: Game): List<GameLanguage> {
+        val all = GameLanguage.ordered(owned[game.id]?.languages ?: emptyList())
+        return if (all.size > 1) all else emptyList()
+    }
+    /** The start's word for the language (ScummVM's `--language`, in the copy's own code): the
+     *  one chosen among those a copy holds; or a copy's one language when that isn't English,
+     *  which is what ScummVM's launcher sets for it (without it Broken Sword, Simon and Kyrandia
+     *  put English text and letters over a German copy's speech). An English copy, and one
+     *  ScummVM names no language for, starts as it always has. */
+    fun startLanguage(game: Game): String? {
+        val entry = owned[game.id] ?: return null
+        val chosen = entry.language
+        if (chosen != null && languages(game).size > 1)
+            entry.languages?.firstOrNull { GameLanguage.of(it)?.code == chosen }?.let { return it }
+        val own = entry.copy?.language
+        val l = GameLanguage.of(own)
+        if (own != null && l != null && l != GameLanguage.english) return own
+        return null
+    }
+
+    /** The player's choice among the languages the copy here holds: this game's alone (Setup's
+     *  preferred language is not touched). Saves are not touched.
+     *  ScummVM is asked again which copy this is, in that language (Your version). */
+    fun setLanguage(language: GameLanguage, game: Game) {
+        val entry = owned[game.id] ?: return
+        if (language !in languages(game)) return
+        owned = owned + (game.id to entry.copy(language = language.code))
+        persist()
+        relook += game.id
+        scope.launch { identifyCopies() }
     }
 
     /** Takes the game out of the library and frees the space: the Game files go, the folder with
@@ -502,6 +567,20 @@ class Library {
     // MARK: Persistence
 
     private fun persist() = store.save(owned, saves)
+
+    // Last in the class: Kotlin gives properties their values in the order written, and the scan
+    // below marks games installed, which reaches the caches above (written under this block, they
+    // were still null: a launch that found a folder the record didn't have, or had under another
+    // name, crashed before the first screen. android/tools/uxlint.sh holds the order).
+    init {
+        Paths.prepare()
+        store.load()?.let { state ->
+            // A game is in the library only while its files are here.
+            owned = state.installed.filterValues { it.onDevice }
+            saves = state.saves
+        }
+        rescan()
+    }
 
     companion object {
         private const val ENGINE_SAVES_KEY = "engineSaves."

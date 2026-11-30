@@ -25,6 +25,7 @@ import app.apexx.pointyclicky.models.standing
 import app.apexx.pointyclicky.services.GOGAccount
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -40,6 +41,7 @@ import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.components.AppTab
 import app.apexx.pointyclicky.components.BlinkCursor
 import app.apexx.pointyclicky.components.GameCard
+import app.apexx.pointyclicky.components.GameWall
 import app.apexx.pointyclicky.components.PixelButton
 import app.apexx.pointyclicky.components.PixelButtonStyle
 import app.apexx.pointyclicky.components.PixelTabs
@@ -62,14 +64,16 @@ import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.models.Perfection
 import app.apexx.pointyclicky.services.Feed
+import app.apexx.pointyclicky.components.dragDropsKeyboard
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** A pane of the shelf: its title, its content, a screen's margin round it, scrolling. */
+/** A pane of the shelf: its title, its content, a screen's margin round it, scrolling (`scroll`:
+ *  the pane's own, or the screen's where it moves the pane itself). */
 @Composable
-fun Pane(content: @Composable () -> Unit) {
-    val scroll = rememberScrollState()
+fun Pane(scroll: ScrollState = rememberScrollState(), modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box {
-        PixelVStack(Modifier.fillMaxWidth().verticalScroll(scroll).pad(Edges.Horizontal, Space.screen).pad(Edges.Top, Space.screen),
+        PixelVStack(modifier.fillMaxWidth().verticalScroll(scroll).pad(Edges.Horizontal, Space.screen).pad(Edges.Top, Space.screen),
             alignment = Alignment.Start, spacing = Space.screen) {
             content()
             PixelGap(Space.screen)
@@ -181,17 +185,20 @@ private fun PerfectionRow(perfection: Perfection, game: Game, best: Boolean, ope
     }
 }
 
-/** Add: the Hall of Fame wall, then Got the files? (My GOG library, Check a folder: 10 Nov
- *  2026). The wall of box art is the pitch. Each card says where to get the game. (GOG's sign-in
- *  and the found list come with the GOG and Check a folder part of the port.) */
+/** Add: the Hall of Fame wall, All games (every game we play, A to Z, with a search:
+ *  AllGamesView; 28 Nov 2026), then Got the files? (My GOG library, Check a folder: *  10 Nov 2026). The wall of box art is the pitch. Each card says where to get the game. */
 @Composable
 fun AddGamesView(open: (Game) -> Unit) {
     val theme = LocalTheme.current
-    // Dev: `-files` opens on the second tab (and `-import` lands here).
+    // Dev: `-files` opens on Got the files? (and `-import` lands here).
     // `-check-folder <path>` is Check a folder with that folder picked (a relative path is inside
     // the app's own folder, Paths.appSupport, where Twin's fixtures land).
+    // `-all-games` opens on All games (`-find <words>` types a search there, `-typing` raises its
+    // keyboard, `-ask` presses its first Ask).
     val checkFolder = DevArgs.value("-check-folder")
-    var pane by rememberSaveable { mutableStateOf(if (DevArgs.has("-files") || DevArgs.has("-import") || DevArgs.has("-gog-check") || checkFolder != null) "files" else "wall") }
+    var pane by rememberSaveable { mutableStateOf(
+        if (DevArgs.has("-files") || DevArgs.has("-import") || DevArgs.has("-gog-check") || checkFolder != null) "files"
+        else if (DevArgs.has("-all-games")) "all" else "wall") }
     val scope = rememberCoroutineScope()
     var showing by remember { mutableStateOf<List<Uri>?>(checkFolder?.let { p ->
         listOf(Uri.fromFile(if (p.startsWith("/")) java.io.File(p) else java.io.File(app.apexx.pointyclicky.models.Paths.appSupport, p)))
@@ -201,23 +208,25 @@ fun AddGamesView(open: (Game) -> Unit) {
     var gogStep by remember { mutableStateOf(if (DevArgs.has("-gog-check")) GOGStep.Library else null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) { pickedFolder = false; showing = uris } }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) { pickedFolder = true; showing = listOf(uri) } }
+    // The pane's scroll is this screen's: All games scrolls back to its search.
+    val scroll = rememberScrollState()
+    // Dev: `-foot` shows the pane's foot (All games' last boxes and its way to ask).
+    LaunchedEffect(Unit) { if (DevArgs.has("-foot")) { delay(1000); scroll.scrollTo(scroll.maxValue) } }
     Box(Modifier.fillMaxSize()) {
-    Pane {
+    // All games' search: dragging the list puts the keyboard away.
+    Pane(scroll, Modifier.dragDropsKeyboard()) {
         ScreenTitle("Add a game")
         PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
-            PixelTabs(listOf("wall" to "Hall of Fame", "files" to "Got the files?"), pane, { pane = it })
+            PixelTabs(listOf("wall" to "Hall of Fame", "all" to "All games", "files" to "Got the files?"), pane, { pane = it })
             if (pane == "wall") {
                 PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
-                    if (Catalog.hallOfFame.isEmpty()) {
-                        if (Feed.unreachable) {
-                            PixelText("Couldn't reach PointyClicky to fetch the Hall of Fame. Check your connection and try again.", color = theme.muted)
-                            PixelButton("Try again", icon = "download", style = PixelButtonStyle.Secondary, fullWidth = true) { AppWork.launch("feed sync") { Feed.sync() } }
-                        } else PixelHStack(spacing = Space.gap) { BlinkCursor(); PixelText("Fetching the Hall of Fame…", color = theme.muted) }
-                    } else PixelText(WALL_LINE, color = theme.muted)
+                    if (Catalog.hallOfFame.isEmpty()) Fetching("the Hall of Fame") else PixelText(WALL_LINE, color = theme.muted)
                     // Three covers across, the Hall of Fame's own order.
-                    PixelColumns(count = 3, spacing = Space.header, rowSpacing = Space.panel,
-                        items = Catalog.hallOfFame.map { g -> { Box(Modifier.clickable { open(g) }) { GameCard(g, wall = true) } } })
+                    GameWall(Catalog.hallOfFame, open = open)
                 }
+            } else if (pane == "all") {
+                // Every game we play, once the list is in.
+                if (Catalog.isEmpty) Fetching("the games") else AllGamesView(open) { scope.launch { scroll.scrollTo(0) } }   // view-only: this pane's own scroll
             } else {
                 // Two ways in for games the player owns: GOG, and a folder or files picked.
                 PixelVStack(alignment = Alignment.Start, spacing = Space.screen) {
@@ -246,6 +255,18 @@ fun AddGamesView(open: (Game) -> Unit) {
     }
     showing?.let { picked -> FoundList(picked, folder = pickedFolder) { showing = null } }
     gogStep?.let { GOGFlow(it) { gogStep = null } }
+    }
+}
+
+/** Before the game list has arrived (seconds after a first launch), or when it can't be reached. */
+@Composable
+private fun Fetching(what: String) {
+    val theme = LocalTheme.current
+    PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
+        if (Feed.unreachable) {
+            PixelText("Couldn't reach PointyClicky to fetch $what. Check your connection and try again.", color = theme.muted)
+            PixelButton("Try again", icon = "download", style = PixelButtonStyle.Secondary, fullWidth = true) { AppWork.launch("feed sync") { Feed.sync() } }
+        } else PixelHStack(spacing = Space.gap) { BlinkCursor(); PixelText("Fetching $what…", color = theme.muted) }
     }
 }
 

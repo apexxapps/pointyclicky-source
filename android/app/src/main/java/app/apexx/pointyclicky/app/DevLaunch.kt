@@ -1,6 +1,7 @@
 // Twin: DevLaunch.swift
 package app.apexx.pointyclicky.app
 
+import android.util.Log
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.components.AppTab
 import app.apexx.pointyclicky.hints.HintBook
@@ -11,10 +12,13 @@ import app.apexx.pointyclicky.hints.NudgeAI
 import app.apexx.pointyclicky.hints.Recorder
 import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.GameLanguage
 import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.Paths
+import app.apexx.pointyclicky.models.standing
 import app.apexx.pointyclicky.services.Extras
+import app.apexx.pointyclicky.services.GOGAccount
 import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.services.MT32
 import app.apexx.pointyclicky.services.MT32Harvest
@@ -34,11 +38,12 @@ import java.io.File
  *  does what can be done here and says which screen to open; RootView opens it.
  *
  *  Read so far: -setup -mt32 -licences -sync-test -matcher-test -unlock -reset -undo-reset
- *  -fresh-install -new-game -download -stop-after -tab -game -play -resume -plus-preview
+ *  -fresh-install -new-game -download -stop-after -tab -game -play -resume -plus-preview -buy-pass -buy-plus
  *  -home-upgrades -bring-back -upgrade -mt32-keep -mt32-notnow -mt32-use -mt32-remove -review
- *  -review-tell -mt32-plant, and in the screens -perfection -files -import's tab -gog -readme -whats-best
- *  -ready -gog-ready -gog-signin -gog-library -gog-check -gog-tick-all. The rest of iOS's flags
- *  (-mt32-add/-fake/-download, -gog-test, -hint-context, -detect, -import's work,
+ *  -review-tell -mt32-plant -set-language -gog-install -prefer -gog-choose, and in the screens -perfection -files -import's tab -gog -readme -whats-best
+ *  -ready -language -gog-ready -gog-signin -gog-library -gog-check -gog-tick-all -gog-language -preferred-language
+ *  -all-games -find -typing -ask -foot -top-rated -rate, and in play -typebox -type-steps -type-lower -type-hold -type-gap -type-log -vm-set -steps-live (and -mouse-steps' press). The rest of iOS's flags
+ *  (-mt32-add/-fake/-download, -gog-test, -gog-token-file, -gog-own/-gog-owns, -hint-context, -detect, -import's work,
  *  -watch-downloads, -attest-check, -dump-themes) are read with the services they press. */
 object DevLaunch {
     data class Jump(var tab: AppTab? = null, var route: String? = null, var game: Game? = null, var play: Pair<Game, Boolean>? = null)
@@ -62,6 +67,67 @@ object DevLaunch {
             }
             // `-unlock <code>`: the seven taps and the code, for testing the private collection.
             DevArgs.value("-unlock")?.let { code -> scope.launch { Extras.unlock(code) } }
+            // `-set-language <game>:<code>` picks a language the copy here holds, as its page's Language
+            // button does (docs/LANGUAGES.md). `-gog-install <game>[:<code>]` presses Install from GOG
+            // (a signed-in account that owns it; `-gog-token-file` signs in for the run), in that
+            // language when one is named. Each says how it went in language-test.txt, with the copy's
+            // edition and star (which never follow the language) and the preferred language (which no
+            // choice for one game changes). (iOS's `-gameLanguage <code>`, a default read from its
+            // command line, has no twin: `-prefer` sets the same value.)
+            fun said(line: String) {
+                android.util.Log.i("language", line)
+                File(Paths.documents, "language-test.txt").appendText(line + "\n")
+            }
+            fun state(g: Game) = "${g.id}: language ${library.language(g).code}, start ${library.startLanguage(g) ?: "-"}, " +
+                "holds ${library.languages(g).map { it.code }}, copy ${library.copy(g)?.description ?: "-"}, " +
+                "edition ${library.edition(g)?.let { it.id + if (it.best) " (best)" else "" } ?: "-"}, star ${library.standing(g).star}, preferred ${GameLanguage.preferred.code}"
+            DevArgs.value("-set-language")?.let { arg ->
+                val parts = arg.split(":")
+                val g = Catalog.game(parts[0]); val l = GameLanguage.of(parts.getOrNull(1))
+                if (parts.size == 2 && g != null && l != null) scope.launch {
+                    for (i in 0 until 20) { if (library.languages(g).isNotEmpty()) break; delay(500) }   // ScummVM is asked at launch
+                    library.setLanguage(l, g)
+                    delay(3000)
+                    said("set $arg -> " + state(g))
+                }
+            }
+            DevArgs.value("-gog-install")?.let { arg ->
+                val parts = arg.split(":")
+                Catalog.game(parts[0])?.let { g ->
+                    scope.launch {
+                        val gog = GOGAccount
+                        gog.refresh()
+                        gog.checkOwnership(g)
+                        gog.measure(g)
+                        said("gog $arg: connected ${gog.connected}, owns ${gog.owns(g)}, GOG has ${gog.languages(g).map { it.code }}")
+                        if (parts.size == 2) GameLanguage.of(parts[1])?.let { gog.choose(it, g) }
+                        // Over a copy that's here, as the Language dialog's Download does (the saves go aside).
+                        if (library.isOnDevice(g)) {
+                            Upgrades.otherLanguage(g, library)
+                            said("gog $arg: in place of the copy here -> " + state(g) + ", saves aside: ${OldSaves.newestMoved(g)?.second?.edition ?: "none"}")
+                        } else {
+                            val outcome = gog.install(g, library)
+                            said("gog $arg: $outcome -> " + state(g))
+                        }
+                    }
+                }
+            }
+            // `-prefer <code>` sets the preferred game language, as Setup's choice does. `-gog-choose
+            // <game>:<code>` picks a language for one game not yet installed, as its Language button
+            // (its page's, or its line's in your GOG games) does: that game's alone.
+            GameLanguage.of(DevArgs.value("-prefer"))?.let { l ->
+                GOGAccount.preferred = l
+                said("prefer ${l.code} -> preferred ${GameLanguage.preferred.code}")
+            }
+            DevArgs.value("-gog-choose")?.split(":")?.takeIf { it.size == 2 }?.let { parts ->
+                val g = Catalog.game(parts[0]); val l = GameLanguage.of(parts[1])
+                if (g != null && l != null) scope.launch {
+                    val gog = GOGAccount
+                    gog.measure(g)
+                    gog.choose(l, g)
+                    said("choose ${parts[0]}:${l.code} -> comes in ${gog.language(g).code} of ${gog.languages(g).map { it.code }}, preferred ${GameLanguage.preferred.code}")
+                }
+            }
             // `-reset <game>` / `-undo-reset <game>` press those buttons on launch.
             DevArgs.value("-reset")?.let(Catalog::game)?.let { library.resetProgress(it) }
             DevArgs.value("-undo-reset")?.let(Catalog::game)?.let { library.undoReset(it) }
@@ -78,6 +144,11 @@ object DevLaunch {
             if (DevArgs.has("-import")) jump.tab = AppTab.Add
             // The screens' flags (Twin's part 2b), as DevLaunch.swift and RootView.swift read them.
             DevArgs.value("-plus-preview")?.let { Plus.previewPrice = it }
+            // `-buy-pass <game>` presses the offer's Hint Pass button (with `-pass-fail`: the purchase failing).
+            // `-buy-plus` presses PointyClicky+'s (with `-plus-fail`: failing; `-pass-wait`, `-plus-wait`: left waiting for approval).
+            // (`-restore` presses Setup's Restore purchases: SettingsView.)
+            DevArgs.value("-buy-pass")?.let { game -> AppWork.launch("dev -buy-pass") { Log.i("plus", "-buy-pass $game -> ${Plus.buyPass(game)}") } }
+            if (DevArgs.has("-buy-plus")) AppWork.launch("dev -buy-plus") { Log.i("plus", "-buy-plus -> ${Plus.buy()}") }
             if (DevArgs.has("-home-upgrades")) Upgrades.forgetShownOnHome()
             // `-bring-back <game>` presses "Bring back your … saves" (and its confirm).
             DevArgs.value("-bring-back")?.let(Catalog::game)?.let { g ->

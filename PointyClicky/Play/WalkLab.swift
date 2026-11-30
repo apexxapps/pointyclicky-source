@@ -1,3 +1,4 @@
+// Android: (no file of its own: a DEBUG lab on the Mac's simulator only)
 #if DEBUG
 import Foundation
 import UIKit

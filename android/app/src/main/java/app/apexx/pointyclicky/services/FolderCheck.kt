@@ -14,7 +14,9 @@ import java.time.Instant
 /** Check a folder (Add › Got the files?): whatever the player picked, as rows to tick. A folder
  *  is looked inside: its zips, installers and game folders, each a row. A folder that is itself
  *  a game is one row. Picked files are rows of their own; a game's loose files picked together
- *  are one row. Nothing is opened to build the list; the game's own files decide on import. */
+ *  are one row. A disc image is one row with the files it goes with (a cue sheet's .bin). Nothing
+ *  is unpacked to build the list (a cue sheet is read for the files it names, a .bin's first
+ *  bytes for what it is); the game's own files decide on import. */
 object FolderCheck {
     /** What the picker offers: any file (a game's own files have no type of their own). */
     val pickable = arrayOf("*/*")
@@ -24,21 +26,43 @@ object FolderCheck {
     fun scan(picked: List<Uri>): List<DownloadCandidate> {
         val rows = ArrayList<DownloadCandidate>(); val loose = ArrayList<DocumentFile>()
         val docs = picked.mapNotNull(Saf::doc)
-        val bins = docs.filter { (it.name ?: "").lowercase().endsWith(".bin") }
+        val claimed = withImages(docs)
         for (d in docs) {
+            if (d.uri in claimed) continue
             val name = d.name ?: continue
-            if (name.lowercase().endsWith(".bin")) continue
             if (d.isDirectory) { rows += inside(d); continue }
             // Only what was picked can be read, so a Windows installer's parts come from the pick.
-            val parts = if (name.lowercase().endsWith(".exe")) {
-                val stem = name.substringBeforeLast('.').lowercase() + "-"
-                bins.filter { (it.name ?: "").lowercase().startsWith(stem) }
-            } else emptyList()
+            val parts = if (name.lowercase().endsWith(".exe")) docs.filter { Downloads.isPart(it.name ?: "", name) } else emptyList()
             val c = Downloads.describe(d, parts)
-            if (c != null) rows += c else if (!name.startsWith(".")) loose += d
+            // (A .bin that is no disc image is an installer's part: never a game's loose file.)
+            if (c != null) rows += with(c, claimed, docs) else if (!name.startsWith(".") && !name.lowercase().endsWith(".bin")) loose += d
         }
         if (loose.isNotEmpty()) rows += group(loose)
         return rows
+    }
+
+    /** The files that go with a disc image among these, each with the image it belongs to: a cue
+     *  sheet's .bin and sound files, the sheets beside an image that aren't read. They are the
+     *  image's row, not rows of their own. */
+    private fun withImages(files: List<DocumentFile>): Map<Uri, Uri> {
+        val out = HashMap<Uri, Uri>()
+        val sources = files.filter { !it.isDirectory }.map { Saf.source(it.uri) to it.uri }
+        val uris = sources.toMap()
+        // A cue sheet's claim comes first: the .bin it names is its, whatever else shares the name.
+        val images = sources.filter { it.first.ext in DiscImage.read }.sortedBy { if (it.first.ext == "cue") 0 else 1 }
+        for ((image, uri) in images) {
+            if (uri in out) continue
+            for (part in DiscImage.companions(image, sources.map { it.first })) uris[part]?.let { if (it !in out) out[it] = uri }
+        }
+        return out
+    }
+
+    /** A disc image's row with its files: counted in its size. */
+    private fun with(row: DownloadCandidate, claimed: Map<Uri, Uri>, files: List<DocumentFile>): DownloadCandidate {
+        if (row.kind != DownloadCandidate.Kind.Disc) return row
+        val parts = files.filter { claimed[it.uri] == row.uri }.sortedBy { it.name ?: "" }
+        if (parts.isEmpty()) return row
+        return row.copy(bytes = row.bytes + parts.sumOf { it.length() }, parts = parts.map { it.uri })
     }
 
     /** One picked folder's rows. */
@@ -47,19 +71,17 @@ object FolderCheck {
         game(dir, 0)?.let { g -> Downloads.describe(dir)?.let { return listOf(it.copy(game = g)) } }
         val kids = dir.listFiles().filter { !(it.name ?: ".").startsWith(".") }
         val rows = ArrayList<DownloadCandidate>()
+        val claimed = withImages(kids)
         for (kid in kids) {
+            if (kid.uri in claimed) continue
             if (kid.isDirectory) {
                 // A folder in a folder is only a row if a game is in it.
                 val g = game(kid, 3) ?: Downloads.guess(kid.name ?: "") ?: continue
                 Downloads.describe(kid)?.let { rows += it.copy(game = g) }
             } else {
                 val name = kid.name ?: continue
-                if (name.lowercase().endsWith(".bin")) continue
-                val parts = if (name.lowercase().endsWith(".exe")) {
-                    val stem = name.substringBeforeLast('.').lowercase() + "-"
-                    kids.filter { val n = (it.name ?: "").lowercase(); n.startsWith(stem) && n.endsWith(".bin") }
-                } else emptyList()
-                Downloads.describe(kid, parts)?.let { rows += it }
+                val parts = if (name.lowercase().endsWith(".exe")) kids.filter { Downloads.isPart(it.name ?: "", name) } else emptyList()
+                Downloads.describe(kid, parts)?.let { rows += with(it, claimed, kids) }
             }
         }
         // Nothing we know by name, but there are files: the folder itself, to try.
@@ -105,11 +127,13 @@ object FolderCheck {
     /** Adds the chosen rows to the library, one by one. The originals stay where they are
      *  unless `tidy`. Says how it went, in a toast. */
     suspend fun add(chosen: List<DownloadCandidate>, tidy: Boolean, library: Library, stage: (Installs.Stage) -> Unit = {}): Outcome {
-        val out = Outcome()
+        val out = Outcome(); val words = ArrayList<String>()
+        Installer.takeAfterWord()
         for (c in chosen) {
             val (found, error) = if (c.files.isEmpty()) Installer.takeIn(c.uri, c.parts, library, stage)
                                  else Installer.takeIn(c.files, library, stage)
             if (error != null) out.problem = error
+            Installer.takeAfterWord()?.let { words += it }
             if (found.isEmpty()) { out.failed += c.name; continue }
             out.games += found
             if (tidy) Downloads.delete(c)
@@ -119,6 +143,9 @@ object FolderCheck {
         when {
             n == 0 && out.problem != null -> Toast.say(out.problem!!.text, good = false)
             n == 0 -> Toast.say("Didn't recognise ${out.failed.joinToString(", ")}", good = false)
+            // In, with something the player should know (a game without its music): that is the word.
+            out.failed.isEmpty() && words.isNotEmpty() ->
+                Toast.say((if (n == 1) "" else "Installed $n games. ") + words.joinToString(" "), good = false, arrived = if (n == 1) out.games[0].id else null)
             out.failed.isEmpty() -> Toast.say(if (n == 1) "Installed ${out.games[0].title}" else "Installed $n games", arrived = if (n == 1) out.games[0].id else null)
             else -> Toast.say("Installed ${out.games.joinToString(", ") { it.shortTitle }}; didn't recognise ${out.failed.joinToString(", ")}", good = false)
         }
@@ -128,7 +155,7 @@ object FolderCheck {
     /** The rows ticked to start with: ready to come in, not in the library yet. */
     fun startsTicked(c: DownloadCandidate, library: Library): Boolean =
         !c.growing && !(c.game?.let(library::isOnDevice) ?: false) &&
-            (c.game != null || c.kind in setOf(DownloadCandidate.Kind.Pkg, DownloadCandidate.Kind.Windows, DownloadCandidate.Kind.Linux))
+            (c.game != null || c.kind in setOf(DownloadCandidate.Kind.Pkg, DownloadCandidate.Kind.Windows, DownloadCandidate.Kind.Linux, DownloadCandidate.Kind.Disc))
 
     /** Dev: `-import <path>` (a file or folder on the phone, absolute or in the app's files)
      *  checks it and adds everything it recognises, nobody ticking. */

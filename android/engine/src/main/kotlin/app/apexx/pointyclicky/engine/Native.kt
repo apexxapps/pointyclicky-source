@@ -18,11 +18,11 @@ import java.util.concurrent.atomic.AtomicLong
  * on the main thread, through complete().
  */
 internal object Native {
-    init { System.loadLibrary("scummvm") }
-
     private val main = Handler(Looper.getMainLooper())
     private val nextToken = AtomicLong(1)
     private val waiting = ConcurrentHashMap<Long, (Any?) -> Unit>()
+
+    init { System.loadLibrary("scummvm") }
 
     fun <T> token(done: (T) -> Unit): Long {
         val t = nextToken.getAndIncrement()
@@ -50,6 +50,7 @@ internal object Native {
     @JvmStatic external fun key(keycode: Int, ascii: Int, down: Boolean)
     @JvmStatic external fun releaseAllKeys()
     @JvmStatic external fun sendKey(keycode: Int, ascii: Int)
+    @JvmStatic external fun setGameAsked(on: Boolean)
     @JvmStatic external fun pause(paused: Boolean)
     @JvmStatic external fun quit()
     @JvmStatic external fun listSaves(token: Long)
@@ -88,6 +89,8 @@ internal object Native {
     @JvmStatic fun quitEvent() = EngineHost.quitEvent()
     @JvmStatic fun suspend(paused: Boolean) = EngineHost.suspend(paused)
     @JvmStatic fun log(line: String) { Log.i("PointyClicky", line) }
+    /** Main thread: the game's own Save (true) or Restore (false) button (PTScummVM.gameAskedHandler). */
+    @JvmStatic fun gameAsked(save: Boolean) { PTScummVM.gameAskedHandler?.invoke(save) }
 
     /** Main thread. */
     @JvmStatic fun complete(token: Long, value: Any?) {

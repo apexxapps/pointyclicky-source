@@ -339,6 +339,7 @@ static NSArray<PTSaveInfo *> *savesFrom(const std::vector<pt::Save> &saves) {
     BOOL _quitSent;                      // one kInputHostQuit per session, never one for the next
     BOOL _broken;                        // a fatal error parked the engine thread for good
     NSString *_lastEngineMessage;
+    void (^_gameAskedHandler)(BOOL);
     std::map<int, int> _heldKeys;        // key:ascii:down: keys now down (keycode -> ascii); main thread
 }
 
@@ -597,6 +598,7 @@ static NSString *chrootPath(NSString *absolute) {
     _quitSent = NO;
     _supportsSaves = NO;
     _supportsState = NO;
+    _maximumSaveSlot = 0;   // unknown again until this game's engine is up (PlayView waits on it before Continue)
 
     PTScummVMGameView *view = (PTScummVMGameView *)self.gameView;
     __block PTScummVM *me = self;
@@ -637,6 +639,23 @@ static NSString *chrootPath(NSString *absolute) {
         _queuedStart = nil;
         next();
     }
+}
+
+/// Engine thread: the game's own Save or Restore button (gameAskedHandler).
+static void PTScummVMGameAsked(int save) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSLog(@"PTScummVM: the game's own %s button: the app's quick%s", save ? "Save" : "Restore", save ? "save" : "load");
+        if (s_shared->_gameAskedHandler) s_shared->_gameAskedHandler(save != 0);
+    });
+}
+
+- (void (^)(BOOL))gameAskedHandler { return _gameAskedHandler; }
+
+- (void)setGameAskedHandler:(void (^)(BOOL))handler {
+    void (^old)(BOOL) = _gameAskedHandler;
+    _gameAskedHandler = [handler copy];
+    [old release];
+    pt::engine::setGameAskedHandler(_gameAskedHandler ? &PTScummVMGameAsked : nullptr);
 }
 
 static void PTScummVMHostError(const char *message) {
@@ -705,12 +724,13 @@ static void PTScummVMHostRun() {
 }
 
 /// Runs `job` on the engine thread once no requested save/load is pending.
-/// SCUMM defers both to its next frame; a job that arrives in between (a
-/// listing, a second save) would otherwise see the old state. Re-queued every
+/// SCUMM defers both to its next frame, and the Coktel games write a save at
+/// their next safe moment (pt::engine::saveLoadPending); a job that arrives in
+/// between (a listing, a second save) would otherwise see the old state. Re-queued every
 /// frame while pending; the wait ends with the session.
 - (void)runOnEngineWhenSettled:(PTEngineJob)job {
     [self runOnEngine:^(BOOL alive) {
-        if (alive && PTScummProbe::saveLoadPending()) {
+        if (alive && pt::engine::saveLoadPending()) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                 [self runOnEngineWhenSettled:job];
             });

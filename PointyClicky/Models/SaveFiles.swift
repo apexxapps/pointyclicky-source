@@ -92,9 +92,11 @@ enum SaveFiles {
     /// LucasArts and Queen `<game>.s05`; Simon, Discworld, Broken Sword,
     /// Drascula and most others `<game>.005`; Steel Sky `SKY-VM.005`;
     /// DreamWeb `DREAMWEB.D05` (from each engine's metaengine in ScummVM 2026.4).
-    nonisolated static func files(for game: Game) -> [Int: URL] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: Paths.saves(for: game), includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        let id = NSRegularExpression.escapedPattern(for: game.id.lowercased())
+    nonisolated static func files(for game: Game) -> [Int: URL] { files(gameID: game.id, in: Paths.saves(for: game)) }
+    /// The same in any Saves folder (a folder two games were filed in: Paths.separate).
+    nonisolated static func files(gameID: String, in saves: URL) -> [Int: URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: saves, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let id = NSRegularExpression.escapedPattern(for: gameID.lowercased())
         // Bud Tucker writes "tucker.6" (no padding); Myst "myst-006.mys"; The Longest
         // Journey "tlj-006.tlj"; Grim Fandango "grim06.gsv".
         let patterns = ["^\(id)\\.s(\\d{2})$", "^\(id)\\.(\\d{1,3})$", "^sky-vm\\.(\\d{3})$", "^dreamweb\\.d(\\d{2})$", "^myst-(\\d{3})\\.mys$",
@@ -111,9 +113,9 @@ enum SaveFiles {
             }
         }
         // Steel Sky and DreamWeb name saves without the game id: only theirs count.
-        if game.id != "sky" { out = out.filter { !$0.value.lastPathComponent.lowercased().hasPrefix("sky-vm.") } }
-        if game.id != "dreamweb" { out = out.filter { !$0.value.lastPathComponent.lowercased().hasPrefix("dreamweb.d") } }
-        if !game.id.hasPrefix("myst") { out = out.filter { !$0.value.lastPathComponent.lowercased().hasPrefix("myst-") } }
+        if gameID != "sky" { out = out.filter { !$0.value.lastPathComponent.lowercased().hasPrefix("sky-vm.") } }
+        if gameID != "dreamweb" { out = out.filter { !$0.value.lastPathComponent.lowercased().hasPrefix("dreamweb.d") } }
+        if !gameID.hasPrefix("myst") { out = out.filter { !$0.value.lastPathComponent.lowercased().hasPrefix("myst-") } }
         return out
     }
 
@@ -215,7 +217,9 @@ enum Edition {
         return out.sorted().joined(separator: "\n")
     }
 
-    private static func url(_ game: Game) -> URL { Paths.saves(for: game).appendingPathComponent("edition.txt") }
+    /// The stamp's name, in Saves/.
+    nonisolated static let file = "edition.txt"
+    private static func url(_ game: Game) -> URL { Paths.saves(for: game).appendingPathComponent(file) }
 
     /// Written with the first save; kept after, so it names the copy that made them.
     static func stamp(_ game: Game) {

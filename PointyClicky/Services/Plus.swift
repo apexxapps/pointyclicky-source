@@ -2,9 +2,11 @@
 import StoreKit
 import UIKit
 
-/// PointyClicky+: £2.99 a month for unlimited NudgeAI, hints written live for
-/// exactly where you are (everyone gets three puzzles a week free: FreeWeek),
-/// and iCloud saves on every device.
+/// What NudgeAI sells (docs/GAME-PASS.md). PointyClicky+: £2.99 a month for
+/// unlimited NudgeAI in every game, hints written live for exactly where you
+/// are, and iCloud saves on every device. A game's Hint Pass (from 1.5.0):
+/// bought once, unlimited NudgeAI in that one game, for good. Everyone gets
+/// three puzzles free in each game (FreePuzzles).
 /// StoreKit 2: the App Store holds the truth; we read it, and send its signed
 /// transaction with each hint so the server can check it for itself.
 ///
@@ -30,11 +32,125 @@ final class Plus {
     private(set) var receipt: String?
     private(set) var busy = false
 
+    // MARK: Hint Passes
+
+    /// A game's Hint Pass on the App Store: the one rule from a game's id to its product's
+    /// (the server's `passProduct`, tools/passes/products.py). No list of ids is kept anywhere.
+    private static let passPrefix = "app.apexx.pointyclicky.pass."
+    static func passID(_ game: String) -> String { passPrefix + game }
+    static func passGame(_ productID: String) -> String? {
+        productID.hasPrefix(passPrefix) ? String(productID.dropFirst(passPrefix.count)) : nil
+    }
+
+    /// The games whose Hint Pass this Apple Account holds: each one's signed transaction (JWS), sent as X-PC-Pass.
+    private(set) var passes: [String: String] = [:]
+    /// The App Store's product for a game's pass, once asked for: the price is the store's, never ours.
+    private(set) var passProducts: [String: Product] = [:]
+    /// What can be bought: PointyClicky+, or one game's Hint Pass.
+    enum Buying: Equatable { case plus, pass(String) }
+    /// How the last try at buying something ended, for the offer to say (nil: nothing to say).
+    /// Emptied when the next purchase starts, and when what was being bought is held after all
+    /// (a waiting one approved: `refresh`).
+    private(set) var trouble: (what: Buying, how: Bought)?
+
+    func holdsPass(_ game: String) -> Bool {
+        #if DEBUG
+        if Self.testingFree { return false }                                   // dev: "Test as a free player" holds nothing
+        if (DevArgs.value("-pass-held") ?? "").split(separator: ",").contains(Substring(game)) { return true }   // dev: as if bought
+        #endif
+        return passes[game] != nil
+    }
+
+    /// The games whose pass is held, for Setup's list (dev: `-pass-held`'s too, so a simulator can show the list).
+    var heldPasses: [String] {
+        var games = Set(passes.keys)
+        #if DEBUG
+        games.formUnion((DevArgs.value("-pass-held") ?? "").split(separator: ",").map(String.init))
+        if Self.testingFree { games = [] }
+        #endif
+        return games.sorted()
+    }
+
+    /// Unlimited NudgeAI in this game: PointyClicky+, or the game's own pass.
+    func unlimited(in game: String) -> Bool { entitled || holdsPass(game) }
+
+    /// The pass's price as the App Store words it for this storefront (nil: the store hasn't given the product).
+    func passPrice(_ game: String) -> String? {
+        #if DEBUG
+        if let preview = DevArgs.value("-pass-preview") { return preview }   // dev: a simulator outside Xcode has no store
+        if DevArgs.has("-pass-none") { return nil }   // dev: as if the store gave no pass for this game (the sandbox gives a live one its price)
+        #endif
+        return passProducts[game]?.displayPrice
+    }
+
+    /// Ask the App Store for a game's pass (once: a product doesn't change while the app runs).
+    func loadPass(_ game: String) async {
+        guard passProducts[game] == nil else { return }
+        do {
+            if let found = try await Product.products(for: [Self.passID(game)]).first { passProducts[game] = found }
+            else { NSLog("plus: the App Store has no pass for %@", game) }
+        } catch { NSLog("plus: pass for %@ didn't load: %@", game, "\(error)") }
+    }
+
+    enum Bought { case yes, cancelled, pending, failed }
+
+    /// Buy PointyClicky+, or a game's Hint Pass: the one routine for both (`purchase`).
+    /// `pending`: Ask to Buy, or a payment the bank is still thinking about; it arrives
+    /// through `Transaction.updates` when it's approved, the app running or not.
+    @discardableResult func buy() async -> Bought { await purchase(.plus) }
+    @discardableResult func buyPass(_ game: String) async -> Bought { await purchase(.pass(game)) }
+
+    private func holds(_ what: Buying) -> Bool {
+        switch what {
+        case .plus: active
+        case .pass(let game): holdsPass(game)
+        }
+    }
+
+    /// One purchase at a time. How it ended is what the App Store holds afterwards, not what
+    /// the purchase sheet said; a failed or waiting one is kept in `trouble` for the offer.
+    private func purchase(_ what: Buying) async -> Bought {
+        guard !busy else { return .cancelled }
+        busy = true; defer { busy = false }
+        trouble = nil
+        let how = await ask(for: what)
+        await refresh()
+        let ended: Bought = holds(what) ? .yes : how == .yes ? .failed : how
+        if ended == .failed || ended == .pending { trouble = (what, ended) }
+        return ended
+    }
+
+    /// The App Store's own purchase sheet, and what it answered.
+    private func ask(for what: Buying) async -> Bought {
+        #if DEBUG
+        // Dev: the purchase failing (`-pass-fail` a pass's, `-plus-fail` PointyClicky+'s), or left
+        // waiting for approval (`-pass-wait`, `-plus-wait`: a simulator started by simctl has no
+        // store to leave one waiting, and Android's emulator has none at all; twin/flows/hint-pass.yaml).
+        if DevArgs.has(what == .plus ? "-plus-fail" : "-pass-fail") { return .failed }
+        if DevArgs.has(what == .plus ? "-plus-wait" : "-pass-wait") { return .pending }
+        #endif
+        if case .pass(let game) = what { await loadPass(game) }
+        let found: Product? = switch what {
+        case .plus: product
+        case .pass(let game): passProducts[game]
+        }
+        guard let found else { return .failed }
+        do {
+            switch try await found.purchase() {
+            case .success(.verified(let t)): await t.finish(); return .yes
+            case .success(.unverified): return .failed
+            case .pending: return .pending
+            case .userCancelled: return .cancelled
+            @unknown default: return .failed
+            }
+        } catch { NSLog("plus: purchase failed %@", "\(error)"); return .failed }
+    }
+
     /// The model's hints are for subscribers. Beta builds: only once it's on sale.
     var locked: Bool {
         #if DEBUG
         if DevArgs.has("-plus-on") { return false }   // dev: see what a subscriber sees
-        if DevArgs.has("-plus-off") || Self.testingFree { return true }   // dev: and someone without it (the free week)
+        if DevArgs.has("-plus-off") || Self.testingFree { return true }   // dev: and someone without it (the free puzzles)
         #endif
         return Self.isBeta ? (product != nil && !active) : !active
     }
@@ -42,7 +158,7 @@ final class Plus {
     #if DEBUG
     /// Xcode builds: Setup's "Test as a free player" switch. The app acts as if
     /// there's no subscription and doesn't send one to the hint server, so the
-    /// server counts this phone's free week for real.
+    /// server counts this phone's free puzzles for real.
     static var testingFree: Bool {
         get { UserDefaults.standard.bool(forKey: "dev.testingFree") }
         set { UserDefaults.standard.set(newValue, forKey: "dev.testingFree") }
@@ -89,7 +205,8 @@ final class Plus {
     private var updates: Task<Void, Never>?
 
     private init() {
-        // Renewals, refunds and purchases made elsewhere (another device, Ask to Buy) arrive here.
+        // Renewals, refunds and purchases made elsewhere or finished later (another device, Ask to
+        // Buy, a pass paid for after the app was closed) arrive here, for PointyClicky+ and passes alike.
         updates = Task { [weak self] in
             for await result in Transaction.updates {
                 if case .verified(let t) = result { await t.finish() }
@@ -103,8 +220,12 @@ final class Plus {
         if !Self.checkedEnvironment { Self.checkedEnvironment = true; await Self.checkEnvironment() }
         if product == nil { product = try? await Product.products(for: [Self.productID]).first }
         var latest: (Transaction, String)?
+        var held: [String: String] = [:]
         for await result in Transaction.currentEntitlements {
-            guard case .verified(let t) = result, t.productID == Self.productID, t.revocationDate == nil else { continue }
+            guard case .verified(let t) = result, t.revocationDate == nil else { continue }
+            // A game's Hint Pass: a refunded one is no longer among the entitlements, and so no longer sent.
+            if let game = Self.passGame(t.productID) { held[game] = result.jwsRepresentation; continue }
+            guard t.productID == Self.productID else { continue }
             if latest.map({ ($0.0.expirationDate ?? .distantPast) < (t.expirationDate ?? .distantPast) }) ?? true {
                 latest = (t, result.jwsRepresentation)
             }
@@ -112,6 +233,16 @@ final class Plus {
         active = latest.map { ($0.0.expirationDate ?? .distantFuture) > .now } ?? false
         renews = latest?.0.expirationDate
         receipt = latest?.1
+        passes = held
+        #if DEBUG
+        // Dev: `-pass-jws <game>=<file>` holds that game's pass with the transaction in the file (as
+        // `-plus-jws` below: a simulator launched by simctl has no StoreKit test store). The server
+        // takes an Xcode-environment one only beside the dev token.
+        if let pair = DevArgs.value("-pass-jws")?.split(separator: "=", maxSplits: 1), pair.count == 2,
+           let jws = try? String(contentsOfFile: String(pair[1]), encoding: .utf8) {
+            passes[String(pair[0])] = jws.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        #endif
         #if DEBUG
         // Dev: `-plus-jws <file>` sends that transaction instead (a simulator
         // launched by simctl has no StoreKit test store). With -proof-fallback
@@ -121,25 +252,18 @@ final class Plus {
             receipt = jws.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         #endif
+        if let t = trouble, holds(t.what) { trouble = nil }   // it arrived after all
     }
 
-    /// Returns whether the player is now subscribed.
+    /// Restore purchases: asks the App Store to resend this Apple Account's purchases
+    /// (PointyClicky+ and every Hint Pass). Returns whether anything is held afterwards.
     @discardableResult
-    func buy() async -> Bool {
-        guard let product, !busy else { return false }
-        busy = true; defer { busy = false }
-        do {
-            if case .success(let result) = try await product.purchase(), case .verified(let t) = result { await t.finish() }
-        } catch { NSLog("plus: purchase failed %@", "\(error)") }
-        await refresh()
-        return active
-    }
-
-    /// Restore Purchases: asks the App Store to resend this Apple ID's purchases.
-    func restore() async {
+    func restore() async -> Bool {
+        guard !busy else { return active || !passes.isEmpty }
         busy = true; defer { busy = false }
         try? await AppStore.sync()
         await refresh()
+        return active || !passes.isEmpty
     }
 
     /// The App Store's own sheet for changing or cancelling.

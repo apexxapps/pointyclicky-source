@@ -19,7 +19,8 @@ import kotlinx.coroutines.launch
  *  delay that hides a word, a scroll); the uxlint twin refuses the rest.
  *
  *  Every piece of work is named, and its end is logged if it fails or is cancelled, so an install
- *  that stops is never silent. */
+ *  that stops is never silent. The work's own end (an install's `Installer.finish`) is the work's
+ *  to call, from a catch that takes `Throwable` too. */
 object AppWork {
     private const val TAG = "PointyClicky"
 
@@ -32,7 +33,9 @@ object AppWork {
         } catch (e: CancellationException) {
             Log.w(TAG, "$what: cancelled")
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Everything thrown, as Swift's `catch`: an Error (out of memory) is no `Exception`, and
+            // one that passed here ended its work without this line (a player's Larry 6, 29 Nov 2026).
             Log.e(TAG, "$what: failed", e)
         }
     }

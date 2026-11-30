@@ -24,6 +24,9 @@ struct RootView: View {
     @State private var serverRefresh: Task<Void, Never>?
     /// The start-up below runs once: leaving a game brings the shelf back, which would run it again.
     @State private var started = false
+    /// The system keyboard is up (All games' search): the tray steps aside, or the
+    /// keyboard would lift it over the list.
+    @State private var typing = false
 
     var body: some View {
         GeometryReader { geo in
@@ -34,10 +37,14 @@ struct RootView: View {
                     .background(theme.ink.ignoresSafeArea())
                     .overlay(alignment: .bottom) { toast }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        PixelTabBar(selection: $tab, bottomInset: geo.safeAreaInsets.bottom)
-                            // Right down to the glass: the boxes fill the home-indicator zone.
-                            .padding(.bottom, -geo.safeAreaInsets.bottom)
+                        if !typing {
+                            PixelTabBar(selection: $tab, bottomInset: geo.safeAreaInsets.bottom)
+                                // Right down to the glass: the boxes fill the home-indicator zone.
+                                .padding(.bottom, -geo.safeAreaInsets.bottom)
+                        }
                     }
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
                     .navigationDestination(for: Route.self) { route in
                         switch route {
                         case .setup: SettingsView().pixelNavigation(title: "")
@@ -72,6 +79,8 @@ struct RootView: View {
         // the play screen and its clock starts once the shelf is back.
         .task(id: "\(Toast.shared.message ?? "")|\(playing)") {
             guard Toast.shared.message != nil, !playing else { return }
+            // Dev: `-toast-stays` keeps a toast up until the next one (Twin's stops: three seconds is shorter than a capture of two phones).
+            if DevArgs.has("-toast-stays") { return }
             try? await Task.sleep(for: .seconds(3))
             Toast.shared.clear()
         }
@@ -87,6 +96,7 @@ struct RootView: View {
             // Portrait before the feed's wait, not after it (cameToFront locks it too).
             if !playing { Orientation.lock(Orientation.menus) }
             await Feed.shared.sync()
+            Task { await Ratings.shared.load() }     // the players' ratings, once a launch; nothing waits for them
             cameToFront()
             Downloader.shared.fileArrived()     // a first launch's arrived files waited for the game list
             let arrived = library.rescan()
@@ -112,8 +122,8 @@ struct RootView: View {
                 if !playing { Task { await library.refreshSaves() } }   // and saves copied in from Files or a computer
             }
         }
-        // "Open in PointyClicky": a zip handed over by Safari, Files, Mail or AirDrop is
-        // imported there and then. Opened in place, the original stays where it is; a copy
+        // "Open in PointyClicky": a zip or a disc image (.iso) handed over by Safari, Files, Mail
+        // or AirDrop is imported there and then. Opened in place, the original stays where it is; a copy
         // iOS made in Documents/Inbox goes once its games are in (Paths: Documents stays empty).
         .onOpenURL { url in
             tab = .add
@@ -147,7 +157,8 @@ struct RootView: View {
         // arrived, so it would flash along one edge mid-rotation: hide it first.
         playing = true
         Orientation.present(
-            PlayView(game: game, slot: slot, copy: library.copy(of: game))
+            PlayView(game: game, slot: slot, copy: library.copy(of: game),
+                     language: library.language(of: game), startLanguage: library.startLanguage(of: game))
                 .appEnvironment(library, settings)
                 .pixelGrid(),
             onDismissed: {

@@ -16,12 +16,15 @@ import java.time.Instant
 /** Twin: Downloads.Candidate: a file or folder that may be a game. */
 data class DownloadCandidate(
     val uri: Uri, val name: String, val bytes: Long, val kind: Kind, val game: Game?, val growing: Boolean, val modified: Instant,
-    /** A Windows installer's .bin parts, picked with it (Check a folder). */
+    /** A Windows installer's .bin parts or a cue sheet's files, picked with it (Check a folder). */
     val parts: List<Uri> = emptyList(),
     /** Loose game files picked together: one row, one game (Check a folder). */
     val files: List<Uri> = emptyList(),
 ) {
-    enum class Kind(val label: String) { Pkg("Mac installer"), Windows("Windows installer"), Linux("Linux installer"), Zip("zip"), Folder("folder"), Other("file") }
+    /** What a file is: GOG's Mac installer (.pkg), its Windows one (an Inno Setup .exe, perhaps
+     *  with .bin parts beside it) or its Linux one (.sh), or a disc image (DiscImage: an .iso, a
+     *  cue sheet with its files, a raw image). */
+    enum class Kind(val label: String) { Pkg("Mac installer"), Windows("Windows installer"), Linux("Linux installer"), Disc("disc image"), Zip("zip"), Folder("folder"), Other("file") }
     val id: String get() = name
     val sizeLabel: String get() = Format.bytes(bytes)
     /** A file still landing: what's here so far, never a percentage (14 Nov 2026). */
@@ -34,37 +37,50 @@ object Downloads {
     /** iOS forgets its watched folder; Android has none to forget, only what was taken. */
     fun forget() { Prefs.remove(TAKEN_KEY) }
 
-    fun kind(name: String, isDir: Boolean): DownloadCandidate.Kind = when {
+    /** `disc`: a disc image, by its name or (a .bin) its bytes. */
+    fun kind(name: String, isDir: Boolean, disc: Boolean = false): DownloadCandidate.Kind = when {
         isDir -> DownloadCandidate.Kind.Folder
         else -> when (name.substringAfterLast('.', "").lowercase()) {
             "zip" -> DownloadCandidate.Kind.Zip; "pkg" -> DownloadCandidate.Kind.Pkg
             "exe" -> DownloadCandidate.Kind.Windows; "sh" -> DownloadCandidate.Kind.Linux
-            else -> DownloadCandidate.Kind.Other
+            else -> if (disc) DownloadCandidate.Kind.Disc else DownloadCandidate.Kind.Other
         }
     }
 
     /** One picked file or folder, named in our terms: what it is, which game it sounds like,
-     *  how big, whether it's still arriving. Opens nothing. Null for a file of no kind we read
-     *  (a Windows installer's .bin parts go with its .exe). */
+     *  how big, whether it's still arriving. Unpacks nothing (a .bin's first bytes are read for
+     *  what it is). Null for a file of no kind we read (a Windows installer's .bin parts go
+     *  with its .exe). */
     fun describe(d: DocumentFile, parts: List<DocumentFile> = emptyList()): DownloadCandidate? {
         val name = d.name ?: return null
-        val kind = kind(name, d.isDirectory)
+        val isDir = d.isDirectory
+        val ext = name.substringAfterLast('.', "").lowercase()
+        // A disc image by its name. A .bin is one only if its bytes say so (two short reads),
+        // since a Windows installer's .bin parts go with its .exe.
+        val disc = !isDir && if (ext == "bin") DiscImage.sniff(Saf.source(d.uri)) != DiscImage.Kind.None else ext in DiscImage.read + DiscImage.unread
+        val kind = kind(name, isDir, disc)
         if (kind == DownloadCandidate.Kind.Other) return null
-        val bytes = (if (d.isDirectory) Saf.size(d) else d.length()) + parts.sumOf { it.length() }
+        val bytes = (if (isDir) Saf.size(d) else d.length()) + parts.sumOf { it.length() }
         // Written to in the last few seconds: it may still be landing.
         val modified = Instant.ofEpochMilli((listOf(d) + parts).maxOf { it.lastModified() })
         val growing = System.currentTimeMillis() - modified.toEpochMilli() < 4000
         return DownloadCandidate(d.uri, name, bytes, kind, guess(name), growing, modified, parts = parts.map { it.uri })
     }
 
-    /** The .bin parts beside a Windows installer: "setup_x.exe" → "setup_x-1.bin", … */
-    fun parts(exe: File): List<File> {
-        val stem = exe.nameWithoutExtension.lowercase() + "-"
-        return (exe.parentFile?.listFiles() ?: emptyArray())
-            .filter { it.name.lowercase().startsWith(stem) && it.name.lowercase().endsWith(".bin") }.sortedBy { it.name }
+    /** A Windows installer's .bin part, by the two files' names: "setup_x.exe" → "setup_x-1.bin",
+     *  "setup_x-2.bin", … The one rule, wherever the parts are looked for (the folder beside it,
+     *  a pick in the system's picker, a zip's entries). */
+    fun isPart(name: String, exe: String): Boolean {
+        val n = name.lowercase()
+        return n.endsWith(".bin") && n.startsWith(exe.lowercase().substringBeforeLast('.') + "-")
     }
 
-    /** The player deleted a file from a list (a picked file they let us write to). */
+    /** The .bin parts beside a Windows installer. */
+    fun parts(exe: File): List<File> =
+        (exe.parentFile?.listFiles() ?: emptyArray()).filter { isPart(it.name, exe.name) }.sortedBy { it.name }
+
+    /** The player deleted a file from a list (a picked file they let us write to), with an
+     *  installer's parts or a cue sheet's files. */
     fun delete(c: DownloadCandidate) {
         for (u in c.parts + (c.files.ifEmpty { listOf(c.uri) })) runCatching { Saf.doc(u)?.delete() }
     }

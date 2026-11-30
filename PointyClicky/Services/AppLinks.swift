@@ -28,6 +28,14 @@ enum AppLinks {
 /// Every JSON POST to our server (App Attest, the review note, the usage
 /// pings): one shape, so a header the server comes to want is added once.
 enum Server {
+    /// A public list read from our server (the players' ratings): its body and HTTP status.
+    nonisolated static func get(_ path: String, timeout: TimeInterval = 10) async throws -> (Data, Int) {
+        var req = URLRequest(url: AppLinks.server.appendingPathComponent(path))
+        req.timeoutInterval = timeout
+        let (data, response) = try await URLSession.shared.data(for: req)
+        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
     /// The reply's body and HTTP status. Throws only when nothing came back.
     nonisolated static func post(_ path: String, _ body: [String: Any], timeout: TimeInterval = 10) async throws -> (Data, Int) {
         var req = URLRequest(url: AppLinks.server.appendingPathComponent(path))

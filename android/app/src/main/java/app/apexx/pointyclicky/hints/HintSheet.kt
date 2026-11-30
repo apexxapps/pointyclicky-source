@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.components.BlinkCursor
 import app.apexx.pointyclicky.components.Overlay
@@ -40,8 +41,10 @@ import app.apexx.pointyclicky.design.Space
 import app.apexx.pointyclicky.design.pad
 import app.apexx.pointyclicky.design.Edges
 import app.apexx.pointyclicky.models.Game
-import app.apexx.pointyclicky.screens.PlusOffer
-import app.apexx.pointyclicky.screens.spelled
+import app.apexx.pointyclicky.screens.HintOffer
+import app.apexx.pointyclicky.screens.HintOfferLinks
+import app.apexx.pointyclicky.screens.hintOfferTrouble
+import app.apexx.pointyclicky.screens.PassWords
 import app.apexx.pointyclicky.services.AppLinks
 import app.apexx.pointyclicky.services.Plus
 import app.apexx.pointyclicky.services.Sfx
@@ -57,9 +60,11 @@ import java.net.UnknownHostException
  *  other two is a RevealRow that opens in place, and only once the one before it is open. Off the
  *  routes the walkthrough covers the rungs give way to one panel that says so.
  *
- *  Without PointyClicky+: three puzzles a week, counted by the server. The nudge waits for a tap
- *  on a puzzle not yet counted, a small line says how many are left, and once the three are used
- *  the same panel holds the offer. The hints ARE NudgeAI: no plain walkthrough text in the app. */
+ *  Without PointyClicky+ or the game's Hint Pass (from 1.5.0, docs/GAME-PASS.md): three puzzles
+ *  in each game, for good, counted by the server. The nudge waits for a tap on a puzzle not yet
+ *  counted, a small line says how many are left in this game, and once the three are used the
+ *  same panel holds the offer: this game's pass, PointyClicky+, the free walkthrough. The hints
+ *  ARE NudgeAI: no plain walkthrough text in the app. */
 @Composable
 fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> Unit) {
     val theme = LocalTheme.current
@@ -69,19 +74,21 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
     val said = remember { mutableStateMapOf<NudgeAI.Ask, String>() }
     var loading by remember { mutableStateOf<NudgeAI.Ask?>(null) }
     val failed = remember { mutableStateMapOf<NudgeAI.Ask, Trouble>() }
-    /** The server wants PointyClicky+ outright (no free week there): the offer as it was. */
+    /** The server gives no free puzzles at all (FREE_PER_GAME off): the offer straight away. */
     var plusOnly by remember { mutableStateOf(false) }
-    /** The player tapped "Go unlimited": the offer, with free puzzles still left. */
+    /** The player tapped "Unlock hints": the offer, with free puzzles still left. */
     var asked by remember { mutableStateOf(false) }
 
-    fun puzzle(step: HintBook.Step) = FreeWeek.key(matcher.book.game, step.id)
-    /** The offer instead of the rungs: no PointyClicky+, and the free puzzles are used (and this
-     *  isn't one of them) or there's no free week. */
+    val gameID = matcher.book.game
+    /** Unlimited here: PointyClicky+, or this game's Hint Pass. */
+    val paid = Plus.unlimited(gameID)
+    /** The offer instead of the rungs: nothing bought, and either this game's free puzzles are
+     *  used (and this isn't one of them) or the server gives none. */
     val offer: Boolean = run {
-        if (!Plus.locked || matcher.offRoute != null) return@run false
+        if (paid || matcher.offRoute != null) return@run false
         if (plusOnly || asked) return@run true
         val step = matcher.next ?: return@run false
-        FreeWeek.spent(puzzle(step))
+        FreePuzzles.spent(gameID, step.id)
     }
 
     fun fetch(ask: NudgeAI.Ask, step: HintBook.Step) {
@@ -101,9 +108,12 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
                 val after = NudgeAI.Ask.entries.getOrNull(ask.index + 1)
                 if (ask.index + 1 < fill && after != null && said[after] == null) chain = after
             } catch (_: NudgeAI.Failure.FreeSpent) {
-                // The week's free puzzles are used: FreeWeek knows, and the panel turns to the offer.
+                // This game's free puzzles are used: FreePuzzles knows, and the panel turns to the offer.
+                // Unless the phone holds PointyClicky+ or the game's pass and the server didn't take it:
+                // no offer shows then (it's bought), so the rung says so, with the store asked again.
+                if (paid) failed[ask] = Trouble(if (Plus.holdsPass(gameID)) PlatformWords.PASS_UNCONFIRMED else PlatformWords.PLUS_UNCONFIRMED, restore = true)
             } catch (e: NudgeAI.Failure.Http) {
-                if (e.code == 402 && e.reason == "subscription" && !e.fellBack && Plus.locked) plusOnly = true
+                if (e.code == 402 && e.reason == "subscription" && !e.fellBack && !Plus.unlimited(gameID)) plusOnly = true   // a server that gives no free puzzles: the offer
                 else failed[ask] = explain(e)
             } catch (e: Exception) {
                 failed[ask] = explain(e)
@@ -115,26 +125,33 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
     }
 
     /** Opening is the gesture: what NudgeAI already said about this puzzle comes back, and the
-     *  nudge is fetched if it hasn't been. Free: only a puzzle already counted this week is asked
-     *  straight away. */
+     *  nudge is fetched if it hasn't been. Free: only a puzzle already counted in this game is
+     *  asked straight away. */
     fun open() {
         if (offer) return
         val step = matcher.next ?: return
         val kept = matcher.rungs(step)
         for (a in NudgeAI.Ask.entries) kept[a]?.let { said[a] = it }
-        val paidFor = !Plus.locked || FreeWeek.isCounted(puzzle(step)) || DevArgs.has("-hints-two") || DevArgs.has("-hints-all")
+        val paidFor = Plus.unlimited(gameID) || FreePuzzles.isCounted(gameID, step.id) || DevArgs.has("-hints-two") || DevArgs.has("-hints-all")
         if (said[NudgeAI.Ask.Nudge] == null && paidFor) fetch(NudgeAI.Ask.Nudge, step)
     }
 
     LaunchedEffect(matcher.next?.id) { said.clear(); failed.clear(); open() }
     var wasOffer by remember { mutableStateOf(offer) }
-    LaunchedEffect(offer) { if (wasOffer && !offer) open(); wasOffer = offer }   // subscribed, or Sunday came
+    LaunchedEffect(offer) { if (wasOffer && !offer) open(); wasOffer = offer }   // the pass bought, or subscribed
 
-    /** Without PointyClicky+: how many free puzzles are left, in the title bar. */
-    val freeNote: String? = if (!Plus.locked || offer) null else when (val left = FreeWeek.left ?: FreeWeek.of) {
-        in Int.MIN_VALUE..0 -> "Free puzzles back Sunday"
-        1 -> "1 free puzzle left"
-        else -> "$left free puzzles left"
+    /** With the offer up: out of free puzzles (not just asking, with some left). */
+    val spent = !plusOnly && !(asked && !(matcher.next?.let { FreePuzzles.spent(gameID, it.id) } ?: false))
+    /** Nothing bought: how many free puzzles are left in this game, in the title bar. With the
+     *  offer up the same place says it in a sentence (the game's three used, or what's left when
+     *  the offer was asked for), so the panel keeps its room for the two ways (a server that
+     *  gives no free puzzles: nothing to say of them). */
+    val freeNote: String? = when {
+        paid -> null
+        !offer -> PassWords.left(FreePuzzles.left(gameID))
+        plusOnly -> null
+        spent -> PassWords.used(FreePuzzles.of)
+        else -> PassWords.stillLeft(FreePuzzles.left(gameID))
     }
 
     @Composable fun words(text: String) = PixelText(text, color = theme.cream)
@@ -171,37 +188,44 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
             PixelIcon("external", color = theme.dim)
         }
 
+    /** The pass bought, PointyClicky+ subscribed to, or either restored: back to the rungs. */
+    val bought = { said.clear(); plusOnly = false; asked = false; open() }
+
     Overlay(dismiss = close) {
+        // The offer and the rungs are different pages of the one dialog: each starts at its top
+        // (the offer is scrolled to reach PointyClicky+; the rungs after it came up with their title cut off).
+        key(offer) {
         PixelDialog("Need a hand?", width = Space.wideDialog, note = freeNote,
-            action = if (Plus.locked && !offer && matcher.offRoute == null) ("Go unlimited" to { Sfx.play(Sfx.Tap); asked = true }) else null,
+            action = if (!paid && !offer && matcher.offRoute == null) (PassWords.UNLOCK to { Sfx.play(Sfx.Tap); asked = true }) else null,
             // One way out, where the thumb is after reading (tapping outside, or the bulb, also closes).
             footer = {
                 PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
-                    if (!offer) NudgeAILabel()
+                    // With the offer up: Terms, Privacy and Restore purchases, in view before any purchase.
+                    if (offer) HintOfferLinks(game, bought) else NudgeAILabel()
                     PixelSpacer()
-                    // "Not now" and "Back to the game" are different buttons: swap, never morph.
+                    // The same way out from the rungs and from the offer (from an offer that was asked
+                    // for: back to the rungs). The offer's is the quiet one: swap, never morph.
                     key(offer) {
-                        PixelButton(if (offer) "Not now" else "Back to the game", icon = "play",
+                        PixelButton("Back to the game", icon = "play",
                             style = if (offer) PixelButtonStyle.Secondary else PixelButtonStyle.Primary) {
                             if (asked) { asked = false; open() } else close()
                         }
                     }
                 }
             }) {
-            PixelVStack(Modifier.fillMaxWidth().pad(Edges.Bottom, Space.row), alignment = Alignment.Start, spacing = Space.header) {
+            // Room under the last rung, so its bevel never meets the bottom of the scrolling content
+            // (the offer ends in a line of words and needs none: it fits a small phone without scrolling).
+            PixelVStack(Modifier.fillMaxWidth().pad(Edges.Bottom, if (offer) 0f else Space.row), alignment = Alignment.Start, spacing = if (offer) Space.row else Space.header) {
                 val step = matcher.next
                 when {
                     offer -> {
-                        // Out of free puzzles (not just asking): the week's three are spent.
-                        val spent = !plusOnly && !(asked && !(step?.let { FreeWeek.spent(puzzle(it)) } ?: false))
-                        val three = spelled(FreeWeek.of)
-                        PixelText(if (spent) "THAT'S YOUR ${three.uppercase()} FOR THIS WEEK" else "NUDGEAI", face = PixelFace.Small, color = theme.cyan)
-                        PixelText(if (spent) "STUCK AGAIN? WE'VE GOT YOU." else "STUCK? WE'VE GOT YOU.", face = PixelFace.Display, color = theme.cream)
-                        PlusOffer(unlocked = { said.clear(); plusOnly = false; asked = false; open() },
-                            pitch = if (spent) "You've had help with your $three free puzzles this week. PointyClicky+ gives you unlimited nudges, hints and answers, whenever you're stuck. Your next $three free puzzles arrive on Sunday."
-                                    else "PointyClicky+ gives you unlimited nudges, hints and answers, whenever you're stuck. Smart hints that know your adventure.",
-                            buy = "Unlock PointyClicky+")
-                        link("Free walkthroughs on pointyclicky.app", AppLinks.page("walkthroughs"))
+                        // The headline; or, in its place, a purchase that failed or is waiting (the two ways keep their words).
+                        val trouble = hintOfferTrouble(game)
+                        if (trouble != null) PixelText(trouble.first, color = if (trouble.second) theme.amber else theme.red)
+                        else PixelText(PassWords.HEADLINE, face = PixelFace.Display, color = theme.cream)
+                        // Dev: `-plus-preview £2.99` shows PointyClicky+'s price here too when no store answers (as Setup's card does).
+                        HintOffer(game, previewPrice = if (BuildConfig.DEBUG) Plus.previewPrice else null, unlocked = bought)
+                        link(PassWords.WALKTHROUGH, AppLinks.page("walkthroughs/${game.id}"))
                     }
                     matcher.watching -> words("Nothing to solve yet. Hints come back when you're in control.")
                     matcher.state.room < 0 -> words("Hints wake up once the game is running.")
@@ -227,14 +251,15 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
                 }
             }
         }
+        }
     }
 }
 
-/** What went wrong, in a line, and whether Restore Purchases could fix it. */
+/** What went wrong, in a line, and whether asking the store again (PlatformWords.CHECK_STORE) could fix it. */
 data class Trouble(val text: String, val restore: Boolean = false)
 
 /** Why NudgeAI didn't answer, one cause per line. By now it has already tried once more by itself
- *  (NudgeAI.worthRetrying). "This iPhone" is "This phone" (DECISIONS.md); a line naming App Attest or Restore Purchases is PlatformWords' Android twin. */
+ *  (NudgeAI.worthRetrying). "This iPhone" is "This phone" (DECISIONS.md); a line naming App Attest or iOS's Restore purchases is PlatformWords' Android twin. */
 fun explain(error: Exception): Trouble {
     when (error) {
         is UnknownHostException, is ConnectException -> return Trouble("No connection. NudgeAI needs the internet.")

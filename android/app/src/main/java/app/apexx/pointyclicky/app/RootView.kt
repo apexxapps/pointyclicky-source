@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -54,10 +56,12 @@ import app.apexx.pointyclicky.screens.LicencesView
 import app.apexx.pointyclicky.screens.ReviewSheet
 import app.apexx.pointyclicky.screens.SettingsView
 import app.apexx.pointyclicky.services.MT32Harvest
+import app.apexx.pointyclicky.services.Ratings
 import app.apexx.pointyclicky.services.ReviewAsk
 import app.apexx.pointyclicky.screens.HomeView
 import app.apexx.pointyclicky.screens.LibraryView
 import app.apexx.pointyclicky.services.Extras
+import app.apexx.pointyclicky.services.GOGAccount
 import app.apexx.pointyclicky.services.Feed
 import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.services.Sfx
@@ -77,19 +81,27 @@ object HandedOver { var uri by mutableStateOf<android.net.Uri?>(null) }
  *  The pushed pages (a game's, Setup, Licences) are a stack of route names kept across a
  *  recreation (Twin's mapping: where you are is `rememberSaveable`); each page is keyed by its
  *  route, so its state is its own. Back pops it (the platform's Back, as iOS's back swipe). */
+/** The launch's work is the process's, not an activity's (RootView's first effect): whether it
+ *  has begun, and what the dev flags asked to be opened once it is ready. */
+private object Launch {
+    var started = false
+    /** The launch's own "came to the front" has been said: a return to the front after it is a return. */
+    var fronted = false
+    var jump by mutableStateOf<DevLaunch.Jump?>(null)
+}
+
 @Composable
 fun RootView(launchPending: Boolean, consumed: () -> Unit) {
     val library = Library.shared
     val theme = app.apexx.pointyclicky.design.Theme.app
     var tab by rememberSaveable { mutableStateOf(AppTab.Home.raw) }
     val path = rememberSaveable(saver = listSaver({ it.toList() }, { it.toMutableStateList() })) { mutableStateListOf<String>() }
-    var started by rememberSaveable { mutableStateOf(false) }
     var serverRefresh by androidx.compose.runtime.remember { mutableStateOf<Job?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     /** A game is in play over the shelf: the shelf's sheets wait for it. */
     var playing by androidx.compose.runtime.remember { mutableStateOf(false) }
 
-    // A zip handed to the app (MainActivity.handOver) lands on Add, as iOS's onOpenURL does.
+    // A zip or a disc image (.iso) handed to the app (MainActivity.handOver) lands on Add, as iOS's onOpenURL does.
     LaunchedEffect(HandedOver.uri) {
         val uri = HandedOver.uri ?: return@LaunchedEffect
         HandedOver.uri = null
@@ -130,6 +142,7 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
             coroutineScope {
                 launch { Shelves.sync() }
                 launch { Extras.refresh() }
+                launch { GOGAccount.refresh() }        // a connected GOG account's library
             }
             library.rescore()
             serverRefresh = null
@@ -144,45 +157,63 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
         refreshServer()
     }
 
-    // The feed first: everything about games comes from it.
+    // The feed first: everything about games comes from it. Once a PROCESS, on the app's own scope
+    // (Twin's mapping: a scene's launch work). Android may recreate this activity while the work
+    // runs (the app's own language applied a moment after the start, a fold, night mode), which
+    // cancels an effect; and a guard kept in saved state came back "done" in a new process that
+    // had done none of it. Either way the launch's rescan, save refresh and dev flags never ran
+    // (1 launch in 4 on a busy emulator, 29 Nov 2026).
     LaunchedEffect(Unit) {
-        if (started) return@LaunchedEffect
-        started = true
-        Feed.sync()
-        cameToFront()
-        app.apexx.pointyclicky.services.Downloader.fileArrived()   // a first launch's arrived files waited for the game list
-        val arrived = library.rescan()
-        library.refreshSaves()
-        library.rescore()
-        library.identifyCopies()
-        // Dev launch options (DevLaunch): it does the work; the screen it asks for is opened here.
-        if (launchPending) DevLaunch.run(library).let { jump ->
-            jump.tab?.let { tab = it.raw }
-            jump.route?.let { path.add(it) }
-            jump.game?.let { open(it) }
-            jump.play?.let { (game, resume) ->
-                AppWork.launch("dev play") {
+        if (Launch.started) return@LaunchedEffect
+        Launch.started = true
+        AppWork.launch("launch") {
+            Feed.sync()
+            AppWork.launch("ratings") { Ratings.load() }     // the players' ratings, once a launch; nothing waits for them
+            cameToFront()
+            Launch.fronted = true
+            app.apexx.pointyclicky.services.Downloader.fileArrived()   // a first launch's arrived files waited for the game list
+            val arrived = library.rescan()
+            library.refreshSaves()
+            library.rescore()
+            library.identifyCopies()
+            // Dev launch options (DevLaunch): it does the work; the screen it asks for is opened below,
+            // by whichever RootView is up by then.
+            if (launchPending) {
+                val jump = DevLaunch.run(library)
+                if (jump.play == null) Launch.jump = jump
+                else AppWork.launch("dev play") {
                     library.refreshSaves()           // `-resume` needs the save list first
                     delay(300)
-                    start(game, if (resume) library.newestSlot(game) else null)
+                    Launch.jump = jump
                 }
+                consumed()
             }
-            consumed()
+            Shot.reach(Shot.Mark.Launched)
+            // MT-32 files in games' folders: once after this update, and in games no install brought.
+            app.apexx.pointyclicky.services.MT32Harvest.launch(found = arrived.isNotEmpty())
         }
-        Shot.reach(Shot.Mark.Launched)
-        // MT-32 files in games' folders: once after this update, and in games no install brought.
-        app.apexx.pointyclicky.services.MT32Harvest.launch(found = arrived.isNotEmpty())
+    }
+    // What the dev flags asked for, opened here once the launch's work has it ready.
+    LaunchedEffect(Launch.jump) {
+        val jump = Launch.jump ?: return@LaunchedEffect
+        jump.tab?.let { tab = it.raw }
+        jump.route?.let { path.add(it) }
+        jump.game?.let { open(it) }
+        jump.play?.let { (game, resume) -> start(game, if (resume) library.newestSlot(game) else null) }
+        Launch.jump = null
     }
     // Back to the front: the server may have changed things meanwhile; saves copied in too.
-    var first by androidx.compose.runtime.remember { mutableStateOf(true) }
+    // (A resume before the launch's work has said so itself is the launch's own.)
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (first) { first = false; return@LifecycleEventEffect }
+        if (!Launch.fronted) return@LifecycleEventEffect
         cameToFront()
         if (!playing) AppWork.launch("saves on return") { library.refreshSaves() }   // and saves copied in meanwhile
     }
     // Every message gets its own clock, so it clears whichever pane is up.
     LaunchedEffect(Toast.message) {
         if (Toast.message == null) return@LaunchedEffect
+        // Dev: `-toast-stays` keeps a toast up until the next one (Twin's stops: three seconds is shorter than a capture of two phones).
+        if (DevArgs.has("-toast-stays")) return@LaunchedEffect
         delay(3000)
         Toast.clear()
     }
@@ -191,10 +222,13 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
     CompositionLocalProvider(LocalLibrary provides library, LocalOpenRoute provides { r: String -> path.add(r) }) {
         PixelGrid {
             val bottom = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toFloat() }
+            // The system keyboard is up (All games' search): the tab bar steps aside and the
+            // shelf ends at the keyboard's top (Twin's mapping: a bar that steps aside for the keyboard).
+            val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             key(Feed.revision) {      // a new feed redraws every screen from it
                 Box(Modifier.fillMaxSize().background(theme.ink)) {
                     app.apexx.pointyclicky.design.PixelVStack(Modifier.fillMaxSize(), spacing = 0f) {
-                        Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding().then(if (path.isEmpty()) Modifier else Modifier.navigationBarsPadding())) {
+                        Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding().then(if (path.isEmpty() && !typing) Modifier else Modifier.navigationBarsPadding()).imePadding()) {
                             val top = path.lastOrNull()
                             // The shelf, hidden from TalkBack while a page covers it.
                             Box(if (top != null) Modifier.clearAndSetSemantics {} else Modifier) {
@@ -212,7 +246,7 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                         }
                         // The shelf's own (iOS: a safe-area inset on the root): a page pushed over it
                         // covers the whole screen, as iOS's stack does.
-                        if (path.isEmpty()) PixelTabBar(AppTab.of(tab) ?: AppTab.Home, { tab = it.raw; path.clear() }, bottomInset = bottom)
+                        if (path.isEmpty() && !typing) PixelTabBar(AppTab.of(tab) ?: AppTab.Home, { tab = it.raw; path.clear() }, bottomInset = bottom)
                     }
                     // The review sheet: the automatic ask, or Setup's Rate and "Something wrong?" rows.
                     ReviewAsk.mode?.let { if (!playing) ReviewSheet(it) }

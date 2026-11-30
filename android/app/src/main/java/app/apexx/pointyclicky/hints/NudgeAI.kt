@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.apexx.pointyclicky.models.GameLanguage
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.services.AppLinks
@@ -21,15 +22,19 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
-import java.time.Instant
 import kotlin.random.Random
 
-/** NudgeAI: the hints (named 8 Nov 2026); unlimited with PointyClicky+, three puzzles a week
- *  without it (FreeWeek). Through our server the model writes each rung (Nudge, Hint, Just Tell
+/** NudgeAI: the hints (named 8 Nov 2026); unlimited with PointyClicky+ or, in one game, that
+ *  game's Hint Pass; three puzzles a game without (FreePuzzles, from 1.5.0; docs/GAME-PASS.md).
+ *  Through our server the model writes each rung (Nudge, Hint, Just Tell
  *  Me) as an outside advisor, in the game's tone, from the walkthrough step and the live game. It
  *  only ever sees the frontier, so it cannot spoil ahead. No offline or plain version in the app:
  *  the plain walkthroughs are the website's. The proof is android/SERVER.md's (AppProof). */
-class NudgeAI {
+class NudgeAI(
+    /** The language the game is played in: the answers come in it (docs/LANGUAGES.md). English
+     *  says nothing to the server, which then answers as it always has. */
+    val language: GameLanguage = GameLanguage.english,
+) {
     /** The three rungs of the hint screen, all from an advisor, in the game's tone. */
     enum class Ask(val raw: String) {
         Nudge("nudge"),     // where to look, nothing named
@@ -44,7 +49,7 @@ class NudgeAI {
      *  prove itself and the subscription was sent instead. */
     sealed class Failure(message: String) : Exception(message) {
         data object Locked : Failure("NudgeAI comes with PointyClicky+")
-        data object FreeSpent : Failure("This week's free puzzles are used")
+        data object FreeSpent : Failure("This game's free puzzles are used")
         data class Http(val code: Int, val reason: String?, val msg: String, val fellBack: Boolean) : Failure("API $code ${reason ?: "-"}: $msg")
         data object Refused : Failure("The hint engine wouldn't answer that one")
         data object Empty : Failure("No answer came back")
@@ -60,9 +65,11 @@ class NudgeAI {
     suspend fun ask(what: Ask, matcher: HintMatcher): Reply {
         // Off the routes the walkthrough covers: nothing to ask about, and no free puzzle spent.
         if (matcher.offRoute != null) throw Failure.OffRoute
-        // Without PointyClicky+, the week's free puzzles; once they're used the hint screen shows the offer.
+        // Without PointyClicky+ or the game's pass, the game's free puzzles; once they're used the
+        // hint screen shows the offer instead. This is the backstop.
+        val game = matcher.book.game
         val next = matcher.next
-        if (Plus.locked && next != null && FreeWeek.spent(FreeWeek.key(matcher.book.game, next.id))) throw Failure.FreeSpent
+        if (!Plus.unlimited(game) && next != null && FreePuzzles.spent(game, next.id)) throw Failure.FreeSpent
         busy = true
         try {
             val reply = viaServer(what, matcher)
@@ -81,13 +88,18 @@ class NudgeAI {
             .put("context", context(matcher, what))
             .put("hintsGiven", if (what == Ask.Nudge) 0 else 1)
             .put("route", matcher.route.raw)
+        // A game played in another language: the answer in it (the server knows the code, or answers in English).
+        if (language != GameLanguage.english) body.put("language", language.code)
         val next = matcher.next
         // Just Tell Me: the proven answer travels too, so the server can check the in-voice one keeps it.
         if (what == Ask.Next && next != null) { body.put("answer", next.solution); body.put("objects", JSONArray(next.objects)) }
-        // The free week: which puzzle this is, and when this phone's Sunday starts. Android sends no
-        // DeviceCheck twin (SERVER.md §4, the gap accepted in DECISIONS.md).
-        val puzzle = next?.let { FreeWeek.key(matcher.book.game, it.id) }
-        if (next != null) { body.put("free", 1); body.put("step", next.id); body.put("tz", FreeWeek.offsetMinutes) }
+        // The free puzzles (`free: 2`, three a game for good: docs/GAME-PASS.md): which puzzle this
+        // is, and this phone's name for its count (Ledger), so a reinstall goes on where it was.
+        // All signed with the rest by the Keystore key.
+        if (next != null) {
+            body.put("free", 2); body.put("step", next.id)
+            Ledger.id?.let { body.put("ledger", it) }
+        }
         Log.i("nudgeai", "asking ${body.optString("mode")} for ${matcher.book.game}, step ${next?.id ?: "-"}")
         val payload = body.toString().toByteArray()
         // One quiet retry for what's usually gone a moment later.
@@ -95,7 +107,7 @@ class NudgeAI {
         while (true) {
             attempt += 1
             try {
-                return once(what, payload, puzzle)
+                return once(what, payload, matcher.book.game, next?.id)
             } catch (e: Exception) {
                 if (attempt != 1 || !worthRetrying(e)) throw e
                 Log.i("nudgeai", "retrying after $e")
@@ -105,8 +117,8 @@ class NudgeAI {
     }
 
     /** One request and its answer. */
-    private suspend fun once(what: Ask, payload: ByteArray, puzzle: String?): Reply {
-        val sent = send(payload)
+    private suspend fun once(what: Ask, payload: ByteArray, game: String, step: String?): Reply {
+        val sent = send(payload, game)
         // The server refused our key: make a fresh one next time.
         if (sent.headers["X-PC-Reattest"] == "1") AppProof.forget()
         val json = runCatching { JSONObject(String(sent.body)) }.getOrElse { JSONObject() }
@@ -115,9 +127,9 @@ class NudgeAI {
             val reason = json.optString("reason").ifEmpty { null }
             Log.i("nudgeai", "server ${sent.code} $msg (${reason ?: "-"})${if (sent.fellBack) " after proof fell back" else ""}")
             if (sent.code == 401) AppProof.forget()
-            if (sent.code == 402 && reason == "free_spent") {
-                val week = json.optJSONObject("free")
-                FreeWeek.usedUp(week?.optInt("of")?.takeIf { week.has("of") }, week?.optString("resets")?.let(::date))
+            if (sent.code == 402 && reason == "game_spent") {
+                val access = json.optJSONObject("access")
+                FreePuzzles.usedUp(game, access?.optInt("of")?.takeIf { access.has("of") })
                 throw Failure.FreeSpent
             }
             throw if (sent.code == 422) Failure.Refused else Failure.Http(sent.code, reason, msg, sent.fellBack)
@@ -125,8 +137,10 @@ class NudgeAI {
         val text = json.optString("text")
         if (text.isEmpty()) throw Failure.Empty
         val cost = json.optDouble("cost", 0.0)
-        json.optJSONObject("free")?.let { week ->
-            if (week.has("left") && puzzle != null) FreeWeek.heard(week.getInt("left"), week.optInt("of", 3), week.optString("resets").let(::date), puzzle)
+        // How the server let this one through (`access`): from the game's free puzzles, what's left there.
+        json.optJSONObject("access")?.let { access ->
+            if (access.optString("kind") == "free" && access.has("left") && step != null)
+                FreePuzzles.heard(game, access.getInt("left"), access.optInt("of", FreePuzzles.of), step)
         }
         Log.i("nudgeai", "$what via ${json.optString("via", "server")} (${json.optString("model", "?")}) cost=$cost")
         return Reply(text, cost)
@@ -136,8 +150,8 @@ class NudgeAI {
 
     /** The request, proven by the Keystore key (AppProof); or, when this phone can't prove itself,
      *  by the subscription alone (`X-PC-Proof: subscription; <why>`), so a paying player is never
-     *  stopped by a key. */
-    private suspend fun send(payload: ByteArray): Sent {
+     *  stopped by a key. The game's Hint Pass, when held, goes with it either way (X-PC-Play-Pass). */
+    private suspend fun send(payload: ByteArray, game: String): Sent {
         val headers = linkedMapOf("Content-Type" to "application/json", "X-PC-Platform" to "android")
         var fellBack: String? = null
         if (BuildConfig.DEBUG && DevArgs.has("-proof-fallback")) {
@@ -155,6 +169,7 @@ class NudgeAI {
         var token = Plus.token
         if (BuildConfig.DEBUG && Plus.testingFree) token = null     // the server sees a phone without PointyClicky+
         token?.let { headers["X-PC-Play-Token"] = it }
+        if (Plus.holdsPass(game)) Plus.passes[game]?.let { headers["X-PC-Play-Pass"] = it }
         fellBack?.let { headers["X-PC-Proof"] = "subscription; $it" }
         // The server may hand a busy model's question down to the next one (about 32 s at worst).
         return withContext(Dispatchers.IO) {
@@ -203,9 +218,6 @@ class NudgeAI {
             }.onFailure { Log.i("appproof", "check failed $it") }
         }
 
-        /** The server's ISO dates, with milliseconds. */
-        private fun date(s: String?): Instant? = s?.takeIf { it.isNotEmpty() }?.let { runCatching { Instant.parse(it) }.getOrNull() }
-
         // MARK: Prompt
 
         /** What the model sees. A hint never carries a solution; Just Tell Me carries only the
@@ -244,19 +256,21 @@ class NudgeAI {
             }
 
             val j = m.journal
+            // A copy in another language: the game's own words, with its accented letters put right.
+            val own: (String) -> String = if (m.otherLanguage) GameLanguage::readable else { it -> it }
             s.append("\nJOURNAL\n")
             if (next != null && m.isHere(next)) {
                 s.append("Where: standing exactly where the NEXT puzzle happens. Do not send me anywhere.\n")
             } else if (next != null) {
                 m.place(next)?.let { s.append("Where: at ${m.hereName ?: "somewhere else"}, not where the NEXT puzzle is; that is at $it.\n") }
             }
-            s.append("Carrying: " + (if (j.inventory.isEmpty()) "nothing" else j.inventory.joinToString(", ")) + "\n")
+            s.append("Carrying: " + (if (j.inventory.isEmpty()) "nothing" else j.inventory.joinToString(", ", transform = own)) + "\n")
             // The game's list for this room, less what it hides (actors marked ~, objects with no place).
             val things = m.state.objects.filter { it.name.isNotEmpty() && !it.name.startsWith("~") && it.rect != null && !it.rect.isEmpty }
-            if (things.isNotEmpty()) s.append("In this room (the game's list; not all may be in view): " + things.take(20).joinToString(", ") { it.name } + "\n")
-            val tried = j.tried.takeLast(8).map { it.sentence }
+            if (things.isNotEmpty()) s.append("In this room (the game's list; not all may be in view): " + things.take(20).joinToString(", ") { own(it.name) } + "\n")
+            val tried = j.tried.takeLast(8).map { own(it.sentence) }
             if (tried.isNotEmpty()) s.append("Recently pointed at (not necessarily done): " + tried.joinToString("; ") + "\n")
-            if (j.lines.isNotEmpty()) s.append("Recently heard: " + j.lines.takeLast(6).joinToString(" / ") + "\n")
+            if (j.lines.isNotEmpty()) s.append("Recently heard: " + j.lines.takeLast(6).joinToString(" / ", transform = own) + "\n")
             return s.toString()
         }
     }

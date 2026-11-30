@@ -2,7 +2,8 @@
 #if DEBUG
 import Foundation
 
-/// `-matcher-test` (and `-sync-test`, beside the save sync's cases): the hint
+/// `-matcher-test` (and `-sync-test`, beside the save sync's cases): the search
+/// rule against content/search-cases.json (`searchCases`, below), and the hint
 /// matcher against walkthroughs/engine/matcher-cases.json, the cases its Python
 /// twin (walkthroughs/engine/matcher.py) runs too, so the two can't drift: the
 /// walkthrough engine proves books through the twin, and the app must decide the
@@ -43,7 +44,7 @@ enum MatcherTest {
                 journal = decoded
             }
             let recorder = Recorder(game: "matcher-test", reading: journal)
-            let m = HintMatcher(book: book, recorder: recorder)
+            let m = HintMatcher(book: book, recorder: recorder, otherLanguage: c["otherLanguage"] as? Bool ?? false)
             for (i, r) in (c["readings"] as? [[String: Any]] ?? []).enumerated() {
                 let s = state(r)
                 recorder.observe(s)           // the Recorder folds each reading in first, as in a game
@@ -52,7 +53,35 @@ enum MatcherTest {
             }
             problems += compare(m, c["expect"] as? [String: Any] ?? [:], "at the end")
         }
+        // The search rule's shared cases, beside the matcher's: one file answers for both.
+        let search = searchCases()
+        log += search.log
+        ran += search.ran; failed += search.failed
         log.append("\(ran) cases: " + (failed == 0 ? "ALL PASS" : "\(failed) failed"))
+    }
+
+    /// GameSearch against content/search-cases.json, the cases the site's search runs too
+    /// (site/build.py `check_search`), so the two can't drift.
+    private static func searchCases() -> (log: [String], ran: Int, failed: Int) {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("content/search-cases.json")
+        guard let data = try? Data(contentsOf: file), let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let words = root["words"] as? [[String: Any]], let finds = root["finds"] as? [[String: Any]] else {
+            return (["FAIL the search cases aren't readable at \(file.path)"], 1, 1)
+        }
+        var log: [String] = [], failed = 0
+        for c in words {
+            let q = c["q"] as? String ?? "", got = GameSearch.words(q)
+            if got == c["words"] as? [String] { log.append("ok   search: the words of \"\(q)\"") }
+            else { failed += 1; log.append("FAIL search: the words of \"\(q)\" are \(got)") }
+        }
+        for c in finds {
+            let q = c["q"] as? String ?? "", title = c["title"] as? String ?? ""
+            let got = GameSearch.matches(GameSearch.name(title, also: c["also"] as? String ?? ""), GameSearch.words(q))
+            if got == c["finds"] as? Bool { log.append("ok   search: \"\(q)\" \(got ? "finds" : "doesn't find") \(title)") }
+            else { failed += 1; log.append("FAIL search: \"\(q)\" \(got ? "finds" : "doesn't find") \(title)") }
+        }
+        return (log, words.count + finds.count, failed)
     }
 
     private static func state(_ r: [String: Any]) -> GameState {

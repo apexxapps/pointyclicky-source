@@ -61,6 +61,9 @@ struct GOGFlow: View {
     @State private var checked = false
     /// Ticked to install. Nothing is ticked to start with (10 Nov 2026).
     @State private var ticked: Set<String> = []
+    /// The language choice over the list: one game's own, or the preferred language's.
+    @State private var languageOf: Game?
+    @State private var preferring = false
     private var gog: GOGAccount { GOGAccount.shared }
 
     var body: some View {
@@ -120,6 +123,18 @@ struct GOGFlow: View {
     private var waiting: [Game] { gog.waiting(in: library) }
 
     private var owned: some View {
+        ZStack {
+            ownedList
+            if let game = languageOf {
+                LanguageDialog(game: game, current: gog.language(for: game), here: [], onGOG: gog.languages(game), installed: false,
+                               pick: { gog.choose($0, for: game); languageOf = nil }, download: { _ in }, close: { languageOf = nil })
+            } else if preferring {
+                PreferredLanguageDialog(explain: true) { preferring = false }
+            }
+        }
+    }
+
+    private var ownedList: some View {
         Overlay(dismiss: close) {
             PixelDialog(title: "Your GOG games", footer: AnyView(TickFooter(choice: checked && !games.isEmpty ? choice : nil, close: close))) {
                 PixelVStack(alignment: .leading, spacing: Space.header) {
@@ -129,7 +144,8 @@ struct GOGFlow: View {
                         PixelText("None of the games PointyClicky plays are in your GOG library yet.", color: theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        TickList(choice: choice)
+                        // The language the games come in, where a waiting game says its own below.
+                        TickList(choice: choice, lead: { if !waiting.isEmpty { PreferredLanguageButton { preferring = true } } }, extra: { EmptyView() })
                     }
                 }
             }
@@ -144,6 +160,9 @@ struct GOGFlow: View {
             // Then what each waiting game downloads, as GOG answers (no size until it has).
             for g in waiting { await gog.measure(g) }
             #if DEBUG
+            // The language choice over the list: one game's (`-gog-language <game>`), or the preferred language's.
+            if let g = DevArgs.value("-gog-language").flatMap(Catalog.game) { languageOf = g }   // its dialog, open
+            if DevArgs.has("-preferred-language") { preferring = true }
             Shot.reach(.gogSizes)
             #endif
         }
@@ -162,11 +181,16 @@ struct GOGFlow: View {
         Task { await gog.install(games, into: library) }
     }
 
-    /// One game in the tick-list: tickable while it's waiting to come in.
+    /// One game in the tick-list: tickable while it's waiting to come in, and then with
+    /// the language it comes in once GOG has said what it has (GOGAccount.coming): a
+    /// control where GOG has the game as a copy a language, plain words where it hasn't.
     private func row(_ game: Game) -> TickRow {
         let colour: Color = library.isOnDevice(game) ? theme.amber : gog.installable(game) == false ? theme.dim : theme.muted
+        let tickable = waiting.contains { $0.id == game.id }
+        let coming = tickable ? gog.coming(game) : nil
         return .init(id: game.id, game: game, title: game.shortTitle, status: status(game), ink: colour,
-                     tickable: waiting.contains { $0.id == game.id }, bytes: game.downloadBytes(route: .gog))
+                     tickable: tickable, bytes: game.downloadBytes(route: .gog),
+                     note: coming.map(LanguageWords.coming), noteAction: coming?.choice == true ? { languageOf = game } : nil)
     }
 
     private func status(_ game: Game) -> String {

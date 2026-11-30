@@ -30,6 +30,56 @@ enum GOGAccountTest {
             check(["setup_game.exe", "setup_game-1.bin", "game.sh", "game.pkg"].allSatisfy { GOGAccount.opensHere(URL(string: "https://cdn.gog.com/x/\($0)?t=1")!) }
                   && !GOGAccount.opensHere(URL(string: "https://cdn.gog.com/x/game.dmg?t=1")!), "GOG's .pkg, .exe, .bin and .sh are followed, a .dmg isn't")
 
+            // The language a game comes in (docs/LANGUAGES.md): Setup's preferred language where GOG
+            // has the game in it, English otherwise and said so; a choice for one game is that game's alone.
+            let en = GameLanguage.english, de = GameLanguage.of("de")!, fr = GameLanguage.of("fr")!, pl = GameLanguage.of("pl")!
+            typealias Coming = GOGAccount.Coming
+            func coming(_ offered: [GameLanguage], _ chosen: GameLanguage?, _ preferred: GameLanguage) -> Coming {
+                GOGAccount.coming(offered: offered, chosen: chosen, preferred: preferred)
+            }
+            check(coming([en, de, fr], nil, en) == Coming(language: en, choice: true, lacks: nil), "language: English preferred, a game GOG has in three: English, a choice, nothing to add")
+            check(coming([en, de, fr], nil, de) == Coming(language: de, choice: true, lacks: nil), "language: German preferred, GOG has the game in it: German")
+            check(coming([en, de, fr], nil, pl) == Coming(language: en, choice: true, lacks: pl), "language: Polish preferred, GOG hasn't the game in it: English, and says Polish is missing")
+            check(coming([], nil, de) == Coming(language: en, choice: false, lacks: de), "language: German preferred, a game GOG has as one copy: English, no choice, and says so")
+            check(coming([], nil, en) == Coming(language: en, choice: false, lacks: nil), "language: English preferred, one copy: English, plainly")
+            check(coming([en, de, fr], fr, de) == Coming(language: fr, choice: true, lacks: nil), "language: French chosen for one game over German preferred: French, nothing claimed missing")
+            check(coming([en, de], en, de) == Coming(language: en, choice: true, lacks: nil), "language: English chosen for one game over German preferred: English by choice, not for want of German")
+            check(coming([en, de], fr, de) == Coming(language: en, choice: true, lacks: nil), "language: a choice GOG hasn't for the game: English")
+            // The preference itself: English until set, and set by nothing but itself.
+            let defaults = UserDefaults.standard, had = defaults.string(forKey: "gameLanguage"), gog = GOGAccount.shared
+            defaults.removeObject(forKey: "gameLanguage")
+            check(GameLanguage.preferred == en && gog.preferred == en, "language: the preferred language starts at English (whatever the device's is)")
+            if let game = Catalog.game("samnmax") {
+                gog.choose(de, for: game)
+                check(GameLanguage.preferred == en && defaults.string(forKey: "gameLanguage") == nil, "language: choosing German for one game leaves the preferred language alone")
+                gog.preferred = fr
+                check(GameLanguage.preferred == fr && gog.preferred == fr && defaults.string(forKey: "gameLanguage") == "fr", "language: Setup's choice sets it")
+                check(gog.language(for: game) == .english, "language: a game GOG hasn't answered for is English, whatever is chosen or preferred")
+                check(gog.coming(game) == nil, "language: and its line says nothing until GOG has answered")
+                gog.forgetChoice(for: game)
+            } else { check(false, "language: samnmax is in the catalogue") }
+            if let had { defaults.set(had, forKey: "gameLanguage") } else { defaults.removeObject(forKey: "gameLanguage") }
+            check(LanguageWords.coming(coming([], nil, de)) == "English · no Deutsch copy" && LanguageWords.coming(coming([en, de], nil, de)) == "Deutsch",
+                  "language: a game's line names the language, and the preferred one GOG lacks")
+
+            // The best edition, and so the star, never follows a copy's language (28 Nov 2026):
+            // no edition in the game list is told by it, and the same edition in German is the same edition.
+            let byLanguage = Catalog.all.filter { $0.versions?.editions.contains { $0.match.keys.contains("language") } == true }.map(\.id)
+            check(byLanguage.isEmpty, "perfection: no edition in the game list is told by its language\(byLanguage.isEmpty ? "" : ": " + byLanguage.joined(separator: ", "))")
+            func copy(_ extra: String, _ language: String, _ description: String) -> DetectedCopy {
+                DetectedCopy(["engine": "scumm", "extra": extra, "platform": "pc", "language": language, "description": description])
+            }
+            func edition(_ id: String, _ c: DetectedCopy) -> GameEdition? { Catalog.game(id)?.versions?.edition(of: c) }
+            // As ScummVM named GOG's copies on 28 Nov 2026 (docs/LANGUAGES.md, Proved).
+            check(edition("samnmax", copy("CD", "de", "Sam & Max Hit the Road (CD/German)"))?.best == true
+                  && edition("samnmax", copy("CD", "de", "x")) == edition("samnmax", copy("CD", "en", "x")), "perfection: Sam & Max's German CD copy is the best edition, as the English one is")
+            check(edition("atlantis", copy("Floppy", "de", "Indiana Jones and the Fate of Atlantis (Floppy/DOS/German)"))?.best == false
+                  && edition("atlantis", copy("Floppy", "en", "x"))?.best == false, "perfection: Fate of Atlantis on floppy isn't the best edition, in German or in English")
+            check(edition("atlantis", copy("CD", "en", "x"))?.best == true && edition("atlantis", copy("CD", "de", "x"))?.best == true,
+                  "perfection: Fate of Atlantis on CD is, in any language")
+
+            await editions(check) { out.append($0) }
+
             // Every catalogue game against GOG's public product API.
             out.append("")
             out.append("game | gog id | file")
@@ -47,11 +97,67 @@ enum GOGAccountTest {
                 if let goodie {
                     check(GOGAccount.choose(product, wants: [goodie])?.name == goodie, "\(game.id): the goodie \"\(goodie)\" is found")
                 }
-                out.append("\(game.id) | \(id) | \(pick.map { "\($0.name)\($0.parts.isEmpty ? "" : " + \($0.parts.count) part(s)"), \(Format.bytes($0.bytes))" } ?? "NONE: nothing we open, falls back")")
+                // The file is the held product's, where the account holds another than the one on sale.
+                let asked = GOGAccount.shared.product(of: game)?.id ?? id
+                out.append("\(game.id) | \(asked) | \(pick.map { "\($0.name)\($0.parts.isEmpty ? "" : " + \($0.parts.count) part(s)"), \(Format.bytes($0.bytes))" } ?? "NONE: nothing we open, falls back")")
             }
             await GOGContentTest.run(&out)
             let text = out.joined(separator: "\n") + "\n"
             try? text.write(to: Paths.documents.appendingPathComponent("gog-test.txt"), atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// A game on GOG as more than one product (`gog_also`; docs/DESIGN.md, "A game as two GOG
+    /// products"): owning any is owning the game, and the product held is the one asked. The rule
+    /// itself, the list's three, and, launched as an account that holds only the other edition
+    /// (`-gog-fake -gog-owns 1207658699,1207658700,1207658999`), what the screens are told.
+    private static func editions(_ check: (Bool, String) -> Void, say: (String) -> Void) async {
+        let sold = GOGProduct(id: 1, files: ["Legacy version (OSX)"]), old = GOGProduct(id: 2), closed = GOGProduct(id: 3, closed: true)
+        func held(_ p: [GOGProduct], _ owned: Set<Int>) -> Int? { GOGAccount.held(p, owned: owned)?.id }
+        check(held([sold, old], []) == nil && held([sold, old], [9]) == nil, "editions: owning neither product is not owning the game")
+        check(held([sold, old], [2]) == 2, "editions: owning only the second product is owning the game, held as that one")
+        check(held([sold, old], [1]) == 1 && held([sold, old], [1, 2]) == 1 && held([old, sold], [1, 2]) == 2, "editions: owning both, the list's first is the one held")
+        check(held([], [1]) == nil, "editions: a game with no GOG product is never owned there")
+        if let simon = Catalog.game("simon1") {
+            check(!GOGContent.suits(simon, sold) && GOGContent.suits(simon, old) && !GOGContent.suits(simon, closed),
+                  "editions: a product whose game is a goodie stays on the installer route, one with its own game is fetched by its files, a closed one neither")
+        }
+        let json = #"{"id":"simon1","title":"Simon","source":{"kind":"shop","store":"GOG","url":"https://www.gog.com/game/x","gog":2134529414},"gog_files":["Legacy version (OSX)"],"gog_also":[{"id":1207658699},{"id":7,"gog_files":["windows"]}]}"#
+        if let g = try? JSONDecoder().decode(Game.self, from: Data(json.utf8)) {
+            check(g.gogProducts == [GOGProduct(id: 2134529414, files: ["Legacy version (OSX)"]), GOGProduct(id: 1207658699), GOGProduct(id: 7, files: ["windows"])],
+                  "editions: the list's `gog_also` read, after the product it sells, each with its own gog_files and never the game's")
+            let back = (try? JSONEncoder().encode(g)).flatMap { try? JSONDecoder().decode(Game.self, from: $0) }
+            check(back?.gogProducts == g.gogProducts, "editions: and kept through the cached game list")
+        } else { check(false, "editions: a game with gog_also reads") }
+        let bad = #"{"id":"x","title":"X","source":{"kind":"shop","store":"GOG","url":"https://www.gog.com/game/x","gog":5},"gog_also":"nonsense"}"#
+        check((try? JSONDecoder().decode(Game.self, from: Data(bad.utf8)))?.gogProducts == [GOGProduct(id: 5)], "editions: a gog_also that doesn't read costs the game nothing")
+        // The list as it is: the three delisted originals, and no product named twice.
+        let also = ["simon1": [1207658699], "simon2": [1207658700], "t7g": [1207658999]]
+        for (id, ids) in also.sorted(by: { $0.key < $1.key }) {
+            check(Catalog.game(id)?.gogAlso.map(\.id) == ids, "editions: \(id) also counts GOG's \(ids.map(String.init).joined(separator: ", "))")
+        }
+        let twice = Catalog.all.filter { Set($0.gogProducts.map(\.id)).count != $0.gogProducts.count }.map(\.id)
+        check(twice.isEmpty, "editions: no game names a GOG product twice\(twice.isEmpty ? "" : ": " + twice.joined(separator: ", "))")
+        check(Catalog.game("t7g").map { $0.gogProducts.first?.closed == false && $0.gogProducts.last?.closed == false } == true
+              && Catalog.game("sword1")?.gogProducts.count == 1, "editions: The 7th Guest's two products both install; a game with one product has one")
+
+        // As the screens see it, for an account that holds only the other edition.
+        let gog = GOGAccount.shared
+        let others = Catalog.all.filter { g in gog.held(g).map { $0.id != g.gogID } == true }
+        if others.isEmpty {
+            say("editions: the account's view not run (launch with -gog-fake -gog-owns 1207658699,1207658700,1207658999)")
+        }
+        for game in others {
+            guard let from = gog.held(game) else { continue }
+            check(gog.owns(game) && gog.ownedGames.contains { $0.id == game.id }, "editions: \(game.id) is owned, by \(from.id) alone, and is in Your GOG games")
+            check(gog.canInstall(game) && gog.offersInstall(game), "editions: \(game.id): the page offers Install from GOG, not the shop")
+            _ = await gog.pick(for: game)
+            await gog.measure(game)
+            check(gog.installable(game) == true && gog.canInstall(game), "editions: \(game.id): GOG has a download of \(from.id) we open, so it can be ticked")
+            let bytes = gog.downloadBytes(game) ?? 0
+            let plan = try? await GOGContent.plan(for: game, from: from)
+            check(bytes > 0 && bytes == plan?.download, "editions: \(game.id): its size is that product's kept files (\(Format.bytes(bytes)))")
+            say("editions: \(game.id) from \(from.id): \(Format.bytes(bytes)), languages \(gog.languages(game).map(\.code).joined(separator: " "))")
         }
     }
 }

@@ -1,4 +1,5 @@
-// Twin: EdgeTab.swift, PixelNavigation.swift, PixelCheckbox.swift, PixelTextField.swift
+// Twin: EdgeTab.swift, PixelNavigation.swift, PixelCheckbox.swift, PixelTextField.swift (and
+// AddGamesView.swift's `.scrollDismissesKeyboard`: dragDropsKeyboard)
 package app.apexx.pointyclicky.components
 
 import androidx.compose.foundation.background
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -27,12 +29,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -129,17 +137,21 @@ fun PixelCheckbox(on: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = t
 }
 private const val BOX = 16f
 
-/** The one text field in the app (the code in Setup, the review sheet's note): the reading face
- *  on the grid, in a raised panel. A note (`lines`) grows over a few lines and keeps the
- *  keyboard's corrections.
+/** The one text field in the app (the code in Setup, the review sheet's note, All games'
+ *  search): the reading face on the grid, in a raised panel. A note (`lines`) grows over a few
+ *  lines and keeps the keyboard's corrections. `prompt`: what the empty field says it's for (a
+ *  search), in the dim ink. `focus`: the screen's hold on the keyboard, where it needs to raise it
+ *  (`requestFocus`; dropping it is the focus manager's `clearFocus`).
  *
  *  Twin's mapping (a `TextField` bound to a `@State` string): Compose's state-based field, kept in
  *  step with the caller's String. A caller's value goes into the field only when the field didn't
- *  report it itself, so fast typing is never overwritten by a value coming back a frame late. */
+ *  report it itself, so fast typing is never overwritten by a value coming back a frame late. The
+ *  prompt lies in a Box over the field's own line (Twin's mapping: a placeholder), so a tap on it
+ *  is a tap on the field. */
 @Composable
 fun PixelTextField(
     text: String, onChange: (String) -> Unit, caps: Boolean = false, onSubmit: () -> Unit = {},
-    lines: IntRange? = null, email: Boolean = false,
+    lines: IntRange? = null, email: Boolean = false, prompt: String? = null, focus: FocusRequester? = null,
 ) {
     val px = LocalPx.current; val theme = LocalTheme.current
     val state = rememberTextFieldState(text)
@@ -153,7 +165,7 @@ fun PixelTextField(
     }
     BasicTextField(
         state,
-        Modifier.fillMaxWidth().pixelPanel(fill = theme.raised).padding(ui(Space.row)),
+        Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).pixelPanel(fill = theme.raised).padding(ui(Space.row)),
         textStyle = pixelStyle(PixelFace.Ui, px, LocalDensity.current, theme.cream),
         cursorBrush = SolidColor(theme.amber),
         lineLimits = if (lines == null) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(lines.first, lines.last),
@@ -163,5 +175,27 @@ fun PixelTextField(
             imeAction = if (lines == null) ImeAction.Done else ImeAction.Default,
         ),
         onKeyboardAction = { onSubmit() },
+        decorator = if (prompt == null) null else TextFieldDecorator { field ->
+            Box {
+                if (state.text.isEmpty()) PixelText(prompt, color = theme.dim, maxLines = 1, softWrap = false)
+                field()
+            }
+        },
     )
+}
+
+/** A list under a text field: dragging it puts the keyboard away (iOS's
+ *  `.scrollDismissesKeyboard(.immediately)`). Only a finger's drag: the list moving by itself (a
+ *  field coming into view over the keyboard) leaves the keyboard up. */
+@Composable
+fun Modifier.dragDropsKeyboard(): Modifier {
+    val focus = LocalFocusManager.current
+    return nestedScroll(remember(focus) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) focus.clearFocus()
+                return Offset.Zero
+            }
+        }
+    })
 }

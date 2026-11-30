@@ -12,11 +12,13 @@ final class Downloads {
     static let shared = Downloads()
 
     /// What a file is: GOG's Mac installer (.pkg), its Windows one (an Inno
-    /// Setup .exe, perhaps with .bin parts beside it) or its Linux one (.sh).
+    /// Setup .exe, perhaps with .bin parts beside it) or its Linux one (.sh),
+    /// or a disc image (DiscImage: an .iso, a cue sheet with its files, a raw image).
     enum Kind {
-        case zip, pkg, folder, windows, linux, other
+        case zip, pkg, folder, windows, linux, disc, other
         var label: String {
             switch self {
+            case .disc: return "disc image"
             case .pkg: return "Mac installer"
             case .windows: return "Windows installer"
             case .linux: return "Linux installer"
@@ -37,7 +39,7 @@ final class Downloads {
         let modified: Date
         var taken = false        // already grabbed from here once
         var inCloud = false      // only in iCloud: not fetched until it's chosen
-        var parts: [URL] = []    // a Windows installer's .bin parts, picked with it (Check a folder)
+        var parts: [URL] = []    // a Windows installer's .bin parts or a cue sheet's files, picked with it (Check a folder)
         var files: [URL] = []    // loose game files picked together: one row, one game (Check a folder)
         var id: String { name }
         var sizeLabel: String { Format.bytes(bytes) }
@@ -124,11 +126,15 @@ final class Downloads {
         let v = try? item.resourceValues(forKeys: keys)
         let isDir = v?.isDirectory == true
         let ext = item.pathExtension.lowercased()
-        let kind: Kind = isDir ? .folder : ext == "zip" ? .zip : ext == "pkg" ? .pkg : ext == "exe" ? .windows : ext == "sh" ? .linux : .other
-        guard kind != .other else { return nil }      // a Windows installer's .bin parts go with its .exe
         // Listing never downloads: a file only in iCloud stays there until
         // someone chooses it (Check a folder's list, or the GOG screen for its game).
         let notHere = (v?.ubiquitousItemDownloadingStatus).map { $0 != .current } ?? false
+        // A disc image by its name. A .bin is one only if its bytes say so (a file that's here:
+        // two short reads), since a Windows installer's .bin parts go with its .exe.
+        let disc = ext == "bin" ? !isDir && !notHere && DiscImage.sniff(item) != .none
+                                : !isDir && DiscImage.read.union(DiscImage.unread).contains(ext)
+        let kind: Kind = isDir ? .folder : ext == "zip" ? .zip : ext == "pkg" ? .pkg : ext == "exe" ? .windows : ext == "sh" ? .linux : disc ? .disc : .other
+        guard kind != .other else { return nil }
         let fetching = v?.ubiquitousItemIsDownloading == true
         var bytes = isDir ? folderSize(item) : Int64(v?.fileSize ?? 0)
         // A split Windows installer is its .exe and its .bin parts: one row,
@@ -151,13 +157,19 @@ final class Downloads {
         return c
     }
 
-    /// The .bin parts beside a Windows installer: "setup_x.exe" → "setup_x-1.bin", "setup_x-2.bin", …
+    /// A Windows installer's .bin part, by the two files' names: "setup_x.exe" → "setup_x-1.bin",
+    /// "setup_x-2.bin", … The one rule, wherever the parts are looked for (the folder beside it,
+    /// a pick in Files, a zip's entries).
+    nonisolated static func isPart(_ name: String, of exe: String) -> Bool {
+        let n = name.lowercased()
+        return n.hasSuffix(".bin") && n.hasPrefix((exe.lowercased() as NSString).deletingPathExtension + "-")
+    }
+
+    /// The .bin parts beside a Windows installer.
     nonisolated static func parts(of exe: URL) -> [URL] {
-        let stem = exe.deletingPathExtension().lastPathComponent.lowercased() + "-"
         let dir = exe.deletingLastPathComponent()
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        return names.filter { $0.lowercased().hasPrefix(stem) && $0.lowercased().hasSuffix(".bin") }
-            .sorted().map { dir.appendingPathComponent($0) }
+        return names.filter { isPart($0, of: exe.lastPathComponent) }.sorted().map { dir.appendingPathComponent($0) }
     }
 
     /// Asks iCloud for a file without waiting (a screen that's watching for it),
@@ -191,7 +203,7 @@ final class Downloads {
 
     /// The player deleted a file from a list.
     func delete(_ c: Candidate) {
-        let parts = c.kind == .windows ? Self.parts(of: c.url) + c.parts : []
+        let parts = c.kind == .windows ? Self.parts(of: c.url) + c.parts : c.parts      // an installer's parts, a cue sheet's files
         for f in parts + (c.files.isEmpty ? [c.url] : c.files) { try? FileManager.default.removeItem(at: f) }
         candidates.removeAll { $0.id == c.id }
     }

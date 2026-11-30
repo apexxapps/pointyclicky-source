@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +55,7 @@ import app.apexx.pointyclicky.design.LocalPx
 import app.apexx.pointyclicky.design.LocalTheme
 import app.apexx.pointyclicky.design.NotchedRect
 import app.apexx.pointyclicky.design.PixelFace
+import app.apexx.pointyclicky.design.PixelRule
 import app.apexx.pointyclicky.design.PixelHStack
 import app.apexx.pointyclicky.design.PixelIcon
 import app.apexx.pointyclicky.design.PixelText
@@ -221,7 +225,8 @@ fun ExperimentalBadge(modifier: Modifier = Modifier) {
 fun SectionHeader(title: String, action: (() -> Unit)? = null, actionTitle: String = "See all") {
     val theme = LocalTheme.current
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(ui(Space.gap)), Alignment.Bottom) {
-        PixelText(title.uppercase(), face = PixelFace.Display, color = theme.cream, maxLines = 1, softWrap = false)
+        // The title takes its width first; the leader fills what's left. A title wider than its row wraps, as iOS's.
+        PixelText(title.uppercase(), face = PixelFace.Display, color = theme.cream)
         DottedLeader(Modifier.weight(1f).padding(bottom = ui(1f)))
         if (action != null) Box(Modifier.clickable { Sfx.play(Sfx.Tap); action() }) { PixelText(actionTitle, color = theme.cyan) }
     }
@@ -390,9 +395,33 @@ fun PixelDialog(
         // The content scrolls inside the room left (iOS's ViewThatFits: as it is, else in a ScrollView).
         val scroll = rememberScrollState()
         Box(Modifier.weight(1f, fill = false).pixelScrollBar(scroll).verticalScroll(scroll).padding(ui(Space.panel))) { content() }
+        // Scrolling: the content ends at a rule with a row's space under it, so a line cut by the
+        // scroll never runs into the footer's buttons (the hint offer's small print sat under
+        // the way out, 29 Nov 2026). Content that fits brings its own padding.
+        if (footer != null && scroll.maxValue > 0) { PixelRule(theme.edgeDark); Spacer(Modifier.height(ui(Space.row))) }
         if (footer != null) Box(Modifier.padding(start = ui(Space.panel), end = ui(Space.panel), bottom = ui(Space.panel))) { footer() }
     }
 }
+
+/** One way to buy on an offer (the hint sheet's: a game's Hint Pass, PointyClicky+): its name and
+ *  price, what it gives, how it's paid for, and its button at the foot. Two side by side
+ *  (`OfferCards`) are the same width and height, with the same button: neither is the lesser one. */
+@Composable
+fun RowScope.OfferCard(label: String, what: String, how: String?, button: String, icon: String? = null, action: () -> Unit) {
+    val theme = LocalTheme.current
+    Column(Modifier.weight(1f).fillMaxHeight().pixelPanel().padding(ui(Space.tight)), verticalArrangement = Arrangement.spacedBy(ui(Space.line))) {
+        PixelText(label, face = PixelFace.Small, color = theme.amber)
+        PixelText(what, color = theme.cream)
+        if (how != null) PixelText(how, face = PixelFace.Small, color = theme.muted)
+        Spacer(Modifier.weight(1f).heightIn(min = ui(Space.line)))
+        PixelButton(button, icon = icon, style = PixelButtonStyle.Primary, fullWidth = true, action = action)
+    }
+}
+
+/** The row of offers: as tall as the taller one, each sharing the width. */
+@Composable
+fun OfferCards(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(ui(Space.header)), Alignment.Top, content)
 
 /** Row with a label on the left and a value on the right. */
 @Composable

@@ -30,6 +30,9 @@ import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.app.PlatformWords
 import app.apexx.pointyclicky.components.ConfirmDialog
+import app.apexx.pointyclicky.components.LanguageWords
+import app.apexx.pointyclicky.components.PreferredLanguageButton
+import app.apexx.pointyclicky.components.PreferredLanguageDialog
 import app.apexx.pointyclicky.components.LocalOpenRoute
 import app.apexx.pointyclicky.components.MT32Panel
 import app.apexx.pointyclicky.components.Overlay
@@ -53,6 +56,7 @@ import app.apexx.pointyclicky.design.PixelVStack
 import app.apexx.pointyclicky.design.Space
 import app.apexx.pointyclicky.design.pad
 import app.apexx.pointyclicky.design.pixelCard
+import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.services.AppLinks
 import app.apexx.pointyclicky.services.Extras
@@ -63,10 +67,10 @@ import app.apexx.pointyclicky.services.ReviewAsk
 import app.apexx.pointyclicky.services.Sfx
 import kotlinx.coroutines.launch
 
-/** Setup: the small, plain screen behind the cog. About and the links the store wants, the
+/** Setup: the small, plain screen behind the cog. GOG, the preferred game language, About and the links the store wants, the
  *  version, MT-32 sound, a wipe, and the Apexx Apps mark at the bottom. Seven taps on the mark ask
  *  for a password, which the server checks (Extras). `focusMT32`: opened at MT-32 sound (a game's
- *  page links to it). */
+ *  page links to it); the dev flag `-purchases` opens it at Your purchases (iOS's Focus). */
 @Composable
 fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
     val library = LocalLibrary.current
@@ -75,16 +79,21 @@ fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
     var confirmWipe by rememberSaveable { mutableStateOf(false) }
     var gogStep by remember { mutableStateOf<GOGStep?>(null) }
     var removingROM by remember { mutableStateOf<MT32Slot?>(null) }
+    var choosingLanguage by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
     var mt32Top by remember { mutableIntStateOf(-1) }
+    var purchasesTop by remember { mutableIntStateOf(-1) }
+    val focusPurchases = DevArgs.has("-purchases")          // dev: Setup, open at Your purchases
+    LaunchedEffect(purchasesTop) { if (focusPurchases && !focusMT32 && purchasesTop >= 0) scroll.animateScrollTo(purchasesTop) }
     // Once the page is laid out: to MT-32 sound (ScrollViewReader's scrollTo).
     LaunchedEffect(mt32Top) { if (focusMT32 && mt32Top >= 0) scroll.animateScrollTo(mt32Top) }
-    LaunchedEffect(Unit) {                                       // dev: GOG's sign-in, or the owned list
+    LaunchedEffect(Unit) {                                       // dev: GOG's sign-in, the owned list, or the preferred language's choice
         if (DevArgs.has("-gog-signin")) gogStep = GOGStep.SignIn
         if (DevArgs.has("-gog-library")) gogStep = GOGStep.Library
+        else if (DevArgs.has("-preferred-language")) choosingLanguage = true
     }
     val previewPrice = if (BuildConfig.DEBUG) Plus.previewPrice else null
-    val covered = askingCode || removingROM != null || confirmWipe || gogStep != null
+    val covered = askingCode || removingROM != null || confirmWipe || gogStep != null || choosingLanguage
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
@@ -92,8 +101,10 @@ fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
                 alignment = Alignment.Start, spacing = Space.screen) {
                 ScreenTitle("Setup")
                 Box(Modifier.fillMaxWidth().pixelCard()) { GOGPanel { gogStep = it } }
+                Language { choosingLanguage = true }
                 // Always there outside a debug build: Amya's 2.3 rejection was a subscription the reviewer couldn't find.
                 if (Plus.price != null || Plus.active || !Plus.isDebug || previewPrice != null) PlusCard(previewPrice)
+                Box(Modifier.fillMaxWidth().onGloballyPositioned { purchasesTop = it.positionInParent().y.toInt() }) { Purchases() }
                 if (BuildConfig.DEBUG) DevFree()
                 Box(Modifier.fillMaxWidth().pixelCard().onGloballyPositioned { mt32Top = it.positionInParent().y.toInt() }) {
                     MT32Panel { removingROM = it }
@@ -120,6 +131,19 @@ fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
             Sfx.play(Sfx.Confirm); confirmWipe = false; back()
         }
         gogStep?.let { GOGFlow(it) { gogStep = null } }
+        if (choosingLanguage) PreferredLanguageDialog { choosingLanguage = false }
+    }
+}
+
+/** The preferred game language (docs/LANGUAGES.md): the one language setting, what games from GOG
+ *  come in. Its words and its choice are LanguageChoice's. */
+@Composable
+private fun Language(choose: () -> Unit) {
+    val theme = LocalTheme.current
+    PixelVStack(Modifier.fillMaxWidth().pixelCard(), alignment = Alignment.Start, spacing = Space.header) {
+        SectionHeader(LanguageWords.PREFERRED)
+        PreferredLanguageButton(named = false, action = choose)
+        PixelText(LanguageWords.PREFERRED_NOTE, face = PixelFace.Small, color = theme.muted)
     }
 }
 
@@ -137,7 +161,28 @@ private fun PlusCard(previewPrice: String?) {
     }
 }
 
-/** Debug builds only: try the free week on a phone that has PointyClicky+. */
+/** What this Google Account holds (PointyClicky+, each game's Hint Pass), and Restore purchases,
+ *  always in view: a pass bought on another phone arrives by itself, and this is the button for
+ *  when it hasn't. */
+@Composable
+private fun Purchases() {
+    val theme = LocalTheme.current
+    val p = Plus
+    /** What Restore purchases found, to say so (null: not pressed). */
+    var restored by remember { mutableStateOf<Boolean?>(null) }
+    val held = p.heldPasses.map { Catalog.game(it)?.title ?: it }.sorted()
+    LaunchedEffect(Unit) { if (DevArgs.has("-restore")) restored = p.restore() }   // dev: Restore purchases, pressed
+    PixelVStack(Modifier.fillMaxWidth().pixelCard(), alignment = Alignment.Start, spacing = Space.header) {
+        SectionHeader("Your purchases")
+        if (p.active) PixelText("PointyClicky+", color = theme.cream)
+        held.forEach { PixelText(PassWords.held(it), color = theme.cream) }
+        if (!p.active && held.isEmpty()) PixelText(PlatformWords.NOTHING_BOUGHT, color = theme.muted)
+        PixelButton(PassWords.RESTORE, style = PixelButtonStyle.Secondary, fullWidth = true) { AppWork.launch("restore purchases") { restored = p.restore() } }
+        restored?.let { PixelText(if (it) PlatformWords.RESTORED else PlatformWords.NOTHING_TO_RESTORE, face = PixelFace.Small, color = theme.muted) }
+    }
+}
+
+/** Debug builds only: try the free puzzles on a phone that has PointyClicky+. */
 @Composable
 private fun DevFree() {
     val theme = LocalTheme.current
@@ -148,7 +193,7 @@ private fun DevFree() {
             PixelCheckbox(testingFree, { testingFree = it; Plus.testingFree = it })
             PixelText("Test as a free player", color = theme.cream)
         }
-        PixelText("Debug builds only. NudgeAI treats this phone as if it has no PointyClicky+: three puzzles this week, then the offer.",
+        PixelText("Debug builds only. NudgeAI treats this phone as having bought nothing: three puzzles in each game, then the offer.",
             face = PixelFace.Small, color = theme.muted)
     }
 }

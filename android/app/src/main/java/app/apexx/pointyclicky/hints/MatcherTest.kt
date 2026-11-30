@@ -29,7 +29,7 @@ object MatcherTest {
                 val book = runCatching { HintBook.decode(bookJSON) }.getOrElse { problems += "the book doesn't decode: $it"; return@case }
                 val journal = c.optJSONObject("journal")?.let { runCatching { Journal.decode(it) }.getOrNull() ?: run { problems += "the journal doesn't decode"; return@case } } ?: Journal()
                 val recorder = Recorder.reading("matcher-test", journal)
-                val m = HintMatcher(book, recorder)
+                val m = HintMatcher(book, recorder, otherLanguage = c.optBoolean("otherLanguage", false))
                 c.optJSONArray("readings")?.let(Json::objects)?.forEachIndexed { i, r ->
                     val s = state(r)
                     recorder.observe(s)           // the Recorder folds each reading in first, as in a game

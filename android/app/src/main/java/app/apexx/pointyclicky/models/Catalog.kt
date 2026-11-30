@@ -45,6 +45,7 @@ object Catalog {
     /** One reading of the feed, never changed once made: a new feed swaps in a whole new one. */
     private class Snapshot(val file: FileData) {
         val byID: Map<String, Game> = LinkedHashMap<String, Game>().also { m -> file.games.forEach { m.putIfAbsent(it.id, it) } }
+        val sharedFolders: Set<String> = Catalog.sharedFolders(file.games)
     }
     @Volatile private var current: Snapshot? = null
     private val snapshot: Snapshot get() = current ?: Snapshot(load()).also { current = it }
@@ -58,6 +59,19 @@ object Catalog {
     /** The Hall of Fame: the games on the wall, box art first, in the wall's order. */
     val hallOfFame: List<Game> get() = snapshot.let { s -> s.file.wall.mapNotNull { s.byID[it] } }
     fun game(id: String): Game? = snapshot.byID[id]
+    /** Short folder names (lowercased, as iOS, whose folders ignore case) that two or more games
+     *  would take. Those games' folders carry their whole titles (Game.folderName). */
+    val sharedFolders: Set<String> get() = snapshot.sharedFolders
+    fun sharedFolders(games: List<Game>): Set<String> {
+        val seen = HashSet<String>(); val shared = HashSet<String>()
+        for (name in games.map { it.shortFolderName.lowercase() }) if (!seen.add(name)) shared += name
+        return shared
+    }
+    /** The games that would share this folder's name by their short titles (none: it is one game's). */
+    fun sharers(folder: String): List<Game> {
+        val s = snapshot; val key = folder.lowercase()
+        return if (key in s.sharedFolders) s.file.games.filter { it.shortFolderName.lowercase() == key } else emptyList()
+    }
     /** What to say beside a store's link when it's an affiliate link. */
     fun disclosure(store: String): String? = snapshot.file.disclosures[store]
     /** The controls guide's families and games, as the feed has them (read by the controls guide). */

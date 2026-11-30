@@ -35,7 +35,10 @@ DEPS_ROOT=${DEPS_ROOT:-$BUILD_ROOT/mi1wma/deps}
 # (checked 17 Nov 2026), alphabetical here. The android_* patches are Android's
 # hosted mode (26 Nov 2026): they touch only the Android backend and configure's
 # Android branch, so the iOS libraries are the same with or without them; one
-# list, one tree, for both (tools/build-scummvmkit-android.sh). A patch in patches/ that is not
+# list, one tree, for both (tools/build-scummvmkit-android.sh). Two more are written on top of
+# others (29 Nov 2026): android_host_savefile.patch on android_android.cpp/.h.patch, and
+# log_ceiling.patch on that and on ios7_osys_main.cpp/.h.patch and ios7_osys_video.mm.patch;
+# the alphabet already puts each after what it stands on. A patch in patches/ that is not
 # listed, or listed and missing, stops the build: add a new one where it belongs.
 PATCHES=(
   grim_mouse.patch
@@ -48,12 +51,16 @@ PATCHES=(
   android_android.h.patch
   android_configure.patch
   android_events.cpp.patch
+  android_host_savefile.patch
   android_jni-android.cpp.patch
   base_main_engine_in_run.patch
   bladerunner_fixes.patch
   dreamweb_saves.patch
+  engine_host_signals.patch
+  gob_saves.patch
   gui_dialog.cpp.patch
   gui_dialog.h.patch
+  gui_saveload.cpp.patch
   input.cpp.patch
   ios7_app_delegate.h.patch
   ios7_app_delegate.mm.patch
@@ -64,6 +71,7 @@ PATCHES=(
   ios7_osys_video.mm.patch
   ios7_video.h.patch
   ios7_video.mm.patch
+  log_ceiling.patch
   module.mk.patch
   mt32_lcd_off.patch
   pt_state.patch

@@ -1,9 +1,17 @@
 // Twin's one-writer rule for an install's bar (the README's continuation row), with a fake transfer.
 // No Swift twin: iOS's waiter (a checked continuation) is never left behind by its caller.
+// And Twin's "an install always ends" row: Swift's `catch` takes everything thrown, so iOS has no such case.
 package app.apexx.pointyclicky
 
+import app.apexx.pointyclicky.app.PlatformWords
+import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.Installs
+import app.apexx.pointyclicky.models.Library
+import app.apexx.pointyclicky.models.Paths
+import app.apexx.pointyclicky.models.Toast
 import app.apexx.pointyclicky.services.Downloader
+import app.apexx.pointyclicky.services.Installer
+import app.apexx.pointyclicky.services.Prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -79,6 +87,26 @@ class DownloaderTest {
             Installs.end("sky")
             assertTrue("an ended install isn't", Installs.downloading.isEmpty())
         } finally { Installs.stage.clear() }
+    }
+
+    /** Twin's "an install always ends" row. A player's Larry 6 from GOG, 29 Nov 2026: four 64 MiB
+     *  pieces in memory threw OutOfMemoryError, which is an `Error`, not an `Exception`; every
+     *  `catch (e: Exception)` on the way let it by, `Installer.finish` was never called and the bar
+     *  stood at 4% for good. A transfer that throws one ends its install as failed, with a word
+     *  that is ours (never the VM's). On the old catch this test ends in the Error itself. */
+    @Test fun aTransferThatThrowsAnErrorEndsItsInstall() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("twin-ends").toFile()
+        Paths.appSupport = root
+        Prefs.start(FakePrefs(), FakePrefs())
+        try {
+            Downloader.transferring = { _, _, _, _ -> throw OutOfMemoryError("Failed to allocate a 67108880 byte allocation") }
+            Toast.clear()
+            Installer.download(Game(id = "larry6", title = "Leisure Suit Larry 6"), "u", library = Library())
+            assertTrue("its bar is gone", Installs.stage.isEmpty())
+            assertEquals("and it said so, in our words", PlatformWords.WENT_WRONG, Toast.message)
+            assertFalse(Toast.good)
+            assertFalse("no transfer left", "larry6" in Downloader.active)
+        } finally { Installs.stage.clear(); Toast.clear(); root.deleteRecursively() }
     }
 
     /** GOG's file-by-file install (GOGContent.install's `show`): the bar is the whole download's

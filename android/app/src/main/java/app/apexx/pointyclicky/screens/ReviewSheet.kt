@@ -3,8 +3,6 @@ package app.apexx.pointyclicky.screens
 
 import app.apexx.pointyclicky.app.AppWork
 import app.apexx.pointyclicky.app.PlatformWords
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,20 +15,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelButton
 import app.apexx.pointyclicky.components.PixelButtonStyle
 import app.apexx.pointyclicky.components.PixelDialog
 import app.apexx.pointyclicky.components.PixelTextField
+import app.apexx.pointyclicky.components.StarPicker
 import app.apexx.pointyclicky.design.LocalTheme
 import app.apexx.pointyclicky.design.PixelFace
 import app.apexx.pointyclicky.design.PixelHStack
-import app.apexx.pointyclicky.design.PixelImage
 import app.apexx.pointyclicky.design.PixelText
 import app.apexx.pointyclicky.design.PixelVStack
 import app.apexx.pointyclicky.design.Space
@@ -42,7 +35,7 @@ import kotlinx.coroutines.launch
 
 private enum class ReviewStep { Stars, Note, Sent }
 
-/** The review sheet (ReviewAsk): five stars, gold when chosen. 4–5 go to Play's own review (Twin's
+/** The review sheet (ReviewAsk): five stars, gold when chosen (StarPicker). 4–5 go to Play's own review (Twin's
  *  mapping: our star sheet first, then Play In-App Review); 1–3 move on to a note that comes to
  *  us, with the store a tap away. Setup's "Something wrong? Tell us" opens straight at the note. */
 @Composable
@@ -81,15 +74,7 @@ fun ReviewSheet(mode: ReviewAsk.Mode) {
                 footer = { PixelButton("Not now", style = PixelButtonStyle.Secondary, fullWidth = true, action = close) }) {
                 PixelVStack(Modifier.fillMaxWidth(), spacing = Space.screen) {
                     PixelText("How many stars would you give it?", color = theme.cream)
-                    PixelHStack(spacing = Space.gap) {
-                        for (n in 1..5) {
-                            val spoken = if (n == 1) "1 star" else "$n stars"
-                            val choose = { Sfx.play(Sfx.Pickup); stars = n; chosen = n }
-                            Box(Modifier.clickable(onClick = choose).clearAndSetSemantics {
-                                contentDescription = spoken; role = Role.Button; onClick { choose(); true }
-                            }) { PixelImage(if (n <= stars) "mark-star-regular" else "mark-star-unlit") }
-                        }
-                    }
+                    StarPicker(stars) { n -> Sfx.play(Sfx.Pickup); stars = n; chosen = n }
                 }
             }
             ReviewStep.Note -> PixelDialog(if (mode == ReviewAsk.Mode.Tell) "Something wrong?" else "Tell us more", footer = {

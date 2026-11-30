@@ -8,6 +8,7 @@ struct GameCard: View {
     @Environment(Library.self) private var library
     let game: Game
     var wall = false             // the Hall of Fame: only whether it's in the library, nothing else
+    var scores = false           // All games: what it's rated, in a line under its name (ScoreLine)
 
     var body: some View {
         VStack(alignment: .leading, spacing: px * Space.row) {
@@ -25,11 +26,22 @@ struct GameCard: View {
             PixelText(game.shortTitle, face: .small, color: theme.cream)
                 .lineLimit(2, reservesSpace: true)
                 .multilineTextAlignment(.leading)
+            // Under the name, never on the box: its corner is the badge's and its top EXPERIMENTAL's.
+            if scores { ScoreLine(critic: game.critic, players: players?.avg) }
         }
         .frame(width: GameCard.widthPixels * px)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(game.title + (game.experimental ? ", experimental" : "") + (library.isOnDevice(game) ? ", in your library" : "")
-                            + (Installs.shared.stage[game.id].map { ", " + $0.caption() } ?? ""))
+                            + (Installs.shared.stage[game.id].map { ", " + $0.caption() } ?? "")
+                            + (scores ? Self.spoken(critic: game.critic, players: players?.avg) : ""))
+    }
+
+    /// The players' average for this game, where the server has one to show (Ratings).
+    private var players: Ratings.Players? { Ratings.shared.players[game.id] }
+
+    /// The score line, as VoiceOver says it after the game's name.
+    static func spoken(critic: Int?, players: Double?) -> String {
+        (critic.map { ", critics \(Ratings.percent($0))" } ?? "") + (players.map { ", players \(Ratings.average($0)) out of 5" } ?? "")
     }
 
     /// A game arriving for the first time fills its cover as it comes in,
@@ -67,4 +79,20 @@ struct GameCard: View {
         if let label { PixelBadge(text: label.text, color: label.color).offset(x: px, y: px) }
     }
 
+}
+
+/// The wall of boxes (Add's Hall of Fame and All games): three covers across, each one the way
+/// to its game's page. Laid out here once.
+struct GameWall: View {
+    let games: [Game]
+    /// All games: each box's scores under its name.
+    var scores = false
+
+    var body: some View {
+        PixelColumns(count: 3, spacing: Space.header, rowSpacing: Space.panel) {
+            ForEach(games) { game in
+                NavigationLink(value: game) { GameCard(game: game, wall: true, scores: scores) }
+            }
+        }
+    }
 }
