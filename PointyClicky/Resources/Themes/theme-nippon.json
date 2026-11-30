@@ -1,0 +1,20 @@
+{
+  "accent" : "#D8312C",
+  "accentDark" : "#76130F",
+  "background" : "#16140C",
+  "bad" : "#EF5F5F",
+  "dim" : "#726B56",
+  "edgeDark" : "#0A0805",
+  "edgeLight" : "#72684A",
+  "extra" : "#E46BC2",
+  "game" : "nippon",
+  "good" : "#7BD66B",
+  "info" : "#61D4D8",
+  "infoDark" : "#397D7F",
+  "mood" : "derived from the cover; tune by hand",
+  "muted" : "#B7AF96",
+  "panel" : "#2B2619",
+  "raised" : "#443E2A",
+  "text" : "#F3E9D2",
+  "textOnAccent" : "#D9CDB0"
+}

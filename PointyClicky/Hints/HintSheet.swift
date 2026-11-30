@@ -1,0 +1,341 @@
+// Android: hints/HintSheet.kt (android/app/src/main/java/app/apexx/pointyclicky/)
+import SwiftUI
+
+/// The hint screen (redesigned 8 Nov 2026): the puzzle in front of you, by its
+/// spoiler-free title, and three rungs underneath, numbered in order (1 · Nudge,
+/// 2 · Hint, 3 · Just Tell Me, Simon 13 Nov 2026), each from an advisor
+/// talking to the player, in the game's tone. The nudge is there the moment
+/// it opens; each of the other two is a RevealRow that opens in place, and
+/// only once the one before it is open. Wide, so the words have room.
+/// Off the routes the walkthrough covers (v2 books, 23 Nov 2026) the rungs give
+/// way to one panel that says so and links to the site's walkthrough
+/// (`offRoute`). Nothing else on it.
+///
+/// Without PointyClicky+ (the free week, 11 Nov 2026): three puzzles a week,
+/// counted by the server. The nudge waits for a tap on a puzzle not yet
+/// counted (opening shouldn't spend one), a small line says how many are left,
+/// and once the three are used the same panel holds the offer.
+///
+/// The rungs are written live by NudgeAI (the model, through our server) from
+/// the walkthrough step and what the game shows (where you are, what you
+/// carry, what you've pointed at); Just Tell Me is checked against the proven
+/// answer on the server. The hints ARE NudgeAI (8 Nov 2026): no plain
+/// walkthrough text in the app, ever; if it can't answer, the rung says so and
+/// offers to try again. The plain walkthrough is the website's.
+struct HintSheet: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.openURL) private var openURL
+
+    let matcher: HintMatcher
+    let nudgeAI: NudgeAI
+    let game: Game
+    let close: () -> Void
+
+    /// What each rung says, once fetched (nudge, hint, answer).
+    @State private var said: [NudgeAI.Ask: String] = [:]
+    @State private var loading: NudgeAI.Ask?
+    @State private var failed: [NudgeAI.Ask: Trouble] = [:]   // why NudgeAI didn't answer, per rung
+    /// The server wants PointyClicky+ outright (no free week there): the offer as it was.
+    @State private var plusOnly = false
+    /// The player tapped "Go unlimited" in the bar: the offer, with free puzzles still left.
+    @State private var asked = false
+
+    private var free: FreeWeek { FreeWeek.shared }
+    private func puzzle(_ step: HintBook.Step) -> String { FreeWeek.key(matcher.book.game, step.id) }
+
+    /// The offer instead of the rungs: no PointyClicky+, and either this week's
+    /// free puzzles are used (and this isn't one of them) or there's no free week.
+    private var offer: Bool {
+        guard Plus.shared.locked, matcher.offRoute == nil else { return false }
+        if plusOnly || asked { return true }
+        guard let step = matcher.next else { return false }
+        return free.spent(puzzle(step))
+    }
+
+    var body: some View {
+        Overlay(dismiss: close) {
+            PixelDialog(title: "Need a hand?", width: Space.wideDialog, note: freeNote,
+                        action: Plus.shared.locked && !offer && matcher.offRoute == nil ? (label: "Go unlimited", run: { Sfx.play(.tap); asked = true }) : nil,
+                        // One way out, where the thumb is after reading (tapping outside, or the bulb, also closes):
+                        // fixed below, the rungs scroll above it.
+                        footer: AnyView(PixelHStack(alignment: .center) {
+                            if !offer { NudgeAILabel() }
+                            Spacer()
+                            PixelButton(offer ? "Not now" : "Back to the game", icon: "play",
+                                        style: offer ? .secondary : .primary) {
+                                if asked { asked = false; open() } else { close() }
+                            }
+                            // "Not now" and "Back to the game" are different buttons: swap, never morph.
+                            .id(offer)
+                            .transaction { $0.animation = nil }
+                        })) {
+                content
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // Room under the last rung, so its bevel never meets the bottom of the scrolling content.
+                    .pad(.bottom, Space.row)
+            }
+        }
+        .transition(.opacity)
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: said.count) { old, new in new > old }
+        .onChange(of: matcher.next?.id) { _, _ in said = [:]; failed = [:]; open() }
+        .onChange(of: offer) { was, now in if was && !now { open() } }   // subscribed, or Sunday came
+        .onAppear(perform: open)
+    }
+
+
+    // MARK: The rungs
+
+    @ViewBuilder private var content: some View {
+        if offer {
+            locked
+        } else if matcher.watching {
+            words("Nothing to solve yet. Hints come back when you're in control.")
+        } else if matcher.state.room < 0 {
+            words("Hints wake up once the game is running.")
+        } else if matcher.offRoute != nil {
+            offRoute
+        } else if let step = matcher.next {
+            PixelVStack(alignment: .leading, spacing: Space.header) {
+                // Nothing left to solve in this room: say so before the puzzle elsewhere,
+                // so an earlier puzzle never looks like a mistake (11 Nov 2026).
+                if !matcher.isHere(step) {
+                    PixelVStack(alignment: .leading, spacing: Space.tight) {
+                        PixelText("NOTHING TO SOLVE HERE YET", face: .small, color: theme.amber)
+                        PixelText(matcher.place(of: step).map { "Your next puzzle: \($0)." } ?? "Your next puzzle is somewhere else.",
+                                  color: theme.cream)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                // Which puzzle, by its spoiler-free title: proof it knows where you are.
+                if let title = step.title {
+                    PixelText(title.uppercased(), face: .display, color: theme.cream)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                // Three numbered steps, in order; the next closed one is the button
+                // (13 Nov 2026). Free: a puzzle not yet counted waits for a
+                // tap on the nudge, so opening never spends one.
+                rung(.nudge, "Nudge", closed: "Give me a nudge", step)
+                rung(.hint, "Hint", closed: "A little more help", spoken: "Show the hint", step)
+                rung(.next, "Just tell me", closed: "The answer, straight", spoken: "Show the answer", step)
+            }
+        } else {
+            words("Nothing open right now. Try another screen, or just explore.")
+        }
+    }
+
+    /// One rung: "2 · HINT" and its words once opened (or Thinking, or why
+    /// not). Closed, the whole row is the button, saying what it gives in one
+    /// line; only the next rung can be opened.
+    @ViewBuilder
+    private func rung(_ ask: NudgeAI.Ask, _ name: String, closed: String, spoken: String? = nil, _ step: HintBook.Step) -> some View {
+        let label = "\(ask.rawValue + 1) · \(name.uppercased())"
+        if said[ask] == nil, loading != ask, failed[ask] == nil {
+            RevealRow(label: label, caption: closed, reachable: reachable(ask)) { fetch(ask, step) }
+                .accessibilityLabel(spoken ?? closed)
+                .accessibilityHint("\(name). \(closed)")
+        } else {
+            opened(ask, label, step)
+        }
+    }
+
+    /// The next rung to open: every one before it has said its piece, and nothing is on its way.
+    private func reachable(_ ask: NudgeAI.Ask) -> Bool {
+        loading == nil && NudgeAI.Ask.allCases.filter { $0.rawValue < ask.rawValue }.allSatisfy { said[$0] != nil }
+    }
+
+    /// An opened rung: its label, then its words, Thinking, or why not and Try again.
+    private func opened(_ ask: NudgeAI.Ask, _ label: String, _ step: HintBook.Step) -> some View {
+        PixelVStack(alignment: .leading, spacing: Space.tight) {
+            PixelText(label, face: .small, color: theme.amber)
+            if let text = said[ask] {
+                words(text)
+            } else if loading == ask {
+                PixelHStack(spacing: Space.gap) {
+                    PixelText("Thinking", color: theme.muted)
+                    BlinkCursor()
+                }
+            } else if let why = failed[ask] {
+                PixelText(why.text, face: .small, color: theme.red).fixedSize(horizontal: false, vertical: true)
+                PixelHStack(spacing: Space.row) {
+                    PixelButton("Try again", icon: "clock", style: .secondary) { fetch(ask, step) }
+                    if why.restore {
+                        PixelButton("Restore Purchases", style: .secondary) {
+                            Task { await Plus.shared.restore(); fetch(ask, step) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func words(_ text: String) -> some View {
+        PixelText(text, color: theme.cream).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Without PointyClicky+: how many free puzzles are left, in the title bar
+    /// so it stays in view however much the rungs say (11 Nov 2026).
+    /// Not with the offer up: that panel says it in full.
+    private var freeNote: String? {
+        guard Plus.shared.locked, !offer else { return nil }
+        // What's left, in plain words; none left says when they come back (11 Nov 2026).
+        let left = free.left ?? free.of
+        switch left {
+        case ...0: return "Free puzzles back Sunday"
+        case 1: return "1 free puzzle left"
+        default: return "\(left) free puzzles left"
+        }
+    }
+
+    /// Without PointyClicky+, once the week's free puzzles are used: the offer,
+    /// and the free walkthroughs on the site. (Worded as it was when the server
+    /// has no free week.)
+    private var locked: some View {
+        // Out of free puzzles (not just asking): the week's three are spent.
+        let spent = !plusOnly && !(asked && !(matcher.next.map { free.spent(puzzle($0)) } ?? false))
+        let three = Self.spelled(free.of)
+        return PixelVStack(alignment: .leading, spacing: Space.header) {
+            // The old headline's cheek lives on as the label (11 Nov 2026).
+            PixelText(spent ? "THAT'S YOUR \(three.uppercased()) FOR THIS WEEK" : "NUDGEAI", face: .small, color: theme.cyan)
+            PixelText(spent ? "STUCK AGAIN? WE'VE GOT YOU." : "STUCK? WE'VE GOT YOU.", face: .display, color: theme.cream)
+                .fixedSize(horizontal: false, vertical: true)
+            PlusOffer(unlocked: { said = [:]; plusOnly = false; asked = false; open() },
+                      pitch: spent ? "You've had help with your \(three) free puzzles this week. PointyClicky+ gives you unlimited nudges, hints and answers, whenever you're stuck. Your next \(three) free puzzles arrive on Sunday."
+                                   : "PointyClicky+ gives you unlimited nudges, hints and answers, whenever you're stuck. Smart hints that know your adventure.",
+                      buy: "Unlock PointyClicky+")
+            Button { openURL(AppLinks.page("walkthroughs")) } label: {
+                PixelHStack(spacing: Space.row) {
+                    PixelText("Free walkthroughs on pointyclicky.app", face: .small, color: theme.cyan)
+                    PixelIcon("external", color: theme.dim)
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// Off the routes the walkthrough covers (HintMatcher.offRoute: a fork went a
+    /// way we don't cover, or the way on needs something no longer possible).
+    /// Said plainly: NudgeAI isn't asked (it would only guess), no free puzzle is
+    /// spent, and the site's walkthrough is a tap away.
+    private var offRoute: some View {
+        PixelVStack(alignment: .leading, spacing: Space.header) {
+            PixelText("OFF OUR WALKTHROUGH'S ROUTE", face: .small, color: theme.amber)
+            PixelText("YOU'VE FOUND ANOTHER WAY", face: .display, color: theme.cream)
+                .fixedSize(horizontal: false, vertical: true)
+            words("Your game has gone a way our walkthrough doesn't follow. That means NudgeAI can't tell which puzzle comes next, and it won't guess. This doesn't use a free puzzle.")
+            Button { openURL(AppLinks.page("walkthroughs/\(game.id)")) } label: {
+                PixelHStack(spacing: Space.row) {
+                    PixelText("The full walkthrough on pointyclicky.app", face: .small, color: theme.cyan)
+                    PixelIcon("external", color: theme.dim)
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: Fetching
+
+    /// Opening is the gesture: what NudgeAI already said about this puzzle comes
+    /// back, and the nudge is fetched if it hasn't been.
+    private func open() {
+        guard !offer, let step = matcher.next else { return }
+        let kept = matcher.rungs(for: step)
+        for ask in NudgeAI.Ask.allCases { if let text = kept[ask] { said[ask] = text } }
+        // Free: only a puzzle already counted this week is asked straight away.
+        // (Dev: `-hints-two` / `-hints-all` ask anyway, for screenshots.)
+        let paidFor = !Plus.shared.locked || free.isCounted(puzzle(step)) || DevArgs.has("-hints-two") || DevArgs.has("-hints-all")
+        if said[.nudge] == nil && paidFor { fetch(.nudge, step) }
+    }
+
+    /// "three", for the offer's words.
+    static func spelled(_ n: Int) -> String {
+        let f = NumberFormatter(); f.numberStyle = .spellOut
+        return f.string(from: n as NSNumber) ?? "\(n)"
+    }
+
+    private func fetch(_ ask: NudgeAI.Ask, _ step: HintBook.Step) {
+        guard loading == nil else { return }
+        loading = ask; failed[ask] = nil
+        Task {
+            defer { loading = nil }
+            do {
+                let text = try await nudgeAI.ask(ask, matcher: matcher).text
+                // The player moved on while we waited: this answer is for a puzzle that's gone.
+                guard matcher.next?.id == step.id else { return }
+                said[ask] = text
+                matcher.record(text, for: step, rung: ask)
+                // Dev: `-hints-all` fills every rung in turn, `-hints-two` the nudge and hint (screenshots).
+                let fill = DevArgs.has("-hints-all") ? 3 : DevArgs.has("-hints-two") ? 2 : 1
+                // The next one starts once this one has let go of `loading` (the defer), so its
+                // Thinking stays up and its row can't be tapped meanwhile.
+                if ask.rawValue + 1 < fill, let after = NudgeAI.Ask(rawValue: ask.rawValue + 1), said[after] == nil {
+                    Task { fetch(after, step) }
+                }
+            } catch NudgeAI.Failure.freeSpent {
+                // The week's free puzzles are used: FreeWeek knows, and the panel turns to the offer.
+            } catch NudgeAI.Failure.http(402, "subscription", _, false) where Plus.shared.locked {
+                plusOnly = true                           // a server with no free week: the offer as it was
+            } catch {
+                failed[ask] = Self.explain(error)
+            }
+        }
+    }
+
+    /// What went wrong, in a line, and whether Restore Purchases could fix it.
+    struct Trouble { let text: String; var restore = false }
+
+    /// Why NudgeAI didn't answer, one cause per line (11 Nov 2026). By now it
+    /// has already tried once more by itself (NudgeAI.worthRetrying). The
+    /// catch-all is only for what we've never seen, and that gets logged.
+    static func explain(_ error: Error) -> Trouble {
+        switch error {
+        case let e as URLError:
+            switch e.code {
+            case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff:
+                return Trouble(text: "No connection. NudgeAI needs the internet.")
+            case .timedOut: return Trouble(text: "NudgeAI took too long. Try again in a moment.")
+            case .networkConnectionLost: return Trouble(text: "The connection dropped. Try again.")
+            default: return Trouble(text: "Couldn't reach NudgeAI. Check your connection and try again.")
+            }
+        case NudgeAI.Failure.http(let code, let reason, let msg, let fellBack):
+            switch (code, reason) {
+            case (402, _) where fellBack:
+                return Trouble(text: "This iPhone couldn't vouch for the app, and your PointyClicky+ couldn't be confirmed either. Try Restore Purchases.", restore: true)
+            case (402, _): return Trouble(text: "Couldn't confirm your PointyClicky+ subscription. Try Restore Purchases.", restore: true)
+            case (401, _) where fellBack && Plus.shared.locked:
+                return Trouble(text: "This iPhone couldn't vouch for the app, so its free puzzles can't be counted just now. Try again later, or PointyClicky+ works without it.", restore: true)
+            case (401, _) where fellBack:
+                return Trouble(text: "This iPhone couldn't vouch for the app, and no PointyClicky+ came with the question. Try Restore Purchases.", restore: true)
+            case (401, _): return Trouble(text: "NudgeAI couldn't check this copy of the app. Try again in a moment.")
+            case (429, "device_cap"): return Trouble(text: "That's plenty of hints for one day. More tomorrow!")
+            case (429, "spend_cap"): return Trouble(text: "NudgeAI has done all its thinking for today. It's back tomorrow.")
+            case (429, "rate"): return Trouble(text: "Slow down a moment, then try again.")
+            case (429, _), (_, "busy"): return Trouble(text: "NudgeAI is busy. Try again in a moment.")
+            case (_, "drift"): return Trouble(text: "NudgeAI couldn't be sure of the answer. Try again.")
+            case (_, "empty"): return Trouble(text: "No answer came back. Try again.")
+            case (_, let r?) where r.hasPrefix("upstream"): return Trouble(text: "NudgeAI couldn't think just now. Try again in a moment.")
+            case (500...599, nil): return Trouble(text: "NudgeAI's server is down for a moment. Try again shortly.")
+            case (400, _): NSLog("nudgeai: unexplained %@", "\(error)"); return Trouble(text: "NudgeAI didn't understand the question. Try again, or update the app.")
+            case (_, nil) where msg.first?.isLetter == true && !msg.hasPrefix("server "):
+                return Trouble(text: msg.prefix(1).uppercased() + msg.dropFirst() + ".")   // an older server's own words
+            default: break
+            }
+        case NudgeAI.Failure.refused: return Trouble(text: "NudgeAI wouldn't answer that one.")
+        case NudgeAI.Failure.empty: return Trouble(text: "No answer came back. Try again.")
+        default: break
+        }
+        NSLog("nudgeai: unexplained failure %@", "\(error)")
+        return Trouble(text: "NudgeAI is having a moment.")
+    }
+}
+
+/// Says the hints are written live by NudgeAI, not looked up.
+struct NudgeAILabel: View {
+    @Environment(\.theme) private var theme
+    var body: some View {
+        PixelHStack(spacing: Space.gap) {
+            PixelIcon("bulb", color: theme.cyan)
+            PixelText("Powered by NudgeAI", face: .small, color: theme.cyan)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

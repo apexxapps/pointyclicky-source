@@ -1,0 +1,33 @@
+diff --git a/backends/platform/ios7/ios7_app_delegate.mm b/backends/platform/ios7/ios7_app_delegate.mm
+index c48cf231..50a9a9b0 100644
+--- a/backends/platform/ios7/ios7_app_delegate.mm
++++ b/backends/platform/ios7/ios7_app_delegate.mm
+@@ -24,6 +24,9 @@
+ #include "backends/platform/ios7/ios7_scummvm_view_controller.h"
+ #include "backends/platform/ios7/ios7_video.h"
+ 
++// Host embedding: set by the host app before the engine starts (retained).
++static iPhoneView *s_hostView = nil;
++
+ @implementation iOS7AppDelegate {
+ 	UIWindow *_window;
+ 	iOS7ScummVMViewController *_controller;
+@@ -156,10 +159,18 @@ + (iOS7AppDelegate *)iOS7AppDelegate {
+ }
+ 
+ + (iPhoneView *)iPhoneView {
++	if (s_hostView)
++		return s_hostView;
+ 	iOS7AppDelegate *appDelegate = [self iOS7AppDelegate];
+ 	return appDelegate->_view;
+ }
+ 
+++ (void)setHostView:(iPhoneView *)view {
++	[view retain];
++	[s_hostView release];
++	s_hostView = view;
++}
++
+ + (void)setKeyWindow:(UIWindow *)window {
+ 	iOS7AppDelegate *appDelegate = [self iOS7AppDelegate];
+ 	appDelegate->_window = window;

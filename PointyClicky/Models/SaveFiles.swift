@@ -1,0 +1,281 @@
+// Android: models/SaveFiles.kt (android/app/src/main/java/app/apexx/pointyclicky/)
+import Foundation
+
+/// The rules for a game's saves and journals, in one place: which slot is
+/// which, what each is called, how engines name their files, and where each
+/// save's journal lives. Library, SaveSync, the play screen and the game page
+/// all ask here.
+///
+/// Three kinds of save (decided 8 Nov 2026):
+/// - **Autosave**: behind the scenes, on entering a new room, on quitting and on
+///   leaving the app, rotating through five. Only Continue uses them.
+/// - **Quicksave**: one tap in play, rotating through five. Quickload takes the newest.
+/// - **Kept moment**: "Save this moment" in the pause menu. Never overwritten.
+/// Rewind shows quicksaves and kept moments; autosaves never appear in a list.
+///
+/// Slots, the same in every game:
+///     1…5    autosaves
+///     6…10   quicksaves
+///     11…    kept moments (up to the engine's own last slot, at most 99)
+///     0      never written (some engines reserve it: Steel Sky refuses it)
+///
+/// What a save IS comes from its name ("Autosave", "Quicksave · …", anything
+/// else is the player's own), not its slot, so saves from before this layout
+/// (the old autosave in 0, the old quicksave in 99, manual saves from 1 up)
+/// keep their meaning wherever they sit. The layout heals itself as you play:
+/// a save of another kind found in a rotating slot is moved to a kept slot
+/// first (never written over), and old autosaves or quicksaves outside the
+/// new slots are cleared once their kind's five slots are full of newer ones.
+/// The files:
+///     <game folder>/Saves/monkey2.s06     a save (each engine names its own files)
+///     <game folder>/Saves/monkey2-6.png   the picture the app took as it saved
+///     <game folder>/Journal/live.json     this session's journal (never synced)
+///     <game folder>/Journal/j06.json      each save's journal, copied when it was made
+enum SaveFiles {
+    enum Kind { case quick, kept, auto }
+
+    static let autoSlots = 1...5
+    static let quickSlots = 6...10
+    /// The first kept-moment slot.
+    static let keptFrom = 11
+
+    /// Kept moments: from 11 up to the engine's last slot (learned the first
+    /// time the game runs; 99 until then, and never above 99).
+    nonisolated static func keptSlots(for gameID: String) -> ClosedRange<Int> {
+        let max = UserDefaults.standard.object(forKey: "saveSlots.\(gameID)") as? Int ?? 99
+        return keptFrom...Swift.max(keptFrom, Swift.min(max, 99))
+    }
+    /// Where the engine's slots end, noted once it is up (Library.remember).
+    nonisolated static func remember(maxSlot: Int, for gameID: String) {
+        UserDefaults.standard.set(maxSlot, forKey: "saveSlots.\(gameID)")
+    }
+
+    static let quickName = "Quicksave"
+    static let autoName = "Autosave"
+    static let keptName = "Kept moment"
+
+    /// What a save is, from its name. Unnamed (a file the library hasn't seen
+    /// the engine describe yet), from where it sits.
+    /// A save in a kept slot (11…98) is a kept moment whatever its name: a
+    /// copy kept from an autosave or quicksave (the place you were when you
+    /// started a new game, the save that wouldn't open) still carries the
+    /// engine's "Autosave" inside it, and must never be taken back into a
+    /// rotation and tidied away. 99 is left out: the old quicksave sat there.
+    nonisolated static func kind(slot: Int, name: String) -> Kind {
+        if (keptFrom..<99).contains(slot) { return .kept }
+        if name.hasPrefix(autoName) { return .auto }
+        if name.hasPrefix(quickName) { return .quick }
+        if !name.isEmpty { return .kept }
+        if slot == 0 || autoSlots.contains(slot) { return .auto }
+        return quickSlots.contains(slot) ? .quick : .kept
+    }
+
+    nonisolated static func slots(_ kind: Kind, gameID: String) -> ClosedRange<Int> {
+        switch kind { case .auto: autoSlots; case .quick: quickSlots; case .kept: keptSlots(for: gameID) }
+    }
+
+    static func label(_ kind: Kind) -> String {
+        switch kind { case .quick: quickName; case .kept: keptName; case .auto: autoName }
+    }
+    /// How each kind is drawn in a list: its icon, and the short tag under a picture (Rewind).
+    static func icon(_ kind: Kind) -> String { kind == .kept ? "star" : "disk" }
+    static func tag(_ kind: Kind) -> String {
+        switch kind { case .quick: "QUICK"; case .kept: "KEPT"; case .auto: "AUTO" }
+    }
+
+    /// The lowest kept-moment slot not in `used`.
+    nonisolated static func freeSlot(notIn used: Set<Int>, gameID: String) -> Int? {
+        keptSlots(for: gameID).first { !used.contains($0) }
+    }
+
+    /// Every save file of a game by slot. Engines name them differently:
+    /// LucasArts and Queen `<game>.s05`; Simon, Discworld, Broken Sword,
+    /// Drascula and most others `<game>.005`; Steel Sky `SKY-VM.005`;
+    /// DreamWeb `DREAMWEB.D05` (from each engine's metaengine in ScummVM 2026.4).
+    nonisolated static func files(for game: Game) -> [Int: URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: Paths.saves(for: game), includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let id = NSRegularExpression.escapedPattern(for: game.id.lowercased())
+        // Bud Tucker writes "tucker.6" (no padding); Myst "myst-006.mys"; The Longest
+        // Journey "tlj-006.tlj"; Grim Fandango "grim06.gsv".
+        let patterns = ["^\(id)\\.s(\\d{2})$", "^\(id)\\.(\\d{1,3})$", "^sky-vm\\.(\\d{3})$", "^dreamweb\\.d(\\d{2})$", "^myst-(\\d{3})\\.mys$",
+                        "^\(id)-(\\d{3})\\.tlj$", "^\(id)(\\d{2})\\.gsv$"]
+        let regexes = patterns.compactMap { try? NSRegularExpression(pattern: $0) }
+        var out: [Int: URL] = [:]
+        for file in files {
+            let name = file.lastPathComponent.lowercased()
+            let range = NSRange(name.startIndex..., in: name)
+            for re in regexes {
+                if let m = re.firstMatch(in: name, range: range), let r = Range(m.range(at: 1), in: name), let slot = Int(name[r]) {
+                    out[slot] = file; break
+                }
+            }
+        }
+        // Steel Sky and DreamWeb name saves without the game id: only theirs count.
+        if game.id != "sky" { out = out.filter { !$0.value.lastPathComponent.lowercased().hasPrefix("sky-vm.") } }
+        if game.id != "dreamweb" { out = out.filter { !$0.value.lastPathComponent.lowercased().hasPrefix("dreamweb.d") } }
+        if !game.id.hasPrefix("myst") { out = out.filter { !$0.value.lastPathComponent.lowercased().hasPrefix("myst-") } }
+        return out
+    }
+
+
+    // MARK: By file name (sync works on names, not games)
+
+    /// The slot a save file holds, from its trailing digits (monkey2.s05, sword1.005, SKY-VM.005, tlj-005.tlj, grim05.gsv).
+    nonisolated static func slot(ofSavePath path: String) -> Int? {
+        guard path.hasPrefix("Saves/") else { return nil }
+        let name = (path as NSString).lastPathComponent
+        guard let r = name.range(of: "[0-9]{1,3}(?=(\\.mys|\\.tlj|\\.gsv)?$)", options: .regularExpression) else { return nil }
+        return Int(name[r])
+    }
+
+    /// The same save file's name for another slot, keeping the engine's digit count.
+    nonisolated static func renamed(_ path: String, slot: Int) -> String {
+        let name = (path as NSString).lastPathComponent
+        guard let r = name.range(of: "[0-9]{1,3}(?=(\\.mys|\\.tlj|\\.gsv)?$)", options: .regularExpression) else { return path }
+        let digits = name.distance(from: r.lowerBound, to: r.upperBound)
+        return "Saves/" + name.replacingCharacters(in: r, with: String(format: "%0\(digits)d", slot))
+    }
+
+    // MARK: Journals
+
+    static let liveJournal = "live.json"
+    /// A save's journal, relative to the game's folder.
+    nonisolated static func journal(_ slot: Int) -> String { String(format: "Journal/j%02d.json", slot) }
+    /// Is this a save's journal (one that travels), not the live one?
+    nonisolated static func isSaveJournal(_ name: String) -> Bool { name.hasPrefix("j") && name.hasSuffix(".json") && name != liveJournal }
+
+    // MARK: Pictures
+
+    /// The picture the app took as a save was made (engines that keep none in
+    /// the save get theirs from it), by file name under Saves/.
+    nonisolated static func pictureName(slot: Int, gameID: String) -> String { "\(gameID)-\(slot).png" }
+    /// The same, relative to the game's folder.
+    nonisolated static func picture(_ slot: Int, gameID: String) -> String { Paths.savesFolder + "/" + pictureName(slot: slot, gameID: gameID) }
+    static func picture(slot: Int, game: Game) -> URL { Paths.saves(for: game).appendingPathComponent(pictureName(slot: slot, gameID: game.id)) }
+
+    // MARK: A save is three files
+
+    /// A save's three files, relative to the game's folder: the save itself
+    /// (`savePath`, named by its engine), its journal and its picture. Whatever
+    /// moves or copies a save carries all three, in this order.
+    nonisolated static func bundle(savePath: String, slot: Int, gameID: String) -> [String] {
+        [savePath, journal(slot), picture(slot, gameID: gameID)]
+    }
+
+    /// Moves (or copies) a save with its journal and picture from one slot to
+    /// another, inside one game's folder. The save must make it or nothing
+    /// changes; the journal and picture follow where there is one, and a stale
+    /// one already at the new slot is cleared so it can't attach to this save.
+    @discardableResult
+    nonisolated static func carry(_ slot: Int, to dest: Int, savePath: String, in root: URL, gameID: String, copy: Bool) -> Bool {
+        let fm = FileManager.default
+        let from = bundle(savePath: savePath, slot: slot, gameID: gameID)
+        let to = bundle(savePath: renamed(savePath, slot: dest), slot: dest, gameID: gameID)
+        for (i, (f, t)) in zip(from, to).enumerated() {
+            let src = root.appendingPathComponent(f), dst = root.appendingPathComponent(t)
+            if i > 0 { try? fm.removeItem(at: dst) }
+            guard fm.fileExists(atPath: src.path) else { if i == 0 { return false }; continue }
+            try? fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let ok = (try? copy ? fm.copyItem(at: src, to: dst) : fm.moveItem(at: src, to: dst)) != nil
+            if i == 0, !ok { return false }
+        }
+        return true
+    }
+
+    /// The same for a game in the library: false if the slot has no save.
+    @discardableResult
+    static func carry(_ slot: Int, to dest: Int, of game: Game, copy: Bool) -> Bool {
+        guard let file = files(for: game)[slot] else { return false }
+        return carry(slot, to: dest, savePath: Paths.savesFolder + "/" + file.lastPathComponent,
+                     in: Paths.root(for: game), gameID: game.id, copy: copy)
+    }
+
+    /// A save's three files, gone.
+    static func remove(_ slot: Int, of game: Game) {
+        let fm = FileManager.default, root = Paths.root(for: game)
+        if let file = files(for: game)[slot] { try? fm.removeItem(at: file) }
+        for path in bundle(savePath: "", slot: slot, gameID: game.id).dropFirst() { try? fm.removeItem(at: root.appendingPathComponent(path)) }
+    }
+}
+
+
+/// Which copy of a game the saves were made with: the names and sizes of its
+/// identifying files, kept as Saves/edition.txt beside the saves. A different
+/// edition (another language, floppy instead of CD) may not read them, so the
+/// game page warns instead of letting a load fail mysteriously.
+enum Edition {
+    nonisolated static func fingerprint(_ game: Game) -> String {
+        let keys = Set(game.signatureFiles + (Installer.required[game.id] ?? []).flatMap { $0.split(separator: "|").map(String.init) })
+        var out: [String] = []
+        if let e = FileManager.default.enumerator(at: Paths.game(for: game), includingPropertiesForKeys: [.fileSizeKey]) {
+            for case let url as URL in e where keys.contains(url.lastPathComponent.lowercased()) {
+                out.append("\(url.lastPathComponent.lowercased()) \((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)")
+            }
+        }
+        return out.sorted().joined(separator: "\n")
+    }
+
+    private static func url(_ game: Game) -> URL { Paths.saves(for: game).appendingPathComponent("edition.txt") }
+
+    /// Written with the first save; kept after, so it names the copy that made them.
+    static func stamp(_ game: Game) {
+        guard !FileManager.default.fileExists(atPath: url(game).path) else { return }
+        let print = fingerprint(game)
+        guard !print.isEmpty else { return }
+        try? print.write(to: url(game), atomically: true, encoding: .utf8)
+    }
+
+    /// True when there are saves from a different copy than the one installed now.
+    static func mismatch(_ game: Game) -> Bool {
+        guard let saved = try? String(contentsOf: url(game), encoding: .utf8) else { return false }
+        let now = fingerprint(game)
+        return !now.isEmpty && saved != now
+    }
+}
+
+
+/// Every save the app writes over is kept first: the slot's old file and its
+/// journal go to Application Support/History/<game>/, named with the time.
+/// The last 10 per slot are kept, and anything newer than 30 days. Outside
+/// the game's folder, and not synced (each device keeps its own).
+enum SaveHistory {
+    static func folder(_ game: Game) -> URL { Paths.appSupport.appendingPathComponent("History").appendingPathComponent(game.id) }
+
+    static func keep(slot: Int, of game: Game) {
+        let fm = FileManager.default
+        guard let file = SaveFiles.files(for: game)[slot] else { return }
+        let dir = folder(game)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let stamp = Int(((try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .now).timeIntervalSince1970)
+        try? fm.copyItem(at: file, to: dir.appendingPathComponent("\(stamp)-\(file.lastPathComponent)"))
+        let journal = Paths.root(for: game).appendingPathComponent(SaveFiles.journal(slot))
+        if fm.fileExists(atPath: journal.path) {
+            try? fm.copyItem(at: journal, to: dir.appendingPathComponent("\(stamp)-" + journal.lastPathComponent))
+        }
+        prune(dir, name: file.lastPathComponent)
+    }
+
+    /// Start a new game: the live journal (what the old run had done, hints
+    /// told) is copied here before the new game's blank one replaces it.
+    static func keepLiveJournal(of game: Game) {
+        let fm = FileManager.default
+        let live = Paths.root(for: game).appendingPathComponent(Paths.journalFolder).appendingPathComponent(SaveFiles.liveJournal)
+        guard fm.fileExists(atPath: live.path) else { return }
+        let dir = folder(game)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? fm.copyItem(at: live, to: dir.appendingPathComponent("\(Int(Date.now.timeIntervalSince1970))-\(SaveFiles.liveJournal)"))
+        prune(dir, name: SaveFiles.liveJournal)
+    }
+
+    /// Older copies of one slot's file: ten kept, plus any from the last 30 days.
+    private static func prune(_ dir: URL, name: String) {
+        let fm = FileManager.default
+        let month = Date.now.addingTimeInterval(-30 * 86_400).timeIntervalSince1970
+        let copies = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
+            .filter { $0.hasSuffix("-" + name) }
+            .sorted { (Int($0.split(separator: "-").first ?? "") ?? 0) > (Int($1.split(separator: "-").first ?? "") ?? 0) }
+        for old in copies.dropFirst(10) where Double(Int(old.split(separator: "-").first ?? "") ?? 0) < month {
+            try? fm.removeItem(at: dir.appendingPathComponent(old))
+        }
+    }
+}

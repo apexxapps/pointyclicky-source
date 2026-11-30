@@ -1,0 +1,20 @@
+{
+  "game": "loom",
+  "mood": "The weavers' twilight: indigo dusk, the distaff's warm gold, swan-white words.",
+  "background": "#0C0B18",
+  "panel": "#1A1830",
+  "raised": "#2A2748",
+  "edgeLight": "#4D4780",
+  "edgeDark": "#05040C",
+  "text": "#F0ECF7",
+  "textOnAccent": "#1E1606",
+  "muted": "#A39FC4",
+  "dim": "#625E86",
+  "accent": "#E8B85A",
+  "accentDark": "#9C7424",
+  "info": "#6FC3D8",
+  "infoDark": "#2A6A7A",
+  "good": "#9AD46B",
+  "bad": "#E25A5A",
+  "extra": "#C77AD6"
+}

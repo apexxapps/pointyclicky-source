@@ -1,0 +1,18 @@
+diff --git a/engines/scumm/cursor.cpp b/engines/scumm/cursor.cpp
+index 21938706..4d02272a 100644
+--- a/engines/scumm/cursor.cpp
++++ b/engines/scumm/cursor.cpp
+@@ -423,6 +423,13 @@ void ScummEngine::updateCursor() {
+ 	int height = _cursor.height;
+ 	int hotspotX = _cursor.hotspotX;
+ 	int hotspotY = _cursor.hotspotY;
++
++	// PointyClicky: the host lets a game be saved anywhere, including in a
++	// cutscene with no cursor. Such a save restores a 0x0 cursor, and
++	// CursorManager asserts on an empty surface. Keep the cursor the manager
++	// already has; the game sets a real one when the scene ends.
++	if (width <= 0 || height <= 0)
++		return;
+ 	int transColor = (_game.heversion >= 80) ? 5 : (_game.platform == Common::kPlatformNES ? cursor[63] : 255);
+ 
+ 	if (_macScreen && _game.version == 6 && _game.heversion == 0)

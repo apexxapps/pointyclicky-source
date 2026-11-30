@@ -1,0 +1,63 @@
+--- a/backends/platform/android/org/scummvm/scummvm/ScummVM.java
++++ b/backends/platform/android/org/scummvm/scummvm/ScummVM.java
+@@ -155,6 +155,22 @@
+ 		_asset_manager = asset_manager;
+ 		_sem_surface = new Object();
+ 		_svm_destroyed_callback = scummVMDestroyedCallback;
++		if (holder != null)	// hosted: the play screen hands its holder over later (attachHolder)
++			holder.addCallback(this);
++	}
++
++	// Host embedding (PointyClicky): a host's subclass returns true and its
++	// engine thread serves one game session after another for the life of the
++	// process (scummvm_main() once per waitForSession()), the backend staying up
++	// between them. The play screen's SurfaceView changes with each Activity: the
++	// host hands each new holder over with attachHolder().
++	protected boolean hosted() { return false; }
++	/** Hosted: blocks until the host starts a game (its arguments); null ends the thread. */
++	protected String[] waitForSession() { return null; }
++	/** Hosted: a session ended with scummvm_main()'s exit code. */
++	protected void sessionEnded(int code) {}
++
++	final public void attachHolder(SurfaceHolder holder) {
+ 		holder.addCallback(this);
+ 	}
+ 
+@@ -196,6 +212,10 @@
+ 		Log.d(LOG_TAG, "surfaceDestroyed");
+ 
+ 		synchronized(_sem_surface) {
++			// Hosted: a play screen that's gone may say so after the next one
++			// has handed its surface over; only the current surface is lost.
++			if (hosted() && _surface_holder != holder)
++				return;
+ 			_surface_holder = null;
+ 			_sem_surface.notifyAll();
+ 		}
+@@ -220,7 +240,9 @@
+ 		try {
+ 			// wait for the surfaceChanged callback
+ 			synchronized(_sem_surface) {
+-				while (_surface_holder == null)
++				// Hosted: the engine thread starts before any play screen (detection,
++				// save listings); EGL needs no surface until a session draws.
++				while (_surface_holder == null && !hosted())
+ 					_sem_surface.wait();
+ 			}
+ 
+@@ -234,7 +256,14 @@
+ 		create(_asset_manager, _egl, _egl_display,
+ 				_assetsUpdated);
+ 
+-		int res = main(_args);
++		int res = 0;
++		if (hosted()) {
++			String[] args;
++			while ((args = waitForSession()) != null)
++				sessionEnded(res = main(args));
++		} else {
++			res = main(_args);
++		}
+ 
+ 		destroy();
+ 

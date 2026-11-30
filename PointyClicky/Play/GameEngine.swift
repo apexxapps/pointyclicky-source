@@ -1,0 +1,113 @@
+// Android: play/GameEngine.kt (android/app/src/main/java/app/apexx/pointyclicky/)
+import SwiftUI
+
+/// What the touch layer sends to whatever is running the game.
+/// Points are in the game's own pixel space (320×200 for the classics).
+enum PointerButton { case left, right }
+
+/// A save the engine itself wrote. The library mirrors these so the shelf can
+/// say where you left off without the engine running.
+struct EngineSave: Identifiable, Hashable {
+    let slot: Int
+    let name: String
+    let date: Date?
+    let playTime: TimeInterval
+    let thumbnail: UIImage?
+    var id: Int { slot }
+
+    /// The same save under another name (one the library already knew).
+    func named(_ name: String) -> EngineSave {
+        EngineSave(slot: slot, name: name, date: date, playTime: playTime, thumbnail: thumbnail)
+    }
+
+    static func == (a: EngineSave, b: EngineSave) -> Bool { a.slot == b.slot && a.name == b.name && a.date == b.date }
+    func hash(into h: inout Hasher) { h.combine(slot); h.combine(name) }
+}
+
+@MainActor
+protocol GameEngine: AnyObject, Observable {
+    var nativeSize: CGSize { get }
+
+    func hover(at p: CGPoint)
+    func click(_ button: PointerButton, at p: CGPoint)
+    /// Press or release a button without the other half (a held button).
+    func press(_ button: PointerButton, down: Bool, at p: CGPoint)
+    /// Lets go of every key held down (the dev rig's keys): the game paused or the app left the front.
+    func releaseKeys()
+    /// Grim Fandango at one look (empty for any other game): the coat open (a tap
+    /// goes by where the finger lands, TouchLayer), something in Manny's hand (a
+    /// quick flick up puts it away).
+    func grimState() async -> PTGrimState
+    /// Grim Fandango: puts away what Manny holds (the 1998 game's P).
+    func grimPutAway()
+    var canSkip: Bool { get }
+    func skip()
+    func pause(_ paused: Bool)
+
+    /// The current frame (palette applied), for the ambient backdrop and save thumbnails.
+    func screenshot() async -> UIImage?
+
+    /// Where the player is and what they carry, for hints. nil when the engine can't say.
+    var supportsState: Bool { get }
+    func captureState() async -> GameState?
+    /// Just the verb line ("Use monkey with pump"), cheaply, for the hover tick.
+    func currentSentence() async -> String?
+    /// The room the game is in, for every engine (-1: can't say yet). Feeds the journal where captureState can't.
+    func currentRoom() async -> Int
+
+    /// Saving through the engine's own slots, drawn with our UI.
+    var supportsSaves: Bool { get }
+    /// The engine's highest save slot (SaveFiles lays its slots out under it).
+    var maxSaveSlot: Int { get }
+    func listSaves() async -> [EngineSave]
+    func canSaveNow() async -> Bool
+    func save(slot: Int, name: String) async -> Bool
+    /// `force`: past a start screen that switches loading off (Continue at boot, MI2's "Check one").
+    func load(slot: Int, force: Bool) async -> Bool
+    /// The save the engine booted straight into (a game whose `continue` is
+    /// at-boot), so Continue doesn't load it twice; nil otherwise.
+    var bootSlot: Int? { get }
+
+    /// The view the engine draws into. It starts once that view is on screen
+    /// (it needs a real frame to size its render buffer): EngineSurface.
+    var gameView: UIView { get }
+    func start()
+    /// Set when the engine stops by itself (0: the game's own Quit); nil while it runs.
+    var exitCode: Int32? { get }
+}
+
+extension GameEngine {
+    func load(slot: Int) async -> Bool { await load(slot: slot, force: false) }
+}
+
+/// Puts the engine's view into SwiftUI, and starts the engine on first layout
+/// (which is why `start()` is called here and not in the engine's init).
+struct EngineSurface: UIViewRepresentable {
+    let engine: any GameEngine
+
+    func makeUIView(context: Context) -> UIView {
+        // A fresh container each time: the engine's view is a process-wide
+        // singleton that simply moves to whichever PlayView is current.
+        let host = UIView()
+        let game = engine.gameView
+        game.frame = host.bounds
+        game.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(game)
+        engine.start()
+        return host
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
+}
+
+/// Every game runs in ScummVM (ScummVMKit/). One factory so the play screen
+/// never needs to know which engine a game id maps to.
+enum EngineFactory {
+    @MainActor
+    static func make(for game: Game, continuing slot: Int? = nil, copy: DetectedCopy? = nil) -> any GameEngine { ScummVMEngine(game: game, continuing: slot, copy: copy) }
+
+    /// Whether the files are actually there to run.
+    static func canPlay(_ game: Game) -> Bool {
+        FileManager.default.fileExists(atPath: Paths.game(for: game).path)
+    }
+}

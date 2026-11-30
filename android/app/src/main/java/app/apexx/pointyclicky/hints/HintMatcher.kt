@@ -1,0 +1,296 @@
+// Twin: HintMatcher.swift
+package app.apexx.pointyclicky.hints
+
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/** The comparison: the Book (what the game needs) against the Journal (what the player has done)
+ *  gives the frontier, the steps open right now, in the Book's order. The hint screen shows the
+ *  next step on it. No network, no model: a handful of comparisons.
+ *
+ *  Its twins are HintMatcher.swift and walkthroughs/engine/matcher.py (mode "2"). All three run
+ *  walkthroughs/engine/matcher-cases.json (here: HintMatcherTest, JUnit): change one and the
+ *  others in the same commit.
+ *
+ *  Branches (docs/HINTS.md, "Branches"): a fork is undecided until its deciding step is done,
+ *  then leaning, locked or off; facts are read on every reading; a step whose `lost_when` holds is
+ *  lost (never done by implication); chapters that close pass their open steps (never told as
+ *  finished). Off the routes the book covers, there is no NEXT and the sheet says so (`offRoute`). */
+class HintMatcher(val book: HintBook, val recorder: Recorder) {
+    var state by mutableStateOf(GameState()); private set
+    /** The journal belongs to the game's Recorder; the matcher scores it and notes which steps are done. */
+    var journal: Journal
+        get() = recorder.journal
+        set(value) { recorder.journal = value }
+
+    // MARK: Feeding it
+
+    /** Every reading comes here, cutscenes included, so `watching` is always current. Steps are
+     *  ticked only while the player is in control, in the game proper. */
+    fun update(reading: GameState) {
+        // The book says how its game keeps flags (Loom's bits in the variables).
+        val s = reading.copy(bitsInVars = book.bitsInVars)
+        state = s
+        // A cutscene moves nothing on; nor does a title or difficulty menu.
+        if (s.inCutscene || !inGame) return
+        val before = journal
+        var j = journal
+        // Facts: settled at a new game, read every time (the latest reading wins).
+        val facts = j.facts.toMutableMap()
+        for (fact in book.facts) facts[fact.id] = holds(fact.`when`, j.copy(facts = facts))
+        j = j.copy(facts = facts)
+        // Evidence: every step whose done_when holds, on any branch.
+        for (step in book.steps) {
+            if (step.id in j.done || !holds(step.doneWhen, j)) continue
+            j = j.copy(done = j.done + step.id, lost = j.lost - step.id, passed = j.passed - step.id, latest = step.id)
+            log("done ${step.id}")
+        }
+        j = imply(j)
+        // Forks: undecided until the deciding step is done; then the branch whose `when` holds
+        // (locked at once, or once `lockedWhen` holds), or off. Locked never changes.
+        for (fork in book.forks) {
+            if (j.forks[fork.id]?.locked == true) continue
+            val branch = fork.branches.firstOrNull { holds(it.`when`, j) }?.id
+            if (fork.compat) {
+                if (branch != null) j = j.copy(forks = j.forks + (fork.id to Journal.Fork(branch, false)))   // (v1 paths: never cleared)
+                continue
+            }
+            val by = fork.decidedBy
+            if (by == null || by !in j.done) { j = j.copy(forks = j.forks - fork.id); continue }
+            val locked = branch != null && (fork.lockedWhen?.let { holds(it, j) } ?: true)
+            j = j.copy(forks = j.forks + (fork.id to Journal.Fork(branch, locked)))
+        }
+        book.forks.firstNotNullOfOrNull { j.forks[it.id]?.branch }?.let { j = j.copy(path = it) }   // (what 1.4.5 reads)
+        // Lost: no longer possible in this playthrough (until its own evidence turns up).
+        for (step in book.steps) {
+            if (step.id in j.done || step.id in j.lost) continue
+            val lost = step.lostWhen ?: continue
+            if (holds(lost, j)) { j = j.copy(lost = j.lost + step.id); log("lost ${step.id}") }
+        }
+        // In a game whose chapters only go forward, a step done in a later chapter closes the
+        // chapters before it: their open steps are passed. Only steps that apply count.
+        if (book.chaptersClose) {
+            val jj = j
+            val furthest = book.steps.filter { it.id in jj.done && applies(it, jj) }.mapNotNull { chapterIndex[it.chapter] }.maxOrNull() ?: 0
+            for (step in book.steps) {
+                if (applies(step, j) && step.id !in j.done && step.id !in j.lost && step.id !in j.passed &&
+                    (chapterIndex[step.chapter] ?: furthest) < furthest) {
+                    j = j.copy(passed = j.passed + step.id)
+                    log("passed ${step.id} (its chapter is over)")
+                }
+            }
+        }
+        if (j != before) { journal = j; persist() }
+    }
+
+    /** A step whose dependant is finished is finished too, whether or not the engine ever showed
+     *  us the moment it happened: never a lost one. */
+    private fun imply(start: Journal): Journal {
+        var j = start
+        var implied = true
+        while (implied) {
+            implied = false
+            for (step in book.steps) {
+                if (step.id !in j.done) continue
+                for (need in step.needs.done) {
+                    if (need in j.done || need in j.lost) continue
+                    j = j.copy(done = j.done + need, passed = j.passed - need); implied = true
+                    log("done $need (implied by ${step.id})")
+                }
+            }
+        }
+        return j
+    }
+
+    // MARK: Conditions
+
+    /** A condition against the live reading and the journal: every key holds; `any`, `all`,
+     *  `not` combine; a fact or a branch is what the journal has settled. An empty one never holds. */
+    fun holds(c: HintBook.Condition, j: Journal = journal): Boolean {
+        if (c.isEmpty) return false
+        return c.inventoryHas.all { state.has(it) } &&
+            c.holds.all { it in state.inventoryIds } &&
+            c.vars.all { (k, v) -> state.value(k) == v } &&
+            (c.visitedRoom?.let { it in j.visitedRooms } ?: true) &&
+            (c.any.isEmpty() || c.any.any { holds(it, j) }) &&
+            c.all.all { holds(it, j) } &&
+            c.not.none { holds(it, j) } &&
+            (c.fact?.let { j.facts[it] == true } ?: true) &&
+            (c.branch?.let { b -> HintBook.branchRef(b)?.let { (fork, branch) -> j.forks[fork]?.branch == branch } ?: false } ?: true)
+    }
+
+    // MARK: The frontier
+
+    enum class ForkState(val raw: String) { Undecided("undecided"), Leaning("leaning"), Locked("locked"), Off("off") }
+
+    fun forkState(id: String): ForkState {
+        val f = journal.forks[id] ?: return ForkState.Undecided
+        if (f.branch == null) return ForkState.Off
+        return if (f.locked) ForkState.Locked else ForkState.Leaning
+    }
+
+    /** The branch a fork went down, if it has. */
+    fun branch(fork: HintBook.Fork): HintBook.Fork.Branch? =
+        journal.forks[fork.id]?.branch?.let { b -> fork.branches.firstOrNull { it.id == b } }
+
+    private fun applies(step: HintBook.Step, j: Journal = journal): Boolean {
+        step.forkBranch?.let { (fork, branch) -> if (j.forks[fork]?.branch != branch) return false }
+        step.appliesWhen?.let { if (!holds(it, j)) return false }
+        return true
+    }
+
+    /** Done, or passed with its chapter: nothing more to do there. */
+    private fun settled(id: String) = id in journal.done || id in journal.passed
+    private fun closed(id: String) = settled(id) || id in journal.lost
+
+    private val chapterIndex: Map<String, Int> by lazy {
+        HashMap<String, Int>().also { m -> book.chapters.forEachIndexed { i, c -> m.putIfAbsent(c.id, i) } }
+    }
+
+    /** How far into the Book the player has got, as a chapter index: the furthest chapter with a
+     *  finished step, or the first one not yet finished, whichever is later. */
+    private val reachedChapter: Int
+        get() {
+            val steps = book.steps.filter { applies(it) }
+            val furthestDone = steps.filter { settled(it.id) }.mapNotNull { chapterIndex[it.chapter] }.maxOrNull() ?: 0
+            val firstUnfinished = steps.firstOrNull { !closed(it.id) }?.let { chapterIndex[it.chapter] } ?: 0
+            return maxOf(furthestDone, firstUnfinished)
+        }
+
+    private fun reached(step: HintBook.Step, limit: Int): Boolean = chapterIndex[step.chapter]?.let { it <= limit } ?: true
+
+    /** Steps that apply, aren't finished or lost, within the chapters reached, in Book order. */
+    private val candidates: List<HintBook.Step>
+        get() { val limit = reachedChapter; return book.steps.filter { applies(it) && !closed(it.id) && reached(it, limit) } }
+
+    /** Steps whose requirements are met and that aren't finished, in Book order, within the
+     *  chapters the player has reached. */
+    val open: List<HintBook.Step>
+        get() = candidates.filter { step -> step.needs.done.all(::settled) && step.needs.inventory.all { state.has(it) } }
+
+    /** Steps that can never open: they need (directly or through others) a lost step. */
+    private val blocked: Set<String>
+        get() {
+            val out = HashSet<String>(); var grew = true
+            while (grew) {
+                grew = false
+                for (s in book.steps) {
+                    if (s.id in out || settled(s.id)) continue
+                    if (s.needs.done.any { it in journal.lost || it in out }) { out += s.id; grew = true }
+                }
+            }
+            return out
+        }
+
+    /** Why the player is off the routes the book covers, or null. Then there is no NEXT, and
+     *  nothing is asked of NudgeAI. */
+    val offRoute: String?
+        get() {
+            book.forks.firstOrNull { forkState(it.id) == ForkState.Off }?.let { return "fork ${it.id}" }
+            val blocked = this.blocked
+            val candidates = this.candidates
+            candidates.firstOrNull()?.let { if (it.id in blocked) return "${it.id} needs a lost step" }
+            if (open.isEmpty()) {
+                // (a lost step a finished step needed is moot: the player got past it some other way)
+                val needed = book.steps.filter { settled(it.id) }.flatMap { it.needs.done }.toSet()
+                book.steps.firstOrNull {
+                    applies(it) && !settled(it.id) && (it.id in blocked || (it.id in journal.lost && it.id !in needed))
+                }?.let { return "${it.id} is no longer possible" }
+            }
+            return null
+        }
+
+    /** What the server is told about the route: on, undecided (NEXT is the step that decides a
+     *  fork), or off. */
+    enum class Route(val raw: String) { On("on"), Undecided("undecided"), Off("off") }
+    val route: Route
+        get() {
+            if (offRoute != null) return Route.Off
+            val n = next
+            if (n != null && book.forks.any { it.decidedBy == n.id && forkState(it.id) == ForkState.Undecided }) return Route.Undecided
+            return Route.On
+        }
+
+    /** Room numbers decide; the names are only for people (and a fallback for a step authored
+     *  without numbers). */
+    fun isHere(step: HintBook.Step): Boolean {
+        if (step.where.rooms.isNotEmpty()) return state.room in step.where.rooms
+        if (step.where.names.isEmpty()) return true
+        return step.where.names.any { state.roomName.lowercase().contains(it.lowercase()) }
+    }
+
+    /** The most specific name the Book gives a step's place. */
+    fun place(step: HintBook.Step): String? = step.where.names.lastOrNull()
+
+    /** What the Book calls the room the player is standing in, if any step lives there. */
+    val hereName: String? get() = book.steps.firstOrNull { state.room in it.where.rooms }?.let(::place)
+
+    /** The open steps for the room the player is standing in. */
+    val here: List<HintBook.Step> get() = open.filter(::isHere)
+
+    /** The game proper has begun: a step is done, or the player is or has been somewhere the
+     *  Book knows (9 Nov 2026). */
+    val started: Boolean get() = journal.done.isNotEmpty() || inGame
+
+    /** The player isn't in control: a cutscene or the credits, or the game proper hasn't begun.
+     *  The one rule: the hint screen and the bulb's stuck timer both read it. */
+    val watching: Boolean get() = state.inCutscene || (state.room >= 0 && !started)
+
+    /** Standing, or having stood, in a room the Book knows. */
+    private val inGame: Boolean get() = (journal.visitedRooms + state.room).any { it in bookRooms }
+    private val bookRooms: Set<Int> by lazy { book.steps.flatMap { it.where.rooms }.toSet() }
+
+    /** Which hero the player is playing, in a game with several: the engine's ego actor, named by the Book. */
+    val playing: String? get() { val ego = state.vars["ego"] ?: return null; return book.characters.entries.firstOrNull { it.value == ego }?.key }
+
+    /** What to do next: the first open step here, else the first open anywhere. None off route. */
+    val next: HintBook.Step? get() = if (offRoute != null) null else here.firstOrNull() ?: open.firstOrNull()
+
+    /** Steps seen finished so far, in Book order (passed ones aren't: nobody saw them done). */
+    val finished: List<HintBook.Step> get() = book.steps.filter { applies(it) && it.id in journal.done }
+
+    val currentChapter: HintBook.Chapter?
+        get() { val first = open.firstOrNull()?.chapter; return book.chapters.firstOrNull { it.id == first } ?: book.chapters.lastOrNull() }
+
+    /** Finished chapters count in full; the current one by its finished steps (passed ones
+     *  count). Only steps in play count. For a fork that hasn't gone a way we cover, one branch's
+     *  worth of weight is held in reserve. */
+    val progress: Double
+        get() {
+            var earned = 0.0; var available = 0.0
+            val reserves = HashMap<String, MutableList<Double>>()
+            for (chapter in book.chapters) {
+                val all = book.steps.filter { it.chapter == chapter.id }
+                val steps = all.filter { applies(it) && it.id !in journal.lost }
+                if (steps.isEmpty()) {
+                    val forks = all.mapNotNull { it.forkBranch?.first }.toSet()
+                    if (all.isNotEmpty() && all.all { it.forkBranch != null } && forks.size == 1) reserves.getOrPut(forks.first()) { mutableListOf() } += chapter.weight
+                    continue
+                }
+                val finished = steps.count { settled(it.id) }
+                earned += chapter.weight * finished / steps.size
+                available += chapter.weight
+            }
+            for ((fork, weights) in reserves) if (forkState(fork) == ForkState.Undecided || forkState(fork) == ForkState.Off) available += weights.maxOrNull() ?: 0.0
+            return if (available > 0) minOf(1.0, earned / available) else 0.0
+        }
+
+    // MARK: Reveals and memory
+
+    /** What the hint screen has shown for a step, rung by rung. */
+    fun rungs(step: HintBook.Step): Journal.Rungs = journal.rungs[step.id] ?: Journal.Rungs()
+
+    /** NudgeAI answered: keep its words for the hint screen, and (nudges and hints, not the
+     *  answer) on the ladder the model reads so it never repeats itself. One write. */
+    fun record(text: String, step: HintBook.Step, rung: NudgeAI.Ask) {
+        var j = journal.copy(rungs = journal.rungs + (step.id to rungs(step).with(rung, text)))
+        if (rung != NudgeAI.Ask.Next) j = j.remembering(step.id, text)
+        journal = j
+        persist()
+    }
+
+    private fun persist() = recorder.persist()
+    private fun log(s: String) { runCatching { Log.i("hints", s) } }
+}

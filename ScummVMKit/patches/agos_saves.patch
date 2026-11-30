@@ -1,0 +1,394 @@
+--- a/engines/agos/agos.h
++++ b/engines/agos/agos.h
+@@ -238,6 +238,7 @@
+ #endif
+ 
+ class AGOSEngine : public Engine {
++	friend struct PtRoomProbe; // PointyClicky: read-only room probe (pt_room.cpp)
+ protected:
+ 	// List of Simon 1 DOS floppy SFX which use rhythm notes.
+ 	static const byte SIMON1_RHYTHM_SFX[];
+@@ -1406,6 +1407,22 @@
+ 
+ 	virtual void quickLoadOrSave();
+ 
++	// PointyClicky: ScummVM's save/load during play for Simon 1 and 2, through
++	// quickLoadOrSave (the original's own Ctrl/Alt+number quick save), with its
++	// message boxes turned into log lines (a hosted engine must not run a modal
++	// dialog). Allowed where the original allowed a quick save. The Feeble Files
++	// has its own (AGOSEngine_Feeble, through its Oracle).
++	bool _ptQuiet = false;            // no dialogs: the host reports the outcome
++	bool _ptQuickOk = false;          // what the last quickLoadOrSave achieved
++	bool ptQuickAllowed() const;
++	virtual void ptIdle() {}          // each turn of the wait for the player's input (Feeble)
++public:
++	bool canSaveGameStateCurrently(Common::U32String *msg = nullptr) override;
++	bool canLoadGameStateCurrently(Common::U32String *msg = nullptr) override;
++	Common::Error saveGameState(int slot, const Common::String &desc, bool isAutosave = false) override;
++	Common::Error loadGameState(int slot) override;
++protected:
++
+ 	byte *vc10_uncompressFlip(const byte *src, uint16 w, uint16 h);
+ 	byte *vc10_flip(const byte *src, uint16 w, uint16 h);
+ 
+@@ -2109,6 +2126,22 @@
+ 	AGOSEngine_Feeble(OSystem *system, const AGOSGameDescription *gd);
+ 	~AGOSEngine_Feeble() override;
+ 
++	// PointyClicky: The Feeble Files saves and loads during play too (saveload.cpp).
++	bool canSaveGameStateCurrently(Common::U32String *msg = nullptr) override;
++	bool canLoadGameStateCurrently(Common::U32String *msg = nullptr) override;
++	Common::Error saveGameState(int slot, const Common::String &desc, bool isAutosave = false) override;
++	Common::Error loadGameState(int slot) override;
++	bool ptCalm();
++	void ptStopWalking();
++	bool ptInOracle();
++	bool ptAtTitle();
++	bool ptLoadNow(int slot);
++	void ptIdle() override;
++	int _ptPendingLoad = 0;
++	void ptSaveSlots(Common::Array<int> &slots);
++	int ptNewSlot();
++	int ptSlotAt(int n, int count, int newSlot, const Common::Array<int> &slots);
++
+ 	void setupGame() override;
+ 	void setupOpcodes() override;
+ 	void setupVideoOpcodes(VgaOpcodeProc *op) override;
+--- a/engines/agos/input.cpp
++++ b/engines/agos/input.cpp
+@@ -202,6 +202,7 @@
+ 		_dragAccept = true;
+ 
+ 		while (!shouldQuit()) {
++			ptIdle();
+ 			if (isSimon2LanguageToggleKeyPressed()) {
+ 				refreshSimon2LanguageText();
+ 				continue;
+--- a/engines/agos/metaengine.cpp
++++ b/engines/agos/metaengine.cpp
+@@ -62,6 +62,10 @@
+ }
+ 
+ bool AGOS::AGOSEngine::hasFeature(EngineFeature f) const {
++	// PointyClicky: Simon 1 and 2 and The Feeble Files save and load during play (see saveload.cpp).
++	if ((f == kSupportsSavingDuringRuntime || f == kSupportsLoadingDuringRuntime) &&
++		(getGameType() == GType_SIMON1 || getGameType() == GType_SIMON2 || getGameType() == GType_FF))
++		return true;
+ 	return
+ 		(f == kSupportsReturnToLauncher);
+ }
+--- a/engines/agos/oracle.cpp
++++ b/engines/agos/oracle.cpp
+@@ -364,6 +364,39 @@
+ 	}
+ }
+ 
++// PointyClicky: the list shows every save there is, newest slot first, wherever
++// it sits (the app's saves don't fill slots 1, 2, 3... in order, and the original
++// stopped at the first gap), and a new save goes after the highest, never over one.
++void AGOSEngine_Feeble::ptSaveSlots(Common::Array<int> &slots) {
++	slots.clear();
++	for (int s = 255; s >= 1; s--)
++		if (_saveFileMan->exists(genSaveName(s)))
++			slots.push_back(s);
++}
++
++int AGOSEngine_Feeble::ptNewSlot() {
++	Common::Array<int> slots;
++	ptSaveSlots(slots);
++	if (slots.empty())
++		return 1;
++	if (slots[0] < 255)
++		return slots[0] + 1;
++	for (int s = 1; s <= 255; s++)
++		if (!_saveFileMan->exists(genSaveName(s)))
++			return s;
++	return 255;
++}
++
++// The list's rows counted as the original counted them: `count` saves, row n
++// from count (the first) down to 1, and count + 1 for the new save's row.
++int AGOSEngine_Feeble::ptSlotAt(int n, int count, int newSlot, const Common::Array<int> &slots) {
++	if (n == count + 1)
++		return newSlot;
++	if (n >= 1 && n <= count)
++		return slots[count - n];
++	return 0;
++}
++
+ void AGOSEngine_Feeble::listSaveGamesFeeble() {
+ 	char b[108];
+ 	Common::InSaveFile *in;
+@@ -371,7 +404,10 @@
+ 	int OK;
+ 	memset(b, 0, 108);
+ 
+-	maxFiles = countSaveGames() - 1;
++	Common::Array<int> slots;
++	ptSaveSlots(slots);
++	int newSlot = ptNewSlot();
++	maxFiles = slots.size();
+ 	j = maxFiles;
+ 	k = 1;
+ 	z = maxFiles;
+@@ -402,7 +438,7 @@
+ 		if (OK == 1) {
+ 			if (j == maxFiles + 1) {
+ 				showMessageFormat("\n");
+-				hyperLinkOn(j + 400);
++				hyperLinkOn(newSlot + 400);
+ 				setTextColor(116);
+ 				showMessageFormat(" %d. ", 1);
+ 				hyperLinkOff();
+@@ -411,14 +447,15 @@
+ 				j--;
+ 			}
+ 
+-			if (!(in = _saveFileMan->openForLoading(genSaveName(j))))
++			int slot = ptSlotAt(j, maxFiles, newSlot, slots);
++			if (!slot || !(in = _saveFileMan->openForLoading(genSaveName(slot))))
+ 				break;
+ 			in->read(b, 100);
+ 			delete in;
+ 		}
+ 
+ 		showMessageFormat("\n");
+-		hyperLinkOn(j + 400);
++		hyperLinkOn(ptSlotAt(j, maxFiles, newSlot, slots) + 400);
+ 		setTextColor(116);
+ 		if (k < 10)
+ 			showMessageFormat(" ");
+--- a/engines/agos/saveload.cpp
++++ b/engines/agos/saveload.cpp
+@@ -114,7 +114,139 @@
+ #ifdef ENABLE_AGOS2
+ void AGOSEngine_Feeble::quickLoadOrSave() {
+ 	// Quick loading and saving isn't possible in The Feeble Files or Puzzle Pack.
++}
++
++// PointyClicky: The Feeble Files saves and loads during play. The game itself
++// saves only from its Oracle: opening it (script 60) puts some of the room's
++// state aside, a save made there holds the state that way, and leaving the
++// Oracle (script 63) puts it back and enters the room again. A save made in
++// play is written the same way, so every save loads the same: in the Oracle's
++// own Load, or here, which then leaves the Oracle as the player would.
++static const int kPtOracleVars[][2] = { { 32, 240 }, { 83, 241 }, { 249, 242 }, { 251, 61 }, { 250, 62 } };
++
++// Where the player could open the Oracle (scripts 21 and 23): not in it, nor
++// where the game has switched it off (bits 77, 78), with the pointer up and the
++// game not waiting on a choice (a cutscene, a conversation, the title menu), and
++// no video playing.
++bool AGOSEngine_Feeble::ptCalm() {
++	return !_mouseHideCount && !_showPreposition && !_moviePlayer &&
++		!getBitFlag(99) && !getBitFlag(77) && !getBitFlag(78);
++}
++
++// Feeble walking (bit 11) stops where he is first, as the Oracle stops him (script 60).
++void AGOSEngine_Feeble::ptStopWalking() {
++	if (!getBitFlag(11))
++		return;
++	uint16 zone = readVariable(99);
++	stopAnimateSimon2(zone, 23);
++	_videoLockOut |= 0x40;
++	animate(4, zone, 23, 0, 0, 0);
++	_videoLockOut &= ~0x40;
++	waitForSync(1123);
++}
++
++// The Oracle open and waiting for the player: its own Load could be used now.
++bool AGOSEngine_Feeble::ptInOracle() {
++	return getBitFlag(99) && !_mouseHideCount && !_showPreposition && !_moviePlayer;
++}
++
++// The title menu waiting for a choice (script 91, bit 208), its LOAD GAME there.
++bool AGOSEngine_Feeble::ptAtTitle() {
++	return getBitFlag(208) && _showPreposition && !_mouseHideCount && !_moviePlayer && findBox(11);
++}
++
++bool AGOSEngine_Feeble::canSaveGameStateCurrently(Common::U32String *msg) {
++	return ptCalm();
++}
++
++// A load also where the Oracle's own Load would do it: in the Oracle, and from
++// the title (its LOAD GAME, then the load once the Oracle is up: ptIdle).
++bool AGOSEngine_Feeble::canLoadGameStateCurrently(Common::U32String *msg) {
++	return ptCalm() || ptInOracle() || ptAtTitle();
++}
++
++Common::Error AGOSEngine_Feeble::saveGameState(int slot, const Common::String &desc, bool isAutosave) {
++	if (!ptCalm() || slot < 1 || slot > 255)
++		return Common::Error(Common::kUnknownError, "not now");
++	ptStopWalking();
++	char name[108];
++	memset(name, 0, sizeof(name));
++	Common::strlcpy(name, desc.c_str(), 100);
++
++	// As the Oracle opens (script 60): the room's values aside, the Oracle's flags.
++	uint16 vars[ARRAYSIZE(kPtOracleVars)][2];
++	for (uint i = 0; i < ARRAYSIZE(kPtOracleVars); i++) {
++		vars[i][0] = readVariable(kPtOracleVars[i][0]);
++		vars[i][1] = readVariable(kPtOracleVars[i][1]);
++		writeVariable(kPtOracleVars[i][1], vars[i][0]);
++	}
++	writeVariable(32, 0);
++	writeVariable(83, 0);
++	writeVariable(249, 0);
++	static const int bits[] = { 75, 76, 81, 84, 86, 90, 91, 98, 99 };
++	bool was[ARRAYSIZE(bits)];
++	for (uint i = 0; i < ARRAYSIZE(bits); i++)
++		was[i] = getBitFlag(bits[i]);
++	setBitFlag(86, getBitFlag(76));
++	setBitFlag(76, false);
++	setBitFlag(81, false);
++	setBitFlag(84, false);
++	setBitFlag(90, false);
++	setBitFlag(91, false);
++	setBitFlag(98, false);
++	setBitFlag(75, true);
++	setBitFlag(99, true);
++
++	bool ok = saveGame(slot, name);
++
++	for (uint i = 0; i < ARRAYSIZE(kPtOracleVars); i++) {
++		writeVariable(kPtOracleVars[i][0], vars[i][0]);
++		writeVariable(kPtOracleVars[i][1], vars[i][1]);
++	}
++	for (uint i = 0; i < ARRAYSIZE(bits); i++)
++		setBitFlag(bits[i], was[i]);
++	if (!ok)
++		warning("PointyClicky: Failed to save game to file %s", genSaveName(slot).c_str());
++	return ok ? Common::kNoError : Common::kWritingFailed;
+ }
++
++Common::Error AGOSEngine_Feeble::loadGameState(int slot) {
++	if (slot < 1 || slot > 255 || !_saveFileMan->exists(genSaveName(slot)))
++		return Common::kReadingFailed;
++	if (ptAtTitle()) {
++		// LOAD GAME, as the player picks it (box 11: script 91 opens the Oracle).
++		HitArea *ha = findBox(11);
++		_lastHitArea = _lastHitArea3 = ha;
++		_ptPendingLoad = slot;
++		return Common::kNoError;
++	}
++	if (!ptCalm() && !ptInOracle())
++		return Common::Error(Common::kUnknownError, "not now");
++	return ptLoadNow(slot) ? Common::kNoError : Common::kReadingFailed;
++}
++
++bool AGOSEngine_Feeble::ptLoadNow(int slot) {
++	ptStopWalking();
++	if (!loadGame(genSaveName(slot))) {
++		warning("PointyClicky: Failed to load saved game from file %s", genSaveName(slot).c_str());
++		return false;
++	}
++	// The Oracle's Load (script 310): the save's CD for the voices. Then out of
++	// the Oracle and into the room (script 63), as the player leaves it.
++	off_checkCD();
++	Subroutine *sub = getSubroutineByID(63);
++	if (sub)
++		startSubroutine(sub);
++	return true;
++}
++
++void AGOSEngine_Feeble::ptIdle() {
++	if (_ptPendingLoad && ptInOracle()) {
++		int slot = _ptPendingLoad;
++		_ptPendingLoad = 0;
++		ptLoadNow(slot);
++	}
++}
+ #endif
+ 
+ // The function uses segments of code from the original game scripts
+@@ -124,18 +256,57 @@
+ // which aren't supported, and will not restore correctly:
+ // Various locations in Elvira 1/2 and Waxworks where saving
+ // was disabled
++// PointyClicky: where the original allowed a quick save (see below).
++bool AGOSEngine::ptQuickAllowed() const {
++	return !((getGameType() == GType_SIMON2 && _boxStarHeight == 200) ||
++		(getGameType() == GType_SIMON1 && (getFeatures() & GF_DEMO)) ||
++		_mouseHideCount || _showPreposition);
++}
++
++bool AGOSEngine::canSaveGameStateCurrently(Common::U32String *msg) {
++	return (getGameType() == GType_SIMON1 || getGameType() == GType_SIMON2) && ptQuickAllowed();
++}
++
++bool AGOSEngine::canLoadGameStateCurrently(Common::U32String *msg) {
++	return (getGameType() == GType_SIMON1 || getGameType() == GType_SIMON2) && ptQuickAllowed();
++}
++
++Common::Error AGOSEngine::saveGameState(int slot, const Common::String &desc, bool isAutosave) {
++	if (!canSaveGameStateCurrently() || slot < 1 || slot > 255)
++		return Common::Error(Common::kUnknownError, "not now");
++	_saveLoadType = 1;
++	_saveLoadSlot = slot;
++	memset(_saveLoadName, 0, sizeof(_saveLoadName));
++	Common::strlcpy(_saveLoadName, desc.c_str(), sizeof(_saveLoadName));
++	_ptQuiet = true;
++	quickLoadOrSave();
++	_ptQuiet = false;
++	return _ptQuickOk ? Common::kNoError : Common::kWritingFailed;
++}
++
++Common::Error AGOSEngine::loadGameState(int slot) {
++	if (!canLoadGameStateCurrently() || slot < 1 || slot > 255)
++		return Common::Error(Common::kUnknownError, "not now");
++	_saveLoadType = 2;
++	_saveLoadSlot = slot;
++	_ptQuiet = true;
++	quickLoadOrSave();
++	_ptQuiet = false;
++	return _ptQuickOk ? Common::kNoError : Common::kReadingFailed;
++}
++
+ void AGOSEngine::quickLoadOrSave() {
+ 	bool success;
+ 	Common::U32String buf;
++	_ptQuickOk = false;
+ 
+ 	// Disable loading and saving when it was not possible in the original:
+ 	// In overhead maps areas in Simon the Sorcerer 2
+ 	// In the floppy disk demo of Simon the Sorcerer 1
+ 	// In copy protection, conversations and cut scenes
+-	if ((getGameType() == GType_SIMON2 && _boxStarHeight == 200) ||
+-		(getGameType() == GType_SIMON1 && (getFeatures() & GF_DEMO)) ||
+-		_mouseHideCount || _showPreposition) {
++	if (!ptQuickAllowed()) {
+ 		buf = _("Quick load or save game isn't supported in this location");
++		if (_ptQuiet) { warning("PointyClicky: %s", buf.encode().c_str()); _saveLoadType = 0; return; }
+ 		GUI::MessageDialog dialog(buf);
+ 		dialog.runModal();
+ 		return;
+@@ -195,7 +366,10 @@
+ 			buf = Common::U32String::format(_("Failed to save game to file:\n\n%s"), filename.c_str());
+ 	}
+ 
+-	if (!success) {
++	_ptQuickOk = success;
++	if (_ptQuiet) {
++		if (!success) warning("PointyClicky: %s", buf.encode().c_str());
++	} else if (!success) {
+ 		GUI::MessageDialog dialog(buf);
+ 		dialog.runModal();
+ 
+--- a/engines/agos/script_ff.cpp
++++ b/engines/agos/script_ff.cpp
+@@ -449,7 +449,15 @@
+ 	// 132: save game
+ 	_noOracleScroll = 0;
+ 	enterSaveLoadScreen(true);
+-	saveUserGame(countSaveGames() + 1 - readVariable(55));
++	// PointyClicky: the row the chosen slot is on (listSaveGamesFeeble: the new
++	// save's row first, then every save, highest slot first).
++	Common::Array<int> slots;
++	ptSaveSlots(slots);
++	int row = 1;
++	for (uint i = 0; i < slots.size(); i++)
++		if (slots[i] == (int)readVariable(55))
++			row = 2 + i;
++	saveUserGame(row);
+ 	enterSaveLoadScreen(false);
+ }
+ 

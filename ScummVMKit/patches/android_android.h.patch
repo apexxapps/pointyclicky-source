@@ -1,0 +1,25 @@
+--- a/backends/platform/android/android.h
++++ b/backends/platform/android/android.h
+@@ -94,6 +94,22 @@
+ #endif
+ 
+ void *androidGLgetProcAddress(const char *name);
++
++// Host embedding (PointyClicky). When android_hosted is true the backend does
++// not own the app: scummvm_main() runs once per game session on one engine
++// thread for the life of the process (initBackend() is re-entered and the
++// backend's managers survive), the host's engine-thread jobs run at every event
++// poll (and keep running while paused), fatal errors are reported to the host
++// and the engine thread parked instead of abort()ing, and no on-screen controls,
++// virtual keyboard or OSD messages are shown (the host's Java side ignores them).
++extern bool android_hosted;
++typedef void (*AndroidHostErrorHandler)(const char *message);
++typedef void (*AndroidHostRunHandler)();
++extern AndroidHostErrorHandler android_hostErrorHandler;
++extern AndroidHostRunHandler android_hostRunHandler;
++// Hosted: an event into the backend's own queue, as a touch or a key from Android
++// would arrive (the keymapper sees it, unlike EventManager::pushEvent's). Any thread.
++void android_hostPushEvent(const Common::Event &event);
+ 
+ class OSystem_Android : public ModularGraphicsBackend, public ModularMixerBackend, Common::EventSource {
+ private:

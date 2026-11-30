@@ -1,0 +1,20 @@
+{
+  "game": "bladerunner",
+  "mood": "Los Angeles, 2019: smog-dark streets, neon orange and teal through the rain.",
+  "background": "#0D0B0A",
+  "panel": "#1F1916",
+  "raised": "#332822",
+  "edgeLight": "#5E4A3E",
+  "edgeDark": "#050403",
+  "text": "#F0E6DA",
+  "textOnAccent": "#2A1206",
+  "muted": "#B09E92",
+  "dim": "#6E5E54",
+  "accent": "#F27A2E",
+  "accentDark": "#A4461A",
+  "info": "#3EC6C6",
+  "infoDark": "#1A6868",
+  "good": "#8CD06B",
+  "bad": "#E4504A",
+  "extra": "#D864B8"
+}

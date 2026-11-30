@@ -1,0 +1,94 @@
+#!/bin/bash
+# Twin: tools/uxlint.sh. The UX lint's Android twin: the design language (docs/STYLE.md) over
+# the Kotlin, run by Gradle before every build (app/build.gradle.kts, preBuild).
+#
+# Only design/ and components/ may touch the pixel, draw shapes, pick colours or size type.
+# Every other Kotlin file lays out through the grid words in design/Grid.kt and the
+# components, so a screen cannot drift off the one resolution. The art itself is the iOS
+# app's (PointyClicky/Resources), sized by the iOS lint.
+#
+#   android/tools/uxlint.sh        # from android/, or Gradle
+set -u
+cd "$(dirname "$0")/.."
+src=app/src/main/java/app/apexx/pointyclicky
+fail=0
+check() {   # check <file> <pattern> <message>: each hit an error, comments aside
+  local out
+  out=$(grep -nE "$2" "$1" | grep -vE '^[0-9]+:\s*(//|\*|/\*)') || return 0
+  while IFS=: read -r n _; do echo "e: $1:$n: UX lint: $3"; done <<< "$out"
+  return 1
+}
+
+# Screens, play, hints, app: no pixel, no numbers, no system drawing.
+while IFS= read -r f; do
+  check "$f" 'LocalPx|\bpx \*|\* px\b|\bpx\)|\bpx,' "the pixel belongs to design/; use Modifier.pad(), pixels(), PixelVStack, PixelSpacer" || fail=1
+  check "$f" '[0-9]\.(dp|sp)\b|\.toDp\(|\.toPx\(' "a length in dp or sp; use the grid words (Space, pad, pixels)" || fail=1
+  check "$f" '(^|[^A-Za-z.])(Row|Column)\s*\(' "a plain Row/Column has no grid spacing; use PixelVStack / PixelHStack" || fail=1
+  check "$f" 'LazyVerticalGrid|GridCells' "use PixelColumns for a grid" || fail=1
+  check "$f" '(^|[^A-Za-z])Spacer\(' "use PixelSpacer(Space.x)" || fail=1
+  check "$f" 'RectangleShape|RoundedCornerShape|CircleShape|drawRect|drawCircle|Canvas\(|\.blur\(|\.shadow\(|\.border\(' "shapes are drawn in design/ and components/ (PixelRule, NotchedRect)" || fail=1
+  check "$f" '(^|[^A-Za-z])Text\(|BasicText\(|fontSize|FontFamily|MaterialTheme|Icons\.' "type goes through PixelText; icons through PixelIcon" || fail=1
+  check "$f" 'Palette\.|Color\(0x|Color\.(Black|White|Gray|Red|Blue|Green|Yellow)|\.copy\(alpha|\.alpha\(' "colour comes from theme.; dimming is Overlay or GlassLabel" || fail=1
+done < <(find "$src" -name '*.kt' -not -path '*/design/*' -not -path '*/components/*')
+
+# Components draw at the pixel, but every length has a name: a Space token or the
+# component's own named size, never a bare number times the pixel.
+while IFS= read -r f; do
+  check "$f" '\bpx \* \(?[0-9]|[0-9]+f? \* px\b' "name it: px * Space.x, or a named size on the component" || fail=1
+done < <(find "$src/components" -name '*.kt')
+
+# Nowhere at all: curves and blur, system icons.
+while IFS= read -r f; do
+  # Pixel shapes draw hard pixels, and an outline strokes its fill's own path, as SwiftUI's
+  # `shape.stroke` on the same Shape (Twin's mapping): a stroke on a recomputed, inset staircase
+  # let the tab bar's lit fill show outside its outline on the studio's Pixel (27 Nov 2026).
+  if [ "$f" != "$src/design/Pixel.kt" ]; then
+    check "$f" 'drawPath\(|drawscope\.Stroke|[^A-Za-z]Stroke\(' "pixel shapes draw through pixelFill / pixelOutline (design/Pixel.kt): hard pixels, the outline on the fill's own path" || fail=1
+  fi
+  # pixelOutline's path is a named shape the same file fills (`val shape = …; pixelFill(shape, …);
+  # pixelOutline(shape, …)`), or the line says iOS strokes that Shape padded (`// iOS pads it`).
+  while IFS=: read -r n line; do
+    case "$line" in *"// iOS pads it"*) continue;; esac
+    name=$(sed -nE 's/.*pixelOutline\(([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*,.*/\1/p' <<< "$line")
+    if [ -z "$name" ] || ! grep -qE "pixelFill\($name[[:space:]]*," "$f"; then
+      echo "e: $f:$n: UX lint: an outline strokes the fill's own path (a named shape given to pixelFill too), never one recomputed for it; iOS's padded strokes say \`// iOS pads it\`"; fail=1
+    fi
+  done < <(grep -nE 'pixelOutline\(' "$f" | grep -vE '^[0-9]+:\s*(//|\*|/\*)' | grep -v 'fun DrawScope.pixelOutline')
+  check "$f" 'RoundedCornerShape|CircleShape|drawCircle|\.blur\(' "no curves, no blur: every corner is notched (STYLE.md: Shapes)" || fail=1
+  check "$f" 'Icons\.|material\.icons|painterResource\(android\.R' "no system icons: draw it on the 12x12 sheet" || fail=1
+  # Work that must outlive the screen (iOS's `Task { }` from a button) never runs in a composable's
+  # scope, which dies with the view: the private download died that way on the studio's Pixel (27 Nov 2026).
+  # Only scopes this file remembers (`val x = rememberCoroutineScope()`): a process-wide object's own
+  # scope (Library's, DevLaunch's) is the twin of Task { } there and is fine.
+  # (The launch's line and the three after it, so a block written over several lines is read too.)
+  hits=$(awk -v F="$f" '
+    { line[NR] = $0
+      if (match($0, /val [A-Za-z_]+ = (androidx\.compose\.runtime\.)?rememberCoroutineScope\(\)/)) {
+        d = substr($0, RSTART + 4); sub(/ .*/, "", d); remembered[d] = 1
+      } }
+    END {
+      for (i = 1; i <= NR; i++) {
+        hit = 0
+        for (n in remembered) { re = "(^|[^A-Za-z_.])" n "\\.launch"; if (line[i] ~ re) hit = 1 }
+        if (!hit || line[i] ~ /^[ \t]*\/\//) continue
+        s = line[i] " " line[i+1] " " line[i+2] " " line[i+3]
+        if (s ~ /(Installer|Upgrades|GOGAccount|gog|mt32|MT32|MT32Harvest|Addons|Extras|FolderCheck|Feed|Plus|ReviewAsk|OldSaves|Downloader|Downloads)\.[a-zA-Z]+\(/ ||
+            s ~ /(resetToFreshInstall|resetProgress|startNewGame|p\.buy|p\.restore)\(/)
+          print F ":" i ": " line[i]
+      }
+    }' "$f")
+  if [ -n "$hits" ]; then
+    echo "$hits"; echo "  -> work that outlives the screen goes in AppWork.launch(\"what\") { }, never a composable's scope"; fail=1
+  fi
+done < <(find "$src" -name '*.kt')
+
+# A shape that follows the screen's corners follows its real outline (Display.getShape(), API 34+),
+# the reported radius only as the fallback beneath: a Pixel's corner is no circle, and the radius's
+# circle sat off the glass along the whole curve (the studio's Pixel, 27 Nov 2026; Twin's corner row).
+while IFS= read -r f; do
+  if ! grep -E '\.shape\??\.path|getShape\(\)' "$f" | grep -qvE '^\s*(//|\*|/\*)'; then
+    echo "e: $f: UX lint: getRoundedCorner alone draws a circle; read the display's outline (display.shape, GlassCorner.of) and keep the radius for below API 34"; fail=1
+  fi
+done < <(grep -rlE 'getRoundedCorner\(' "$src" --include='*.kt')
+[ $fail -eq 0 ] && echo "UX lint: clean"
+exit $fail

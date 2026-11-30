@@ -1,0 +1,13 @@
+diff --git a/backends/platform/ios7/ios7_app_delegate.h b/backends/platform/ios7/ios7_app_delegate.h
+index fb5ac997..64eabd56 100644
+--- a/backends/platform/ios7/ios7_app_delegate.h
++++ b/backends/platform/ios7/ios7_app_delegate.h
+@@ -31,6 +31,8 @@
+ 
+ + (iOS7AppDelegate *)iOS7AppDelegate;
+ + (iPhoneView *)iPhoneView;
++/// Host embedding: the view returned by +iPhoneView when the app delegate is not ours.
+++ (void)setHostView:(iPhoneView *)view;
+ 
+ #if TARGET_OS_IOS
+ + (UIInterfaceOrientation)currentOrientation;

@@ -1,0 +1,44 @@
+diff --git a/engines/bladerunner/script/scene/nr07.cpp b/engines/bladerunner/script/scene/nr07.cpp
+--- a/engines/bladerunner/script/scene/nr07.cpp
++++ b/engines/bladerunner/script/scene/nr07.cpp
+@@ -301,7 +301,19 @@
+ 	Actor_Face_Object(kActorMcCoy, "VASE", true);
+ 	if (Actor_Query_Is_In_Current_Set(kActorDektora)) {
+ 		if (!Actor_Clue_Query(kActorMcCoy, kClueDektoraInterview3)) {
++#if BLADERUNNER_ORIGINAL_BUGS
+ 			Actor_Clue_Acquire(kActorMcCoy, kClueDektoraInterview3, true, -1);
++#else
++			// PointyClicky (bugs.scummvm.org #12599, "Dektora interview clue ... even if you did
++			// not click on the vase"): kClueDektoraInterview3 is the recording of McCoy, in his fan's
++			// voice, admiring the flowers (3600) and Dektora's answer about them (550). Once McCoy
++			// has said he's from the LPD, the scene below plays only "Please don't touch that" and
++			// "Hmph", so the KIA got a conversation that never took place. Acquire it only when it
++			// is actually spoken.
++			if (!Game_Flag_Query(kFlagNR07McCoyIsCop)) {
++				Actor_Clue_Acquire(kActorMcCoy, kClueDektoraInterview3, true, -1);
++			}
++#endif // BLADERUNNER_ORIGINAL_BUGS
+ 			int friendliness = Actor_Query_Friendliness_To_Other(kActorDektora, kActorMcCoy);
+ 			if (friendliness > 50) {
+ 				Actor_Modify_Friendliness_To_Other(kActorDektora, kActorMcCoy, 2);
+diff --git a/engines/bladerunner/script/scene/rc02.cpp b/engines/bladerunner/script/scene/rc02.cpp
+--- a/engines/bladerunner/script/scene/rc02.cpp
++++ b/engines/bladerunner/script/scene/rc02.cpp
+@@ -407,7 +407,17 @@
+ 
+ 			Actor_Says(kActorMcCoy, 4805, 11);
+ 			Actor_Face_Actor(kActorRunciter, kActorMcCoy, true);
++#if BLADERUNNER_ORIGINAL_BUGS
+ 			if (Game_Flag_Query(kFlagRC02RunciterTalk2)) {
++#else
++			// PointyClicky (bugs.scummvm.org #12599, Runciter in Act 4): his parting line is calm (720)
++			// after a plain talk and frightened (730) after McCoy has pulled his gun on him. A talk
++			// first and the gun after left both flags set, and the talk's flag won: the calm line,
++			// from a man McCoy has just held at gunpoint. The gun takes precedence now.
++			if (Game_Flag_Query(kFlagRC02RunciterTalk2)
++			 && !Game_Flag_Query(kFlagRC02RunciterTalkWithGun)
++			) {
++#endif // BLADERUNNER_ORIGINAL_BUGS
+ 				Actor_Says(kActorRunciter, 720, 15);
+ 			} else {
+ 				Actor_Says(kActorRunciter, 730, 14);

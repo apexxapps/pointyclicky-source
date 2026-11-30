@@ -1,0 +1,20 @@
+{
+  "game": "grim",
+  "mood": "Rubacava after dark: deep teal shadows, marigold for the Day of the Dead's flowers, Manny's bone white for words.",
+  "background": "#0C1414",
+  "panel": "#142424",
+  "raised": "#1F3634",
+  "edgeLight": "#3E6A64",
+  "edgeDark": "#050909",
+  "text": "#F4EFE0",
+  "textOnAccent": "#2A1406",
+  "muted": "#9FB5AE",
+  "dim": "#5E7671",
+  "accent": "#F2A03D",
+  "accentDark": "#A45E12",
+  "info": "#D9C27A",
+  "infoDark": "#7C6A2E",
+  "good": "#8CD06B",
+  "bad": "#E0584A",
+  "extra": "#C76BA8"
+}

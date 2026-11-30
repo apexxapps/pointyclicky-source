@@ -1,0 +1,30 @@
+--- a/backends/platform/android/events.cpp
++++ b/backends/platform/android/events.cpp
+@@ -1476,11 +1476,26 @@
+ 			dynamic_cast<AndroidGraphicsManager *>(_graphicsManager)->syncVirtkeyboardState(_virtkeybd_on);
+ 		}
+ 
+-		if (JNI::pause) {
++		if (JNI::pause && android_hosted) {
++			// Hosted: the host's engine-thread jobs (save listings, state)
++			// keep working while paused, as iOS's suspendLoop does; then take
++			// the wake-up setPause(false) posted for this thread.
++			while (JNI::pause) {
++				if (android_hostRunHandler)
++					android_hostRunHandler();
++				delayMillis(100);
++			}
++			sem_wait(&JNI::pause_sem);
++		} else if (JNI::pause) {
+ 			LOGD("main thread going to sleep");
+ 			sem_wait(&JNI::pause_sem);
+ 			LOGD("main thread woke up");
+ 		}
++
++		// Hosted: the host's queued work for the engine thread (save, load,
++		// list saves, state reads), between two frames, where the GMM runs them.
++		if (android_hosted && android_hostRunHandler)
++			android_hostRunHandler();
+ 	}
+ 
+ 	_event_queue_lock->lock();

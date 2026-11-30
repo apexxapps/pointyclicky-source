@@ -1,0 +1,20 @@
+{
+  "game": "tlj",
+  "mood": "Newport in the rain: Stark's wet blues, April's warm orange, parchment words.",
+  "background": "#0B1018",
+  "panel": "#16202E",
+  "raised": "#233246",
+  "edgeLight": "#3F5A78",
+  "edgeDark": "#04070B",
+  "text": "#F1EBDD",
+  "textOnAccent": "#24120A",
+  "muted": "#9AAAC0",
+  "dim": "#5B6A80",
+  "accent": "#F08A4B",
+  "accentDark": "#9E4E1E",
+  "info": "#7FD0C8",
+  "infoDark": "#2F6E68",
+  "good": "#94D06A",
+  "bad": "#E05656",
+  "extra": "#B98AE0"
+}

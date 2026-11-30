@@ -1,0 +1,184 @@
+#!/bin/bash
+# The only way ScummVMKit/lib/*.a are built: a pristine ScummVM v2026.4.0,
+# every ScummVMKit/patches/*.patch in PATCHES order, the room adapters, then
+# ScummVMKit/build-lib.sh for the simulator and the device, checked, and copied
+# into ScummVMKit/lib (and include/config.h).
+#
+#   tools/build-scummvmkit.sh [work-dir]         # full build (~15 min)
+#   tools/build-scummvmkit.sh --tree-only [dir]  # stop after the patched tree
+#   tools/build-scummvmkit.sh --check-headers [dir]  # the patched tree, then
+#             ScummVMKit/include's copies brought back to it; no compile
+#             (for bridge-only work, e.g. a new reader's headers)
+#
+# work-dir must not exist (default ~/Developer/pointyclicky-build/kit-<date>):
+# every build starts from a fresh extract, never from a tree something else has
+# touched. Never build from ~/Developer/pointyclicky-build/scummvm: that shared
+# tree went stale in Nov 2026 and shipped libraries missing committed patches.
+#
+#   TARBALL   the v2026.4.0 source tarball (default: the copy below; downloaded
+#             from GitHub if missing). Its sha256 is checked either way.
+#   DEPS_ROOT codec libs from ScummVMKit/build-deps.sh, as <root>/{sim,dev}
+#             (default: the set the libraries have been built with since 11 Nov;
+#             built fresh into the work dir if that folder is gone).
+set -euo pipefail
+
+KIT=$(cd "$(dirname "$0")/../ScummVMKit" && pwd)
+BUILD_ROOT=$HOME/Developer/pointyclicky-build
+TARBALL=${TARBALL:-$BUILD_ROOT/tlj-fix/scummvm-v2026.4.0.tar.gz}
+TARBALL_URL=https://github.com/scummvm/scummvm/archive/refs/tags/v2026.4.0.tar.gz
+TARBALL_SHA256=e9615bad3794121be740aef7270fe3bec75e9b372fbaadaf8a07bb8fe2aa016a
+DEPS_ROOT=${DEPS_ROOT:-$BUILD_ROOT/mi1wma/deps}
+
+# Every patch, in the order applied. grim_edition.patch is written on top of
+# grim_mouse.patch (it edits Grim Mouse's own files), so grim_mouse comes
+# first; the rest apply to the pristine tree on their own and in any order
+# (checked 17 Nov 2026), alphabetical here. The android_* patches are Android's
+# hosted mode (26 Nov 2026): they touch only the Android backend and configure's
+# Android branch, so the iOS libraries are the same with or without them; one
+# list, one tree, for both (tools/build-scummvmkit-android.sh). A patch in patches/ that is not
+# listed, or listed and missing, stops the build: add a new one where it belongs.
+PATCHES=(
+  grim_mouse.patch
+  grim_edition.patch
+  grim_fixes.patch
+  grim_host_save.patch
+  agos_saves.patch
+  android_ScummVM.java.patch
+  android_android.cpp.patch
+  android_android.h.patch
+  android_configure.patch
+  android_events.cpp.patch
+  android_jni-android.cpp.patch
+  base_main_engine_in_run.patch
+  bladerunner_fixes.patch
+  dreamweb_saves.patch
+  gui_dialog.cpp.patch
+  gui_dialog.h.patch
+  input.cpp.patch
+  ios7_app_delegate.h.patch
+  ios7_app_delegate.mm.patch
+  ios7_common.h.patch
+  ios7_osys_events.cpp.patch
+  ios7_osys_main.cpp.patch
+  ios7_osys_main.h.patch
+  ios7_osys_video.mm.patch
+  ios7_video.h.patch
+  ios7_video.mm.patch
+  module.mk.patch
+  mt32_lcd_off.patch
+  pt_state.patch
+  saveload.cpp.patch
+  script.cpp.patch
+  scumm.cpp.patch
+  scumm.h.patch
+  scumm_cd_restore.patch
+  scumm_cursor_empty.patch
+  scumm_se_repeated_speech.patch
+  soundse_wma.patch
+  stark_fixes.patch
+  string.cpp.patch
+  tinsel_host_save.patch
+)
+
+die() { echo "build-scummvmkit: $*" >&2; exit 1; }
+
+# ScummVMKit/include holds copies of the engines' headers, for the bridge's
+# readers to compile against. Each is brought back to the patched tree's own
+# (include/<path> is <tree>/<path>, or <tree>/engines/<path> for an engine's
+# folder), so a patch that changes a header can't leave the bridge reading a
+# stale layout. config.h is the build's, below. A copy the tree hasn't got is named.
+sync_headers() {
+  local src=$1 rel tree changed=0
+  while IFS= read -r rel; do
+    [ "$rel" = config.h ] && continue
+    if [ -f "$src/$rel" ]; then tree=$src/$rel
+    elif [ -f "$src/engines/$rel" ]; then tree=$src/engines/$rel
+    else echo "include/$rel: not in the tree (left as it is)"; continue; fi
+    cmp -s "$tree" "$KIT/include/$rel" || { cp "$tree" "$KIT/include/$rel"; echo "include/$rel brought back to the tree"; changed=1; }
+  done < <(cd "$KIT/include" && find . -type f -name '*.h' | sed 's|^\./||' | sort)
+  [ $changed = 1 ] || echo "include/: every copy matches the tree"
+}
+
+tree_only=0 check_headers=0
+if [ "${1:-}" = "--tree-only" ]; then tree_only=1; shift; fi
+if [ "${1:-}" = "--check-headers" ]; then tree_only=1; check_headers=1; shift; fi
+WORK=${1:-$BUILD_ROOT/kit-$(date +%Y%m%d-%H%M%S)}
+[ -e "$WORK" ] && die "$WORK already exists; give a new folder (every build starts clean)"
+
+# The patch list and patches/ must agree exactly.
+listed=$(printf '%s\n' "${PATCHES[@]}" | sort)
+present=$(cd "$KIT/patches" && ls -1 *.patch | sort)
+if [ "$listed" != "$present" ]; then
+  diff <(echo "$listed") <(echo "$present") | sed 's/^</  listed, not in patches\/:/; s/^>/  in patches\/, not listed:/' | grep '^ ' >&2 || true
+  die "PATCHES in $0 does not match ScummVMKit/patches/"
+fi
+
+mkdir -p "$WORK"
+WORK=$(cd "$WORK" && pwd)
+echo "work dir: $WORK"
+
+# 1. Pristine source.
+if [ ! -f "$TARBALL" ]; then
+  TARBALL=$WORK/scummvm-v2026.4.0.tar.gz
+  echo "downloading $TARBALL_URL"
+  curl -fL -o "$TARBALL" "$TARBALL_URL"
+fi
+sum=$(shasum -a 256 "$TARBALL" | cut -d' ' -f1)
+[ "$sum" = "$TARBALL_SHA256" ] || die "$TARBALL: sha256 $sum, expected $TARBALL_SHA256"
+tar xzf "$TARBALL" -C "$WORK"
+mv "$WORK/scummvm-2026.4.0" "$WORK/scummvm"
+SRC=$WORK/scummvm
+# git apply inside someone else's git work tree would take paths from that tree's root.
+if git -C "$SRC" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  die "$SRC is inside a git work tree; use a work dir outside any repository"
+fi
+
+# 2. Every patch, no fuzz, no partial applies: any failure stops here.
+for p in "${PATCHES[@]}"; do
+  (cd "$SRC" && git apply "$KIT/patches/$p") || die "$p does not apply (after: ${applied:-nothing})"
+  applied="${applied:+$applied }$p"
+  echo "patched $p"
+done
+find "$SRC" \( -name '*.rej' -o -name '*.orig' \) | grep -q . && die "stray .rej/.orig files in $SRC"
+
+# 3. The room adapters (pt_room.cpp + module.mk line + header.diff per engine).
+"$KIT/rooms/apply.sh" "$SRC"
+
+if [ $check_headers = 1 ]; then sync_headers "$SRC"; fi
+if [ $tree_only = 1 ]; then echo "tree ready: $SRC"; exit 0; fi
+
+# 4. Codec libraries.
+if [ ! -f "$DEPS_ROOT/sim/lib/libFLAC.a" ] || [ ! -f "$DEPS_ROOT/dev/lib/libFLAC.a" ]; then
+  echo "no codec libs in $DEPS_ROOT: building them (build-deps.sh)"
+  "$KIT/build-deps.sh" sim "$WORK" > "$WORK/deps-sim.log" 2>&1 || die "build-deps.sh sim failed (see $WORK/deps-sim.log)"
+  "$KIT/build-deps.sh" dev "$WORK" > "$WORK/deps-dev.log" 2>&1 || die "build-deps.sh dev failed (see $WORK/deps-dev.log)"
+  DEPS_ROOT=$WORK/deps
+fi
+
+# 5. Both libraries, into the work dir first (ScummVMKit/lib is only touched
+#    once both are built and checked). build-lib.sh writes config.h to out/../include.
+mkdir -p "$WORK/out" "$WORK/include"
+for t in sim dev; do
+  echo "building $t (log: $WORK/lib-$t.log)"
+  DEPS=$DEPS_ROOT/$t "$KIT/build-lib.sh" $t "$SRC" "$WORK/build-$t" "$WORK/out" > "$WORK/lib-$t.log" 2>&1 \
+    || { tail -20 "$WORK/lib-$t.log" >&2; die "build-lib.sh $t failed (see $WORK/lib-$t.log)"; }
+done
+
+# 6. The guards that once went missing must be in both.
+# (nm's output is captured first: `nm | grep -q` under pipefail fails on SIGPIPE.)
+for lib in "$WORK"/out/libscummvm-ios-arm64.a "$WORK"/out/libscummvm-iossim-arm64.a; do
+  syms=$(nm -A "$lib" 2>/dev/null || true)
+  grep -q 'ios7_osys_events.o:.*glReadPixels' <<<"$syms" \
+    || die "$lib: ios7_osys_events.o has no glReadPixels (3D host-screenshot guard)"
+  grep -q 'pt_state.o:.*instantiateScummFile' <<<"$syms" \
+    || die "$lib: pt_state.o does not reference instantiateScummFile"
+  grep -q 'hotspotman.o:' <<<"$syms" \
+    || die "$lib: no Grim Mouse (hotspotman.o)"
+done
+
+# 7. Into the kit.
+cp "$WORK/out/libscummvm-ios-arm64.a" "$WORK/out/libscummvm-iossim-arm64.a" "$KIT/lib/"
+cmp -s "$WORK/include/config.h" "$KIT/include/config.h" || { cp "$WORK/include/config.h" "$KIT/include/config.h"; echo "include/config.h changed"; }
+sync_headers "$SRC"
+ls -la "$KIT/lib"
+echo "done: $WORK"

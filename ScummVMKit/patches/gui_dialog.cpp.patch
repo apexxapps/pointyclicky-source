@@ -1,0 +1,19 @@
+diff --git a/gui/dialog.cpp b/gui/dialog.cpp
+index b6cbe9db..0db7866a 100644
+--- a/gui/dialog.cpp
++++ b/gui/dialog.cpp
+@@ -59,7 +59,14 @@ Dialog::Dialog(const Common::String &name)
+ 	_result = -1;
+ }
+ 
++bool g_hostSuppressModalDialogs = false;   // PointyClicky, see dialog.h
++
+ int Dialog::runModal() {
++	if (g_hostSuppressModalDialogs) {
++		warning("GUI: modal dialog suppressed (hosted engine)");
++		return 1;
++	}
++
+ 	// Open up
+ 	open();
+ 

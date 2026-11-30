@@ -1,0 +1,15 @@
+diff --git a/audio/softsynth/mt32.cpp b/audio/softsynth/mt32.cpp
+index bc927411..72c3e10d 100644
+--- a/audio/softsynth/mt32.cpp
++++ b/audio/softsynth/mt32.cpp
+@@ -143,6 +143,10 @@ public:
+ 		error("MT32emu: Init Error - Missing PCM ROM image");
+ 	}
+ 	void showLCDMessage(const char *message) override {
++		// PointyClicky: the synth's LCD is not part of the game. Nothing of
++		// ours goes over the picture that the player did not ask for.
++		if (true)
++			return;
+ 		// Don't show messages that are only spaces, e.g. the first
+ 		// message in Operation Stealth.
+ 		bool isOnlySpaces = true;

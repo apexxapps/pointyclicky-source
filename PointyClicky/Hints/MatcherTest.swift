@@ -1,0 +1,115 @@
+// Android: hints/MatcherTest.kt (and the JUnit HintMatcherTest) (android/app/src/main/java/app/apexx/pointyclicky/)
+#if DEBUG
+import Foundation
+
+/// `-matcher-test` (and `-sync-test`, beside the save sync's cases): the hint
+/// matcher against walkthroughs/engine/matcher-cases.json, the cases its Python
+/// twin (walkthroughs/engine/matcher.py) runs too, so the two can't drift: the
+/// walkthrough engine proves books through the twin, and the app must decide the
+/// same. Read from the Mac's checkout (the simulator can; a phone can't, and says
+/// so). Each case's readings go through the Recorder and the matcher as a game's
+/// do. Writes Documents/matcher-test.txt, ending "ALL PASS" or what failed.
+@MainActor
+enum MatcherTest {
+    static func run() {
+        var log: [String] = []
+        defer {
+            try? log.joined(separator: "\n").write(to: Paths.documents.appendingPathComponent("matcher-test.txt"), atomically: true, encoding: .utf8)
+            NSLog("matcher-test: %@", log.last ?? "-")
+        }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("walkthroughs/engine/matcher-cases.json")
+        guard let data = try? Data(contentsOf: file),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let books = root["books"] as? [String: Any], let cases = root["cases"] as? [[String: Any]] else {
+            log.append("FAILED: the cases aren't readable at \(file.path)")
+            return
+        }
+        var ran = 0, failed = 0
+        for c in cases where (c["modes"] as? [String] ?? ["2"]).contains("2") {
+            ran += 1
+            let name = c["name"] as? String ?? "?"
+            var problems: [String] = []
+            defer {
+                if problems.isEmpty { log.append("ok   \(name)") } else { failed += 1; log.append("FAIL \(name)"); log += problems.map { "     \($0)" } }
+            }
+            let bookJSON = (c["book"] as? String).flatMap { books[$0] } ?? c["book"]
+            guard let bookJSON, let bookData = try? JSONSerialization.data(withJSONObject: bookJSON) else { problems.append("no book"); continue }
+            let book: HintBook
+            do { book = try JSONDecoder().decode(HintBook.self, from: bookData) } catch { problems.append("the book doesn't decode: \(error)"); continue }
+            var journal = Journal()
+            if let j = c["journal"], let jd = try? JSONSerialization.data(withJSONObject: j) {
+                guard let decoded = try? JSONDecoder().decode(Journal.self, from: jd) else { problems.append("the journal doesn't decode"); continue }
+                journal = decoded
+            }
+            let recorder = Recorder(game: "matcher-test", reading: journal)
+            let m = HintMatcher(book: book, recorder: recorder)
+            for (i, r) in (c["readings"] as? [[String: Any]] ?? []).enumerated() {
+                let s = state(r)
+                recorder.observe(s)           // the Recorder folds each reading in first, as in a game
+                m.update(s)
+                problems += compare(m, r["expect"] as? [String: Any] ?? [:], "reading \(i + 1)")
+            }
+            problems += compare(m, c["expect"] as? [String: Any] ?? [:], "at the end")
+        }
+        log.append("\(ran) cases: " + (failed == 0 ? "ALL PASS" : "\(failed) failed"))
+    }
+
+    private static func state(_ r: [String: Any]) -> GameState {
+        var s = GameState()
+        s.room = r["room"] as? Int ?? -1
+        s.roomName = r["roomName"] as? String ?? ""
+        s.inventory = r["inventory"] as? [String] ?? []
+        s.inventoryIds = r["inventoryIds"] as? [Int] ?? []
+        s.inCutscene = r["inCutscene"] as? Bool ?? false
+        s.vars = r["values"] as? [String: Int] ?? [:]          // value(of:) reads a named key first
+        return s
+    }
+
+    /// What the twin's `summary()` gives, compared key by key with what the case expects.
+    private static func compare(_ m: HintMatcher, _ expect: [String: Any], _ when: String) -> [String] {
+        var out: [String] = []
+        func ids(_ x: Any?) -> [String] { x as? [String] ?? [] }
+        func note(_ k: String, _ got: Any, _ want: Any) { out.append("\(when): \(k) is \(got), expected \(want)") }
+        for (k, want) in expect {
+            switch k {
+            case "next":
+                let got = m.next?.id
+                if got != (want as? String) { note(k, got ?? "null", want) }
+            case "open":
+                let got = m.open.map(\.id)
+                if got != ids(want) { note(k, got, want) }
+            case "done", "lost", "passed", "finished":
+                let got: Set<String> = switch k {
+                case "done": m.journal.done
+                case "lost": m.journal.lost
+                case "passed": m.journal.passed
+                default: Set(m.finished.map(\.id))
+                }
+                if got != Set(ids(want)) { note(k, got.sorted(), want) }
+            case "progress":
+                let w = (want as? NSNumber)?.doubleValue ?? -1
+                if abs(m.progress - w) >= 0.001 { note(k, m.progress, want) }
+            case "offRoute":
+                if (m.offRoute != nil) != (want as? Bool) { note(k, m.offRoute ?? "nil", want) }
+            case "route":
+                if m.route.rawValue != (want as? String) { note(k, m.route.rawValue, want) }
+            case "path":
+                if m.journal.path != (want as? String) { note(k, m.journal.path ?? "null", want) }
+            case "facts":
+                let w = want as? [String: Bool] ?? [:]
+                if m.journal.facts != w { note(k, m.journal.facts, w) }
+            case "forks":
+                let w = want as? [String: [String: Any]] ?? [:]
+                let same = Set(w.keys) == Set(m.journal.forks.keys) && w.allSatisfy { id, f in
+                    m.journal.forks[id] == Journal.Fork(branch: f["branch"] as? String, locked: f["locked"] as? Bool ?? false)
+                }
+                if !same { note(k, m.journal.forks, w) }
+            default:
+                out.append("\(when): unknown expectation \(k)")
+            }
+        }
+        return out
+    }
+}
+#endif

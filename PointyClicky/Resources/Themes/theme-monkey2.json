@@ -1,0 +1,20 @@
+{
+  "game": "monkey2",
+  "mood": "Woodtick at night: deep harbour blues with a sunset-orange accent off the box, sea-glass for info.",
+  "background": "#0B1020",
+  "panel": "#192340",
+  "raised": "#2A3A62",
+  "edgeLight": "#4E66A0",
+  "edgeDark": "#05070F",
+  "text": "#F4EAD0",
+  "textOnAccent": "#1A0C04",
+  "muted": "#9EB0D0",
+  "dim": "#5C6C92",
+  "accent": "#EC8A3E",
+  "accentDark": "#A8501C",
+  "info": "#62D4E8",
+  "infoDark": "#1F7E92",
+  "good": "#7CD86E",
+  "bad": "#E85A5A",
+  "extra": "#D878B8"
+}

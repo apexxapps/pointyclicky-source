@@ -1,0 +1,203 @@
+// Twin: ScummVMEngine.swift
+package app.apexx.pointyclicky.play
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.PointF
+import android.graphics.RectF
+import android.util.Log
+import android.util.Size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.apexx.pointyclicky.app.DevArgs
+import app.apexx.pointyclicky.engine.Button
+import app.apexx.pointyclicky.engine.EngineState
+import app.apexx.pointyclicky.engine.PTScummVM
+import app.apexx.pointyclicky.engine.SaveInfo
+import app.apexx.pointyclicky.hints.GameState
+import app.apexx.pointyclicky.hints.HintBook
+import app.apexx.pointyclicky.models.DetectedCopy
+import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.Library
+import app.apexx.pointyclicky.models.Paths
+import app.apexx.pointyclicky.models.SaveFiles
+import app.apexx.pointyclicky.models.SaveHistory
+import app.apexx.pointyclicky.services.MT32
+import app.apexx.pointyclicky.services.ScummVMDetection
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.Instant
+
+/** The real thing: a classic running inside ScummVM (the `:engine` module), driven by our
+ *  TouchLayer. Every gesture ends up as a mouse move, a click or a key. The engine is the
+ *  process's, never the play Activity's (Twin's mapping R2): this object only steers it. */
+class ScummVMEngine(val game: Game, continuing: Int? = null, val copy: DetectedCopy? = null) : GameEngine {
+    override val nativeWidth = game.nativeWidth
+    override val nativeHeight = game.nativeHeight
+
+    override var exitCode by mutableStateOf<Int?>(null); private set
+
+    /** Whether this instance started the session: only that one may end it. */
+    private var started = false
+
+    /** The save this engine booted into, when the game's `continue` is at-boot; null otherwise. */
+    override val bootSlot: Int? = if (game.continueMode == app.apexx.pointyclicky.models.ContinueMode.AtBoot) continuing else null
+
+    private val vm = PTScummVM
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    init { vm.nativeSize = Size(nativeWidth, nativeHeight) }
+
+    /** Boots the game. Called once the surface has a size; safe to call again (the bridge
+     *  refuses while a session is already running). */
+    override fun start() {
+        exitCode = null
+        started = true
+        GameAudio.playing(true)
+        vm.nativeSize = Size(nativeWidth, nativeHeight)
+        vm.extraArgs = game.renderer?.let { listOf("--renderer=$it") }
+        // Grim Mouse: Grim played by the trackpad is point-and-click, the pointer and buttons as
+        // a mouse. Chosen at boot: a save carries the mode it was made in. No hover labels, ever.
+        if (game.engineID == "grim") {
+            val s = mutableMapOf("grim_mouse" to "true")
+            if (DevArgs.has("-grimmousedebug")) s["grim_mouse_debug"] = "true"
+            vm.extraSettings = s
+        }
+        // MT-32 sound from Setup, for a game whose music was arranged for it (MT32.status).
+        vm.mt32Path = if (MT32.playsFromSetup(game, copy)) MT32.folder.path else null
+        vm.bootSaveFile = bootSlot?.let { SaveFiles.files(game)[it]?.path }
+        vm.startGame(game.id, Paths.game(game).path, Paths.saves(game).path, bootSlot ?: -1) { code -> exitCode = code }
+        DevArgs.value("-mouse-steps")?.let { steps -> scope.launch { runMouseSteps(steps) } }
+    }
+
+    /** `-mouse-steps "wait:30 key:27 move:320/300 click:320/300 dbl:320/300 right:320/300 save:20 load:20"`:
+     *  the iOS rig's pointer script, for proving a pointer game without a finger. */
+    private suspend fun runMouseSteps(steps: String) {
+        fun point(a: String) = a.split("/").mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 2 }?.let { PointF(it[0], it[1]) }
+        for (step in steps.split(" ")) {
+            val parts = step.split(":", limit = 2); val arg = parts.getOrElse(1) { "" }
+            when (parts[0]) {
+                "wait" -> delay(((arg.toDoubleOrNull() ?: 1.0) * 1000).toLong())
+                "move" -> point(arg)?.let(::hover)
+                "click" -> point(arg)?.let { hover(it); delay(100); click(PointerButton.Left, it) }
+                "right" -> point(arg)?.let { hover(it); delay(100); click(PointerButton.Right, it) }
+                "dbl" -> point(arg)?.let { hover(it); delay(100); click(PointerButton.Left, it); delay(180); click(PointerButton.Left, it) }
+                "key" -> arg.toIntOrNull()?.let { c -> vm.key(c, if (c < 256) c else 0, true); delay(80); vm.key(c, if (c < 256) c else 0, false) }
+                "save" -> Log.i("mouse-steps", "save $arg ${if (vm.saveToSlot(arg.toIntOrNull() ?: 20, "mouse-steps")) "ok" else "refused"}")
+                "load" -> Log.i("mouse-steps", "load $arg ${if (vm.loadSlot(arg.toIntOrNull() ?: 20, true)) "ok" else "refused"}")
+                else -> Log.i("mouse-steps", "unknown step $step")
+            }
+        }
+        Log.i("mouse-steps", "done")
+    }
+
+    // MARK: GameEngine
+
+    override fun hover(at: PointF) = vm.moveTo(at.x.toInt(), at.y.toInt())
+
+    override fun click(button: PointerButton, at: PointF) {
+        val b = if (button == PointerButton.Left) Button.LEFT else Button.RIGHT
+        vm.button(b, true, at.x.toInt(), at.y.toInt())
+        // Engines poll; a same-frame press and release can be missed. ScummVM's own tap handler
+        // leaves 50 ms between the two, so we do the same.
+        scope.launch { delay(60); vm.button(b, false, at.x.toInt(), at.y.toInt()) }
+    }
+
+    override fun press(button: PointerButton, down: Boolean, at: PointF) =
+        vm.button(if (button == PointerButton.Left) Button.LEFT else Button.RIGHT, down, at.x.toInt(), at.y.toInt())
+
+    override fun releaseKeys() = vm.releaseAllKeys()
+
+    override suspend fun grimState(): Int = if (game.engineID == "grim") vm.grimControlState() else 0
+
+    override fun grimPutAway() { if (game.engineID == "grim") vm.sendKey(112, 112) }   // P
+
+    override val canSkip: Boolean get() = game.skipAllowed
+    override fun skip() { if (canSkip) vm.keyEscape() }
+    override fun pause(paused: Boolean) = vm.pause(paused)
+
+    /** The current frame (palette applied), e.g. for a save thumbnail. */
+    override suspend fun screenshot(): Bitmap? = vm.captureScreenshot()
+
+    // MARK: Game state for hints
+
+    override val supportsState: Boolean get() = vm.supportsState
+    /** The bridge has this game's book values (captureState). */
+    private var valuesNamed = false
+
+    override suspend fun currentRoom(): Int = vm.currentRoom()
+
+    /** One trip to the engine thread: the state and every variable, bit, object state and owner
+     *  the book's finish conditions name, from one frame. */
+    override suspend fun captureState(): GameState? {
+        if (!valuesNamed) { vm.bookValues = HintBook.load(game.id)?.probe ?: emptyMap(); valuesNamed = true }
+        val st = vm.captureFullState(game.awardString ?: -1) ?: return null
+        return gameState(st)
+    }
+
+    override suspend fun currentSentence(): String? = vm.captureSentence()
+
+    // MARK: Saves: the engine's own slots, laid out by SaveFiles, our UI.
+
+    override val supportsSaves: Boolean get() = vm.supportsSaves
+    override val maxSaveSlot: Int get() = vm.maximumSaveSlot
+
+    override suspend fun listSaves(): List<EngineSave> = vm.listSaves().map(::engineSave)
+    override suspend fun canSaveNow(): Boolean = vm.canSaveNow()
+
+    override suspend fun save(slot: Int, name: String): Boolean {
+        SaveHistory.keep(slot, game)       // whatever was in the slot is never just gone
+        return vm.saveToSlot(slot, name)
+    }
+
+    override suspend fun load(slot: Int, force: Boolean): Boolean = vm.loadSlot(slot, force)
+
+    /** The play screen is gone: end the session so the next one can start. Only the instance
+     *  that started it may do so. */
+    override fun end() {
+        if (!started) return
+        started = false
+        vm.quit()
+        GameAudio.playing(false)
+    }
+
+    companion object {
+        /** Once at launch: the engine's whole filesystem is the app's own storage (Paths'
+         *  root, iOS's PTScummVM.filesRoot), and the two services that ask ScummVM between
+         *  games (detection, a game's saves with nothing running) are told where it is. */
+        fun install(context: Context) {
+            PTScummVM.init(context, Paths.appSupport.path)
+            ScummVMDetection.detector = { PTScummVM.detectGamesIn(it) }
+            Library.listSaves = ::listSaves
+        }
+
+        /** A game's saves as its engine lists them, with no game running: names and pictures
+         *  for saves that arrived from elsewhere. Empty while any game plays. */
+        suspend fun listSaves(game: Game): List<EngineSave> =
+            PTScummVM.listSavesForGame(game.id, Paths.saves(game).path).map(::engineSave)
+
+        private fun engineSave(info: SaveInfo) =
+            EngineSave(info.slot, info.name, info.date?.let(Instant::ofEpochMilli), info.playTime, info.thumbnail)
+
+        /** Object rects come in room coordinates; the camera says which 320 of them are on screen. */
+        fun gameState(st: EngineState): GameState {
+            val cameraX = (st.vars["cameraX"] ?: 160).toFloat()
+            val left = cameraX - 160
+            return GameState(
+                room = st.room, roomName = st.roomName,
+                objects = st.objects.map { o ->
+                    GameState.Object(o.id, o.name, o.rect?.let { RectF(it).apply { offset(-left, 0f) } }, o.state)
+                },
+                inventory = st.inventory, inventoryIds = st.inventoryIds, recentText = st.recentText, sentence = st.sentence,
+                inCutscene = st.inCutscene || (st.vars["userPut"]?.let { it <= 0 } ?: false),
+                vars = st.vars,
+                raw = st.rawVars ?: emptyList(), bits = st.bits ?: ByteArray(0), objectStates = st.objectStates ?: ByteArray(0),
+                owners = st.owners ?: ByteArray(0), awards = st.stringBytes ?: ByteArray(0),
+            )
+        }
+    }
+}

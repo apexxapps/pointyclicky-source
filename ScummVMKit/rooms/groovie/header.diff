@@ -1,0 +1,10 @@
+--- a/engines/groovie/script.h
++++ b/engines/groovie/script.h
+@@ -53,6 +53,7 @@
+ class TlcGame;
+ 
+ class Script {
++	friend struct PtRoomProbe; // PointyClicky: read-only room probe (pt_room.cpp)
+ 	friend class Debugger;
+ 
+ public:

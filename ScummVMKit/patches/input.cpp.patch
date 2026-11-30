@@ -1,0 +1,23 @@
+diff --git a/engines/scumm/input.cpp b/engines/scumm/input.cpp
+index 3525910f..dbbdb0b1 100644
+--- a/engines/scumm/input.cpp
++++ b/engines/scumm/input.cpp
+@@ -398,6 +398,18 @@ void ScummEngine::processInput() {
+ 	Common::KeyState lastKeyHit = _keyPressed;
+ 	_keyPressed.reset();
+ 
++	// PointyClicky: the DOS floppy release of Monkey Island 2 opens with its
++	// copy-protection script (128: "PRESS ENTER TO BEGIN LAME-O COPY
++	// PROTECTION", then the recipe whose digits script 136 collects); both
++	// wait for keys. With copy protection disabled any answer passes (see
++	// readVar), so feed them a key per frame and the game goes from the
++	// LucasArts logo to the Monkey 2 / Monkey 2 Lite choice by itself. The
++	// boot sequence is script 130, so this cannot fire later in the game.
++	if (!_copyProtection && _game.id == GID_MONKEY2 && _game.platform == Common::kPlatformDOS &&
++	    lastKeyHit.keycode == Common::KEYCODE_INVALID && isScriptRunning(130) &&
++	    (isScriptRunning(128) || isScriptRunning(136)))
++		lastKeyHit = Common::KeyState(Common::KEYCODE_1, '1');
++
+ 	//
+ 	// Clip the mouse coordinates, and compute _virtualMouse.x (and clip it, too)
+ 	//

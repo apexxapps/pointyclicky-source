@@ -1,0 +1,16 @@
+diff --git a/backends/platform/ios7/ios7_osys_main.h b/backends/platform/ios7/ios7_osys_main.h
+index da33e2ef..c41cc4bc 100644
+--- a/backends/platform/ios7/ios7_osys_main.h
++++ b/backends/platform/ios7/ios7_osys_main.h
+@@ -188,6 +188,11 @@ protected:
+ 	void handleEvent_applicationSaveState();
+ 	void handleEvent_applicationRestoreState();
+ 	void handleEvent_applicationClearState();
++	void handleEvent_hostScreenshot();
++	void hostSessionRestart();
++public:
++	void hostEnsureSavefileManager();
++protected:
+ 
+ 	bool handleEvent_touchBegan(Common::Event &event, int x, int y);
+ 	bool handleEvent_touchMoved(Common::Event &event, int x, int y);

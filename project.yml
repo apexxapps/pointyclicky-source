@@ -1,0 +1,118 @@
+name: PointyClicky
+options:
+  bundleIdPrefix: app.apexx
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+settings:
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
+  base:
+    SWIFT_VERSION: "5.10"
+    # Info.plist reads $(MARKETING_VERSION) / $(CURRENT_PROJECT_VERSION).
+    # /release bumps MARKETING_VERSION here; Xcode Cloud's ci_scripts/ci_post_clone.sh
+    # stamps CURRENT_PROJECT_VERSION. Never by hand.
+    MARKETING_VERSION: "1.4.7"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: V7RQ5D655L
+    SWIFT_STRICT_CONCURRENCY: minimal
+targets:
+  PointyClicky:
+    type: application
+    platform: iOS
+    sources:
+      - path: PointyClicky
+        excludes:
+          - "Plus.storekit"
+          - "**/*.md"
+          - "**/.DS_Store"
+      # ScummVM bridge (Objective-C++, MRC, same defines as the static library).
+      # GLES_SILENCE_DEPRECATION: ScummVM's ios7 backend draws with OpenGL ES, which Apple
+      # deprecated in iOS 12; the bridge's use of it is ScummVM's, so the warnings say nothing new.
+      - path: ScummVMKit/bridge
+        compilerFlags: "-fno-objc-arc -fno-operator-names -DHAVE_CONFIG_H -DIPHONE -DIPHONE_IOS7 -DPOSIX -DHAS_POSIX_SPAWN -DHAS_FSEEKO_OFFT_64 -DGLES_SILENCE_DEPRECATION"
+      # Engine data files ScummVM looks for in the bundle root (sky.cpt for Beneath a Steel Sky).
+      - path: ScummVMKit/data
+        buildPhase: resources
+    # Run from Xcode, purchases go to this local test store (PointyClicky+ at £2.99).
+    scheme:
+      storeKitConfiguration: PointyClicky/Plus.storekit
+    # The design language as a build phase: a screen that reaches past the
+    # grid (docs/STYLE.md, tools/uxlint.sh) fails the build.
+    preBuildScripts:
+      - name: UX lint
+        script: '"$SRCROOT"/tools/uxlint.sh'
+        basedOnDependencyAnalysis: false
+    # Roland's MT-32 ROMs never ship: any *.ROM in the built bundle fails the
+    # build (every configuration, so a Release can't slip one through).
+    postBuildScripts:
+      - name: No ROMs in the bundle
+        script: '"$SRCROOT"/tools/no-roms.sh'
+        basedOnDependencyAnalysis: false
+    info:
+      path: PointyClicky/Info.plist
+      properties:
+        CFBundleDisplayName: PointyClicky
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleName: PointyClicky
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeRight
+        UIUserInterfaceStyle: Dark
+        # The player's data is the app's own (Paths): no PointyClicky folder in
+        # the Files app. Zips handed to the app still open (CFBundleDocumentTypes,
+        # RootView's onOpenURL): in place, or from iOS's copy in Documents/Inbox.
+        UIFileSharingEnabled: false
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+        UIAppFonts: [PressStart2P-Regular.ttf, Tiny5-Variable.ttf]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Zip archive
+            LSHandlerRank: Alternate
+            LSItemContentTypes: ["public.zip-archive"]
+        # iCloud Drive: the PointyClicky folder, watched for games dropped in.
+        NSUbiquitousContainers:
+          iCloud.app.apexx.pointyclicky:
+            NSUbiquitousContainerIsDocumentScopePublic: true
+            NSUbiquitousContainerName: PointyClicky
+            NSUbiquitousContainerSupportedFolderLevels: Any
+    settings:
+      base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        PRODUCT_BUNDLE_IDENTIFIER: app.apexx.pointyclicky
+        # iPhone only for launch (4 Nov 2026). On the TARGET: xcodegen sets "1,2" on
+        # every iOS target, which beats a project-level value (cost us build 2: ITMS-90474).
+        TARGETED_DEVICE_FAMILY: "1"
+        # iCloud: switch on once the App ID has the iCloud capability (Xcode →
+        # Signing & Capabilities → + iCloud → iCloud Documents, container
+        # iCloud.app.apexx.pointyclicky). Until then the cloud door says "coming".
+        CODE_SIGN_ENTITLEMENTS: PointyClicky/PointyClicky.entitlements
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.adventure-games
+        # ScummVM engine (ScummVMKit/): headers, bridge, and one static library per SDK.
+        SWIFT_OBJC_BRIDGING_HEADER: ScummVMKit/bridge/PTScummVM.h
+        CLANG_CXX_LANGUAGE_STANDARD: gnu++17
+        HEADER_SEARCH_PATHS: $(SRCROOT)/ScummVMKit/include
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/ScummVMKit/lib
+        OTHER_LDFLAGS: -ObjC
+        "OTHER_LDFLAGS[sdk=iphonesimulator*]": -ObjC -lscummvm-iossim-arm64
+        "OTHER_LDFLAGS[sdk=iphoneos*]": -ObjC -lscummvm-ios-arm64
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64   # the engine library is arm64 only
+    dependencies:
+      # What ScummVM's ios7 backend links against (configure's LIBS).
+      - sdk: UIKit.framework
+      - sdk: CoreGraphics.framework
+      - sdk: OpenGLES.framework
+      - sdk: QuartzCore.framework
+      - sdk: AudioToolbox.framework
+      - sdk: CoreAudio.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: GameController.framework
+      - sdk: CoreMIDI.framework
+      - sdk: libz.tbd
+      - sdk: libobjc.tbd

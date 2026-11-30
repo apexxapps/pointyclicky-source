@@ -1,0 +1,10 @@
+--- a/engines/tucker/tucker.h
++++ b/engines/tucker/tucker.h
+@@ -413,6 +413,7 @@
+ class AnimationSequencePlayer;
+ 
+ class TuckerEngine: public Engine {
++	friend struct PtRoomProbe; // PointyClicky: read-only room probe (pt_room.cpp)
+ public:
+ 
+ 	enum {

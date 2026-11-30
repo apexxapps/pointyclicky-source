@@ -1,0 +1,70 @@
+diff --git a/backends/platform/ios7/ios7_osys_video.mm b/backends/platform/ios7/ios7_osys_video.mm
+--- a/backends/platform/ios7/ios7_osys_video.mm
++++ b/backends/platform/ios7/ios7_osys_video.mm
+@@ -22,6 +22,7 @@
+ // Disable symbol overrides so that we can use system headers.
+ #define FORBIDDEN_SYMBOL_ALLOW_ALL
+ 
++#include "backends/graphics/graphics.h"
+ #include "backends/platform/ios7/ios7_osys_main.h"
+ #include "backends/platform/ios7/ios7_video.h"
+ 
+@@ -50,6 +51,12 @@
+ }
+ 
+ void OSystem_iOS7::fatalError() {
++	if (iOS7_hosted && iOS7_hostErrorHandler) {
++		// error() is NORETURN: report, then park the engine thread for good.
++		iOS7_hostErrorHandler(_lastErrorMessage.c_str());
++		for (;;)
++			sleep(1);
++	}
+ 	if (_lastErrorMessage.size()) {
+ 		dispatch_async_f(dispatch_get_main_queue(), (void *)_lastErrorMessage.c_str(), displayAlert);
+ 		for(;;);
+@@ -83,6 +90,21 @@
+ 	}
+ 	else {
+ 		dispatch_sync(dispatch_get_main_queue(), block);
++	}
++}
++
++// Hosted, second and later scummvm_main() in this process: the graphics
++// manager survives, but the session may run on a different GCD thread (the GL
++// context is thread-current) and still holds the previous game's last frame.
++void OSystem_iOS7::hostSessionRestart() {
++	[[iOS7AppDelegate iPhoneView] makeEngineContextCurrent];
++	// A 3D game (Grim Fandango, The Longest Journey) leaves no game surface
++	// behind: lockScreen() is null then and fillScreen() would assert on it.
++	// Its frame is gone with the next game's graphics setup anyway.
++	if (_graphicsManager->getWidth() > 0 && _graphicsManager->lockScreen()) {
++		_graphicsManager->unlockScreen();
++		_graphicsManager->fillScreen(0);
++		_graphicsManager->updateScreen();
+ 	}
+ }
+ 
+@@ -101,8 +123,9 @@
+ 	// Automatically open the keyboard when starting a game and in portrait mode.
+ 	// This is preferred for text input games and there's a lot of screen space to
+ 	// utilize for the keyboard anyway.
+-	if (_screenOrientation == kScreenOrientationPortrait ||
+-		_screenOrientation == kScreenOrientationFlippedPortrait) {
++	if (!iOS7_hosted &&
++		(_screenOrientation == kScreenOrientationPortrait ||
++		 _screenOrientation == kScreenOrientationFlippedPortrait)) {
+ 		execute_on_main_thread(^ {
+ 			[[iOS7AppDelegate iPhoneView] showKeyboard];
+ 		});
+@@ -204,6 +227,11 @@
+ 
+ #if TARGET_OS_IOS
+ void OSystem_iOS7::setSupportedScreenOrientation(ScreenOrientation screenOrientation) {
++	// Hosted: orientation belongs to the host app (and the responder chain above
++	// the view is not necessarily a UIViewController).
++	if (iOS7_hosted)
++		return;
++
+ 	bool shouldUpdateScreenOrientation = false;
+ 
+ 	switch (screenOrientation) {

@@ -1,0 +1,620 @@
+# ScummVMKit
+
+ScummVM (v2026.4.0, every engine behind content/master.csv) as a static library plus a tiny Objective-C
+bridge, so PointyClicky can boot a real game inside its own SwiftUI `PlayView`.
+
+```
+ScummVMKit/
+  lib/        libscummvm-iossim-arm64.a   (simulator)   ~54 MB each, -Os,
+              libscummvm-ios-arm64.a      (device)      --disable-detection-full,
+                                                        FLAC/Vorbis/MP3 decoders folded in
+  include/    the ScummVM headers the bridge and its hint readers include, plus config.h from the build
+  bridge/     PTScummVM.h / PTScummVM.mm — the whole engine behind one object (Swift sees only the .h)
+  data/       engine data ScummVM looks for in the app bundle root: sky.cpt, kyra.dat,
+              tony.dat, drascula.dat, queen.tbl, grim-patch.lab (ScummVM's fixes to Grim's
+              scripts, dists/engine-data; Grim won't start without it); the GLSL shaders of the 3D engines
+              (grim_*, stark_* .vertex/.fragment from engines/<engine>/shaders: on iOS
+              ScummVM reads them from the bundle root, and without them Grim and The
+              Longest Journey stop at "Could not open shader"); grim-mouse.lab
+              (Grim Mouse's hotspots, scripts and cursors, built by grim-mouse/build-lab.py)
+  grim-mouse/ Grim Mouse's data sources: hotspots, script patches, images, mouse.lua's source
+  rooms/      one read-only "current room" adapter per engine + apply.sh (see rooms/README.md)
+  patches/    one `git diff` per changed ScummVM file (backends/platform/ios7/, engines/scumm/*, gui/dialog.*; pt_state.patch adds a file)
+  build-deps.sh libFLAC, libogg, libvorbis, libmad, libjpeg, FreeType for iOS from pinned tarballs (static)
+  build-lib.sh  configure + make + libtool, reproducible
+```
+
+The app side lives in `PointyClicky/Play/ScummVMEngine.swift` (`GameEngine`
+conformance + `ScummVMSurface`) and the `ScummVMKit` block in `project.yml`.
+
+## Engines in the library
+
+Since 8 Nov 2026: exactly the engines content/master.csv needs (`ENGINES` in
+build-lib.sh): sky, scumm, agos, tinsel, queen, drascula, dreamweb, sword1,
+sword2, sci (+sci32), gob, kyra, mohawk (+myst, mystme), cruise, tucker, saga,
+tony, groovie. Sub-engines no listed game uses are switched off (riven, cstime,
+lol, eob, ihnm, groovie2). Lure, Parallaction and CGE left with their games.
+Since 10 Nov 2026 also bladerunner (Blade Runner: 2D, 16-bit), grim (Grim
+Fandango, 3D; its monkey4 sub-engine is off) and stark (The Longest Journey,
+3D; needs FreeType and bink, both on now). The 3D engines draw through the
+OpenGL ES 2 shader renderer (TinyGL is the software fallback); the plumbing
+was already compiled in. Libraries 40 -> 50 MB each.
+The table below is the original ten.
+
+| Engine | Games (ScummVM game ids) |
+|---|---|
+| `scumm` (+ `scumm_7_8`) | `monkey`, `monkey2`, `tentacle`, `atlantis`, `samnmax`, `loom`, `indy3`, `dig`, `comi`, `ft`, ... (not the HE games) |
+| `agos` (+ `agos2`) | `simon1`, `simon2`, `feeble`, ... |
+| `tinsel` | `dw`, `dw2` |
+| `queen` | `queen` |
+| `lure` | `lure` |
+| `drascula` | `drascula` |
+| `dreamweb` | `dreamweb` |
+| `parallaction` | `nippon` |
+| `cge` | `soltys` |
+| `sky` | `sky` |
+
+Verified booting in the simulator: `sky`, `monkey2`, `monkey`, `tentacle`,
+`simon1`. The other ids are what ScummVM's detection tables call the games; the
+bridge accepts either `monkey2` or `scumm:monkey2`.
+
+## Audio codecs
+
+The libraries carry ScummVM's FLAC, Ogg Vorbis and MP3 decoders
+(`USE_FLAC`, `USE_OGG`/`USE_VORBIS`, `USE_MAD` in `config.h`; Tremor stays
+off because the real libvorbis is in). That covers every compressed-audio
+file ScummVM's tools produce: talkie speech `monster.sof` / `.sog` / `.so3`
+(SCUMM) and `simon.fla`-style `effects`/`voices` files (AGOS), ripped CD
+audio `Track*.fla` / `.ogg` / `.mp3` (MI1 CD, Loom CD), and the `.fla/.ogg/.mp3`
+variants of other engines' sound files. The decoders are plain static
+archives built from pinned release tarballs by `build-deps.sh` (no Homebrew,
+no frameworks) and folded into `libscummvm-*.a`, so the app links exactly one
+library as before:
+
+| Library | Version | What for | Size (arm64, -Os) |
+|---|---|---|---|
+| libFLAC | 1.5.0 | `.fla`/`.sof` (decoder only, no Ogg-FLAC, no C++ API) | 295 KB |
+| libogg + libvorbis + libvorbisfile | 1.3.6 / 1.3.7 | `.ogg`/`.sog` | 27 + 180 + 24 KB |
+| libmad | 0.15.1b | `.mp3`/`.so3` (`--enable-fpm=64bit`) | 130 KB |
+| FreeType | 2.13.3 | The Longest Journey's TrueType text (no zlib/png/bzip2/harfbuzz/brotli; found by configure through its `freetype2.pc`, pkg-config pointed at the deps folder only) | 790 KB |
+
+The bridge exposes the mixer for diagnostics: `isSpeechPlaying`,
+`isMusicPlaying`, `mixerStatus` (`Audio::Mixer::hasActiveChannelOfType`).
+MT-32 emulation is still off; MIDI music comes from the built-in AdLib/OPL
+emulator.
+
+## Rebuilding the libraries
+
+`lib/*.a` are only ever built by one command, from a clean tree:
+
+```sh
+tools/build-scummvmkit.sh            # -> ~/Developer/pointyclicky-build/kit-<date>/, then ScummVMKit/lib
+tools/build-scummvmkit.sh --tree-only <new-dir>   # just the patched tree (for a rig)
+tools/build-scummvmkit.sh --check-headers <new-dir>   # the patched tree, then include/ brought back to it
+```
+
+It extracts the v2026.4.0 tarball (sha256-checked) into a new folder, applies
+every `patches/*.patch` with `git apply` (no fuzz; any patch that doesn't
+apply stops the build, and so does a patch in `patches/` the script doesn't
+list), runs `rooms/apply.sh`, builds the simulator and device libraries with
+`build-lib.sh` (codecs from `build-deps.sh`), checks that the guards which once
+went missing are in both (the 3D host-screenshot guard: `glReadPixels` in
+`ios7_osys_events.o`; `pt_state.o`'s `instantiateScummFile`; Grim Mouse's
+`hotspotman.o`), and only then copies them into `lib/` (and `include/config.h`).
+Every header copy in `include/` is then compared with the patched tree's own and
+brought back where it differs (`include/<path>` is the tree's `<path>`, or
+`engines/<path>` for an engine's folder), so a patch that changes a header a reader
+compiles against can't leave a stale copy. Bridge-only work (a new reader) runs the
+same comparison with `--check-headers`, which needs no compile (25 Nov 2026: Grim's
+`actor.h`, `grim.h` and `savegame.h` were behind grim_mouse, grim_edition and grim_fixes).
+
+### Android (26 Nov 2026, Twin's port)
+
+`lib/android/` is built only by `tools/build-scummvmkit-android.sh [new-dir]`: the same
+tree (`build-scummvmkit.sh --tree-only`, every patch: the `android_*` ones are the hosted
+Android backend and touch nothing iOS builds), `build-deps.sh android` (the same codecs
+plus Oboe, NDK r29), then `build-lib-android.sh` (the same `engines.sh`, the same configure
+switches) into `libscummvm-android-arm64.a` with its `config.h`, guarded (Grim Mouse,
+`pt_state.o`, `JNI_OnLoad`, `android_hosted`, no `ios7_` object), and ScummVM's own Java
+glue copied into `android/engine`. That module's CMake links the archive with the bridge's
+portable core (`bridge/pt_host.*`, shared with `PTScummVM.mm`), the readers and the JNI
+shell into `libscummvm.so` (16 KB pages). The hosted mode (`android_hosted`): one engine
+thread for the process, `scummvm_main()` once per session, host jobs at every poll and
+while paused, fatal errors reported and parked, keys through the backend's own queue, the
+engines' own key bindings (not Android's AC_BACK for Skip).
+
+**Never build from `~/Developer/pointyclicky-build/scummvm`.** That shared tree
+went stale: for a week (from bed00ff4 to 87928f7b, Nov 2026) the libraries were
+built from it without committed patches (the 3D screenshot guard, the
+session-restart guard, pt_state's `instantiateScummFile`), and v1.4.3 shipped a
+crash on Continue and was pulled. Nor from any other tree an earlier build,
+rig or agent has touched: a fresh extract every time.
+
+Patch order (the `PATCHES` list in the script): `grim_mouse.patch` first,
+then `grim_edition.patch` (written on top of Grim Mouse's files), then
+everything else; the others apply to the pristine tree on their own and give
+the same tree in any order (checked 17 Nov 2026), alphabetical in the list. A
+new patch goes into `PATCHES` where it belongs; if it is made on top of another
+patch, after that one.
+
+What the script runs underneath, step by step:
+
+```sh
+tar xzf scummvm-v2026.4.0.tar.gz && mv scummvm-2026.4.0 scummvm   # a NEW folder, outside any git repo
+(cd scummvm && for p in <PATCHES in order>; do git apply ../pointandtap/ScummVMKit/patches/$p; done)
+pointandtap/ScummVMKit/rooms/apply.sh ./scummvm
+pointandtap/ScummVMKit/build-deps.sh sim .                       # -> ./deps/sim/{include,lib}  (~1 min)
+pointandtap/ScummVMKit/build-deps.sh dev .                       # -> ./deps/dev
+DEPS=./deps/sim pointandtap/ScummVMKit/build-lib.sh sim ./scummvm ./build-sim ./out
+DEPS=./deps/dev pointandtap/ScummVMKit/build-lib.sh dev ./scummvm ./build-dev ./out
+```
+
+`build-deps.sh <sim|dev> <scratch>` downloads the four codec tarballs into
+`<scratch>/deps-src` once (sha256-pinned), unpacks them per target, runs each
+package's own `configure --host=aarch64-apple-darwin --disable-shared` with
+a clang wrapper that targets `arm64-apple-ios17.0[-simulator]` + the matching
+sysroot and `-Os`, and installs into `<scratch>/deps/<target>`. Only `.a`
+files and headers are kept (no `.la`, no pkg-config). Quirks it handles:
+libvorbis' darwin branch hard-codes `-force_cpusubtype_ALL` (today's `ld`
+rejects it) and `-g` (sed'ed out); libmad (2004) gets libogg's `config.sub`/
+`config.guess` so it recognises an arm64 Apple host, and its gcc-only `-f`
+flags are never added because we pass `-Os` rather than `-O2`.
+
+`build-lib.sh` then expects the deps in `$DEPS` (default `<build-dir>/../deps/<target>`),
+passes them as `--with-{ogg,vorbis,flac,mad}-prefix`, refuses to go on if
+`config.h` does not end up with all three `USE_*` defines, and appends the
+five archives to the `libtool -static` line. Each run takes about a minute
+for configure and ~2 min to compile on an M-series Mac (incremental after
+that). The engine list is the `ENGINES` variable at the top of the script
+(`--disable-all-engines` + one `--enable-engine` each, with `--enable-highres`
+because `agos2`/Simon 2 needs it); delete the build dir when you change it
+(delete `config.mk` + `config.h` to re-run configure only). The script wraps
+clang so that `configure --host=ios7-arm64` targets
+`arm64-apple-ios17.0[-simulator]` instead of its hard-coded
+`-miphoneos-version-min=7.1`, swaps configure's `-O2` for `-Os`, then archives
+exactly the objects of the Makefile's link line minus `ios7_main.o` (which
+defines `main()`). The bridge defines the `iOS7_argc/argv` globals that file
+would have provided. No external library is needed — only the SDK's `libz`.
+
+**Simon 1 and 2's hint reader** (`bridge/PTAgosProbe.cpp`, 10 Nov 2026) reads
+the AGOS engine's members straight from the bridge, as the walkthrough rig does,
+so it compiles the engine's own headers: `include/agos/*.h` are copies from the
+patched tree the library was built from. Whenever the library is rebuilt with a
+change to `engines/agos/*.h` (a patch, a new ScummVM), copy them again
+(`agos.h detection.h intern.h intern_detection.h vga.h`); a layout check against
+the library's own accessors makes a stale copy read nothing rather than garbage
+(and logs "PTAgosProbe: the engine's layout isn't what this build expects").
+
+**Blade Runner's and The Longest Journey's hint readers** (`bridge/PTBladeRunnerProbe.cpp`,
+`bridge/PTStarkProbe.cpp`, 15 Nov 2026) are built the same way, from
+`include/bladerunner/` and `include/engines/stark/` (plus `include/stark/detection.h`),
+copies from the 2026.4.0 tree (no patch touches either engine's headers), so the
+library needed no rebuild. What each reads is the game's `probe.md` in
+walkthroughs/games/<game>/. Blade Runner: the scene, McCoy's clues (names from the
+CLUES text), the game flags (`b<n>`) and globals (`v<n>`); its layout check is
+GAMEINFO.DAT's counts (288 clues, 800 flags, 100 globals). The Longest Journey: the
+room as level * 100 + location (the stark room adapter's `* 256` is no longer
+asked: the bridge's currentRoom reads the reader), the inventory switched on (the
+first four items are the interface's), and each value the book's `probe` table
+names, from the loaded tree or the engine's state store (`PTScummVM.bookValues`).
+Either logs "...the engine's layout isn't what this build expects" and reads nothing
+if a copy goes stale.
+
+**Broken Sword 1's hint reader** (`bridge/PTSword1Probe.cpp`, 15 Nov 2026) is built
+the same way, from `include/sword1/` (plus `include/gui/debugger.h`, which its
+console.h needs), copies from the 2026.4.0 tree (the only sword1 change in the tree
+is `pt_room.cpp`, no header), so again no rebuild. The game keeps its whole story in
+one static array, `Logic::_scriptVars` (walkthroughs/games/sword1/probe.md): the
+room (SCREEN, 909), the pockets (item n while POCKET_1 + n - 1 is set, named as the
+walkthrough names them: the designers' names, "beer towel"; the game shows none), every variable as `v<n>`, and the player's turn (MOUSE_STATUS
+bit 1, no control panel; the end panel counts as the player's, so the last step ticks).
+Its layout check is the library's `mouseIsActive` and `isPanelShown` against what it reads.
+
+**Broken Sword II's hint reader** (`bridge/PTSword2Probe.cpp`, 16 Nov 2026), the same
+way again, from `include/sword2/` (2026.4.0 copies; the tree's only sword2 change is
+`pt_room.cpp`), no rebuild. The story is the 1345 global variables, resource 1
+(walkthroughs/games/sword2/probe.md): the room (LOCATION, 62; 128-132 are title
+screens, not play), the pockets as menu_master builds the bar (item n, by its menu
+icon, while any of its variables is set: George's list and Nico's, the Mayan stone
+v322 == 1 or 2; the table is generated from the script by walkthroughs/engine/sword2.py),
+every variable as `v<n>`, who plays (`player`: 8 George, 90 Nico) and the player's turn
+(the human on, no video, no conversation, nobody dead). The end (v831 = 3) is kept:
+after the credits the game wipes every variable and sets DEAD, and the reader goes on
+reporting the end until a game is loaded or started. Its layout check is the library's
+`getMouseMode`, `getFadeStatus` and `canSaveGameStateCurrently` against what it reads.
+
+It also keeps conversations out of saves. A sword2 save made inside a conversation
+crashes the game when loaded (the subjects aren't saved: `openResource` asserts on a
+bad id). The engine already refuses a save then (the human is off while the subjects
+are up; proved on the rig), and the bridge holds it whatever the engine says
+(`inConversation`: Mouse::_choosing or IN_SUBJECT set, in `canSaveNow` and every save).
+Such a save from elsewhere is refused at load (`slotLoads`) and at a Continue boot
+(`saveFileLoads`: the game opens on its own panel instead).
+
+**Discworld's hint reader** (`bridge/PTDiscworldProbe.cpp`, 16 Nov 2026), the same way,
+from `include/tinsel/` (copies from the library's tree, which carries
+tinsel_host_save.patch: its tinsel.h is the patched one) plus `include/common/coroutines.h`
+and `memstream.h`; no rebuild. Discworld (gameid dw, Tinsel 1) and, since 17 Nov 2026,
+Discworld II (dw2, Tinsel 2), each by its own layout (see below).
+What it reads (walkthroughs/games/dw/probe.md) goes through the engine's own public
+calls: the room is the hash of the scene's file name, exactly as the room adapter
+(`rooms/tinsel`) gives it (the title screen is -1), so journals and the published room map
+(content/maps/dw.json) keep their ids; the walkthrough numbers scenes by their place in INDEX
+(`GetSceneHandle() >> 23`, reported as `scene`), and books.py maps the book's rooms to the
+hashes through the probe table; what's carried is every inventory object n with
+`Dialogs::inventoryPos(n) != INV_NOICON` (the Luggage's, Rincewind's or in hand); every
+Glitter global is `v<n>` (`GetGlobal`, 388). The player's turn is the runthrough's: control
+on, the pointer shown, no video, no menu. The end (v281 = 5, the custard tart's sunset)
+counts as the player's turn, so the last step ticks while the closing scenes play; the
+restart after the credits puts v281 back to 1 and the journal keeps what it ticked. Its
+layout check is the library's `pt_room_tinsel` and `canSaveGameStateCurrently` against
+what it reads. Saves need no guard of the bridge's own: the engine's
+`canSaveGameStateCurrently` (tinsel_host_save.patch) already refuses one with a window
+(the conversation's included) or a menu open, without control or during a video.
+
+Discworld II reads the same way (walkthroughs/games/dw2/probe.md), by a layout of its own
+in the same file: gameid dw2, TinselVersion 2, 536 globals (GetGlobalCount, GDATA's), the
+scene's place in INDEX `GetSceneHandle() >> 25` (`SCNHANDLE_SHIFT`), its 131 carriable
+objects (197 the Ring, 65582 on; the conversation's subjects, 65537-65581, left out), the
+end v463 = 1 ("Sometime later." after the tower). Its title is a scene like any other to
+the room adapter, so the reader gives its hash too. The room is the name hash, as for
+Discworld, so content/maps/dw2.json keeps its ids; books.py maps dw2's book through its
+probe table's room_hash the same way.
+
+**Beneath a Steel Sky's and Flight of the Amazon Queen's hint readers** (`bridge/PTSkyProbe.cpp`,
+`bridge/PTQueenProbe.cpp`, 20 Nov 2026), the same way, from `include/sky/` and `include/queen/`
+(2026.4.0 copies, plus `include/graphics/big5.h` and `font.h`, which sky.h and control.h need; the
+tree's only change to either engine is its `pt_room.cpp`), no rebuild. Beneath a Steel Sky
+(walkthroughs/games/sky/probe.md): the room is SCREEN (-1 until the intro is over), every script
+variable is `v<n>` (838), what Foster carries is his pockets (Var[69-98]) and LINC-space's lists
+(Var[512-601]) by compact id, the things on screen are the mouse list's (names from a table of the
+game's cursor texts, decoded on the Mac by walkthroughs/engine/sky.py: the engine would decode
+them into its own buffer), and the player's turn is the runthrough's (the pointer live, not
+stopped, no control panel; the ending's screen, 85, counts as the player's so the last step
+ticks). Its layout check is the Logic's own Control, Mouse and compacts, and the library's
+`fetchCpt` against what it reads. Flight of the Amazon Queen (walkthroughs/games/queen/probe.md):
+the room is `Logic::currentRoom`, the 211 game-state values are `v<n>`, each object's "shown"
+(name > 0) is `o<n>` (in the object states), what Joe carries is every item with a positive name,
+the room's things are its zones (boxes in room coordinates, `cameraX` from the scroll), and the
+player's turn is no cutaway and Joe not walking or talking. The rig's three hooks
+(rig/patches/queen.patch) are the rig's only. Its layout check is the library's `gameState`,
+`findInventoryItem` and `pt_room_queen` against what it reads.
+
+**Myst's hint reader** (`bridge/PTMystProbe.cpp`, 25 Nov 2026), the same way, from `include/mohawk/`
+(2026.4.0 copies, byte for byte the release tarball's; no patch touches mohawk) plus `include/audio/timestamp.h`,
+`include/common/rational.h` and `include/video/subtitles.h`, which mohawk/video.h needs; no rebuild. What it reads is
+walkthroughs/games/myst/probe.md: the card as `pt_room_mohawk` gives it (-1 in the opening, the menu and the credits),
+the page in hand (`holds`, named by the walkthrough's names), every MystGameState field as `v<n>` and the pages in the
+books as `b<n>`, numbered by `bridge/PTMystFields.h`, the one table the walkthrough rig includes too (rig/build.sh
+copies it) and engine/myst.py reads. The player's turn is `isInteractive`. Its layout check is `pt_room_mohawk` and
+the stack's `getVar(106)` (MystGameState's ending) against what it reads.
+
+If you re-run the header dependency check after touching the bridge:
+`clang++ -MM PTScummVM.mm` with the flags from `project.yml` (plus `-I<build-dir>
+-I<scummvm-src>`) lists what to copy into `include/`; `--check-headers` keeps the copies current.
+
+## What the patches do
+
+- `bladerunner_fixes.patch` (16 Nov 2026): Blade Runner's known bugs that
+  reproduce on GOG's release, fixed in our build only (docs/excellent/bladerunner.md
+  has the triage, the evidence and what was left). Two script fixes from
+  bugs.scummvm.org #12599, each behind `#if BLADERUNNER_ORIGINAL_BUGS` like
+  ScummVM's own fixes in the engine: Dektora's vase no longer gives the KIA a
+  recording of a conversation that wasn't spoken (after McCoy says he's from
+  the LPD, `nr07.cpp`), and Runciter's parting line in Act 4 is the frightened
+  one once McCoy has pulled his gun on him, even after a plain talk first
+  (`rc02.cpp`). Script files only; no game data, no header (the bridge's
+  `include/bladerunner/` copies stay good).
+- `grim_fixes.patch` (17 Nov 2026): Grim Fandango's known bugs that reproduce
+  on our copy, fixed in our build only (docs/excellent/grim.md has the triage,
+  the evidence and what was left). Both are ScummVM's own fixes made after
+  2026.4.0, brought back: a costume's colormap no longer stays on the costume
+  below it (bugs.scummvm.org #11818; f87be13f, 43da409c, 90c2bd1a: Manny's
+  Thunder Boy suit went black after a knock, a ladder or the coffee pot, orange
+  at the snow machine), and a spoken line takes the volume and pan the script
+  gives it (#13047; c8dea40e, adapted to 2026.4.0's iMUSE: every line played at
+  full volume, Glottis yelling over Nick). `costume.cpp`, `costume/*component*`,
+  `actor.cpp/.h`, `lua_v1_text.cpp`; applies after grim_mouse.patch and
+  grim_edition.patch (both touch actor.cpp/.h). The bridge's copy of
+  `include/engines/grim/actor.h` is the patched one since 25 Nov 2026
+  (`--check-headers`); PTGrimProbe reads only `g_grim` and Lua, never an Actor's layout.
+- `scumm_se_repeated_speech.patch` (14 Nov 2026): Monkey Island 1 and 2
+  Special Edition voices play to the end. The 1990 scripts print some lines
+  several times in a few frames (the SCUMM Bar pirates' "GROG!!!" and "Har Har
+  Har": three prints in one frame, three times over, with a blank `" "`
+  between; MI2's "CRASH!"), and each print is a cue for the same whole SE clip,
+  so stock ScummVM restarted the voice every time, or stopped it at the blank,
+  and it was cut short after a few frames. Now a new message by the same
+  speaker with the same line (the SE's own text hash, `SoundSE::getSpeechHash`)
+  leaves a voice that is still playing alone, and so does a blank: the text
+  still changes, the voice plays out. Only when the SE voices are in use
+  (`shouldInjectMISEAudio()`); every other game, and MI with its original
+  audio, is unchanged. `actor.cpp`, `scumm.h`, `sound.cpp/.h`, `soundse.cpp/.h`;
+  against the tree as the other patches leave it (after `soundse_wma.patch`).
+- `soundse_wma.patch` (11 Nov 2026): Monkey Island 1 played from GOG's
+  Special Edition (`Monkey1.pak` + `audio/*.xwb`) gets all its music. ScummVM
+  plays the original game with the SE's audio banks, and 19 of the 25 tracks in
+  `MusicOriginal.xwb` (and 19 effects in `SFXOriginal.xwb`) are xWMA, which
+  stock 2026.4.0 skips ("createSoundStream: WMA codec not implemented"; the
+  `HeaderlessWMAStream` was `#if 0`, upstream too): only the 6 PCM tracks played.
+  ScummVM's own WMAv2 decoder (`audio/decoders/wma.cpp`, always compiled, but
+  dead-stripped from the app until now) does the decoding; the patch turns the
+  stream on and feeds it right: one block-align packet per call (XACT's packet
+  size and bit-rate tables), the standard xWMA extradata (flags 0x1F, as FFmpeg's
+  xWMA demuxer), FFmpeg's bit-rate normalisation (the mono effects claim 96 kbps
+  but are 48 kbps), the codec's two-frame start delay dropped and its last frame
+  flushed (`WMACodec::flush()`, the one addition to the decoder), so the length
+  is the bank's exact sample count; seeking (CD start offsets, loop points,
+  Continue) decodes from the start and drops. Every WMA entry of both banks
+  decodes sample-for-sample like FFmpeg (70+ dB). MI2 SE uses the same banks.
+  No build flag: nothing to switch on. App code +97 KB (the decoder and its tables, dead-stripped before).
+  Also in it (11 Nov 2026, evening): effects by sound number. `SFXOriginal.xwb`
+  names each entry after the sound it replaces (`8_sound_SBL_growl` is entry 6)
+  and skips the ones it has none for; stock ScummVM took the sound number as the
+  entry number, so past sound 3 effects were the wrong ones (the mansion's
+  poodles growled with entry 8, `10_sound_SBL_cable-noise`, 3.4 s, restarted
+  several times a second: a siren). Sounds the bank has no entry for play the
+  original sample from the game (they were silent or wrong). Banks without
+  names (MI2 SE) keep the old numbering.
+- `scumm_cd_restore.patch` (11 Nov 2026): CD music comes back after a load on
+  the engine's own file-based CD player (MI1 SE; Loom's `CDDA.SOU`). A save
+  stored the system CD player's status, which never sees that player, so it
+  said "not playing" and a load (Continue) restored no music: silence in the
+  SCUMM Bar until you left. Saves now store `SoundCD::getCDStatus()` (the system
+  player's status for every other game, so nothing changes there); saves made
+  before restore their music if it was a looping track still set as the current
+  CD sound (stopping a track clears that). And a CD track asked for "to the
+  end" (duration 0) from a start point plays to the end, as the system player
+  does: the lookout's part of track 17 (from 1:35.6) was dropped (start == end).
+  Against the tree as the other patches leave it (saveload.cpp.patch first).
+- 3D games (10 Nov 2026), in `ios7_osys_events.cpp.patch` and
+  `ios7_osys_video.mm.patch`: a 3D engine (Grim, The Longest Journey) has no
+  game surface, so `lockScreen()` is null. The host screenshot now reads the
+  last frame with `glReadPixels` instead (it called `unlockScreen()`, which
+  asserts on the missing surface), and `hostSessionRestart()` only clears the
+  previous frame when there is a surface (`fillScreen(0)` asserted after a 3D
+  game, so the next game launched would have crashed). The bridge's ini sets
+  `touch_mode_3d_games=direct` (the default is a gamepad) and
+  `warn_about_missing_files=false` (The Longest Journey's "recommended files"
+  dialog).
+- `grim_host_save.patch` (10 Nov 2026): Grim Fandango saves from outside
+  (stock ScummVM only loads), so the app's quicksave, autosave and Continue
+  work. `saveGameState` sets the engine's own save request (`grimNN.gsv`),
+  which its main loop carries out between frames exactly as the game's own
+  menu does; allowed in normal play, not in a film or with a save or load
+  pending. A host save writes the lines the game's menu would (its name twice,
+  then the set file): Grim's Lua writes them only from its own menu, and
+  ScummVM's save list stops the engine without them. The name is the host's,
+  so the app's list tells autosaves from quicksaves. `getSaveStateName` gives
+  the real file name (`grimNN.gsv`). Grim (not the Remastered, not Escape from
+  Monkey Island) only.
+
+- `grim_edition.patch` (14 Nov 2026), after `grim_mouse.patch`: Grim Fandango:
+  PointyClicky Edition (its own project, github.com/apexxapps/grim-fandango-pointyclicky).
+  Manny finds, the cursor confirms: a `NoticeHotspot(id)` opcode, which
+  mouse.lua calls each time the game's own `Head_Control` turns Manny's head to
+  an object (`hot_object`); `HotObject::_noticed`, kept in the save in a section
+  of its own (`HNOT`, so older saves load); the cursor lit (cursor1) only over a
+  noticed object or door, at rest (cursor0) otherwise. A tap on Manny opens his
+  coat (I), or with something in hand puts it away (P); the right click no
+  longer does. Hover labels are off (the app no longer sets `grim_mouse_names`).
+  The coat (same day): in the inventory mode the engine draws no grid; a tap
+  sends the original's coat keys (left third Left, right third Right, middle U,
+  two fingers E) through `GrimEngine::pressGameKey`; mouse.lua points Grim
+  Mouse's inventory hooks back at the 1998 coat routines.
+  Saves carry the scripts (15 Nov 2026): after a load the engine sets the Grim
+  Mouse opcodes' globals again by name (`Lua_V1::restoreMouseOpcodes`: a save
+  holds the Lua globals and names C functions by table index, so new opcodes go
+  last and appear in old saves), runs mouse.lua again (it is written to be run
+  twice), and takes the outlines from set.bin again instead of the save's
+  (`HotspotMan::refreshOutlines`; a hotspot a script moved keeps its place).
+  Characters live (same day): `LinkHotspotActor(id, actor)` ties an object to
+  the character it stands for (mouse.lua: the game's X_obj for actor X); the
+  pointer finds it in the costume's box on screen as last drawn
+  (`Actor::_screenBox`, measured only for linked actors, as the engine
+  measures it to place speech), a nearer object under the pointer still wins,
+  and the fixed outline is the fallback when the character isn't drawn.
+  The Bone Wagon, tap where to go (15 Nov 2026, to try;
+  docs/moments.md line 1 in the Grim repo): while the game's
+  `bone_wagon_button_handler` is installed, HotspotMan::driveEvent takes every
+  tap. It finds the game's own route there (`Actor::findPath`, split out of
+  `walkTo` with no change to walking) and driveUpdate holds the original's
+  arrows through `GrimEngine::holdGameKey` (↑, or ↓ for a near point behind;
+  ←/→ by the rule of `bonewagon.monitor_turns`) until it's there, blocked,
+  25 s, a cut scene or a new scene. A new tap re-targets. A tap on or near a
+  hot sector drives into it (the game's Doorman does the rest). A tap on the
+  wagon = U, two fingers = E.
+  Every vehicle (15 Nov 2026: "the point and click just works"; moments.md
+  lines 1-5): the same for the forklift (`forklift_button_handler`, de/wc), the
+  tunnel ride (`at_bw_handler`: a tap snaps to Glottis's line, ↑/↓ held), the
+  crane (`ew.buttonHandler`: the nearest of the game's `ew.crane_points`, ←/→
+  held and let go a point early; a tap on the crane ↓/↑), and the ship's engine
+  (`engineButtonHandler`: one press a tap, by where the game's lever objects are
+  drawn). `LinkHotspotActor` takes a third argument, live whatever the touchable
+  flag (the forklift); linked actors' boxes are measured every frame. Also:
+  `PrintDebug` prints with `--debugflags=scripts` again (channels are ids now),
+  and a SMUSH movie with no Wave chunk gets a 22050 Hz silent track instead of
+  asserting in the mixer (the end of the world, Year 3, crashed).
+  Every other moment the game takes the controls (15 Nov 2026, moments.md lines
+  6-24): `HotspotMan::momentEvent` / `momentUpdate`, by the handler installed:
+  the wheelbarrow, the crawls, the conveyor chain and the ladders hold Up/Down
+  until Manny is level with the tap along his way; Copal's computer, the ticket
+  printer and the elevator's floors press the arrows one at a time (each held
+  100 ms) then U or Enter (the computer's last row scrolls: replies 7-10); the
+  roulette panel, vault wheel, broadaxe, rope, meadow, one-key scenes and the
+  hand-over send their key for a tap on the thing. Button-up events reach the
+  engine for the extinguisher: a press held is U held until the finger lifts
+  (the app's hold, TouchLayer's 0.4 s); the vault's wheel turns while held too.
+  From the proof playthrough (15 Nov 2026, the Grim repo's docs/proof.md): a tap
+  on Manny is `HotspotMan::tapOnManny`, Manny as drawn this frame within his
+  feet-to-head box, only his head at head height, and an outlined thing nearer
+  the camera wins (the hole punch over his shoulder had opened the coat).
+  Second batch (same day): a character or vehicle behind the camera is never
+  found "as drawn" (its box is a mirror image: the Bone Wagon parked behind the
+  tree pump's camera took the taps on the wheelbarrow); the moments' debug line
+  gives Manny's feet on screen.
+- `grim_mouse.patch` (11 Nov 2026, first draft): Grim Fandango played
+  point-and-click, Tobias Pfaff's Grim Mouse (ResidualVM 2014,
+  GPL-2.0-or-later) ported to engines/grim. Off unless the config says
+  `grim_mouse=true` (the bridge's `extraSettings`, written into the ini's
+  `[scummvm]` section; the app sets it for `Game.playControls == .mouse`) *and*
+  `grim-mouse.lab` is in the bundle (`grim-mouse/README.md`); without both the
+  engine is stock (the new opcodes do nothing, the extra script arguments are
+  ignored). With it: `ResourceLoader` loads grim-mouse.lab instead of
+  grim-patch.lab (its script patches carry the same fixes);
+  `HotspotMan` (`hotspotman.cpp/.h`) hit-tests the pointer against the
+  hand-drawn polygons and the game's registered objects and calls the mod's Lua
+  (`mouse.lua`); `Cursor` (`cursor.cpp/.h`) draws the mod's cursors as engine
+  bitmaps; `lua_v1_mouse.cpp` has the 11 opcodes the patched scripts call. In
+  `grim.cpp`: pointer events go to HotspotMan (left = walk/use, two lefts
+  within 500 ms = run, right = look, middle or a right click on Manny himself
+  = the inventory key, Space = flash the hotspots), the cursor is drawn after
+  the overlays and by Lua's `Display()` (the inventory screen), Grim Mouse's
+  state is saved as an optional `HOTM` section (`SaveGame::hasSection`, so
+  older saves still load). Smaller hooks, each gated on Grim Mouse: walking
+  backwards (`SetActorWalkChore` 4th arg), `PutActorAt` without ending a walk,
+  `WalkActorTo` 8th arg = only if a path exists, `GetImage(name, 1)` keeps a
+  TGA's alpha, `Chore::fadeIn` starts a stopped chore, `WorldToScreen` uses the
+  set's camera. The screen projection (`HotspotMan::worldToScreen/raycast`) is
+  computed from the set's camera setup, not read from the renderer, so it is
+  the same for OpenGL ES and TinyGL (Grim Mouse had it in the OpenGL renderers
+  only); `blackbox` (the inventory's dimming) is implemented in all three
+  renderers. Left out: the in-engine hotspot editor, the Android gestures,
+  rotated cursors. `grim_mouse_names=true` labels the hotspot under the pointer
+  (the emergency font, a stand-in); `grim_mouse_debug=true` outlines every
+  hotspot. Proven on the simulator only so far (Manny's office: hover, walk,
+  run, use the door, look, inventory, save/load).
+- `base_main_engine_in_run.patch` (10 Nov 2026): `bool pt_engineInRun`, true
+  only while `engine->run()` is on the stack in `runGame`. The host's queued jobs
+  also run in the event purges just before and after `run()`, when `g_engine`
+  exists but the game's state doesn't yet (or no longer): SCI crashed there in
+  `canSaveGameStateCurrently` at launch, when the app's every-two-seconds "can it
+  save?" landed early. The bridge's can-save, save, load and room reads now wait
+  for it (`engineInPlay()` in `PTScummVM.mm`).
+- `dreamweb_saves.patch` (9 Nov 2026): DreamWeb saves and loads during play
+  through ScummVM's standard calls (its stubs returned success and did nothing).
+  A save runs the game's own savePosition at once, in normal play (not watching
+  a reel, not mid room change, not dead), named in the game's format so its own
+  menu shows it; a load waits for the main loop's safe point between frames and
+  finishes the way the game's own load menu does (doLoad). Also reports the real
+  save file name (DREAMWEB.D03).
+- `agos_saves.patch` (9 Nov 2026): Simon the Sorcerer 1 and 2 save and load
+  during play through ScummVM's standard calls, so the app's Quicksave,
+  autosaves, Rewind and Continue work there. It routes them through the
+  original's own quick save (Ctrl/Alt+number), allowed where that was (not in
+  conversations, cutscenes, the copy protection or Simon 2's map), with its
+  message boxes turned into log lines (a hosted engine must never run a modal
+  dialog). The Feeble Files (23 Nov 2026), which only ever saved from its
+  Oracle: a save is allowed where the player could open the Oracle (pointer up,
+  not waiting on a choice, no video, the game's bits 77/78 clear; Feeble stops
+  walking first, as the Oracle stops him), and written as the Oracle writes one (the room's values put aside as
+  its script 60 does), so the Oracle's Load reads it; a load ends by leaving the
+  Oracle (its script 63), the way the Oracle's own Load ends. Loads also work in
+  the Oracle, and from the title menu (its LOAD GAME, then the load once the
+  Oracle is up: Continue). The Oracle's list shows every save, highest slot
+  first (it used to stop at the first gap), and a new one goes after the
+  highest, never over another.
+
+Every backend change is behind `bool iOS7_hosted` (declared in `ios7_common.h`,
+set to `true` by `PTScummVM`), so the stock standalone ScummVM app is unaffected.
+The one engine change is gated on the game and `copy_protection=false`.
+
+| File | Change |
+|---|---|
+| `ios7_common.h` | host events `kInputHostQuit`, `kInputHostScreenshot`, `kInputHostKey` (keycode + ascii), `kInputHostRun`; `iOS7_hosted`, `iOS7_hostErrorHandler`, `iOS7_hostScreenshotHandler`, `iOS7_hostRunHandler`; `iOS7_hostEnsureSavefileManager()` |
+| `ios7_app_delegate.h/.mm` | `+setHostView:`; `+iPhoneView` returns it instead of casting `UIApplication.delegate` |
+| `ios7_video.h/.mm` | hosted: no on-screen buttons, no gesture recognizers, no `SoftKeyboard` (it grabs first responder whenever a hardware keyboard is around and resizes the view), safe-area insets forced to 0; `-makeEngineContextCurrent` |
+| `ios7_osys_main.h/.cpp` | `kFeatureNoQuit` off when hosted (so `EVENT_QUIT` ends `scummvm_main()` instead of opening the launcher); `initBackend()` re-entrant for a second session; the savefile manager can be created before `initBackend()` (`hostEnsureSavefileManager`, for listing saves from the library); stdout/stderr redirected to `Documents/scummvm.log` only once per process |
+| `ios7_osys_video.mm` | `fatalError()` reports through the host handler and parks the thread instead of `abort()`; no automatic portrait keyboard; orientation left to the host (the stock code walks the responder chain expecting a `UIViewController`, which crashes under SwiftUI); `hostSessionRestart()` rebinds the GL context to the new engine thread and clears the previous game's frame |
+| `ios7_osys_events.cpp` | handles the four host events: `EVENT_QUIT`; paletted screen → RGBA callback; key down/up with an explicit ascii; `iOS7_hostRunHandler()` so the bridge can run save/load/list jobs on the engine thread |
+| `engines/scumm/pt_state.h/.cpp` (new) | `PTScummProbe`: room, room name (index `RNAM` block, read through `instantiateScummFile()` so the Special and Remastered editions' `.pak` works too, 12 Nov 2026), room objects + actors with rects, inventory of `VAR_EGO`, verbs/sentence, last printed/spoken lines, cutscene flag, named vars, raw vars, object-name table of every room; `ptScummHosted()` flag; `saveLoadPending()` |
+| `engines/scumm/scumm.h`, `string.cpp`, `module.mk` | `friend class ::PTScummProbe`; `printString()` feeds the text log; `pt_state.o` in the module |
+| `engines/scumm/scumm.cpp` | hosted: no "Successfully saved game" `TimedMessageDialog` after a save; the save/load failure text and `displayMessage*` texts go to the host (`lastEngineMessage`) instead of a dialog |
+| `gui/dialog.h/.cpp` | `GUI::g_hostSuppressModalDialogs`: `Dialog::runModal()` logs and returns 1 at once, so no engine can park its thread in a GUI loop the host cannot show or dismiss |
+| `engines/scumm/saveload.cpp` | hosted: `canSaveGameStateCurrently()` is true whenever a room is up and the original save screen is not (cutscenes, dialogue, scripts that switched the menu off); F5/original GUI rules untouched |
+| `ios7_osys_main.cpp` (addition) | `suspendLoop()` runs `iOS7_hostRunHandler()` for `kInputHostRun`, so host jobs (listings, state) work while the engine is paused |
+| `engines/scumm/input.cpp` | MI2 DOS floppy only, `copy_protection=false`: while the boot sequence (script 130) runs the copy-protection scripts (128 "PRESS ENTER TO BEGIN LAME-O COPY PROTECTION", 136 recipe digits) and no real key is pending, feed one `1` key per frame. ScummVM already accepts any answer (`readVar` 490→518), so the game goes LucasArts logo → "Monkey Island 2 / Monkey 2 Lite" choice → intro on its own |
+
+## Runtime notes
+
+* The engine's filesystem is chrooted. The ios7 backend roots it at
+  `Documents/` (OSystem_iOS7's ChRootFilesystemFactory and its save manager,
+  built on `iOS7_getDocumentsDir()`); since 26 Nov 2026 the bridge moves the
+  root to `PTScummVM.filesRoot` (the app's Application Support/PointyClicky)
+  the first time it builds the OSystem, by replacing those two OSystem members
+  with the same classes on the new root (`PTBuildSystem`; no patch, no rebuild).
+  Debug builds also mount Documents read-only as `documents:` for the dev tools.
+  The bridge converts the absolute `dataPath`/`savePath` it is given into chroot
+  paths and starts with `scummvm --config=/scummvm.ini --savepath=/Games/Monkey
+  Island 2/Saves -p /Games/Monkey Island 2/Game monkey2`,
+  which creates a transient target named after the game id and boots straight
+  into the game; the launcher never appears. `scummvm.ini` (in the root) is rewritten
+  on every start (`touch_mode_*=direct`, `aspect_ratio=false`, `confirm_exit=false`,
+  `autosave_period=300`, ...) and holds no game domains, so the target — and
+  therefore the save file prefix (`monkey2.s01`, `simon1.001`, sky's own
+  `SKY-VM.001`) — is always the bare game id.
+* `Documents/scummvm.log` receives ScummVM's stdout/stderr when no debugger is
+  attached (iOS7_main opens it there). Release builds then move it into the root,
+  open (it keeps being written), so Documents stays empty; debug builds leave it. `NSLog` output (including the `-vmtest` lines) goes to the system
+  log: `xcrun simctl spawn <udid> log show --last 5m --predicate 'process == "PointyClicky"'`.
+* Pointer coordinates arrive in game pixels; the bridge maps them to render-buffer
+  pixels (`view points × contentScaleFactor`), which is what the ios7 touch events
+  carry. The view must be framed at the game's aspect ratio (PlayView does this).
+* Keys: `sendKey:ascii:` injects a key down and, 50 ms later, the key up.
+  `PTScummVMKey` lists the `Common::KeyCode` values that matter (Escape 27,
+  space 32, period 46, F1..F5 = 282..286 with ascii `Common::ASCII_F1` = 315..319);
+  digits and letters use their ASCII code for both arguments. F5 opens SCUMM's
+  original save screen, period skips a line of dialogue, Escape a cutscene.
+* MI2 floppy's copy protection: stock ScummVM (any platform) shows "PRESS ENTER
+  TO BEGIN LAME-O COPY PROTECTION", then the recipe, and only neutralises the
+  answer check (`copy_protection=false`, registered by `Base::registerDefaults`
+  inside `scummvm_main`, and spelled out in our ini). There is no boot param to
+  skip the screens in the DOS version and skipping script 128 crashes script
+  130 (it uses strings 128 creates), so `patches/input.cpp.patch` answers the
+  prompts in-engine instead. The game's own difficulty choice is kept: tap the
+  "Monkey Island 2" box (game px ≈ 23,64) or "Monkey 2 Lite" (≈ 23,128).
+* Saves (`PTSaveInfo`, `listSaves:`, `canSaveNow:`, `saveToSlot:name:completion:`,
+  `loadSlot:completion:`): requests are queued as a `kInputHostRun` event and run
+  on the engine thread inside `pollEvent()`, the same depth ScummVM's Global Main
+  Menu runs them from. SCUMM defers the real save/load to the next frame, so `ok`
+  means "accepted". The app never writes slot 0 and switches
+  ScummVM's own timed autosave off; its layout is autosaves 1–5, quicksaves
+  6–10, kept moments 11+ (SaveFiles), whatever the engine reports.
+  Thumbnails (SCUMM: 160×100) and dates come from `MetaEngine::querySaveMetaInfos`.
+  With nothing running, `listSaves:` / `listSavesForGame:savePath:` load the
+  static plugins, set `savepath`, ask the game's MetaEngine and tear the
+  singletons down again like the end of `scummvm_main()` — serialised with the
+  engine on one queue, so it can never overlap a session.
+* Current room, every engine (`currentRoom:`): dispatches on the active
+  target's `engineid` to `pt_room_<engine>()` from `rooms/` (SCUMM uses the
+  probe). Feeds every game's journal, which room maps score.
+* Game state (`PTGameState`, `captureState:`, `supportsState`; research hooks
+  `captureRawVars:`, `dumpObjectTable:`): SCUMM only, read on the engine thread
+  inside the same job queue as the saves. See `docs/spike-scumm-state.md`.
+* Save semantics: `saveToSlot:`/`loadSlot:` complete once the engine has done
+  the work (SCUMM: next frame), `listSaves:` waits for a pending save/load,
+  `quicksaveToSlot:name:completion:` always accepts and completes when written.
+  The job drain is not re-entrant; jobs queued while paused run in the backend's
+  suspend loop. `lastEngineMessage` holds the text of the last dialog the engine
+  wanted to show. Swift rule learnt the hard way: `ScummVMEngine.deinit` quits
+  only a session it started (PlayView builds throwaway engines on re-render).
+* Everything is fire-and-forget: the engine thread `dispatch_sync`s to the main
+  thread on every `pollEvent`, so the main thread must never wait on the engine.
+  That is why `captureScreenshot:` and the save calls are asynchronous. A paused
+  engine (`pause:YES`) services queued jobs only after it resumes.
+* One session at a time; a `startGame:` that arrives while the previous one is
+  quitting is queued and runs when it has ended. A fatal engine error parks the
+  engine thread for good (`error()` is NORETURN); the bridge reports `-2` and
+  refuses further starts until the process is relaunched.
+* `-play <id> -vmtest` (Debug builds) runs a scripted self-test from
+  `ScummVMEngine` — skip, tick MI2's "Monkey Island 2" box, click, screenshot,
+  save slot 1, list, load, pause, quit, list offline, second session. Add
+  `-vmsoak` to stay in the game and list saves every minute (watches the
+  autosave appear), or `-vmkeys 13,click:23:64` to send keycodes / clicks at
+  9 s instead of the Escapes. `-vmtest -vmstate` logs `captureState:` every 3 s
+  as JSON (`vmstate` lines + `Documents/vmstate-<id>.log`, object table in
+  `Documents/<id>-objects.json`); `-vmtest -vmquick` runs the save/load matrix
+  (cutscene, mid-sentence, normal play, the UI's quicksave sequence);
+  `-vmtest -vmaudio speech|music` samples the mixer every second (`vmaudio:`
+  lines), stops 5 s after the wanted sound type was first active and quits —
+  the no-headphones proof that `monster.sof` speech / `Track*.fla` music decode.

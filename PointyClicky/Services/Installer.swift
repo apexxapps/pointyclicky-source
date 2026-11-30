@@ -1,0 +1,743 @@
+// Android: services/Installer.kt (android/app/src/main/java/app/apexx/pointyclicky/)
+import UniformTypeIdentifiers
+import Foundation
+import Synchronization
+import UIKit
+
+/// Gets game data onto the device: one-tap download for the free classics,
+/// GOG, and Check a folder (FolderCheck) for files the player already has.
+/// All end in the game's own folder, <Title>/Game/, with its saves and
+/// journal beside it.
+@MainActor
+enum Installer {
+    enum InstallError: LocalizedError {
+        case notRecognised(String), missingFiles(String), notTheCopy(String), missingPart(String), partOnly(String), notInstaller(String)
+        case incomplete(String), noSpace(Int64), noRoom(need: Int64, free: Int64), cantOpen(String), tooBig(String), failed(String), diskImage
+        var errorDescription: String? {
+            switch self {
+            case .notRecognised(let n): return "\(n) doesn't look like a game PointyClicky knows."
+            case .missingFiles(let f): return "Some of the game is missing (\(f)). Download it again."
+            // A download that unpacked whole but holds another edition (GOG's Space Quest pack installer):
+            // downloading it again can't help, so it doesn't say to.
+            case .notTheCopy(let g): return "The download is whole, but PointyClicky didn't find the copy of \(g) it plays, so the game wasn't installed. Downloading again won't change that."
+            case .missingPart(let f): return "Part of the installer is missing (\(f)). Keep all of GOG's files for the game together and try again."
+            case .partOnly(let n): return "\(n) is one part of a Windows installer. Add the setup .exe that came with it."
+            case .notInstaller(let n): return "\(n) isn't a game installer PointyClicky can open."
+            case .incomplete(let n): return "\(n) didn't finish downloading. Download it again."
+            case .noSpace(let b): return "Not enough space. Free up \(Format.bytes(b)) and try again."
+            case .noRoom(let need, let free): return "Not enough room for these games. They need \(Format.bytes(need)) and your phone has \(Format.bytes(free)) free."
+            case .cantOpen(let n): return "Can't open \(n). It may be a newer installer format."
+            case .tooBig(let n): return "\(n) is too big to open here. Unzip it in Files, then add the folder."
+            case .failed(let n): return "Couldn't add \(n). Try again."
+            case .diskImage: return "That's a disk image (.dmg), which PointyClicky can't open. On GOG, download the offline installer instead: Mac, Windows or Linux all work."
+            }
+        }
+    }
+
+    // MARK: Free games, installed for you
+
+    /// The free games: Beneath a Steel Sky (Revolution's freeware release) and
+    /// Flight of the Amazon Queen (John Passfield and Steve Stamatiadis's
+    /// freeware talkie), readmes intact. Never downloaded without a tap (    /// 8 Nov 2026): a new player's Home offers a pick of one, and getting it
+    /// shows the steps any game you bring goes through. Both stay free on the
+    /// Hall of Fame wall. Not in the app bundle, so the app stays small and a
+    /// game can be updated or withdrawn from the server.
+    static let freeOffer = ["sky", "queen"]
+    private static let welcomeKey = "freePickDone"
+
+    /// What a brand-new player's Home offers: the free games, until they've
+    /// picked one or said no thanks, and only while their library is empty.
+    @MainActor static func welcomeOffer(_ library: Library) -> [Game] {
+        // Dev: `-welcome` shows the pick once per launch even with games in the library
+        // (to try it on a used phone); after a pick or a no-thanks it behaves like the real thing.
+        let forced = DevArgs.has("-welcome") && !welcomeUsed
+        guard forced || (!UserDefaults.standard.bool(forKey: welcomeKey) && library.games.isEmpty) else { return [] }
+        return freeOffer.compactMap(Catalog.game)
+    }
+
+    /// The offer is used up: a game was picked, or no thanks.
+    @MainActor static func endWelcome() { UserDefaults.standard.set(true, forKey: welcomeKey); welcomeUsed = true }
+    @MainActor static var welcomeOver: Bool { UserDefaults.standard.bool(forKey: welcomeKey) }
+    @MainActor private static var welcomeUsed = false
+    /// Reset to a fresh install: the offer is back as on a first launch.
+    @MainActor static func forgetWelcome() { welcomeUsed = false }
+
+    /// What the Files picker lets you choose: a folder, a zip, or any of
+    /// GOG's installers: Mac (.pkg), Windows (.exe, and the .bin parts a big
+    /// one comes with) or Linux (.sh).
+    static let importTypes: [UTType] = [.zip, .folder, UTType("com.apple.installer-package-archive") ?? .package,
+                                        UTType("com.microsoft.windows-executable") ?? .data, .shellScript,
+                                        UTType(filenameExtension: "bin") ?? .data]
+
+    /// "Free download" on a game's page.
+    static func download(_ game: Game, into library: Library) async {
+        guard case .freeware(let url, let expected) = game.source else { return }
+        expect(InstallOrigin(route: .free), for: game.id)
+        await download(game, from: url, expected: expected, into: library)
+    }
+
+    /// The same path for any archive of a known game: the free ones from our
+    /// storage, a granted extra with its password in a header. `already`: bytes
+    /// of the same download fetched before this file (a split installer's
+    /// parts), with `expected` the whole: the bar goes on from there.
+    static func download(_ game: Game, from url: URL, expected: Int64 = 0, already: Int64 = 0, headers: [String: String] = [:], into library: Library) async {
+        begin(game.id)
+        let start = expected > 0 ? Double(already) / Double(expected) : 0
+        Installs.shared.stage[game.id] = .downloading(start)
+        do {
+            let file = try await Downloader.shared.download(url, gameID: game.id, headers: headers) { written, total in
+                let size = already + (total > 0 ? total : max(expected - already, 1))
+                Task { @MainActor in Installs.shared.stage[game.id] = .downloading(Double(already + written) / Double(size)) }
+            }
+            try await fileDownload(file, as: game.id, into: library)
+            finish(game.id, .installed)
+        } catch {
+            finish(game.id, .failed(error))
+        }
+    }
+
+    /// Games being filed from a finished download, so one file is never taken twice.
+    private static var filing: Set<String> = []
+
+    /// A download that finished with nobody waiting for it: iOS relaunched the
+    /// app for it, or it finished in an earlier run and wasn't filed (see Downloader).
+    static func takeArrived(_ file: URL, gameID: String, into library: Library) async {
+        guard FileManager.default.fileExists(atPath: file.path), !filing.contains(gameID) else { return }
+        begin(gameID)
+        do {
+            try await fileDownload(file, as: gameID, into: library)
+            finish(gameID, .installed)
+        } catch {
+            finish(gameID, .failed(error))
+        }
+    }
+
+    // MARK: The end of every install
+
+    /// How an install ended, for `finish`.
+    enum End {
+        /// The game is in place.
+        case installed
+        /// It isn't: the reason is said (quietly for a transfer that was cancelled).
+        case failed(Error)
+        /// It isn't, and the caller has its own word for why (GOG had no file we can open).
+        case quiet
+    }
+
+    /// Words of a route's own, as an error for `finish`.
+    struct Said: LocalizedError {
+        let errorDescription: String?
+        init(_ text: String) { errorDescription = text }
+    }
+
+    /// A route has taken a game's install in hand (a download, a file that
+    /// arrived, GOG's files or installer): until its `finish`, a stop winds it
+    /// down rather than being over at once (Installs.stop).
+    static func begin(_ gameID: String) { Installs.shared.begin(gameID) }
+
+    /// The one end of every install, whichever route it came by: a download,
+    /// takeArrived, GOG's files or installer, or a download that failed after a
+    /// relaunch with nobody waiting (Downloader). In this order: the bar goes and
+    /// the stop is forgotten; then one word.
+    /// - Stopped, and not in: "Stopped. X wasn't installed."
+    /// - In: the blip and "X is ready", even when the stop came after the game
+    ///   was placed (it is in, so that's what's said).
+    /// - Failed: the error blip and why. A cancelled transfer says nothing.
+    /// Returns whether it ended as a stop (nothing placed).
+    @discardableResult static func finish(_ gameID: String, _ end: End) -> Bool {
+        let game = Catalog.game(gameID)
+        let stopped = Installs.shared.end(gameID)
+        if case .installed = end {
+            Sfx.play(.download)
+            Toast.ready(gameID, title: game?.title ?? "Your game")
+            return false
+        }
+        forgetExpected(gameID)          // the next copy of the game is from files again
+        Downloader.clear(gameID)        // nothing of a download that didn't become the game is kept (a split installer's parts too)
+        if stopped {
+            Toast.say("Stopped. \(game?.shortTitle ?? "The game") wasn't installed.")
+            return true
+        }
+        guard case .failed(let error) = end else { return false }
+        if (error as NSError).domain == NSURLErrorDomain, (error as NSError).code == NSURLErrorCancelled { return false }
+        Sfx.play(.error)
+        Toast.say(error.localizedDescription, good: false)
+        return false
+    }
+
+    /// The one "the game didn't come out of it" rule, for every route that brings
+    /// a game's files in for one game (a download's file, GOG's files): nil when
+    /// the game was found, else the import's own error or "not the copy".
+    static func absent(_ gameID: String, from found: [Game], error: InstallError?) -> InstallError? {
+        found.contains(where: { $0.id == gameID }) ? nil : error ?? .notTheCopy(Catalog.game(gameID)?.shortTitle ?? "the game")
+    }
+
+    /// A downloaded archive, filed as its game and then removed (with its folder).
+    private static func fileDownload(_ file: URL, as gameID: String, into library: Library) async throws {
+        filing.insert(gameID)
+        // A split Windows installer's .bin parts came down first, each in its own folder (GOGAccount).
+        let partFolders = Downloader.partFolders(for: gameID)
+        let parts = partFolders.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
+        defer {
+            filing.remove(gameID)
+            Downloader.clear(gameID)        // the file's own folder (Arrived/<game>) and the parts
+        }
+        Installs.shared.stage[gameID] = .unpacking(0)
+        // The one import path, as a zip from the Files app: off the screen's
+        // thread, free space checked, recognised by ScummVM's own detection.
+        // Only while the install is still showing: nothing brings back a finished one.
+        let (found, error) = await take(file, consume: true, parts: parts, into: library) { s in
+            if Installs.shared.stage[gameID] != nil { Installs.shared.stage[gameID] = s }
+        }
+        if let absent = absent(gameID, from: found, error: error) { throw absent }
+    }
+
+    // MARK: Files the player picked
+
+    /// "Import a zip": a zip, folder or installer chosen in the Files picker,
+    /// or handed to the app by iOS. The original is left where it is.
+    /// `stage` hears how it's going (unpacking, recognising), for a screen that shows it.
+    @discardableResult
+    static func importItem(at url: URL, parts: [URL] = [], into library: Library,
+                           stage: @escaping @MainActor @Sendable (Installs.Stage) -> Void = { _ in }) async -> [Game] {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        switch url.pathExtension.lowercased() {
+        case "bin": fail(.partOnly(url.lastPathComponent), into: library); return []
+        case "dmg": fail(.diskImage, into: library); return []
+        default: break
+        }
+        let (found, error) = await take(url, consume: false, parts: parts, into: library, stage: stage)
+        if found.isEmpty {
+            fail(error ?? .notRecognised(url.lastPathComponent), into: library)
+        } else if let error {
+            Sfx.play(.error)
+            Toast.say("Installed \(found.map(\.shortTitle).joined(separator: ", ")). \(error.localizedDescription)", good: false)
+        } else {
+            Sfx.play(.download)
+            Toast.say(found.count == 1 ? "Installed \(found[0].title)" : "Installed \(found.count) games", arrived: found.count == 1 ? found[0].id : nil)
+        }
+        return found
+    }
+
+    /// Opens one zip or folder, files every game inside it, and returns them.
+    /// `consume` deletes a zip and moves a folder; otherwise the item is copied.
+    /// The list screen's import: one item, copied or consumed, no toast.
+    static func takeIn(_ item: URL, consume: Bool, parts: [URL] = [], into library: Library,
+                       stage: @escaping @MainActor @Sendable (Installs.Stage) -> Void = { _ in }) async -> (games: [Game], error: InstallError?) {
+        let scoped = item.startAccessingSecurityScopedResource()
+        defer { if scoped { item.stopAccessingSecurityScopedResource() } }
+        return await take(item, consume: consume, parts: parts, into: library, stage: stage)
+    }
+
+    /// A game's own files, picked one by one in Files: copied together into
+    /// a folder of their own, then taken in as that folder. The originals stay.
+    static func takeIn(files: [URL], into library: Library,
+                       stage: @escaping @MainActor @Sendable (Installs.Stage) -> Void = { _ in }) async -> (games: [Game], error: InstallError?) {
+        let fm = FileManager.default
+        let folder = Paths.staging.appendingPathComponent("picked-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: folder) }
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            for f in files { try fm.copyItem(at: f, to: folder.appendingPathComponent(f.lastPathComponent)) }
+        } catch {
+            return ([], .failed(files.first?.lastPathComponent ?? "the files"))
+        }
+        return await take(folder, consume: true, into: library, stage: stage)
+    }
+
+    private static func fail(_ error: InstallError, into library: Library) {
+        Sfx.play(.error)
+        Toast.say(error.localizedDescription, good: false)
+    }
+
+    /// The unpacking and copying run away from the screen (a GOG installer is
+    /// gigabytes); only the library update comes back to it.
+    /// `stage` hears the unpacking's percentage as it climbs, then recognising
+    /// once the files are out. Its news goes through the main queue, in order,
+    /// so it all arrives before this returns and never out of turn.
+    private static func take(_ item: URL, consume: Bool, parts: [URL] = [], into library: Library,
+                             stage: @escaping @MainActor @Sendable (Installs.Stage) -> Void = { _ in }) async -> (games: [Game], error: InstallError?) {
+        // A big installer takes a while: ask iOS for time to finish if the player leaves the app (Grace).
+        let grace = Grace("import")
+        defer { grace.end() }
+        let tell: @Sendable (Installs.Stage) -> Void = { s in DispatchQueue.main.async { MainActor.assumeIsolated { stage(s) } } }
+        let result = await onItsOwnThread { unpack(item, consume: consume, parts: parts, tell: tell) }
+        let games = result.ids.compactMap(Catalog.game)
+        for game in games { library.markInstalled(game, folder: game.folderName, origin: takeExpected(game.id)) }
+        for game in games { warnIfFontsMissing(game) }
+        for game in games where !game.addons.isEmpty { Task { await Addons.fetch(for: game) } }
+        // Which copy each one is, as ScummVM sees it in place (Your version on its page).
+        if !games.isEmpty { await library.identifyCopies() }
+        // MT-32 files that came with it, offered for every game (an install that went all the way only).
+        if !games.isEmpty, result.error == nil { MT32Harvest.shared.look() }
+        return (games, result.error)
+    }
+
+    // MARK: Unpacking beside a game
+
+    /// A game is being played (RootView): unpacking gives way to it, at
+    /// utility priority, so the game never stutters; otherwise the player is
+    /// waiting for it, user-initiated (14 Nov 2026: "keep going even
+    /// while another game is played"). Downloads aren't touched: iOS runs them.
+    nonisolated private static let givingWay = Atomic<Bool>(false)
+    static func yield(_ playing: Bool) { givingWay.store(playing, ordering: .relaxed) }
+
+    /// The unpacking thread's priority, set from `givingWay` each time it
+    /// reports (every megabyte or so), so a game started mid-unpack slows it
+    /// from then on and leaving the game speeds it up again.
+    nonisolated private static func followPriority() {
+        let want = givingWay.load(ordering: .relaxed) ? QOS_CLASS_UTILITY : QOS_CLASS_USER_INITIATED
+        if qos_class_self() != want { pthread_set_qos_class_self_np(want, 0) }
+    }
+
+    /// Runs the unpacking on a thread of its own: Swift's shared pool's
+    /// threads aren't ours to change the priority of, and an unpack is long.
+    nonisolated private static func onItsOwnThread<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { c in
+            let thread = Thread { followPriority(); c.resume(returning: work()) }
+            thread.name = "unpack"
+            thread.stackSize = 8 << 20      // the installer readers recurse; as roomy as the main thread
+            thread.start()
+        }
+    }
+
+    // MARK: Where a copy came from
+
+    private static let expectedKey = "installOrigins"
+
+    /// A download is starting for this game from the private collection or
+    /// GOG: the copy that lands is recorded as coming from there (with the
+    /// private collection's master version), even if it lands after a relaunch.
+    static func expect(_ origin: InstallOrigin, for gameID: String) {
+        var all = UserDefaults.standard.dictionary(forKey: expectedKey) as? [String: Data] ?? [:]
+        all[gameID] = try? JSONEncoder().encode(origin)
+        UserDefaults.standard.set(all, forKey: expectedKey)
+    }
+
+    /// Where a download under way comes from (nil: files you brought), without
+    /// using it up: InstallBar's caption quotes that route's size.
+    static func expecting(_ gameID: String) -> InstallOrigin? {
+        (UserDefaults.standard.dictionary(forKey: expectedKey) as? [String: Data])?[gameID]
+            .flatMap { try? JSONDecoder().decode(InstallOrigin.self, from: $0) }
+    }
+
+    /// The origin a download said to expect, used once; anything else came from files.
+    private static func takeExpected(_ gameID: String) -> InstallOrigin {
+        var all = UserDefaults.standard.dictionary(forKey: expectedKey) as? [String: Data] ?? [:]
+        defer { all[gameID] = nil; UserDefaults.standard.set(all, forKey: expectedKey) }
+        return all[gameID].flatMap { try? JSONDecoder().decode(InstallOrigin.self, from: $0) } ?? InstallOrigin(route: .files)
+    }
+
+    /// The download didn't come: the next copy of the game is from files again.
+    static func forgetExpected(_ gameID: String) {
+        var all = UserDefaults.standard.dictionary(forKey: expectedKey) as? [String: Data] ?? [:]
+        all[gameID] = nil
+        UserDefaults.standard.set(all, forKey: expectedKey)
+    }
+
+    /// The private collection's copy of a game, recorded as such with the
+    /// master the server names now (Extras), through the one download path.
+    static func downloadPrivate(_ game: Game, into library: Library) async {
+        let extras = Extras.shared
+        expect(InstallOrigin(route: .privateCollection, master: extras.master(for: game)?.version), for: game.id)
+        await download(game, from: extras.url(for: game), headers: extras.headers, into: library)
+    }
+
+    /// The Longest Journey draws its text with fonts from its own Fonts folder;
+    /// some installs leave that folder out, and ScummVM then falls back to a
+    /// small plain font (we can't ship the originals: they're commercial).
+    /// Said once, after the import (10 Nov 2026).
+    private static func warnIfFontsMissing(_ game: Game) {
+        guard game.engineID == "stark" else { return }
+        let folder = Paths.game(for: game)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        guard !names.contains(where: { $0.lowercased() == "fonts" }) else { return }
+        Toast.say("\(game.shortTitle) came without its Fonts folder, so its text will look plain. Copy the Fonts folder from the game's CD or install folder and add it again.", good: false)
+    }
+
+    /// Opens one zip, installer or folder and files every game inside it.
+    /// A game is only filed once its required files are all there. On any
+    /// failure nothing is lost: a consumed folder goes back where it was, an
+    /// installed copy being replaced stays until the new one is in place.
+    /// `tell` hears the unpacking's percentage, a few times a second at most
+    /// (the readers report every megabyte, far more often than anyone reads),
+    /// then recognising.
+    nonisolated private static func unpack(_ item: URL, consume: Bool, parts: [URL] = [], tell: (Installs.Stage) -> Void) -> (ids: [String], error: InstallError?) {
+        let fm = FileManager.default
+        let staging = Paths.staging.appendingPathComponent(UUID().uuidString)
+        let ext = item.pathExtension.lowercased()
+        let isArchive = ["zip", "pkg", "exe", "sh"].contains(ext)      // consumed by deleting, never moved
+        // A Windows installer's .bin parts: chosen with it, or beside it.
+        let parts = ext == "exe" ? parts + Downloads.parts(of: item).filter { p in !parts.contains { $0.lastPathComponent == p.lastPathComponent } } : []
+        let name = item.lastPathComponent
+        var moved = false, ids: [String] = []
+        defer {
+            // A folder moved in and not used goes back where it was.
+            if moved, ids.isEmpty, !fm.fileExists(atPath: item.path) { try? fm.moveItem(at: staging, to: item) }
+            try? fm.removeItem(at: staging)
+        }
+        if let short = shortfall(for: item, ext: ext, parts: parts, moving: consume && !isArchive) { return ([], .noSpace(short)) }
+        var shown = 0, last = DispatchTime.now().uptimeNanoseconds
+        func progress(_ f: Double) {
+            followPriority()
+            let pct = Int(min(1, max(0, f)) * 100), now = DispatchTime.now().uptimeNanoseconds
+            guard pct > shown, now - last >= 250_000_000 else { return }
+            shown = pct; last = now
+            tell(.unpacking(f))
+        }
+        tell(.unpacking(0))
+        do {
+            try fm.createDirectory(at: Paths.staging, withIntermediateDirectories: true)
+            if ext == "zip" || ext == "sh" {                                           // a zip, or GOG's Linux download
+                let zip = try ZipArchive(url: item)
+                if ext == "zip", let inner = installerChoice(zip.entries.filter { !$0.isDirectory && !$0.isLink }.map(\.name)) {
+                    try openInstaller(inner, in: zip, to: staging, progress: progress)
+                } else {
+                    try zip.extract(to: staging, progress: progress)
+                }
+            }
+            else if ["pkg", "exe"].contains(ext) { try openInstaller(item, parts: parts, to: staging, progress: progress) }   // GOG's Mac or Windows download
+            else if consume { try fm.moveItem(at: item, to: staging); moved = true }
+            else { try fm.copyItem(at: item, to: staging) }
+        } catch {
+            return ([], explain(error, name))
+        }
+        followPriority()
+        tell(.recognising)
+        var problem: InstallError?
+        for hit in identify(in: staging) {
+            // Stopped by the player while it unpacked: nothing is placed (Installs.stop).
+            if Installs.isStopped(hit.game.id) { continue }
+            if let gone = missing(for: hit.game, in: hit.folder) { problem = .missingFiles(gone); continue }
+            do { try place(hit.folder, as: hit.game); ids.append(hit.game.id) }
+            catch { problem = explain(error, hit.game.shortTitle) }
+        }
+        if consume, isArchive, !ids.isEmpty {
+            try? fm.removeItem(at: item)
+            for part in parts where part.deletingLastPathComponent() == item.deletingLastPathComponent() { try? fm.removeItem(at: part) }
+        }
+        return (ids, problem)
+    }
+
+    /// A Mac (.pkg), Windows (.exe with any .bin parts) or Linux (.sh) installer, unpacked into `staging`.
+    /// `progress`: how much is written out, 0…1.
+    nonisolated private static func openInstaller(_ url: URL, parts: [URL] = [], to staging: URL, progress: (Double) -> Void) throws {
+        switch url.pathExtension.lowercased() {
+        case "pkg": try PkgArchive(url: url).extract(to: staging, progress: progress)
+        case "exe":
+            var setup = try InnoSetup(url: url)
+            setup.extraParts = parts
+            try setup.extract(to: staging, progress: progress)
+        default: try ZipArchive(url: url).extract(to: staging, progress: progress)
+        }
+    }
+
+    /// GOG's legacy goodies are a zip around installers (Simon the Sorcerer's
+    /// "Legacy version": a Mac .pkg per language, each with an .xml beside it,
+    /// or one Windows setup .exe). Of a zip's entries, the installer to open,
+    /// English where there are several, then an .exe's .bin parts; nil when the
+    /// zip holds anything else (a game's own files, which may include programs).
+    nonisolated static func installerChoice(_ names: [String]) -> [String]? {
+        func ext(_ n: String) -> String { (n as NSString).pathExtension.lowercased() }
+        func base(_ n: String) -> String { (n as NSString).lastPathComponent.lowercased() }
+        let files = names.filter { !$0.hasPrefix("__MACOSX") && !base($0).hasPrefix(".") && ext($0) != "xml" }
+        guard !files.isEmpty, files.allSatisfy({ ["pkg", "exe", "sh", "bin"].contains(ext($0)) }) else { return nil }
+        let mains = files.filter { ext($0) != "bin" }
+        guard let main = mains.first(where: mentionsEnglish) ?? mains.sorted().first else { return nil }
+        guard ext(main) == "exe" else { return [main] }
+        let stem = (base(main) as NSString).deletingPathExtension + "-"
+        return [main] + files.filter { ext($0) == "bin" && base($0).hasPrefix(stem) }.sorted()
+    }
+
+    /// An installer's path says it's the English one: an "english" or "en" folder, or GOG's enUS / en-US tag.
+    nonisolated static func mentionsEnglish(_ path: String) -> Bool {
+        let p = path.lowercased()
+        return p.split(separator: "/").dropLast().contains { $0 == "english" || $0 == "en" }
+            || p.contains("enus") || p.contains("en-us") || p.contains("_en_") || p.contains("_english")
+    }
+
+    /// The chosen installer (and parts) out of the zip into a folder of their
+    /// own, opened into `staging`, then gone: the other languages never leave the zip.
+    /// `progress`, 0…1: taking the installer out of the zip is the first
+    /// third (by bytes; it's mostly a copy), opening it the rest.
+    nonisolated private static func openInstaller(_ names: [String], in zip: ZipArchive, to staging: URL, progress: (Double) -> Void) throws {
+        let holder = Paths.staging.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: holder) }
+        let entries = names.compactMap { name in zip.entries.first { $0.name == name } }
+        let total = Double(max(1, entries.reduce(0) { $0 + $1.uncompressedSize }))
+        var done = 0
+        var files: [URL] = []
+        for entry in entries {
+            let file = holder.appendingPathComponent((entry.name as NSString).lastPathComponent)
+            try zip.extract(entry, to: file) { progress((Double(done) + $0 * Double(entry.uncompressedSize)) / total / 3) }
+            done += entry.uncompressedSize
+            files.append(file)
+        }
+        guard let main = files.first else { throw ZipArchive.ZipError.corrupt }
+        try openInstaller(main, parts: Array(files.dropFirst()), to: staging) { progress(1.0 / 3 + 2.0 / 3 * $0) }
+    }
+
+    /// What went wrong, in the player's words.
+    nonisolated private static func explain(_ error: Error, _ name: String) -> InstallError {
+        switch error {
+        case PkgArchive.PkgError.incomplete, ZipArchive.ZipError.incomplete, InnoSetup.InnoError.incomplete: return .incomplete(name)
+        case InnoSetup.InnoError.missingPart(let part): return .missingPart(part)
+        case InnoSetup.InnoError.notInno: return .notInstaller(name)
+        case ZipArchive.ZipError.notAZip where name.lowercased().hasSuffix(".sh"): return .notInstaller(name)
+        case ZipArchive.ZipError.zip64: return .tooBig(name)
+        case is PkgArchive.PkgError, is ZipArchive.ZipError, is Cpio.CpioError, is InnoSetup.InnoError: return .cantOpen(name)
+        default:
+            let ns = error as NSError
+            if ns.code == NSFileWriteOutOfSpaceError || (ns.domain == NSPOSIXErrorDomain && ns.code == Int(ENOSPC))
+                || (ns.userInfo[NSUnderlyingErrorKey] as? NSError)?.code == Int(ENOSPC) { return .noSpace(0) }
+            return .failed(name)
+        }
+    }
+
+    /// How many more bytes an import needs than the device has free, if any.
+    /// A Mac installer unpacks through a temporary file (about three times its
+    /// size); a Windows or Linux one streams straight out (about half again).
+    nonisolated private static func shortfall(for item: URL, ext: String, parts: [URL], moving: Bool) -> Int64? {
+        let size = byteSize(of: item) + parts.reduce(Int64(0)) { $0 + byteSize(of: $1) }
+        let factor: Double = moving ? 0.05 : ext == "pkg" ? 3 : ext == "zip" ? 2.2 : ext == "exe" || ext == "sh" ? 1.6 : 1.1
+        return noRoom(for: Int64(Double(size) * factor)).map { $0.need - $0.free }
+    }
+
+    /// What every install keeps spare beyond its own bytes (an import, a GOG
+    /// fetch, the tick-lists' check).
+    nonisolated static let headroom: Int64 = 50 << 20
+
+    /// The phone's free space for games, if it says (the one place it's read).
+    nonisolated static func freeSpace() -> Int64? {
+        guard let free = try? Paths.staging.deletingLastPathComponent()
+                .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                .volumeAvailableCapacityForImportantUsage, free > 0 else { return nil }
+        return free
+    }
+
+    /// The one "will it fit?": what these bytes need, with the headroom, and
+    /// what's free, when they won't fit. Nil when they fit or the phone
+    /// doesn't say. An import (`shortfall`), a GOG fetch (GOGContent) and the
+    /// tick-lists all ask it.
+    nonisolated static func noRoom(for bytes: Int64) -> (need: Int64, free: Int64)? {
+        guard let free = freeSpace() else { return nil }
+        let need = bytes + headroom
+        return need > free ? (need, free) : nil
+    }
+
+    nonisolated private static func byteSize(of url: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .isDirectoryKey]
+        guard let v = try? url.resourceValues(forKeys: keys) else { return 0 }
+        if v.isDirectory != true { return Int64(v.fileSize ?? 0) }
+        guard let e = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys)) else { return 0 }
+        return e.reduce(Int64(0)) { sum, u in sum + Int64(((u as? URL).flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]) }?.fileSize) ?? 0) }
+    }
+
+    /// Files a game can't start without, beyond the one that recognised it.
+    /// `a|b` means either. From ScummVM's own detection tables.
+    nonisolated static let required: [String: [String]] = [
+        "sky": ["sky.dsk", "sky.dnr"], "queen": ["queen.1|queen.1c"], "drascula": ["packet.001"],
+        "dreamweb": ["dreamweb.r00"], "dw": ["dw.scn|dw.gra"], "dw2": ["dw2.scn"],
+        "sword1": ["swordres.rif", "scripts.clu|scripts.clm", "text.clu|text.clm"], "sword2": ["general.clu"],
+    ]
+
+    /// The first required file that's absent or empty, if any. SCUMM games
+    /// come as pairs: monkey.000 needs monkey.001, ft.la0 needs ft.la1.
+    nonisolated static func missing(for game: Game, in folder: URL) -> String? {
+        var sizes: [String: Int] = [:]
+        if let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
+            for case let url as URL in e { sizes[url.lastPathComponent.lowercased()] = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+        }
+        var needs = required[game.id] ?? []
+        for sig in game.signatureFiles where sizes[sig] != nil {
+            if sig.hasSuffix(".000") { needs.append(String(sig.dropLast(3)) + "001") }
+            if sig.hasSuffix(".la0") { needs.append(String(sig.dropLast(1)) + "1") }
+        }
+        return needs.first { need in !need.split(separator: "|").contains { (sizes[String($0)] ?? 0) > 0 } }
+            .map { $0.replacingOccurrences(of: "|", with: " or ") }
+    }
+
+    /// Every game inside an unpacked import: file names first (fast, and how
+    /// most games are told apart), then ScummVM's own detection, which reads
+    /// the files themselves. Detection is what tells one Sierra or Coktel game
+    /// from another (they share file names like resource.map and intro.stk),
+    /// so where it recognises a folder, it wins.
+    nonisolated static func identify(in folder: URL) -> [(game: Game, folder: URL)] {
+        var hits = locate(in: folder)
+        let dirs = candidateFolders(in: folder)
+        var detected: [(id: String, folder: URL)] = []
+        for (dir, copies) in zip(dirs, ScummVMDetection.detect(dirs)) {
+            for copy in copies where !detected.contains(where: { $0.id == copy.game }) { detected.append((copy.game, dir)) }
+        }
+        // A name match in a folder ScummVM says holds a different game was a shared file name.
+        hits.removeAll { hit in detected.contains { $0.folder == hit.folder && $0.id != hit.game.id } && !detected.contains { $0.id == hit.game.id } }
+        // Where both agree, ScummVM's folder is the game's root: it knows a game whose
+        // data sits beside its identifying file's folder (Tony Tough: Roasted/ with Music/ and Voices/ beside it).
+        hits = hits.map { hit in
+            guard let d = detected.first(where: { $0.id == hit.game.id }),
+                  hit.folder.standardizedFileURL.path.hasPrefix(d.folder.standardizedFileURL.path) else { return hit }
+            return (hit.game, d.folder)
+        }
+        for d in detected where !hits.contains(where: { $0.game.id == d.id }) {
+            if let game = Catalog.game(d.id) { hits.append((game, d.folder)) }
+        }
+        return hits
+    }
+
+    /// The folder and every folder under it, shallowest first, a few levels
+    /// deep (a game's root is rarely further down than an installer's app/ or Data/).
+    nonisolated private static func candidateFolders(in root: URL, depth: Int = 4) -> [URL] {
+        var out = [root], level = [root]
+        for _ in 0..<depth {
+            level = level.flatMap { dir in
+                ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+                    .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+            }
+            out += level
+            if out.count > 80 { break }
+        }
+        return Array(out.prefix(80))
+    }
+
+    /// Every game inside a folder, however deep: the folder holding a game's
+    /// signature file is that game's Game/ folder.
+    nonisolated static func locate(in folder: URL) -> [(game: Game, folder: URL)] {
+        guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isDirectoryKey]) else { return [] }
+        var hits: [(Game, URL)] = []
+        var seen: Set<String> = []
+        for case let url as URL in e {
+            let name = url.lastPathComponent.lowercased()
+            for game in Catalog.all where !seen.contains(game.id) && game.signed(by: [name]) {
+                seen.insert(game.id)
+                var folder = url.deletingLastPathComponent()
+                // Already laid out the way the game expects (clusters/swordres.rif): the game is the folder above.
+                if game.layout.contains(where: { $0.into.lowercased() == folder.lastPathComponent.lowercased() }) {
+                    folder = folder.deletingLastPathComponent()
+                }
+                hits.append((game, folder))
+            }
+        }
+        return hits.map { (game: $0.0, folder: $0.1) }
+    }
+
+    /// Moves a found Game folder into place, replacing any Game files already
+    /// there and leaving Saves/ and Journal/ alone.
+    /// A copy already there is set aside first and only deleted once the new
+    /// one is in, so a failed re-import never leaves the game half gone.
+    nonisolated private static func place(_ folder: URL, as game: Game) throws {
+        let fm = FileManager.default
+        let dest = Paths.game(for: game)
+        try fm.createDirectory(at: Paths.root(for: game), withIntermediateDirectories: true)
+        let old = Paths.root(for: game).appendingPathComponent("Game.old")
+        try? fm.removeItem(at: old)
+        let replacing = fm.fileExists(atPath: dest.path)
+        if replacing { try fm.moveItem(at: dest, to: old) }
+        do { try fm.moveItem(at: folder, to: dest) }
+        catch {
+            if replacing { try? fm.moveItem(at: old, to: dest) }
+            throw error
+        }
+        try? fm.removeItem(at: old)
+        arrange(dest, for: game)
+        // Only what the game plays stays on the phone, however it came (Trim).
+        Trim.trim(dest, for: game)
+        Trim.noteTrimmed(game)
+    }
+
+    /// Unpacking left over from an import the app didn't finish (it was
+    /// closed mid-way): cleared at launch. A copy set aside to be replaced
+    /// (place) goes back if iOS ended the app before the new one was in, so
+    /// a game is never left half gone; the download it came from is still in
+    /// Arrived and goes in again from the start (Downloader.start).
+    nonisolated static func sweepStaging() {
+        let fm = FileManager.default
+        forceRemove(Paths.staging)
+        for root in (try? fm.contentsOfDirectory(at: Paths.games, includingPropertiesForKeys: nil)) ?? [] {
+            let old = root.appendingPathComponent("Game.old"), game = root.appendingPathComponent(Paths.gameFolder)
+            guard fm.fileExists(atPath: old.path) else { continue }
+            if fm.fileExists(atPath: game.path) { try? fm.removeItem(at: old) } else { try? fm.moveItem(at: old, to: game) }
+        }
+    }
+
+    /// Removes a folder of unpacking, read-only parts and all (a GOG
+    /// installer's files can come out read-only, and removeItem leaves those).
+    /// Only for staging: never for the player's files.
+    nonisolated static func forceRemove(_ url: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return }
+        if (try? fm.removeItem(at: url)) != nil { return }
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        if let all = fm.enumerator(at: url, includingPropertiesForKeys: nil) {
+            for case let sub as URL in all { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sub.path) }
+        }
+        try? fm.removeItem(at: url)
+    }
+
+    /// Moves files into the folders the game expects (the game's layout rules).
+    nonisolated static func arrange(_ dest: URL, for game: Game) {
+        let fm = FileManager.default
+        for rule in game.layout {
+            let target = dest.appendingPathComponent(rule.into)
+            guard let e = fm.enumerator(at: dest, includingPropertiesForKeys: [.isDirectoryKey]) else { continue }
+            for case let url as URL in e {
+                let rel = url.path.replacingOccurrences(of: dest.path + "/", with: "")
+                guard (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true,
+                      !rel.lowercased().hasPrefix(rule.into.lowercased() + "/"),
+                      rule.match.contains(where: { NSPredicate(format: "SELF LIKE[c] %@", $0).evaluate(with: rel) }) else { continue }
+                try? fm.createDirectory(at: target, withIntermediateDirectories: true)
+                try? fm.moveItem(at: url, to: target.appendingPathComponent(url.lastPathComponent))
+            }
+        }
+    }
+
+    /// What an installed copy brings: the badges on the detail page, and the
+    /// promise that whatever is there gets used. Voice and CD music are read
+    /// from its files (`fileFeatures`, a walk of the whole folder, so Library
+    /// keeps the answer: Library.features); MT-32 when it plays for this game
+    /// (MT32.status: Setup's pair or the game's own).
+    enum Feature: String, CaseIterable { case voice = "Voice", cdMusic = "CD music", mt32 = "MT-32" }
+    nonisolated static func fileFeatures(of game: Game) -> [Feature] {
+        let names = Set(allFiles(in: Paths.game(for: game)).map { $0.lowercased() })
+        var out: [Feature] = []
+        let voice = ["monster.sof", "monster.sou", "monster.so3", "monster.sog", "monster.soa", "simon2.fla", "simon.fla", "simon2.voc", "simon.voc", "simon2.wav", "simon.wav", "english.smp", "english1.smp", "digvoice.bun"]
+        if voice.contains(where: names.contains) || names.contains(where: { $0.hasSuffix(".smp") }) { out.append(.voice) }
+        // CD tracks, The Dig's music file, or the Monkey Island Special Editions' original score.
+        if names.contains(where: { $0.hasPrefix("track") && ($0.hasSuffix(".fla") || $0.hasSuffix(".ogg") || $0.hasSuffix(".mp3") || $0.hasSuffix(".flac")) }) || names.contains("digmusic.bun") || names.contains("musicoriginal.xwb") { out.append(.cdMusic) }
+        return out
+    }
+
+    /// Match the files in a folder against the catalog's signature files.
+    nonisolated static func detect(in folder: URL) -> Game? {
+        let names = Set(allFiles(in: folder).map { $0.lowercased() })
+        return Catalog.all.first { $0.signed(by: names) }
+    }
+
+    nonisolated private static func allFiles(in folder: URL) -> [String] {
+        guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil) else { return [] }
+        return e.compactMap { ($0 as? URL)?.lastPathComponent }
+    }
+}
+
+/// Time from iOS to finish an unpack or a fetch if the player leaves the app.
+/// When it runs out the time is handed back, as iOS requires (keeping it ends
+/// the app): the app is suspended with the work frozen where it was, and it
+/// carries on from there when the app comes back (14 Nov 2026). If iOS
+/// ends the app meanwhile, a download is still in Arrived and goes in again
+/// from the start at the next launch (Downloader.start); half-unpacked files
+/// (Installer.sweepStaging) and a half-done GOG fetch (Downloader.start) are swept.
+@MainActor
+final class Grace {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    init(_ name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+    /// Done, or out of time: once only.
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}

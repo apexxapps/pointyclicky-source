@@ -1,0 +1,20 @@
+{
+  "accent" : "#C99E16",
+  "accentDark" : "#6E5403",
+  "background" : "#0C1416",
+  "bad" : "#EF5F5F",
+  "dim" : "#566B72",
+  "edgeDark" : "#05080A",
+  "edgeLight" : "#4A6872",
+  "extra" : "#E46BC2",
+  "game" : "soltys",
+  "good" : "#7BD66B",
+  "info" : "#617ED8",
+  "infoDark" : "#394A7F",
+  "mood" : "derived from the cover; tune by hand",
+  "muted" : "#96AFB7",
+  "panel" : "#19262B",
+  "raised" : "#2A3E44",
+  "text" : "#F3E9D2",
+  "textOnAccent" : "#D9CDB0"
+}

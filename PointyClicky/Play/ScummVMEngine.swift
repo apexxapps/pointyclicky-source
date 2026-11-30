@@ -1,0 +1,265 @@
+// Android: play/ScummVMEngine.kt (android/app/src/main/java/app/apexx/pointyclicky/)
+import SwiftUI
+
+/// The real thing: a classic running inside ScummVM, driven by our TouchLayer.
+/// Every gesture ends up as a mouse move, a click or a key.
+@MainActor @Observable
+final class ScummVMEngine: GameEngine {
+    let nativeSize: CGSize
+
+    /// Set when the engine thread returns (0 = clean quit).
+    private(set) var exitCode: Int32?
+
+    let game: Game
+    let vm = PTScummVM.shared   // the dev tests (ScummVMEngine+DevTests) drive it too
+    /// Whether this instance started the session. PlayView makes its engine
+    /// once (lazily, in PlaySession), but any other instance (a dev test's
+    /// throwaway) must never quit the session the live one owns.
+    @ObservationIgnored nonisolated(unsafe) private var started = false
+
+    /// The save this engine booted into, when the game's `continue` is at-boot
+    /// (see ContinueMode); nil otherwise.
+    let bootSlot: Int?
+
+    /// The copy as ScummVM identified it (an edition without MT-32 music never gets it).
+    let copy: DetectedCopy?
+
+    init(game: Game, continuing slot: Int? = nil, copy: DetectedCopy? = nil) {
+        self.game = game
+        self.copy = copy
+        bootSlot = game.continueMode == .atBoot ? slot : nil
+        nativeSize = game.nativeSize
+        vm.nativeSize = nativeSize
+    }
+
+    /// Boots the game. Called once the surface view exists; safe to call again
+    /// (the bridge refuses while a session is already running).
+    func start() {
+        exitCode = nil
+        started = true
+        Sfx.gameAudio(true)
+        vm.extraArgs = game.renderer.map { ["--renderer=\($0)"] }
+        // Grim Mouse: Grim played by the trackpad is point-and-click, the pointer and
+        // buttons as a mouse. Chosen at boot: a save carries the mode it was made in.
+        if game.engineID == "grim" {
+            // No hover labels, ever: Manny's head does the finding (14 Nov 2026).
+            vm.extraSettings = ["grim_mouse": "true"]
+            #if DEBUG
+            if DevArgs.has("-grimmousedebug") { vm.extraSettings?["grim_mouse_debug"] = "true" }
+            #endif
+        }
+        // MT-32 sound from Setup, for a game whose music was arranged for it (MT32.status).
+        vm.mt32Path = MT32.playsFromSetup(game, copy: copy) ? MT32.folder.path : nil
+        vm.bootSaveFile = bootSlot.flatMap { SaveFiles.files(for: game)[$0]?.path }
+        vm.startGame(game.id, dataPath: Paths.game(for: game).path, savePath: Paths.saves(for: game).path,
+                     loadSlot: bootSlot ?? -1) { [weak self] code in
+            // The bridge calls back on the main thread.
+            MainActor.assumeIsolated { self?.exitCode = code }
+        }
+        #if DEBUG
+        if DevArgs.has("-wtlab") { let lab = WalkLab(engine: self); self.lab = lab; lab.run() }
+        else if DevArgs.has("-vmtest") { runSelfTest() }
+        else if DevArgs.has("-vmsentence") { runSentenceCheck() }
+        if let steps = DevArgs.value("-mouse-steps") { Task { await runMouseSteps(steps) } }
+        #endif
+    }
+
+    #if DEBUG
+    /// `-mouse-steps "wait:30 key:27 move:320/300 shot:hover click:320/300 dbl:320/300 right:320/300"`:
+    /// pointer moves, left / double / right clicks (game pixels) and keys (ScummVM
+    /// codes), with the game's frame saved as Documents/mouse-NN-<label>.png. For
+    /// proving Grim Mouse (or any pointer game) without a finger.
+    private func runMouseSteps(_ steps: String) async {
+        var n = 0
+        func point(_ a: String) -> CGPoint? {
+            let v = a.split(separator: "/").compactMap { Double($0) }
+            return v.count == 2 ? CGPoint(x: v[0], y: v[1]) : nil
+        }
+        for step in steps.split(separator: " ") {
+            let parts = step.split(separator: ":", maxSplits: 1).map(String.init)
+            let arg = parts.count > 1 ? parts[1] : ""
+            switch parts[0] {
+            case "wait": try? await Task.sleep(for: .seconds(Double(arg) ?? 1))
+            case "move":
+                if let p = point(arg) { hover(at: p) }
+            case "glide":   // move there in small steps over half a second, as a finger does
+                if let p = point(arg) {
+                    for i in 1...10 { hover(at: CGPoint(x: p.x * Double(i) / 10 + 320 * (1 - Double(i) / 10), y: p.y)); try? await Task.sleep(for: .milliseconds(50)) }
+                }
+            case "click": if let p = point(arg) { hover(at: p); try? await Task.sleep(for: .milliseconds(100)); click(.left, at: p) }
+            case "right": if let p = point(arg) { hover(at: p); try? await Task.sleep(for: .milliseconds(100)); click(.right, at: p) }
+            case "dbl":
+                if let p = point(arg) {
+                    hover(at: p); try? await Task.sleep(for: .milliseconds(100))
+                    click(.left, at: p); try? await Task.sleep(for: .milliseconds(180)); click(.left, at: p)
+                }
+            case "key": if let code = Int32(arg) { vm.key(code, ascii: code < 256 ? code : 0, down: true); try? await Task.sleep(for: .milliseconds(80)); vm.key(code, ascii: code < 256 ? code : 0, down: false) }
+            case "save":    // save:<slot>, as the app's quicksave does
+                let ok = await withCheckedContinuation { c in vm.save(toSlot: Int32(arg) ?? 20, name: "mouse-steps") { c.resume(returning: $0) } }
+                NSLog("mouse-steps: save %@ %@", arg, ok ? "ok" : "refused")
+            case "load":
+                let ok = await withCheckedContinuation { c in vm.loadSlot(Int32(arg) ?? 20, force: true) { c.resume(returning: $0) } }
+                NSLog("mouse-steps: load %@ %@", arg, ok ? "ok" : "refused")
+            case "shot":
+                if let img = await screenshot(), let png = img.pngData() {
+                    try? png.write(to: Paths.documents.appendingPathComponent(String(format: "mouse-%02d-%@.png", n, arg)))
+                }
+                NSLog("mouse-steps: shot %d %@", n, arg)
+                n += 1
+            default: NSLog("mouse-steps: unknown step %@", String(step))
+            }
+        }
+        NSLog("mouse-steps: done")
+    }
+    #endif
+
+    #if DEBUG
+    /// The walkthrough lab, kept alive for the session (`-wtlab`, see WalkLab.swift).
+    @ObservationIgnored private var lab: WalkLab?
+    #endif
+
+    var gameView: UIView { vm.gameView }
+
+    // MARK: GameEngine
+
+    func hover(at p: CGPoint) {
+        vm.moveTo(x: Int32(p.x), y: Int32(p.y))
+    }
+
+    func click(_ button: PointerButton, at p: CGPoint) {
+        let b: PTScummVMButton = button == .left ? .left : .right
+        vm.button(b, down: true, x: Int32(p.x), y: Int32(p.y))
+        // Engines poll; a same-frame press/release can be missed. ScummVM's own
+        // tap handler leaves 50 ms between the two, so we do the same.
+        Task {
+            try? await Task.sleep(for: .milliseconds(60))
+            vm.button(b, down: false, x: Int32(p.x), y: Int32(p.y))
+        }
+    }
+
+    func press(_ button: PointerButton, down: Bool, at p: CGPoint) {
+        vm.button(button == .left ? .left : .right, down: down, x: Int32(p.x), y: Int32(p.y))
+    }
+
+    func releaseKeys() { vm.releaseAllKeys() }
+
+    func grimState() async -> PTGrimState {
+        guard game.engineID == "grim" else { return [] }
+        return await withCheckedContinuation { c in vm.grimControlState { c.resume(returning: $0) } }
+    }
+
+    func grimPutAway() { if game.engineID == "grim" { vm.sendKey(112, ascii: 112) } }   // P
+
+    var canSkip: Bool { game.skipAllowed }
+
+    func skip() { if canSkip { vm.keyEscape() } }
+
+    func pause(_ paused: Bool) { vm.pause(paused) }
+
+    /// Asks the engine for the current frame (palette applied), e.g. for a save thumbnail.
+    func screenshot() async -> UIImage? {
+        await withCheckedContinuation { c in vm.captureScreenshot { c.resume(returning: $0) } }
+    }
+
+    // MARK: Game state for hints
+
+    var supportsState: Bool { vm.supportsState }
+
+    /// The bridge has this game's book values (captureState).
+    private var valuesNamed = false
+
+    func currentRoom() async -> Int {
+        await withCheckedContinuation { c in vm.currentRoom { c.resume(returning: $0) } }
+    }
+
+    /// One trip to the engine thread: the state and every variable, bit,
+    /// object state and owner the Book's finish conditions name, from one frame.
+    func captureState() async -> GameState? {
+        let string = game.awardString ?? -1
+        // The book's values kept by name (The Longest Journey), for this game, once a session.
+        if !valuesNamed { vm.bookValues = HintBook.load(for: game.id)?.probe ?? [:]; valuesNamed = true }
+        return await withCheckedContinuation { c in
+            vm.captureFullState(Int32(string)) { st in
+                guard let st else { c.resume(returning: nil); return }
+                var state = GameState(st)
+                state.raw = st.rawVars?.map(\.intValue) ?? []
+                state.bits = st.bits.map { [UInt8]($0) } ?? []
+                state.objectStates = st.objectStates.map { [UInt8]($0) } ?? []
+                state.owners = st.owners.map { [UInt8]($0) } ?? []
+                state.awards = st.stringBytes.map { [UInt8]($0) } ?? []
+                c.resume(returning: state)
+            }
+        }
+    }
+
+    /// The verb line alone, for the hover tick.
+    func currentSentence() async -> String? {
+        await withCheckedContinuation { c in vm.captureSentence { c.resume(returning: $0) } }
+    }
+
+    // MARK: Saves — the engine's own slots, laid out by SaveFiles, our UI.
+
+    var supportsSaves: Bool { vm.supportsSaves }
+
+    var maxSaveSlot: Int { vm.maximumSaveSlot }
+
+    /// A game's saves as its engine lists them, with no game running: names and
+    /// pictures for saves that arrived from elsewhere. Empty while any game plays.
+    static func listSaves(of game: Game) async -> [EngineSave] {
+        await withCheckedContinuation { c in
+            PTScummVM.shared.listSaves(forGame: game.id, savePath: Paths.saves(for: game).path) { c.resume(returning: $0.map(EngineSave.init)) }
+        }
+    }
+
+    func listSaves() async -> [EngineSave] {
+        await withCheckedContinuation { c in
+            vm.listSaves { c.resume(returning: $0.map(EngineSave.init)) }
+        }
+    }
+
+    func canSaveNow() async -> Bool {
+        await withCheckedContinuation { c in vm.canSaveNow { c.resume(returning: $0) } }
+    }
+
+    func save(slot: Int, name: String) async -> Bool {
+        SaveHistory.keep(slot: slot, of: game)       // whatever was in the slot is never just gone
+        return await withCheckedContinuation { c in vm.save(toSlot: Int32(slot), name: name) { c.resume(returning: $0) } }
+    }
+
+    func load(slot: Int, force: Bool) async -> Bool {
+        await withCheckedContinuation { c in vm.loadSlot(Int32(slot), force: force) { c.resume(returning: $0) } }
+    }
+
+    deinit {
+        // The play screen is gone: end the session so the next one can start.
+        // Only the instance that started it may do so (see `started`).
+        if started { PTScummVM.shared.quit(); Sfx.gameAudio(false) }
+    }
+}
+
+extension GameState {
+    /// Object rects come in room coordinates; the camera says which 320 of them are on screen.
+    init(_ st: PTGameState) {
+        var vars: [String: Int] = [:]
+        for (k, v) in st.vars { vars[k] = v.intValue }
+        let cameraX = CGFloat(vars["cameraX"] ?? 160)
+        let left = cameraX - 160
+        self.init(
+            room: Int(st.room), roomName: st.roomName,
+            objects: st.objects.map { o in
+                Object(id: Int(o.id), name: o.name,
+                       rect: o.rect.isNull ? .null : o.rect.offsetBy(dx: -left, dy: 0), state: Int(o.state))
+            },
+            inventory: st.inventory, recentText: st.recentText, sentence: st.sentence,
+            inCutscene: st.inCutscene || (vars["userPut"].map { $0 <= 0 } ?? false),
+            vars: vars)
+        inventoryIds = st.inventoryIds.map(\.intValue)
+    }
+}
+
+extension EngineSave {
+    init(_ info: PTSaveInfo) {
+        self.init(slot: Int(info.slot), name: info.name, date: info.date, playTime: info.playTime,
+                  thumbnail: info.thumbnail)
+    }
+}

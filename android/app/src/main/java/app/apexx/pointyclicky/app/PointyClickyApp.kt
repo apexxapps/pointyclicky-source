@@ -1,0 +1,54 @@
+// Twin: PointyClickyApp.swift
+package app.apexx.pointyclicky.app
+
+import android.app.Application
+import app.apexx.pointyclicky.design.PixelFonts
+import app.apexx.pointyclicky.models.Installs
+import app.apexx.pointyclicky.models.Library
+import app.apexx.pointyclicky.models.Paths
+import app.apexx.pointyclicky.services.Assets
+import app.apexx.pointyclicky.services.DownloadKeeper
+import app.apexx.pointyclicky.services.Downloader
+import app.apexx.pointyclicky.services.GOGAccount
+import app.apexx.pointyclicky.services.MT32
+import app.apexx.pointyclicky.services.MT32Harvest
+import app.apexx.pointyclicky.services.Saf
+import app.apexx.pointyclicky.services.Extras
+import app.apexx.pointyclicky.services.Installer
+import app.apexx.pointyclicky.services.Prefs
+import app.apexx.pointyclicky.services.Sfx
+import app.apexx.pointyclicky.services.Plus
+import app.apexx.pointyclicky.services.Usage
+import app.apexx.pointyclicky.hints.AppProof
+import app.apexx.pointyclicky.play.GameAudio
+import app.apexx.pointyclicky.play.ScummVMEngine
+
+/** The process: one library, from the first moment (iOS's App init). The interface is portrait,
+ *  the games are landscape (the play Activity, R2 in Twin's mapping): that's the manifest's. */
+class PointyClickyApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Assets.start(this)
+        Paths.start(this)
+        Prefs.start(this)
+        PixelFonts.load(assets)
+        Paths.prepare()                 // first, before anything reads the player's data
+        Saf.start(this)
+        GOGAccount.start(this)
+        Installer.sweepStaging()        // half-finished imports from last time, a set-aside copy put back
+        ScummVMEngine.install(this)     // the engine's filesystem is Paths' root; detection and saves ask it
+        GameAudio.start(this)
+        AppProof.start(this)
+        Plus.start(this)                // listen for Play purchases from the first moment
+        Usage.entitled = { Plus.entitled }
+        DownloadKeeper.start(this)
+        Paths.emptyOldTrash()           // resets more than a week old
+        Sfx.preload(this)
+        Extras.start()
+        Installs.start(this)
+        Library.start()
+        MT32.reload()
+        MT32Harvest.attach(Library.shared)
+        Downloader.start(Library.shared)
+    }
+}

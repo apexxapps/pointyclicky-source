@@ -1,0 +1,371 @@
+// pt_jni.cpp — the bridge's Android shell: the JNI face of pt::Host
+// (ScummVMKit/bridge/pt_host.h), called by Native.kt. Twin: PTScummVM.mm, the
+// iOS shell over the same logic. The engine runs on EngineThread (a hosted
+// org.scummvm.scummvm.ScummVM); this file only turns calls and results into
+// Java's shapes and back.
+
+#define FORBIDDEN_SYMBOL_ALLOW_ALL
+
+#include "common/system.h"
+#include "common/events.h"
+#include "common/keyboard.h"
+
+#include <jni.h>
+#include <android/log.h>
+#include <string>
+#include <vector>
+
+#include "pt_host.h"
+
+// The hosted Android backend (android_android.h.patch): declared here as the
+// iOS bridge declares pt_engineInRun, so the shell needs no backend header.
+extern bool android_hosted;
+typedef void (*AndroidHostErrorHandler)(const char *message);
+typedef void (*AndroidHostRunHandler)();
+extern AndroidHostErrorHandler android_hostErrorHandler;
+extern AndroidHostRunHandler android_hostRunHandler;
+void android_hostPushEvent(const Common::Event &event);
+
+namespace {
+
+JavaVM *g_vm = nullptr;
+jclass g_native = nullptr;          // app.apexx.pointyclicky.engine.Native
+jmethodID m_postMain, m_postIdle, m_launch, m_quitEvent, m_suspend, m_complete, m_log;
+jmethodID m_makeSave, m_makeState, m_makeImage, m_makeDetected;
+pt::Host *g_host = nullptr;
+
+JNIEnv *env() {
+    JNIEnv *e = nullptr;
+    if (g_vm->GetEnv((void **)&e, JNI_VERSION_1_6) != JNI_OK) g_vm->AttachCurrentThread(&e, nullptr);
+    return e;
+}
+
+jbyteArray bytes(JNIEnv *e, const std::string &s) {
+    jbyteArray a = e->NewByteArray((jsize)s.size());
+    e->SetByteArrayRegion(a, 0, (jsize)s.size(), (const jbyte *)s.data());
+    return a;
+}
+
+jbyteArray bytes(JNIEnv *e, const std::vector<uint8_t> &v) {
+    jbyteArray a = e->NewByteArray((jsize)v.size());
+    e->SetByteArrayRegion(a, 0, (jsize)v.size(), (const jbyte *)v.data());
+    return a;
+}
+
+jintArray ints(JNIEnv *e, const std::vector<int> &v) {
+    jintArray a = e->NewIntArray((jsize)v.size());
+    e->SetIntArrayRegion(a, 0, (jsize)v.size(), v.data());
+    return a;
+}
+
+jobjectArray byteArrays(JNIEnv *e, const std::vector<std::string> &v) {
+    jclass cls = e->FindClass("[B");
+    jobjectArray a = e->NewObjectArray((jsize)v.size(), cls, nullptr);
+    for (size_t i = 0; i < v.size(); i++) {
+        jbyteArray b = bytes(e, v[i]);
+        e->SetObjectArrayElement(a, (jsize)i, b);
+        e->DeleteLocalRef(b);
+    }
+    e->DeleteLocalRef(cls);
+    return a;
+}
+
+std::string str(JNIEnv *e, jstring s) {
+    if (!s) return "";
+    const char *c = e->GetStringUTFChars(s, nullptr);
+    std::string out = c ? c : "";
+    e->ReleaseStringUTFChars(s, c);
+    return out;
+}
+
+std::vector<std::string> strs(JNIEnv *e, jobjectArray a) {
+    std::vector<std::string> out;
+    if (!a) return out;
+    for (jsize i = 0; i < e->GetArrayLength(a); i++) {
+        jstring s = (jstring)e->GetObjectArrayElement(a, i);
+        out.push_back(str(e, s));
+        e->DeleteLocalRef(s);
+    }
+    return out;
+}
+
+std::map<std::string, std::string> pairs(JNIEnv *e, jobjectArray kv) {
+    std::vector<std::string> v = strs(e, kv);
+    std::map<std::string, std::string> m;
+    for (size_t i = 0; i + 1 < v.size(); i += 2) m[v[i]] = v[i + 1];
+    return m;
+}
+
+void complete(long long token, jobject value) {
+    JNIEnv *e = env();
+    e->CallStaticVoidMethod(g_native, m_complete, (jlong)token, value);
+    if (value) e->DeleteLocalRef(value);
+}
+
+jobject boxInt(JNIEnv *e, int v) {
+    jclass c = e->FindClass("java/lang/Integer");
+    jobject o = e->CallStaticObjectMethod(c, e->GetStaticMethodID(c, "valueOf", "(I)Ljava/lang/Integer;"), v);
+    e->DeleteLocalRef(c);
+    return o;
+}
+
+jobject boxBool(JNIEnv *e, bool v) {
+    jclass c = e->FindClass("java/lang/Boolean");
+    jobject o = e->CallStaticObjectMethod(c, e->GetStaticMethodID(c, "valueOf", "(Z)Ljava/lang/Boolean;"), (jboolean)v);
+    e->DeleteLocalRef(c);
+    return o;
+}
+
+jobject saveList(JNIEnv *e, const std::vector<pt::Save> &saves) {
+    jclass obj = e->FindClass("java/lang/Object");
+    jobjectArray a = e->NewObjectArray((jsize)saves.size(), obj, nullptr);
+    for (size_t i = 0; i < saves.size(); i++) {
+        const pt::Save &s = saves[i];
+        jbyteArray name = bytes(e, s.name);
+        jbyteArray thumb = s.thumbnail.empty() ? nullptr : bytes(e, s.thumbnail);
+        jobject o = e->CallStaticObjectMethod(g_native, m_makeSave, s.slot, name, s.year, s.month, s.day, s.hour, s.minute,
+                                              (jdouble)s.playTime, thumb, s.thumbWidth, s.thumbHeight, (jboolean)s.isAutosave);
+        e->SetObjectArrayElement(a, (jsize)i, o);
+        e->DeleteLocalRef(o); e->DeleteLocalRef(name);
+        if (thumb) e->DeleteLocalRef(thumb);
+    }
+    e->DeleteLocalRef(obj);
+    return a;
+}
+
+jobject stateObject(JNIEnv *e, const pt::State &st) {
+    std::vector<int> ids, rects, states, actors;
+    std::vector<std::string> names;
+    for (const pt::Object &o : st.objects) {
+        ids.push_back(o.id); names.push_back(o.name);
+        rects.insert(rects.end(), {o.hasRect ? 1 : 0, o.x, o.y, o.w, o.h});
+        states.push_back(o.state); actors.push_back(o.isActor ? 1 : 0);
+    }
+    std::vector<std::string> varNames;
+    std::vector<int> varValues;
+    for (const auto &kv : st.vars) { varNames.push_back(kv.first); varValues.push_back(kv.second); }
+    jobject locals[] = {
+        bytes(e, st.gameId), bytes(e, st.roomName), ints(e, ids), byteArrays(e, names), ints(e, rects), ints(e, states), ints(e, actors),
+        byteArrays(e, st.inventory), ints(e, st.inventoryIds), byteArrays(e, st.recentText), bytes(e, st.sentence), byteArrays(e, st.verbs),
+        byteArrays(e, varNames), ints(e, varValues),
+        st.rawVars ? (jobject)ints(e, *st.rawVars) : nullptr,
+        st.bits ? (jobject)bytes(e, *st.bits) : nullptr,
+        st.objectStates ? (jobject)bytes(e, *st.objectStates) : nullptr,
+        st.owners ? (jobject)bytes(e, *st.owners) : nullptr,
+        st.stringBytes ? (jobject)bytes(e, *st.stringBytes) : nullptr,
+    };
+    jobject o = e->CallStaticObjectMethod(g_native, m_makeState, locals[0], st.room, locals[1], locals[2], locals[3], locals[4], locals[5],
+                                          locals[6], locals[7], locals[8], locals[9], locals[10], locals[11], (jboolean)st.inCutscene,
+                                          locals[12], locals[13], locals[14], locals[15], locals[16], locals[17], locals[18]);
+    for (jobject l : locals) if (l) e->DeleteLocalRef(l);
+    return o;
+}
+
+/// pt::Platform on Android: the main thread is Native.kt's Handler, the engine
+/// thread is EngineThread, the backend's input queue is ScummVM.java's pushEvent.
+struct AndroidPlatform : pt::Platform {
+    void post(std::function<void()> fn, int ms) {
+        auto *p = new std::function<void()>(std::move(fn));
+        env()->CallStaticVoidMethod(g_native, m_postMain, (jlong)(intptr_t)p, ms);
+    }
+    void toMain(std::function<void()> fn) override { post(std::move(fn), 0); }
+    void toMainAfter(int ms, std::function<void()> fn) override { post(std::move(fn), ms); }
+    void wakeEngine() override {}             // the hosted backend asks at every poll, paused or not
+    void launch(const std::vector<std::string> &args) override {
+        JNIEnv *e = env();
+        jclass s = e->FindClass("java/lang/String");
+        jobjectArray a = e->NewObjectArray((jsize)args.size(), s, nullptr);
+        for (size_t i = 0; i < args.size(); i++) {
+            jstring j = e->NewStringUTF(args[i].c_str());
+            e->SetObjectArrayElement(a, (jsize)i, j);
+            e->DeleteLocalRef(j);
+        }
+        e->CallStaticVoidMethod(g_native, m_launch, a);
+        e->DeleteLocalRef(a); e->DeleteLocalRef(s);
+    }
+    void pointer(int, int) override {}         // Native.kt pushes pointer events itself
+    void mouseButton(bool, bool) override {}
+    void keyPress(int, int) override {}
+    void quitEvent() override { env()->CallStaticVoidMethod(g_native, m_quitEvent); }
+    void suspend(bool paused) override { env()->CallStaticVoidMethod(g_native, m_suspend, (jboolean)paused); }
+    void runIdle(std::function<void()> fn) override {
+        auto *p = new std::function<void()>(std::move(fn));
+        env()->CallStaticVoidMethod(g_native, m_postIdle, (jlong)(intptr_t)p);
+    }
+    void log(const std::string &line) override { __android_log_write(ANDROID_LOG_INFO, "PointyClicky", line.c_str()); }
+};
+
+AndroidPlatform g_platform;
+
+} // namespace
+
+#define FN(name) JNIEXPORT void JNICALL Java_app_apexx_pointyclicky_engine_Native_##name
+#define FNR(type, name) JNIEXPORT type JNICALL Java_app_apexx_pointyclicky_engine_Native_##name
+
+extern "C" {
+
+FN(nativeInit)(JNIEnv *e, jclass cls, jstring root) {
+    if (g_host) { g_host->setRoot(str(e, root)); return; }
+    e->GetJavaVM(&g_vm);
+    g_native = (jclass)e->NewGlobalRef(cls);
+    m_postMain = e->GetStaticMethodID(cls, "postMain", "(JI)V");
+    m_postIdle = e->GetStaticMethodID(cls, "postIdle", "(J)V");
+    m_launch = e->GetStaticMethodID(cls, "launch", "([Ljava/lang/String;)V");
+    m_quitEvent = e->GetStaticMethodID(cls, "quitEvent", "()V");
+    m_suspend = e->GetStaticMethodID(cls, "suspend", "(Z)V");
+    m_complete = e->GetStaticMethodID(cls, "complete", "(JLjava/lang/Object;)V");
+    m_log = e->GetStaticMethodID(cls, "log", "(Ljava/lang/String;)V");
+    m_makeSave = e->GetStaticMethodID(cls, "makeSave", "(I[BIIIIID[BIIZ)Ljava/lang/Object;");
+    m_makeState = e->GetStaticMethodID(cls, "makeState", "([BI[B[I[[B[I[I[I[[B[I[[B[B[[BZ[[B[I[I[B[B[B[B)Ljava/lang/Object;");
+    m_makeImage = e->GetStaticMethodID(cls, "makeImage", "([BII)Ljava/lang/Object;");
+    m_makeDetected = e->GetStaticMethodID(cls, "makeDetected", "([[B)Ljava/lang/Object;");
+    g_host = new pt::Host(g_platform);
+    g_host->setRoot(str(e, root));
+    g_host->chrooted = false;                 // Android's filesystem factory reads real paths
+    android_hosted = true;
+    android_hostRunHandler = []() { if (g_host) g_host->runJobs(); };
+    android_hostErrorHandler = [](const char *message) {
+        std::string text = message ? message : "ScummVM fatal error";
+        g_platform.toMain([text]() { g_host->fatal(text); });
+    };
+}
+
+FN(runMain)(JNIEnv *, jclass, jlong ptr) {
+    auto *fn = (std::function<void()> *)(intptr_t)ptr;
+    (*fn)();
+    delete fn;
+}
+
+FN(runIdle)(JNIEnv *, jclass, jlong ptr) {
+    auto *fn = (std::function<void()> *)(intptr_t)ptr;
+    (*fn)();
+    delete fn;
+}
+
+FN(startGame)(JNIEnv *e, jclass, jstring gameId, jstring data, jstring saves, jint loadSlot, jlong token) {
+    g_host->startGame(str(e, gameId), str(e, data), str(e, saves), loadSlot, [token](int code) { complete(token, boxInt(env(), code)); });
+}
+
+FN(sessionEnded)(JNIEnv *, jclass, jint code) { g_host->sessionEnded(code); }
+
+FN(setNextStart)(JNIEnv *e, jclass, jobjectArray extraArgs, jobjectArray extraSettings, jstring mt32Path, jstring bootSaveFile) {
+    g_host->extraArgs = strs(e, extraArgs);
+    g_host->extraSettings = pairs(e, extraSettings);
+    g_host->mt32Path = str(e, mt32Path);
+    g_host->bootSaveFile = str(e, bootSaveFile);
+}
+
+FN(setBookValues)(JNIEnv *e, jclass, jobjectArray kv) { g_host->bookValues = pairs(e, kv); }
+
+FNR(jboolean, isRunning)(JNIEnv *, jclass) { return g_host && g_host->isRunning(); }
+FNR(jboolean, supportsSaves)(JNIEnv *, jclass) { return g_host && g_host->supportsSaves; }
+FNR(jboolean, supportsState)(JNIEnv *, jclass) { return g_host && g_host->supportsState; }
+FNR(jint, maximumSaveSlot)(JNIEnv *, jclass) { return g_host ? g_host->maximumSaveSlot : 0; }
+FNR(jbyteArray, lastEngineMessage)(JNIEnv *e, jclass) {
+    return g_host && !g_host->lastEngineMessage.empty() ? bytes(e, g_host->lastEngineMessage) : nullptr;
+}
+FNR(jboolean, speechPlaying)(JNIEnv *, jclass) { return g_host && g_host->isRunning() && pt::engine::speechPlaying(); }
+FNR(jboolean, musicPlaying)(JNIEnv *, jclass) { return g_host && g_host->isRunning() && pt::engine::musicPlaying(); }
+FNR(jstring, mixerStatus)(JNIEnv *e, jclass) {
+    return e->NewStringUTF(g_host && g_host->isRunning() ? pt::engine::mixerStatus().c_str() : "no mixer");
+}
+
+FN(key)(JNIEnv *, jclass, jint keycode, jint ascii, jboolean down) { g_host->key(keycode, ascii, down); }
+FN(releaseAllKeys)(JNIEnv *, jclass) { g_host->releaseAllKeys(); }
+/// A press and its release 50 ms later, into the backend's own queue so the
+/// keymapper sees it (iOS: kInputHostKey; Escape skips through the game's keymap).
+FN(sendKey)(JNIEnv *, jclass, jint keycode, jint ascii) {
+    if (!g_host->isRunning()) return;
+    auto push = [keycode, ascii](bool down) {
+        Common::Event event;
+        event.type = down ? Common::EVENT_KEYDOWN : Common::EVENT_KEYUP;
+        event.kbd = Common::KeyState((Common::KeyCode)keycode, (uint16)ascii);
+        android_hostPushEvent(event);
+    };
+    push(true);
+    g_platform.toMainAfter(50, [push]() { if (g_host->isRunning()) push(false); });
+}
+FN(pause)(JNIEnv *, jclass, jboolean paused) { g_host->pause(paused); }
+FN(quit)(JNIEnv *, jclass) { g_host->quit(); }
+
+FN(listSaves)(JNIEnv *, jclass, jlong token) {
+    g_host->listSaves([token](std::vector<pt::Save> s) { complete(token, saveList(env(), s)); });
+}
+FN(listSavesForGame)(JNIEnv *e, jclass, jstring gameId, jstring savePath, jlong token) {
+    g_host->listSavesForGame(str(e, gameId), str(e, savePath), [token](std::vector<pt::Save> s) { complete(token, saveList(env(), s)); });
+}
+FN(detectGamesIn)(JNIEnv *e, jclass, jobjectArray folders, jlong token) {
+    g_host->detectGamesIn(strs(e, folders), [token](std::vector<std::vector<pt::Detected>> found) {
+        JNIEnv *e = env();
+        jclass obj = e->FindClass("java/lang/Object");
+        jobjectArray a = e->NewObjectArray((jsize)found.size(), obj, nullptr);
+        for (size_t i = 0; i < found.size(); i++) {
+            std::vector<std::string> flat;   // per game: key, value, key, value ...; games apart by an empty key
+            for (const pt::Detected &g : found[i]) {
+                for (const auto &kv : g) { flat.push_back(kv.first); flat.push_back(kv.second); }
+                flat.push_back(""); flat.push_back("");
+            }
+            jobjectArray f = byteArrays(e, flat);
+            jobject d = e->CallStaticObjectMethod(g_native, m_makeDetected, f);
+            e->SetObjectArrayElement(a, (jsize)i, d);
+            e->DeleteLocalRef(d); e->DeleteLocalRef(f);
+        }
+        e->DeleteLocalRef(obj);
+        complete(token, a);
+    });
+}
+FN(canSaveNow)(JNIEnv *, jclass, jlong token) { g_host->canSaveNow([token](bool ok) { complete(token, boxBool(env(), ok)); }); }
+FN(saveToSlot)(JNIEnv *e, jclass, jint slot, jstring name, jlong token) {
+    g_host->saveToSlot(slot, str(e, name), [token](bool ok) { complete(token, boxBool(env(), ok)); });
+}
+FN(quicksaveToSlot)(JNIEnv *e, jclass, jint slot, jstring name, jlong token) {
+    g_host->quicksaveToSlot(slot, str(e, name), [token](bool ok) { complete(token, boxBool(env(), ok)); });
+}
+FN(loadSlot)(JNIEnv *, jclass, jint slot, jboolean force, jlong token) {
+    g_host->loadSlot(slot, force, [token](bool ok) { complete(token, boxBool(env(), ok)); });
+}
+
+FN(captureState)(JNIEnv *, jclass, jboolean full, jint stringNumber, jlong token) {
+    g_host->captureState(full, stringNumber, [token](std::optional<pt::State> st) {
+        complete(token, st ? stateObject(env(), *st) : nullptr);
+    });
+}
+FN(captureSentence)(JNIEnv *, jclass, jlong token) {
+    g_host->captureSentence([token](std::optional<std::string> s) { complete(token, s ? (jobject)bytes(env(), *s) : nullptr); });
+}
+FN(currentRoom)(JNIEnv *, jclass, jlong token) { g_host->currentRoom([token](int r) { complete(token, boxInt(env(), r)); }); }
+FN(grimControlState)(JNIEnv *, jclass, jlong token) { g_host->grimControlState([token](int s) { complete(token, boxInt(env(), s)); }); }
+FN(captureScreenshot)(JNIEnv *, jclass, jlong token) {
+    g_host->captureScreenshot([token](std::optional<pt::Image> img) {
+        JNIEnv *e = env();
+        if (!img) { complete(token, nullptr); return; }
+        jbyteArray px = bytes(e, img->rgba);
+        jobject o = e->CallStaticObjectMethod(g_native, m_makeImage, px, img->width, img->height);
+        e->DeleteLocalRef(px);
+        complete(token, o);
+    });
+}
+
+FN(act)(JNIEnv *, jclass, jint verb, jint a, jint b) { g_host->act(verb, a, b); }
+FN(pressVerb)(JNIEnv *, jclass, jint verb) { g_host->pressVerb(verb); }
+FN(gotoRoom)(JNIEnv *, jclass, jint room) { g_host->gotoRoom(room); }
+FN(sentencesPending)(JNIEnv *, jclass, jlong token) { g_host->sentencesPending([token](int n) { complete(token, boxInt(env(), n)); }); }
+FN(captureString)(JNIEnv *, jclass, jint n, jlong token) {
+    g_host->captureString(n, [token](std::optional<std::vector<uint8_t>> v) { complete(token, v ? (jobject)bytes(env(), *v) : nullptr); });
+}
+FN(captureActors)(JNIEnv *, jclass, jlong token) {
+    g_host->captureActors([token](std::optional<std::string> s) { complete(token, s ? (jobject)bytes(env(), *s) : nullptr); });
+}
+FN(captureRawVars)(JNIEnv *, jclass, jlong token) {
+    g_host->captureRawVars([token](std::optional<std::vector<int>> v) { complete(token, v ? (jobject)ints(env(), *v) : nullptr); });
+}
+FN(dumpObjectTable)(JNIEnv *, jclass, jlong token) {
+    g_host->dumpObjectTable([token](std::optional<std::string> s) { complete(token, s ? (jobject)bytes(env(), *s) : nullptr); });
+}
+FN(setVar)(JNIEnv *, jclass, jint v, jint value) { g_host->setVar(v, value); }
+FN(setBit)(JNIEnv *, jclass, jint b, jint value) { g_host->setBit(b, value); }
+FN(setObjectState)(JNIEnv *, jclass, jint o, jint s) { g_host->setObjectState(o, s); }
+FN(setObjectOwner)(JNIEnv *, jclass, jint o, jint w) { g_host->setObjectOwner(o, w); }
+FN(giveObject)(JNIEnv *, jclass, jint o, jint r) { g_host->giveObject(o, r); }
+
+} // extern "C"

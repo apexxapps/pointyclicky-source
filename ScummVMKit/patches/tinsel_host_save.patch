@@ -1,0 +1,111 @@
+diff --git a/engines/tinsel/metaengine.cpp b/engines/tinsel/metaengine.cpp
+index 42c8b766..8416327c 100644
+--- a/engines/tinsel/metaengine.cpp
++++ b/engines/tinsel/metaengine.cpp
+@@ -25,6 +25,8 @@
+ 
+ #include "engines/advancedDetector.h"
+ 
++#include "tinsel/dialogs.h"	// PointyClicky: canSaveGameStateCurrently (before pcode.h's macros)
++#include "tinsel/events.h"
+ #include "tinsel/bmv.h"
+ #include "tinsel/cursor.h"
+ #include "tinsel/tinsel.h"
+@@ -119,7 +121,8 @@ bool TinselMetaEngine::hasFeature(MetaEngineFeature f) const {
+ bool Tinsel::TinselEngine::hasFeature(EngineFeature f) const {
+ 	return
+ 		(f == kSupportsReturnToLauncher) ||
+-		(f == kSupportsLoadingDuringRuntime);
++		(f == kSupportsLoadingDuringRuntime) ||
++		(f == kSupportsSavingDuringRuntime);	// PointyClicky
+ }
+ 
+ SaveStateDescriptor TinselMetaEngine::querySaveMetaInfos(const char *target, int slot) const {
+@@ -420,21 +423,28 @@ Common::Error TinselEngine::loadGameState(int slot) {
+ 	return Common::kNoError;	// TODO: return success/failure
+ }
+ 
+-#if 0
++// PointyClicky: saves from the host, into the slot it names (<target>.NNN,
++// the same files the game's own menu writes). Queued like the menu's own
++// save: ProcessSRQueue writes it on the next pass of the game loop, so the
++// host waits for the file. The buffers outlive the call for that reason.
+ Common::Error TinselEngine::saveGameState(int slot, const Common::String &desc, bool isAutosave) {
+-	Common::String saveName = _vm->getSavegameFilename((int16)(slot + 1));
+-	char saveDesc[SG_DESC_LEN];
+-	Common::strlcpy(saveDesc, desc, SG_DESC_LEN);
+-	SaveGame((char *)saveName.c_str(), saveDesc);
+-	ProcessSRQueue();			// This shouldn't be needed, but for some reason it is...
+-	return Common::kNoError;	// TODO: return success/failure
++	static char saveName[256];
++	static char saveDesc[SG_DESC_LEN];
++	if (!SaveRestoreIdle())
++		return Common::kUnknownError;
++	Common::strlcpy(saveName, getSavegameFilename((int16)slot).c_str(), sizeof(saveName));
++	Common::strlcpy(saveDesc, desc.c_str(), SG_DESC_LEN);
++	SaveGame(saveName, saveDesc);
++	return Common::kNoError;
+ }
+-#endif
+ 
+ bool TinselEngine::canLoadGameStateCurrently(Common::U32String *msg) { return !_bmv->MoviePlaying(); }
+ 
+-#if 0
+-bool TinselEngine::canSaveGameStateCurrently(Common::U32String *msg) { return isCursorShown(); }
+-#endif
++// Only when the player has control: not in a cutscene or video, no menu or
++// inventory open, nothing already queued.
++bool TinselEngine::canSaveGameStateCurrently(Common::U32String *msg) {
++	return _cursor->isCursorShown() && ControlIsOn() && !_bmv->MoviePlaying()
++		&& !_dialogs->inventoryActive() && !_dialogs->menuActive() && SaveRestoreIdle();
++}
+ 
+ } // End of namespace Tinsel
+diff --git a/engines/tinsel/saveload.cpp b/engines/tinsel/saveload.cpp
+index f0b7e030..1c5a4232 100644
+--- a/engines/tinsel/saveload.cpp
++++ b/engines/tinsel/saveload.cpp
+@@ -703,6 +703,10 @@ void ProcessSRQueue() {
+ }
+ 
+ 
++bool SaveRestoreIdle() {
++	return g_SRstate == SR_IDLE;
++}
++
+ void RequestSaveGame(char *name, char *desc, SAVED_DATA *sd, int *pSsCount, SAVED_DATA *pSsData) {
+ 	assert(g_SRstate == SR_IDLE);
+ 
+diff --git a/engines/tinsel/savescn.h b/engines/tinsel/savescn.h
+index 66030e22..b7dedc53 100644
+--- a/engines/tinsel/savescn.h
++++ b/engines/tinsel/savescn.h
+@@ -87,6 +87,7 @@ void setNeedLoad();
+ 
+ void RestoreGame(int num);
+ void SaveGame(char *name, char *desc);
++bool SaveRestoreIdle();	// PointyClicky: nothing queued for ProcessSRQueue
+ 
+ void ProcessSRQueue();
+ 
+diff --git a/engines/tinsel/tinsel.h b/engines/tinsel/tinsel.h
+index 7e0a3d76..70e1443d 100644
+--- a/engines/tinsel/tinsel.h
++++ b/engines/tinsel/tinsel.h
+@@ -165,13 +165,10 @@ protected:
+ 	Common::Error run() override;
+ 	bool hasFeature(EngineFeature f) const override;
+ 	Common::Error loadGameState(int slot) override;
+-#if 0
+-	Common::Error saveGameState(int slot, const Common::String &desc, bool isAutosave = false);
+-#endif
++	// PointyClicky: the host saves too (its own slots, its own UI).
++	Common::Error saveGameState(int slot, const Common::String &desc, bool isAutosave = false) override;
+ 	bool canLoadGameStateCurrently(Common::U32String *msg = nullptr) override;
+-#if 0
+-	bool canSaveGameStateCurrently();
+-#endif
++	bool canSaveGameStateCurrently(Common::U32String *msg = nullptr) override;
+ 
+ public:
+ 	TinselEngine(OSystem *syst, const TinselGameDescription *gameDesc);

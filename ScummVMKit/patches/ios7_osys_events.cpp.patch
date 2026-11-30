@@ -1,0 +1,99 @@
+diff --git a/backends/platform/ios7/ios7_osys_events.cpp b/backends/platform/ios7/ios7_osys_events.cpp
+--- a/backends/platform/ios7/ios7_osys_events.cpp
++++ b/backends/platform/ios7/ios7_osys_events.cpp
+@@ -149,6 +149,32 @@
+ 		case kInputTouchModeChanged:
+ 			handleEvent_touchModeChanged();
+ 			break;
++
++		case kInputHostQuit:
++			event.type = Common::EVENT_QUIT;
++			break;
++
++		case kInputHostScreenshot:
++			handleEvent_hostScreenshot();
++			return false;
++
++		case kInputHostKey:
++			// Like handleEvent_keyPressed, but the host supplies the ascii value
++			// separately (F-keys and the like have none that equals the keycode).
++			event.type = Common::EVENT_KEYDOWN;
++			_queuedInputEvent.type = Common::EVENT_KEYUP;
++			event.kbd.flags = _queuedInputEvent.kbd.flags = 0;
++			event.kbd.keycode = _queuedInputEvent.kbd.keycode = (Common::KeyCode)internalEvent.value1;
++			event.kbd.ascii = _queuedInputEvent.kbd.ascii = internalEvent.value2;
++			_queuedEventTime = getMillis() + kQueuedInputEventDelay;
++			break;
++
++		case kInputHostRun:
++			// The host queued work for the engine thread (save/load/list saves);
++			// this is the same depth the GMM runs those calls from.
++			if (iOS7_hostRunHandler)
++				iOS7_hostRunHandler();
++			return false;
+ 
+ 		default:
+ 			break;
+@@ -419,4 +445,62 @@
+ 		return true;
+ 	}
+ 	return false;
++}
++
++// Hands the current (paletted) game screen to the host as RGBA. Runs on the
++// engine thread, which is the only one allowed to touch the screen surface.
++void OSystem_iOS7::handleEvent_hostScreenshot() {
++	if (!iOS7_hostScreenshotHandler)
++		return;
++	Graphics::Surface *screen = lockScreen();
++	if (!screen) {
++		// A 3D engine (Grim Fandango, The Longest Journey) has no game surface:
++		// lockScreen() is null and unlockScreen() would assert on it. Read the
++		// last frame from GL instead; between frames the engine's framebuffer
++		// is the bound one (Renderer3D::enter3D at the end of updateScreen).
++		const int w = getWidth(), h = getHeight();
++		if (w > 0 && h > 0) {
++			Common::Array<byte> rgba(w * h * 4);
++			glPixelStorei(GL_PACK_ALIGNMENT, 4);
++			glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, &rgba[0]);
++			for (int y = 0; y < h / 2; ++y) { // GL rows run bottom-up
++				byte *a = &rgba[y * w * 4], *b = &rgba[(h - 1 - y) * w * 4];
++				for (int i = 0; i < w * 4; ++i) {
++					byte t = a[i]; a[i] = b[i]; b[i] = t;
++				}
++			}
++			for (int i = 3; i < w * h * 4; i += 4)
++				rgba[i] = 0xFF;
++			iOS7_hostScreenshotHandler(&rgba[0], w, h);
++		}
++		return;
++	}
++	if (screen->w > 0 && screen->h > 0) {
++		Common::Array<byte> rgba(screen->w * screen->h * 4);
++		if (screen->format.bytesPerPixel == 1) {
++			byte palette[256 * 3];
++			getPaletteManager()->grabPalette(palette, 0, 256);
++			for (int y = 0; y < screen->h; ++y) {
++				const byte *src = (const byte *)screen->getBasePtr(0, y);
++				byte *dst = &rgba[y * screen->w * 4];
++				for (int x = 0; x < screen->w; ++x, ++src, dst += 4) {
++					dst[0] = palette[*src * 3];
++					dst[1] = palette[*src * 3 + 1];
++					dst[2] = palette[*src * 3 + 2];
++					dst[3] = 0xFF;
++				}
++			}
++		} else {
++			for (int y = 0; y < screen->h; ++y) {
++				byte *dst = &rgba[y * screen->w * 4];
++				for (int x = 0; x < screen->w; ++x, dst += 4) {
++					byte a;
++					screen->format.colorToARGB(screen->getPixel(x, y), a, dst[0], dst[1], dst[2]);
++					dst[3] = 0xFF;
++				}
++			}
++		}
++		iOS7_hostScreenshotHandler(&rgba[0], screen->w, screen->h);
++	}
++	unlockScreen();
+ }

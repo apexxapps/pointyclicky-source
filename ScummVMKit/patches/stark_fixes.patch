@@ -1,0 +1,38 @@
+diff --git a/engines/stark/resources/command.cpp b/engines/stark/resources/command.cpp
+--- a/engines/stark/resources/command.cpp
++++ b/engines/stark/resources/command.cpp
+@@ -42,6 +42,7 @@
+ #include "engines/stark/resources/fmv.h"
+ #include "engines/stark/resources/item.h"
+ #include "engines/stark/resources/knowledge.h"
++#include "engines/stark/resources/knowledgeset.h"
+ #include "engines/stark/resources/layer.h"
+ #include "engines/stark/resources/light.h"
+ #include "engines/stark/resources/location.h"
+@@ -603,6 +604,26 @@
+ 		break;
+ 	}
+ 
++	// WORKAROUND (PointyClicky, bugs.scummvm.org #11869): the clothesline tied to the clamp
++	// in the clamp's own close-up (the inventory's eye on the clamp, alone or with the ducky
++	// on it) is used up and drawn on the clamp, but those three "Clothesline on Clamp"
++	// scripts never set the clamp's "Hooked?" knowledge, which the inventory's own
++	// combination does. Fishing for the key in the subway then always fails ("I can't reach
++	// down far enough.") and the clothesline can't be had again: the game can't be finished.
++	// Set the knowledge the way the inventory's script does, when the clothesline is used up there.
++	if (enable == 0 && item->getSubType() == Item::kItemInventory && item->getName() == "Clothesline") {
++		Script *script = findParent<Script>();
++		Location *location = findParent<Location>();
++		if (script && script->getName() == "Clothesline on Clamp" && location && location->getName() == "Clamp") {
++			Item *clamp = StarkGlobal->getInventory()->findChildWithName<Item>("Clamp");
++			KnowledgeSet *clampKnowledge = clamp ? clamp->findChild<KnowledgeSet>() : nullptr;
++			Knowledge *hooked = clampKnowledge ? clampKnowledge->findChildWithName<Knowledge>("Hooked?") : nullptr;
++			if (hooked) {
++				hooked->setBooleanValue(true);
++			}
++		}
++	}
++
+ 	return nextCommand();
+ }
+ 

@@ -1,0 +1,163 @@
+diff --git a/engines/scumm/actor.cpp b/engines/scumm/actor.cpp
+index 7c48e49..c53e42b 100644
+--- a/engines/scumm/actor.cpp
++++ b/engines/scumm/actor.cpp
+@@ -3463,6 +3463,15 @@ void ScummEngine_v7::actorTalk(const byte *msg) {
+ }
+ #endif
+ 
++void ScummEngine::stopTalkForMessage() {
++	// The new message is in _charsetBuffer. MI1/MI2 SE: when it repeats the
++	// line being spoken, or only clears the text, the voice plays on.
++	const bool keepSpeech = _sound->keepRemasteredSpeechFor((const char *)_charsetBuffer, (uint16)_actorToPrintStrFor);
++	stopTalk();
++	if (keepSpeech)
++		_sound->_digiSndMode |= DIGI_SND_MODE_TALKIE;
++}
++
+ void ScummEngine::actorTalk(const byte *msg) {
+ 	Actor *a;
+ 
+@@ -3480,7 +3489,7 @@ void ScummEngine::actorTalk(const byte *msg) {
+ 
+ 	if (_actorToPrintStrFor == 0xFF) {
+ 		if (!_keepText) {
+-			stopTalk();
++			stopTalkForMessage();
+ 		}
+ 		setTalkingActor(0xFF);
+ 	} else {
+@@ -3492,7 +3501,7 @@ void ScummEngine::actorTalk(const byte *msg) {
+ 			oldact = 0xFF;
+ 		} else {
+ 			if (!_keepText) {
+-				stopTalk();
++				stopTalkForMessage();
+ 			}
+ 			setTalkingActor(a->_number);
+ 			if (_game.heversion != 0)
+diff --git a/engines/scumm/scumm.h b/engines/scumm/scumm.h
+index b863add..9c95442 100644
+--- a/engines/scumm/scumm.h
++++ b/engines/scumm/scumm.h
+@@ -1360,6 +1360,7 @@ public:
+ 
+ 	virtual void actorTalk(const byte *msg);
+ 	void stopTalk();
++	void stopTalkForMessage(); // PointyClicky: stopTalk() for a new message, keeping a repeated MI SE voice
+ 	int getTalkingActor();		// Wrapper around VAR_TALK_ACTOR for V1 Maniac
+ 	void setTalkingActor(int variable);
+ 
+diff --git a/engines/scumm/sound.cpp b/engines/scumm/sound.cpp
+index 9f57f14..651c027 100644
+--- a/engines/scumm/sound.cpp
++++ b/engines/scumm/sound.cpp
+@@ -814,6 +814,15 @@ void Sound::startTalkSound(uint32 offset, uint32 length, int mode, Audio::SoundH
+ }
+ 
+ void Sound::stopTalkSound() {
++	if (_keepRemasteredSpeech) {
++		// A repeat of the line being spoken, or the blank that clears it:
++		// let the SE's voice play out (see keepRemasteredSpeechFor)
++		_keepRemasteredSpeech = false;
++		return;
++	}
++
++	_remasteredSpeechHash = 0;
++
+ 	if (_digiSndMode & DIGI_SND_MODE_TALKIE) {
+ 		if (_vm->_imuseDigital) {
+ #ifdef ENABLE_SCUMM_7_8
+@@ -2232,6 +2241,16 @@ void Sound::startRemasteredSpeech(const char *msgString, uint16 roomNumber, uint
+ 	// Crudely adapted from the disasm of MI1SE...
+ 	// TODO: Apply the various speech-line substitutions performed per-game
+ 
++	// The original scripts say some lines several times in a few frames: the
++	// SCUMM Bar pirates' "GROG!!!" and "Har Har Har" (three prints in one
++	// frame, three times over, the text cleared with " " between), each one
++	// a cue for the same whole SE clip. Starting it again each time would
++	// cut it off after a few frames: while it plays, a repeat is left alone.
++	const uint32 hash = _soundSE->getSpeechHash(msgString);
++	if (hash && hash == _remasteredSpeechHash && actorTalking == _remasteredSpeechActor &&
++		_mixer->isSoundHandleActive(*_talkChannelHandle))
++		return;
++
+ 	int32 soundIndex = _soundSE->handleMISESpeech(
+ 		msgString,
+ 		nullptr,
+@@ -2242,9 +2261,24 @@ void Sound::startRemasteredSpeech(const char *msgString, uint16 roomNumber, uint
+ 
+ 	if (soundIndex >= 0) {
+ 		talkSound(soundIndex, 0, DIGI_SND_MODE_TALKIE);
++		_remasteredSpeechHash = hash;
++		_remasteredSpeechActor = actorTalking;
+ 	}
+ }
+ 
++bool Sound::keepRemasteredSpeechFor(const char *msgString, uint16 actorTalking) {
++	// A new message stops the voice of the last one. In MI1/MI2 SE, keep an
++	// SE voice that is still playing when the same speaker repeats its line,
++	// or when the new message is a blank that only clears the text.
++	if (!shouldInjectMISEAudio() || !_remasteredSpeechHash ||
++		!_mixer->isSoundHandleActive(*_talkChannelHandle))
++		return false;
++
++	const uint32 hash = _soundSE->getSpeechHash(msgString);
++	_keepRemasteredSpeech = (hash == 0 || (hash == _remasteredSpeechHash && actorTalking == _remasteredSpeechActor));
++	return _keepRemasteredSpeech;
++}
++
+ bool Sound::shouldInjectMISEAudio() const {
+ 	return (_vm->_game.id == GID_MONKEY || _vm->_game.id == GID_MONKEY2) &&
+ 		   (_vm->_game.features & GF_DOUBLEFINE_PAK) &&
+diff --git a/engines/scumm/sound.h b/engines/scumm/sound.h
+index 2b9b1e6..d3a1f9d 100644
+--- a/engines/scumm/sound.h
++++ b/engines/scumm/sound.h
+@@ -155,6 +155,16 @@ public:
+ 
+ 	bool shouldInjectMISEAudio() const;
+ 	void startRemasteredSpeech(const char *msgString, uint16 roomNumber, uint16 actorTalking, uint16 numWaits);
++	bool keepRemasteredSpeechFor(const char *msgString, uint16 actorTalking);
++
++private:
++	// MI1/MI2 SE: the hash of the line whose voice is on the talk channel and
++	// who said it, and whether the next stopTalkSound() should leave it playing
++	uint32 _remasteredSpeechHash = 0;
++	uint16 _remasteredSpeechActor = 0;
++	bool _keepRemasteredSpeech = false;
++
++public:
+ 
+ 	// TODO: Duplicate this in Sound as well?
+ 	bool isRolandLoom() const {
+diff --git a/engines/scumm/soundse.cpp b/engines/scumm/soundse.cpp
+index 8a2772c..bd6604b 100644
+--- a/engines/scumm/soundse.cpp
++++ b/engines/scumm/soundse.cpp
+@@ -898,6 +898,10 @@ int32 SoundSE::handleMISESpeech(const char *msgString, const char *speechFilenam
+ 	return -1;
+ }
+ 
++uint32 SoundSE::getSpeechHash(const char *msgString) {
++	return (uint32)calculateStringHash(calculateCurrentString(msgString).c_str());
++}
++
+ int32 SoundSE::getAmbienceTrack(int32 musicTrack) {
+ #if 0
+ 	// TODO: Read ambience tracks from game resource files
+diff --git a/engines/scumm/soundse.h b/engines/scumm/soundse.h
+index 4836af8..1cd608e 100644
+--- a/engines/scumm/soundse.h
++++ b/engines/scumm/soundse.h
+@@ -84,6 +84,10 @@ public:
+ 								uint16 actorTalking,
+ 								uint16 numWaits);
+ 
++	// The SE's hash of a line's text (letters and digits only, any case);
++	// 0 for a line with none, such as the " " that clears the text
++	uint32 getSpeechHash(const char *msgString);
++
+ 	void setupMISEAudioParams(int32 scriptNum, int32 scriptOffset) {
+ 		_currentScriptSavedForSpeechMI = scriptNum;
+ 		_currentScriptOffsetSavedForSpeechMI = scriptOffset;

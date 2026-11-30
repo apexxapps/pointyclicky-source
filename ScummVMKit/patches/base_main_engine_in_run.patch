@@ -1,0 +1,27 @@
+diff --git a/base/main.cpp b/base/main.cpp
+index ef3997f1..1e649108 100644
+--- a/base/main.cpp
++++ b/base/main.cpp
+@@ -186,6 +186,12 @@ void saveLastLaunchedTarget(const Common::String &target) {
+ 	}
+ }
+ 
++// PointyClicky: true only while engine->run() is on the stack. g_engine exists
++// before run() (the purges below poll events, which run the host's queued jobs)
++// and after it, but an engine's state is built and torn down inside run(): a
++// host asking canSaveGameStateCurrently() then reads freed or unset members (SCI).
++bool pt_engineInRun = false;
++
+ // TODO: specify the possible return values here
+ static Common::Error runGame(const Plugin *enginePlugin, OSystem &system, const DetectedGame &game, const void *meDescriptor) {
+ 	assert(enginePlugin);
+@@ -325,7 +331,9 @@ static Common::Error runGame(const Plugin *enginePlugin, OSystem &system, const
+ 	system.getEventManager()->purgeMouseEvents();
+ 
+ 	// Run the engine
++	pt_engineInRun = true;
+ 	Common::Error result = engine->run();
++	pt_engineInRun = false;
+ 
+ 	// Make sure we do not return to the launcher if this is not possible.
+ 	if (!engine->hasFeature(Engine::kSupportsReturnToLauncher))

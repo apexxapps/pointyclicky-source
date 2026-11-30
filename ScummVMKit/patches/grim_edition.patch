@@ -1,0 +1,2729 @@
+diff --git a/engines/grim/actor.cpp b/engines/grim/actor.cpp
+index 640b149..d8a2ee0 100644
+--- a/engines/grim/actor.cpp
++++ b/engines/grim/actor.cpp
+@@ -19,6 +19,7 @@
+  *
+  */
+ 
++#include "common/system.h"
+ #include "math/line3d.h"
+ #include "math/rect2d.h"
+ 
+@@ -589,153 +590,164 @@ void Actor::turnTo(const Math::Angle &pitchParam, const Math::Angle &yawParam, c
+ 		_turning = false;
+ }
+ 
+-void Actor::walkTo(const Math::Vector3d &p, bool force) {
+-	if (p == _pos)
+-		_walking = false;
+-	else {
+-		_walking = true;
+-		_destPos = p;
+-		_path.clear();
++// The game's own route through the walk sectors from where the actor is to p
++// (dest: p moved into the nearest sector), last waypoint first, as walkTo
++// follows it. Split out of walkTo for the PointyClicky Edition's vehicles,
++// which steer along it with the game's own keys.
++bool Actor::findPath(const Math::Vector3d &p, Common::List<Math::Vector3d> &path, Math::Vector3d &dest) {
++	bool pathFound = false;
++	path.clear();
++	dest = p;
+ 
+-		if (_followBoxes) {
+-			bool pathFound = false;
+-
+-			Set *currSet = g_grim->getCurrSet();
+-			currSet->findClosestSector(p, nullptr, &_destPos);
+-
+-			Common::List<PathNode *> openList;
+-			Common::List<PathNode *> closedList;
+-
+-			PathNode *start = new PathNode;
+-			start->parent = nullptr;
+-			start->pos = _pos;
+-			start->dist = 0.f;
+-			start->cost = 0.f;
+-			openList.push_back(start);
+-			currSet->findClosestSector(_pos, &start->sect, nullptr);
+-
+-			Common::List<Sector *> sectors;
+-			for (int i = 0; i < currSet->getSectorCount(); ++i) {
+-				Sector *s = currSet->getSectorBase(i);
+-				int type = s->getType();
+-				if ((type == Sector::WalkType || type == Sector::HotType || type == Sector::FunnelType) && s->isVisible()) {
+-					sectors.push_back(s);
+-				}
++	Set *currSet = g_grim->getCurrSet();
++	currSet->findClosestSector(p, nullptr, &dest);
++
++	Common::List<PathNode *> openList;
++	Common::List<PathNode *> closedList;
++
++	PathNode *start = new PathNode;
++	start->parent = nullptr;
++	start->pos = _pos;
++	start->dist = 0.f;
++	start->cost = 0.f;
++	openList.push_back(start);
++	currSet->findClosestSector(_pos, &start->sect, nullptr);
++
++	Common::List<Sector *> sectors;
++	for (int i = 0; i < currSet->getSectorCount(); ++i) {
++		Sector *s = currSet->getSectorBase(i);
++		int type = s->getType();
++		if ((type == Sector::WalkType || type == Sector::HotType || type == Sector::FunnelType) && s->isVisible()) {
++			sectors.push_back(s);
++		}
++	}
++
++	do {
++		PathNode *node = nullptr;
++		float cost = -1.f;
++		for (Common::List<PathNode *>::iterator j = openList.begin(); j != openList.end(); ++j) {
++			PathNode *n = *j;
++			float c = n->dist + n->cost;
++			if (cost < 0.f || c < cost) {
++				cost = c;
++				node = n;
++			}
++		}
++		closedList.push_back(node);
++		openList.remove(node);
++		Sector *sector = node->sect;
++
++		if (sector && sector->isPointInSector(dest)) {
++			PathNode *n = closedList.back();
++			// Don't put the start position in the list, or else
++			// the first angle calculated in updateWalk() will be
++			// meaningless. The only node without parent is the start
++			// one.
++			while (n->parent) {
++				path.push_back(n->pos);
++				n = n->parent;
+ 			}
+ 
+-			do {
+-				PathNode *node = nullptr;
+-				float cost = -1.f;
+-				for (Common::List<PathNode *>::iterator j = openList.begin(); j != openList.end(); ++j) {
+-					PathNode *n = *j;
+-					float c = n->dist + n->cost;
+-					if (cost < 0.f || c < cost) {
+-						cost = c;
+-						node = n;
+-					}
+-				}
+-				closedList.push_back(node);
+-				openList.remove(node);
+-				Sector *sector = node->sect;
+-
+-				if (sector && sector->isPointInSector(_destPos)) {
+-					PathNode *n = closedList.back();
+-					// Don't put the start position in the list, or else
+-					// the first angle calculated in updateWalk() will be
+-					// meaningless. The only node without parent is the start
+-					// one.
+-					while (n->parent) {
+-						_path.push_back(n->pos);
+-						n = n->parent;
+-					}
++			pathFound = true;
++			break;
++		}
+ 
+-					pathFound = true;
++		for (Common::List<Sector *>::iterator i = sectors.begin(); i != sectors.end(); ++i) {
++			Sector *s = *i;
++			bool inClosed = false;
++			for (Common::List<PathNode *>::iterator j = closedList.begin(); j != closedList.end(); ++j) {
++				if ((*j)->sect == s) {
++					inClosed = true;
+ 					break;
+ 				}
++			}
++			if (inClosed)
++				continue;
+ 
+-				for (Common::List<Sector *>::iterator i = sectors.begin(); i != sectors.end(); ++i) {
+-					Sector *s = *i;
+-					bool inClosed = false;
+-					for (Common::List<PathNode *>::iterator j = closedList.begin(); j != closedList.end(); ++j) {
+-						if ((*j)->sect == s) {
+-							inClosed = true;
+-							break;
+-						}
+-					}
+-					if (inClosed)
+-						continue;
+-
+-					// Get "bridges" from the current sector to the other.
+-					Common::List<Math::Line3d> bridges = sector->getBridgesTo(s);
+-					if (bridges.empty())
+-						continue; // The sectors are not adjacent.
+-
+-					Math::Vector3d closestPoint;
+-					if (g_grim->getGameType() == GType_GRIM)
+-						closestPoint = s->getClosestPoint(_destPos);
+-					else
+-						closestPoint = _destPos;
+-					Math::Vector3d best;
+-					float bestDist = 1e6f;
+-					Math::Line3d l(node->pos, closestPoint);
+-
+-					// Pick a point on the boundary of the two sectors to walk towards.
+-					while (!bridges.empty()) {
+-						Math::Line3d bridge = bridges.back();
+-						Math::Vector3d pos;
+-						const bool useXZ = (g_grim->getGameType() == GType_MONKEY4);
+-
+-						// Prefer points on the straight line from this node towards
+-						// the destination. Otherwise pick the middle point of a bridge
+-						// that is closest to the destination.
+-						if (!bridge.intersectLine2d(l, &pos, useXZ)) {
+-							pos = bridge.middle();
+-						} else {
+-							best = pos;
+-							break;
+-						}
+-						float dist = (pos - closestPoint).getMagnitude();
+-						if (dist < bestDist) {
+-							bestDist = dist;
+-							best = pos;
+-						}
+-						bridges.pop_back();
+-					}
+-					best = handleCollisionTo(node->pos, best);
+-
+-					PathNode *n = nullptr;
+-					for (Common::List<PathNode *>::iterator j = openList.begin(); j != openList.end(); ++j) {
+-						if ((*j)->sect == s) {
+-							n = *j;
+-							break;
+-						}
+-					}
+-					if (n) {
+-						float newCost = node->cost + (best - node->pos).getMagnitude();
+-						if (newCost < n->cost) {
+-							n->cost = newCost;
+-							n->parent = node;
+-							n->pos = best;
+-							n->dist = (n->pos - _destPos).getMagnitude();
+-						}
+-					} else {
+-						n = new PathNode;
+-						n->parent = node;
+-						n->sect = s;
+-						n->pos = best;
+-						n->dist = (n->pos - _destPos).getMagnitude();
+-						n->cost = node->cost + (n->pos - node->pos).getMagnitude();
+-						openList.push_back(n);
+-					}
++			// Get "bridges" from the current sector to the other.
++			Common::List<Math::Line3d> bridges = sector->getBridgesTo(s);
++			if (bridges.empty())
++				continue; // The sectors are not adjacent.
++
++			Math::Vector3d closestPoint;
++			if (g_grim->getGameType() == GType_GRIM)
++				closestPoint = s->getClosestPoint(dest);
++			else
++				closestPoint = dest;
++			Math::Vector3d best;
++			float bestDist = 1e6f;
++			Math::Line3d l(node->pos, closestPoint);
++
++			// Pick a point on the boundary of the two sectors to walk towards.
++			while (!bridges.empty()) {
++				Math::Line3d bridge = bridges.back();
++				Math::Vector3d pos;
++				const bool useXZ = (g_grim->getGameType() == GType_MONKEY4);
++
++				// Prefer points on the straight line from this node towards
++				// the destination. Otherwise pick the middle point of a bridge
++				// that is closest to the destination.
++				if (!bridge.intersectLine2d(l, &pos, useXZ)) {
++					pos = bridge.middle();
++				} else {
++					best = pos;
++					break;
+ 				}
+-			} while (!openList.empty());
+-
+-			for (Common::List<PathNode *>::iterator j = closedList.begin(); j != closedList.end(); ++j) {
+-				delete *j;
++				float dist = (pos - closestPoint).getMagnitude();
++				if (dist < bestDist) {
++					bestDist = dist;
++					best = pos;
++				}
++				bridges.pop_back();
+ 			}
++			best = handleCollisionTo(node->pos, best);
++
++			PathNode *n = nullptr;
+ 			for (Common::List<PathNode *>::iterator j = openList.begin(); j != openList.end(); ++j) {
+-				delete *j;
++				if ((*j)->sect == s) {
++					n = *j;
++					break;
++				}
+ 			}
++			if (n) {
++				float newCost = node->cost + (best - node->pos).getMagnitude();
++				if (newCost < n->cost) {
++					n->cost = newCost;
++					n->parent = node;
++					n->pos = best;
++					n->dist = (n->pos - dest).getMagnitude();
++				}
++			} else {
++				n = new PathNode;
++				n->parent = node;
++				n->sect = s;
++				n->pos = best;
++				n->dist = (n->pos - dest).getMagnitude();
++				n->cost = node->cost + (n->pos - node->pos).getMagnitude();
++				openList.push_back(n);
++			}
++		}
++	} while (!openList.empty());
++
++	for (Common::List<PathNode *>::iterator j = closedList.begin(); j != closedList.end(); ++j) {
++		delete *j;
++	}
++	for (Common::List<PathNode *>::iterator j = openList.begin(); j != openList.end(); ++j) {
++		delete *j;
++	}
++	return pathFound;
++}
++
++void Actor::walkTo(const Math::Vector3d &p, bool force) {
++	if (p == _pos)
++		_walking = false;
++	else {
++		_walking = true;
++		_destPos = p;
++		_path.clear();
++
++		if (_followBoxes) {
++			bool pathFound = findPath(p, _path, _destPos);
+ 
+ 			if (!pathFound) {
+ 				warning("Actor::walkTo(): No path found for %s", _name.c_str());
+@@ -1757,6 +1769,17 @@ void Actor::draw() {
+ 		}
+ 	}
+ 
++	if (_screenBoxWanted && g_grim->getGameType() == GType_GRIM && !_costumeStack.empty()) {
++		int x1 = 1000, y1 = 1000, x2 = -1000, y2 = -1000;
++		g_driver->startActorDraw(this);
++		_costumeStack.back()->getBoundingBox(&x1, &y1, &x2, &y2);
++		g_driver->finishActorDraw();
++		if (x1 < x2 && y1 < y2) {
++			_screenBox = Common::Rect(x1, y1, x2, y2);
++			_screenBoxTime = g_system->getMillis();
++		}
++	}
++
+ 	if (_mustPlaceText) {
+ 		Common::Point p1, p2;
+ 		if (g_grim->getGameType() == GType_GRIM) {
+diff --git a/engines/grim/actor.h b/engines/grim/actor.h
+index bc268b4..72f06ea 100644
+--- a/engines/grim/actor.h
++++ b/engines/grim/actor.h
+@@ -22,6 +22,7 @@
+ #ifndef GRIM_ACTOR_H
+ #define GRIM_ACTOR_H
+ 
++#include "common/rect.h"
+ #include "engines/grim/pool.h"
+ #include "engines/grim/object.h"
+ #include "engines/grim/color.h"
+@@ -166,6 +167,8 @@ public:
+ 	 * @see isWalking
+ 	 */
+ 	void walkTo(const Math::Vector3d &position, bool force = true);
++	/** The game's own route to position (PointyClicky Edition: the vehicles steer along it). */
++	bool findPath(const Math::Vector3d &position, Common::List<Math::Vector3d> &path, Math::Vector3d &dest);
+ 	/** Grim Mouse: walk facing away from the direction of travel. */
+ 	void setWalkBwd(bool bwd) { _walkBwd = bwd; }
+ 	/**
+@@ -331,6 +334,14 @@ public:
+ 	 * @see setVisibility
+ 	 */
+ 	bool isVisible() const { return _visible; }
++	/**
++	 * PointyClicky Edition (Grim Mouse): the costume's box on screen, in game
++	 * pixels, as last drawn, so the pointer finds a character where it stands.
++	 * Measured only for actors the hotspots ask for (_screenBoxWanted).
++	 */
++	bool _screenBoxWanted = false;
++	Common::Rect _screenBox;
++	uint32 _screenBoxTime = 0;
+ 
+ 	/**
+ 	 * Sets the scale of the actor.
+diff --git a/engines/grim/debug.cpp b/engines/grim/debug.cpp
+index c86b5c3..3e7b31a 100644
+--- a/engines/grim/debug.cpp
++++ b/engines/grim/debug.cpp
+@@ -28,12 +28,15 @@ namespace Grim {
+ void Debug::registerDebugChannels() {
+ }
+ 
++// The channels are ids (ScummVM's DebugChannelDef), not bits: "channel |
++// Debug::Info" named no channel at all, so --debugflags=patchr (or any other)
++// printed nothing. Each is asked on its own.
+ bool Debug::isChannelEnabled(DebugChannel chan) {
+ 	return DebugMan.isDebugChannelEnabled(chan);
+ }
+ 
+ void Debug::debug(DebugChannel channel, const char *s, ...) {
+-	if (isChannelEnabled(channel | Debug::Info)) {
++	if (isChannelEnabled(channel) || isChannelEnabled(Debug::Info)) {
+ 		va_list args;
+ 		va_start(args, s);
+ 		Common::String buf = Common::String::vformat(s, args);
+@@ -44,7 +47,7 @@ void Debug::debug(DebugChannel channel, const char *s, ...) {
+ }
+ 
+ void Debug::warning(DebugChannel channel, const char *s, ...) {
+-	if (isChannelEnabled(channel | Debug::Warning)) {
++	if (isChannelEnabled(channel) || isChannelEnabled(Debug::Warning)) {
+ 		va_list args;
+ 		va_start(args, s);
+ 		Common::String buf = Common::String::vformat(s, args);
+@@ -55,7 +58,7 @@ void Debug::warning(DebugChannel channel, const char *s, ...) {
+ }
+ 
+ void Debug::error(DebugChannel channel, const char *s, ...) {
+-	if (isChannelEnabled(channel | Debug::Error)) {
++	if (isChannelEnabled(channel) || isChannelEnabled(Debug::Error)) {
+ 		va_list args;
+ 		va_start(args, s);
+ 		Common::String buf = Common::String::vformat(s, args);
+diff --git a/engines/grim/gfx_tinygl.cpp b/engines/grim/gfx_tinygl.cpp
+index 5f7804b..6a152ca 100644
+--- a/engines/grim/gfx_tinygl.cpp
++++ b/engines/grim/gfx_tinygl.cpp
+@@ -86,7 +86,11 @@ void GfxTinyGL::setupScreen(int screenW, int screenH) {
+ 
+ 	_pixelFormat = g_system->getScreenFormat();
+ 	debug(2, "INFO: TinyGL front buffer pixel format: %s", _pixelFormat.toString().c_str());
+-	TinyGL::createContext(screenW, screenH, _pixelFormat, 256, true, ConfMan.getBool("dirtyrects"));
++	// PointyClicky Edition (proof playthrough, 15 Nov 2026): a frame's draw calls
++	// get 16 MB, not TinyGL's default 5 MB. The Blue Casket's full house takes
++	// some 4 MB a frame, and with Lola and Manny in close-up it ran out, which
++	// stopped the game (TinyGL's error() on the linear allocator).
++	TinyGL::createContext(screenW, screenH, _pixelFormat, 256, true, ConfMan.getBool("dirtyrects"), 16 * 1024 * 1024);
+ 
+ 	_storedDisplay = new Graphics::Surface;
+ 	_storedDisplay->create(_gameWidth, _gameHeight, _pixelFormat);
+diff --git a/engines/grim/grim.cpp b/engines/grim/grim.cpp
+index 7df0c64..e818582 100644
+--- a/engines/grim/grim.cpp
++++ b/engines/grim/grim.cpp
+@@ -828,8 +828,11 @@ void GrimEngine::luaUpdate() {
+ 		_frameTime = 0;
+ 	}
+ 
+-	if (_hotspotManager)
++	if (_hotspotManager) {
+ 		_hotspotManager->cutSceneMode(LuaBase::instance()->queryVariable("cutSceneLevel", true));
++		_hotspotManager->driveUpdate();
++		_hotspotManager->momentUpdate();
++	}
+ 
+ 	LuaBase::instance()->update(_frameTime, _movieTime);
+ 
+@@ -997,9 +1000,23 @@ void GrimEngine::drawCursor() {
+ 	_cursor->draw();
+ }
+ 
++void GrimEngine::pressGameKey(Common::KeyCode code, uint16 ascii) {
++	Common::KeyState kbd(code, ascii);
++	handleChars(Common::EVENT_KEYDOWN, kbd);
++	handleControls(Common::EVENT_KEYDOWN, kbd);
++	handleControls(Common::EVENT_KEYUP, kbd);
++}
++
++void GrimEngine::holdGameKey(Common::KeyCode code, bool down) {
++	Common::KeyState kbd(code, 0);
++	handleControls(down ? Common::EVENT_KEYDOWN : Common::EVENT_KEYUP, kbd);
++}
++
+ // Grim Mouse: pointer and buttons. Returns true when the event was used.
+-// Left: walk / use (twice within 500 ms: run), right: look, middle (or a right
+-// click on Manny himself, for hosts with two buttons): the inventory.
++// Left: walk / use (twice within 500 ms: run), right: look, middle (or a tap
++// on Manny himself, for hosts with two buttons): the inventory; with something
++// in hand, a tap on Manny uses it on its own (PointyClicky Edition; putting it
++// away is the game's own P, which the app sends for a swipe up).
+ bool GrimEngine::handleMouseEvent(Common::Event &event) {
+ 	if (!_hotspotManager || _mode == SmushMode)
+ 		return false;
+@@ -1009,32 +1026,70 @@ bool GrimEngine::handleMouseEvent(Common::Event &event) {
+ 		_hotspotManager->hover(_cursor->getPosition());
+ 		return true;
+ 	}
++	// PointyClicky Edition: a finger lifted ends a key held for it (the extinguisher)
++	if ((type == Common::EVENT_LBUTTONUP || type == Common::EVENT_RBUTTONUP) &&
++	    _hotspotManager->momentEvent(event, _cursor->getPosition()))
++		return true;
+ 	if (type != Common::EVENT_LBUTTONDOWN && type != Common::EVENT_RBUTTONDOWN &&
+ 	    type != Common::EVENT_MBUTTONDOWN && type != Common::EVENT_WHEELUP && type != Common::EVENT_WHEELDOWN) {
+ 		return type == Common::EVENT_LBUTTONUP || type == Common::EVENT_RBUTTONUP || type == Common::EVENT_MBUTTONUP;
+ 	}
+ 	_cursor->updatePosition(event.mouse);
++	// PointyClicky Edition: in a vehicle, a tap is where to go
++	if (_hotspotManager->driveEvent(event, _cursor->getPosition()))
++		return true;
++	// ... and in the other moments the game takes the controls, its own keys
++	if (_hotspotManager->momentEvent(event, _cursor->getPosition()))
++		return true;
+ 	bool doubleClick = false;
++	// PointyClicky Edition (16 Nov 2026): the second tap of a double tap (run)
++	// only makes the first one a run. In a near shot Manny turns and steps
++	// into the spot between the two taps, and the second was taken as a tap
++	// on him: the coat opened instead of the run (hh, the lounge corridor).
++	bool secondOfRun = false;
+ 	if (type == Common::EVENT_LBUTTONDOWN) {
+ 		uint32 now = g_system->getMillis();
++		Common::Point p = _cursor->getPosition();
+ 		doubleClick = (now - _lastClick) < 500;
++		secondOfRun = doubleClick && !_lastClickOnManny &&
++		              ABS(p.x - _lastClickPos.x) < 24 && ABS(p.y - _lastClickPos.y) < 24;
+ 		_lastClick = now;
++		_lastClickPos = p;
++		_lastClickOnManny = false;
+ 	}
+ 	bool inventory = type == Common::EVENT_MBUTTONDOWN ||
+ 	                 (type == Common::EVENT_LBUTTONDOWN && event.kbd.hasFlags(Common::KBD_CTRL));
+-	if (type == Common::EVENT_RBUTTONDOWN && _hotspotManager->getCtrlMode() == HotspotMan::Normal &&
++	bool useHeld = false;
++	// PointyClicky Edition (14 Nov 2026): a tap on Manny is his coat, as I
++	// was. With something in hand (15 Nov 2026) it's U with nothing
++	// targeted: the held thing used on its own (the game decides: Manny bites the
++	// mouthpiece, plants the sign). Putting it away is the game's P (a swipe up).
++	if (type == Common::EVENT_LBUTTONDOWN && _hotspotManager->getCtrlMode() == HotspotMan::Normal &&
+ 	    !_hotspotManager->isDialog()) {
+ 		// On Manny (he stands in front of whatever is behind him): from his
+ 		// feet to the top of his head on screen, a quarter of that either side.
++		// (HotspotMan::tapOnManny: Manny as drawn, and a thing nearer the camera wins)
+ 		Common::Point feet = _hotspotManager->mannyPos2D(0.f), head = _hotspotManager->mannyPos2D(0.6f);
+ 		Common::Point p = _cursor->getPosition();
+ 		if (feet.x || feet.y) {
+-			int top = MIN(feet.y, head.y) - 8, bottom = MAX(feet.y, head.y) + 4;
+-			int cx = (feet.x + head.x) / 2;
+-			inventory = p.y >= top && p.y <= bottom && ABS(p.x - cx) <= MAX(20, (bottom - top) / 4);
+-			debug(1, "Grim Mouse: right click %d,%d; Manny %d,%d-%d,%d%s", p.x, p.y, feet.x, feet.y, head.x, head.y, inventory ? ": inventory" : "");
++			bool onManny = !secondOfRun && _hotspotManager->tapOnManny(p);
++			_lastClickOnManny = onManny;
++			if (onManny) {
++				useHeld = LuaBase::instance()->queryVariable("(system.currentActor.is_holding ~= nil)", false) > 0;
++				inventory = !useHeld;
++			}
++			debug(1, "Grim Mouse: tap %d,%d; Manny %d,%d-%d,%d (drawn %s)%s", p.x, p.y, feet.x, feet.y, head.x, head.y,
++			      _hotspotManager->mannyDrawn().c_str(),
++			      useHeld ? ": use what's in hand" : inventory ? ": coat" : "");
+ 		}
+ 	}
++	if (useHeld) {
++		// the 1998 U's own branch for nothing hot (_controls.lua: Sentence "use"
++		// with the held item), in mouse.lua's system.mouseUseHeld
++		LuaObjects objects;
++		LuaBase::instance()->callback("mouseUseHeld", objects);
++		return true;
++	}
+ 	if (inventory) {
+ 		Common::KeyState kbd(Common::KEYCODE_i, 'i');
+ 		handleChars(Common::EVENT_KEYDOWN, kbd);
+@@ -1363,6 +1418,15 @@ void GrimEngine::savegameRestore() {
+ 		lua_PatchGrimSave();
+ 	}
+ 
++	// PointyClicky Edition: a save carries the whole Lua state, functions and
++	// all, so a save made before a fix to the edition's script would bring the
++	// old script back. Run the current one again over the restored state so it
++	// wins (mouse.lua is written so that a second run is harmless).
++	if (_hotspotManager)
++		Lua_V1::restoreMouseOpcodes();
++	if (_hotspotManager && LuaBase::instance()->dofile("mouse.lua") != 0)
++		warning("Grim Mouse: mouse.lua could not be run again after the load");
++
+ 	delete _savedState;
+ 
+ 	_justSaveLoaded = true;
+diff --git a/engines/grim/grim.h b/engines/grim/grim.h
+index 0ac3cff..9cfafa3 100644
+--- a/engines/grim/grim.h
++++ b/engines/grim/grim.h
+@@ -218,11 +218,24 @@ protected:
+ 	Cursor *_cursor = nullptr;
+ 	HotspotMan *_hotspotManager = nullptr;
+ 	uint32 _lastClick = 0;
++	Common::Point _lastClickPos;	// PointyClicky Edition: where the last tap was
++	bool _lastClickOnManny = false;	// ... and whether it was a tap on Manny
+ 	bool handleMouseEvent(Common::Event &event);
+ 
+ 	void pauseEngineIntern(bool pause) override;
+ 
+ 	void handleControls(Common::EventType type, const Common::KeyState &key);
++public:
++	// PointyClicky Edition: a key of the original's, pressed and let go, as
++	// the player's keyboard would (the coat's arrows, U, E).
++	void pressGameKey(Common::KeyCode code, uint16 ascii);
++	// ... or held down until let go (a vehicle's arrows, held as the player
++	// held them: the scripts read the key's state each frame).
++	void holdGameKey(Common::KeyCode code, bool down);
++	// ... and a held-back press played as the tap it turned out to be (the
++	// extinguisher: a press is a spray only once it's held).
++	bool replayMouseEvent(Common::Event &event) { return handleMouseEvent(event); }
++protected:
+ 	void handleChars(Common::EventType type, const Common::KeyState &key);
+ 	void handleJoyAxis(byte axis, int16 position);
+ 	void handleMouseAxis(byte axis, int16 position);
+diff --git a/engines/grim/hotspotman.cpp b/engines/grim/hotspotman.cpp
+index f6552fb..c1fd118 100644
+--- a/engines/grim/hotspotman.cpp
++++ b/engines/grim/hotspotman.cpp
+@@ -42,10 +42,12 @@
+ #include "engines/grim/lua.h"
+ #include "engines/grim/resource.h"
+ #include "engines/grim/savegame.h"
++#include "engines/grim/lua/lua.h"
+ 
+ namespace Grim {
+ 
+ static const int kGameW = 640, kGameH = 480;
++static float luaNumber(const Common::String &expr);
+ 
+ void HotPolygon::draw(const Color &col) {
+ 	for (uint i = 0; i < _pnts.size(); i++) {
+@@ -180,13 +182,28 @@ bool HotspotMan::raycast(int x, int y, Math::Vector3d &r0, Math::Vector3d &r1) {
+ 	return true;
+ }
+ 
++float HotspotMan::cameraDepth(const Math::Vector3d &p) {
++	GrimCamera cam;
++	if (!currentCamera(cam))
++		return 0.f;
++	return cam.f.dotProduct(p - cam.pos);
++}
++
+ // ---------------------------------------------------------------------------
+ 
+ HotspotMan::HotspotMan() :
+ 	_cutScene(0), _ctrlMode(0), _rows(0), _cols(0), _x0(0), _y0(0), _w(0), _h(0),
+-	_offset(0), _initialized(false), _flashHS(false), _flashStart(0), _activeHS(nullptr) {
++	_offset(0), _initialized(false), _flashHS(false), _flashStart(0), _activeHS(nullptr),
++	_driving(false), _driveKind(0), _driveReverse(false), _driveExit(false), _driveTurnOnly(false), _driveStart(0), _driveCheckTime(0),
++	_drivePressTime(0), _driveCheckYaw(0), _cranePoint(0), _craneLast(0),
++	_momKind(0), _momNumHeld(0), _momStart(0), _momCheckTime(0), _momLastPress(0), _momTarget(0), _momCheckS(0),
++	_momArrive(0), _momFwd(Common::KEYCODE_UP), _momBack(Common::KEYCODE_DOWN), _momSetup(-1), _momGoal(0), _momThen(0),
++	_fingerKey(Common::KEYCODE_u), _fingerDown(false), _fingerRelease(false), _fingerTime(0), _fingerPending(false),
++	_replaying(false) {
+ 	for (int i = 0; i < 8; i++)
+ 		_flashBitmaps[i] = nullptr;
++	for (int i = 0; i < kDriveKeys; i++)
++		_driveHeld[i] = false;
+ 	ConfMan.registerDefault("grim_mouse_debug", false);
+ 	ConfMan.registerDefault("grim_mouse_names", false);
+ 	_showDebug = ConfMan.getBool("grim_mouse_debug");
+@@ -208,17 +225,18 @@ static Common::String readString(Common::SeekableReadStream *data) {
+ 	return s;
+ }
+ 
+-void HotspotMan::initialize() {
+-	_hotspots.clear();
++// The outlines from the edition's data (set.bin in grim-mouse.lab).
++static bool readSetBin(Common::HashMap<Common::String, Common::Array<MouseHotspot> > &out, int &numSets) {
++	numSets = 0;
+ 	Common::SeekableReadStream *data = g_resourceloader->openNewStreamFile("set.bin");
+ 	if (!data) {
+ 		warning("Grim Mouse: set.bin not found (is grim-mouse.lab installed?)");
+-		return;
++		return false;
+ 	}
+-	int numSets = data->readSint32LE();
++	numSets = data->readSint32LE();
+ 	for (int i = 0; i < numSets; i++) {
+ 		Common::String setID = readString(data);
+-		Common::Array<MouseHotspot> &list = _hotspots[setID];
++		Common::Array<MouseHotspot> &list = out[setID];
+ 		list.clear();
+ 		int numHS = data->readSint32LE();
+ 		for (int j = 0; j < numHS; j++) {
+@@ -245,11 +263,66 @@ void HotspotMan::initialize() {
+ 		}
+ 	}
+ 	delete data;
++	return true;
++}
++
++void HotspotMan::initialize() {
++	_hotspots.clear();
++	int numSets = 0;
++	if (!readSetBin(_hotspots, numSets))
++		return;
+ 	loadFlashBitmaps();
+ 	_initialized = true;
+ 	debug("Grim Mouse: %d sets with hotspots", numSets);
+ }
+ 
++// PointyClicky Edition (15 Nov 2026): a save keeps every outline it was made
++// with, so a fix to the edition's outlines would never reach it. After a load
++// the outlines come from the data again. A hotspot the scripts moved
++// (UpdateHotspot) keeps its place when its shape is unchanged, and keeps its
++// link to the game's object.
++void HotspotMan::refreshOutlines() {
++	HotDict fresh;
++	int numSets = 0;
++	if (!readSetBin(fresh, numSets))
++		return;
++	for (HotDict::iterator it = fresh.begin(); it != fresh.end(); ++it) {
++		Common::Array<MouseHotspot> &list = it->_value;
++		const Common::Array<MouseHotspot> *saved = _hotspots.find(it->_key) != _hotspots.end() ? &_hotspots[it->_key] : nullptr;
++		for (uint i = 0; i < list.size(); i++) {
++			MouseHotspot &hs = list[i];
++			// the k-th hotspot with this id on this setup, in the data and in the save
++			int k = 0;
++			for (uint j = 0; j < i; j++)
++				k += (list[j]._id == hs._id && list[j]._setup == hs._setup) ? 1 : 0;
++			const MouseHotspot *old = nullptr;
++			for (uint j = 0; saved && j < saved->size(); j++) {
++				const MouseHotspot &o = (*saved)[j];
++				if (o._id == hs._id && o._setup == hs._setup && k-- == 0) {
++					old = &o;
++					break;
++				}
++			}
++			if (old && old->_objId >= 0 && old->_objId < (int)_hotobject.size() && _hotobject[old->_objId]._id == hs._id)
++				hs._objId = old->_objId;
++			else
++				for (uint n = 0; n < _hotobject.size(); n++)
++					if (_hotobject[n]._id == hs._id)
++						hs._objId = n;
++			if (old && old->_region._pnts.size() == hs._region._pnts.size() && !hs._region._pnts.empty()) {
++				Common::Point d = old->_region._pnts[0] - hs._region._pnts[0];
++				bool moved = d.x != 0 || d.y != 0;
++				for (uint j = 1; moved && j < hs._region._pnts.size(); j++)
++					moved = old->_region._pnts[j] - hs._region._pnts[j] == d;
++				if (moved)
++					for (uint j = 0; j < hs._region._pnts.size(); j++)
++						hs._region._pnts[j] += d;
++			}
++		}
++	}
++	_hotspots = fresh;
++}
++
+ void HotspotMan::loadFlashBitmaps() {
+ 	for (int i = 0; i < 8; i++) {
+ 		Common::String fn = Common::String::format("cursor%d_hl.tga", i);
+@@ -318,7 +391,9 @@ void HotspotMan::drawActive() {
+ 		}
+ 	}
+ 
+-	if (_ctrlMode == Inventory && _cols > 0) {
++	// PointyClicky Edition: the inventory is Manny's own coat (the 1998 close-up,
++	// Simon 14 Nov 2026), never Grim Mouse's grid over the scene.
++	if (false && _ctrlMode == Inventory && _cols > 0) {
+ 		const int dx = 4;
+ 		int num_rows = _inventory.empty() ? 1 : (_inventory.size() - 1) / _cols + 1;
+ 		int x1 = _x0 + _w * _cols, y1 = _y0 + _h * num_rows;
+@@ -354,6 +429,16 @@ void HotspotMan::drawActive() {
+ 			if (hotspots[i]._setup == setup || _ctrlMode == Options)
+ 				hotspots[i]._region.draw(Color(0, 200, 200));
+ 		}
++		// orange: the characters' live boxes
++		for (uint i = 1; i < _hotobject.size(); i++) {
++			Actor *a = _hotobject[i]._active ? liveActor(i) : nullptr;
++			if (a) {
++				PrimitiveObject prim;
++				prim.createRectangle(Common::Point(a->_screenBox.left, a->_screenBox.top),
++				                     Common::Point(a->_screenBox.right, a->_screenBox.bottom), Color(255, 140, 0), false);
++				prim.draw();
++			}
++		}
+ 	}
+ 
+ 	// grim_mouse_names=true: the name of what's under the pointer, above it.
+@@ -400,6 +485,156 @@ static double lineLineDist(const Math::Vector3d &x0, const Math::Vector3d &x1,
+ 	return (c * d - b * e) / (c * a - b * b);
+ }
+ 
++// PointyClicky Edition (15 Nov 2026): characters' live outlines. An object the
++// game ties to a character (mouse.lua links X_obj to actor X) is found where the
++// character is drawn this frame (its costume's box on screen), not on a fixed
++// outline that is wrong as soon as the character moves. When the character
++// isn't drawn here, the object's outline (if any) is used as before.
++Actor *HotspotMan::liveActor(int oid) {
++	if (oid <= 0 || oid >= (int)_hotobject.size() || !_hotobject[oid]._actor)
++		return nullptr;
++	Actor *a = Actor::getPool().getObject(_hotobject[oid]._actor);
++	Set *set = g_grim->getCurrSet();
++	if (!a || !set)
++		return nullptr;
++	a->_screenBoxWanted = true;   // measured from the next frame on
++	if (!a->isVisible() || !a->isInSet(set->getName()) || a->_screenBox.isEmpty() ||
++	    g_system->getMillis() - a->_screenBoxTime > 250)
++		return nullptr;
++	// Behind the camera it isn't on screen, and its box is a mirror image
++	// (the proof playthrough: the Bone Wagon parked behind the tree pump's
++	// camera took the taps on the wheelbarrow, across the screen from it).
++	if (cameraDepth(a->getWorldPos()) <= 0.f)
++		return nullptr;
++	return a;
++}
++
++// PointyClicky Edition (16 Nov 2026, the proof playthrough): a character's
++// outline is still its own while the character is drawn there, the box it's
++// drawn in overlapping the outline. Lupe behind the coat check counter is
++// drawn mostly hidden by it (a small box low in the window), and with only the
++// box live a tap on the window, where the 1998 U found her, walked instead.
++// Once a character has walked off from its outline, its outline takes no taps
++// (the stale place that "as drawn" was made for).
++bool HotspotMan::actorAway(int oid, const HotPolygon &region) {
++	Actor *a = liveActor(oid);
++	if (!a)
++		return false;
++	if (region._pnts.empty())
++		return true;
++	Common::Rect r(region._pnts[0].x, region._pnts[0].y, region._pnts[0].x + 1, region._pnts[0].y + 1);
++	for (uint i = 1; i < region._pnts.size(); i++)
++		r.extend(Common::Rect(region._pnts[i].x, region._pnts[i].y, region._pnts[i].x + 1, region._pnts[i].y + 1));
++	return !r.intersects(a->_screenBox);
++}
++
++// PointyClicky Edition (16 Nov 2026, the proof playthrough, Year 4): beside
++// the character as drawn, its outline gives way to another thing's. Glottis
++// standing by the garage doors in xb (Year 4) had his outline over the whole
++// track end, the doors inside it, and since he was drawn there the outline
++// took every tap on the doors: no way into the garage. Now a tap outside the
++// character's drawn box goes to any other object outlined there; only where
++// nothing else is does the character's own outline take it (Lupe's window).
++bool HotspotMan::outlineYields(int oid, const Common::Point &p, int setup) {
++	Actor *a = liveActor(oid);
++	if (!a || a->_screenBox.contains(p))
++		return false;
++	Common::Array<MouseHotspot> &hotspots = hotspotsOf(activeSet());
++	for (uint i = 0; i < hotspots.size(); i++) {
++		MouseHotspot &hs = hotspots[i];
++		int gid = hs._objId;
++		if (gid == oid || hs._setup != setup || hs._type >= 10 || hs._type == 3 || !hs._region.contains(p))
++			continue;
++		if (gid <= 0 || gid >= (int)_hotobject.size() || !_hotobject[gid]._active || actorAway(gid, hs._region))
++			continue;
++		Actor *b = liveActor(gid);
++		if (b && !b->_screenBox.contains(p))
++			continue;   // another character's outline beside it: no better
++		return true;
++	}
++	return false;
++}
++
++// The forklift as drawn, more closely than its box: the outline of its body
++// (0.45 behind its centre to its fork tips 0.6 ahead, 0.3 either side, the
++// floor to the top of its mast) on screen. Seen from above in the elevator its
++// screen box covered the floor round it and the grating Manny walks out by
++// (proof playthrough, 15 Nov 2026).
++static bool onForkliftBody(Actor *a, const Common::Point &p) {
++	float yr = a->getYaw().getRadians();
++	Math::Vector3d c = a->getPos(), fwd(-sinf(yr), cosf(yr), 0.f), side(cosf(yr), sinf(yr), 0.f);
++	Common::Array<Common::Point> pts;
++	for (int i = 0; i < 8; i++) {
++		Math::Vector3d w = c + fwd * ((i & 1) ? 0.6f : -0.45f) + side * ((i & 2) ? 0.3f : -0.3f) +
++		                   Math::Vector3d(0.f, 0.f, (i & 4) ? 1.1f : 0.f);
++		int x, y;
++		if (!HotspotMan::worldToScreen(w, x, y))
++			return true;   // not all on screen: its box, as before
++		pts.push_back(Common::Point(x, y));
++	}
++	// the convex hull of the eight (monotone chain), then p inside it
++	Common::sort(pts.begin(), pts.end(), [](const Common::Point &l, const Common::Point &r) {
++		return l.x < r.x || (l.x == r.x && l.y < r.y);
++	});
++	auto cross = [](const Common::Point &o, const Common::Point &q, const Common::Point &r) {
++		return (long)(q.x - o.x) * (r.y - o.y) - (long)(q.y - o.y) * (r.x - o.x);
++	};
++	Common::Array<Common::Point> h;
++	for (int pass = 0; pass < 2; pass++) {
++		uint start = h.size();
++		for (uint k = 0; k < pts.size(); k++) {
++			const Common::Point &q = pass ? pts[pts.size() - 1 - k] : pts[k];
++			while (h.size() >= start + 2 && cross(h[h.size() - 2], h[h.size() - 1], q) <= 0)
++				h.pop_back();
++			h.push_back(q);
++		}
++		h.pop_back();
++	}
++	if (h.size() < 3)
++		return true;
++	for (uint k = 0; k < h.size(); k++)
++		if (cross(h[k], h[(k + 1) % h.size()], p) < 0)
++			return false;
++	return true;
++}
++
++// The touchable character under the pointer (the nearest, if several); -1 if none.
++int HotspotMan::actorAt(const Common::Point &p, float &depth) {
++	int best = -1;
++	for (uint i = 1; i < _hotobject.size(); i++) {
++		if (!_hotobject[i]._active && !_hotobject[i]._alwaysLive)
++			continue;
++		Actor *a = liveActor(i);
++		if (!a || !a->_screenBox.contains(p))
++			continue;
++		if (a->getName() == "forklift" && !onForkliftBody(a, p))
++			continue;
++		float d = cameraDepth(a->getWorldPos());
++		if (best < 0 || d < depth) {
++			best = i;
++			depth = d;
++		}
++	}
++	return best;
++}
++
++// The game's object under the pointer by its outline, in the normal mode, as
++// event() would take it (the first match); -1 if none.
++int HotspotMan::outlineObjectAt(const Common::Point &p, int setup) {
++	Common::Array<MouseHotspot> &hotspots = hotspotsOf(activeSet());
++	for (uint i = 0; i < hotspots.size(); i++) {
++		MouseHotspot &hs = hotspots[i];
++		int gid = hs._objId;
++		if (hs._setup != setup || hs._type >= 10 || hs._type == 3 || !hs._region.contains(p))
++			continue;
++		if (gid <= 0 || gid >= (int)_hotobject.size() || !_hotobject[gid]._active || actorAway(gid, hs._region) ||
++		    outlineYields(gid, p, setup))
++			continue;
++		return gid;
++	}
++	return -1;
++}
++
+ void HotspotMan::event(const Common::Point &cursor, const Common::Event &ev, bool doubleClick) {
+ 	if (!g_grim->getCurrSet())
+ 		return;
+@@ -443,30 +678,41 @@ void HotspotMan::event(const Common::Point &cursor, const Common::Event &ev, boo
+ 		objects.add(click);
+ 		LuaBase::instance()->callback("dialogSelect", objects);
+ 	} else if (_ctrlMode == Inventory && button > 0) {
+-		for (int j = 0, idx = 0; j < _rows; j++) {
+-			for (int i = 0; i < _cols; i++, idx++) {
+-				if (idx >= (int)_inventory.size())
+-					break;
+-				if (cursor.x >= _x0 + i * _w && cursor.x < _x0 + (i + 1) * _w &&
+-				    cursor.y >= _y0 + j * _h && cursor.y < _y0 + (j + 1) * _h) {
+-					LuaObjects objects;
+-					objects.add(_inventory[idx]._id.c_str());
+-					objects.add(button);
+-					LuaBase::instance()->callback("mouseInventory", objects);
+-					return;
+-				}
+-			}
+-		}
+-		LuaObjects objects;
+-		objects.add("outside");
+-		objects.add(button);
+-		LuaBase::instance()->callback("mouseInventory", objects);
++		// The coat (the original's own keys): the left third the item before,
++		// the right third the next, the middle takes it out (U); two fingers
++		// look at it (E). The tray's Skip (Esc) puts it back, as Esc did.
++		if (button == 2)
++			g_grim->pressGameKey(Common::KEYCODE_e, 'e');
++		else if (cursor.x < kGameW / 3)
++			g_grim->pressGameKey(Common::KEYCODE_LEFT, 0);
++		else if (cursor.x >= 2 * kGameW / 3)
++			g_grim->pressGameKey(Common::KEYCODE_RIGHT, 0);
++		else
++			g_grim->pressGameKey(Common::KEYCODE_u, 'u');
+ 		return;
+ 	}
+ 
+ 	// ------- click on hot spots ------------
+ 	Common::Array<MouseHotspot> &hotspots = hotspotsOf(activeSet());
+ 	int setup = g_grim->getCurrSet()->getSetup();
++	// a character, where it is drawn, unless an object nearer the camera is
++	// under the pointer too (a desk in front of the clerk behind it)
++	if ((_ctrlMode == Normal || _ctrlMode == NoWalk) && button > 0 && !climbing) {
++		float adepth = 0.f;
++		int aoid = actorAt(cursor, adepth);
++		if (aoid > 0) {
++			int ooid = outlineObjectAt(cursor, setup);
++			if (ooid <= 0 || cameraDepth(_hotobject[ooid]._pos) >= adepth) {
++				debug(1, "Grim Mouse: tap on %s (as drawn)", _hotobject[aoid]._desc.c_str());
++				LuaObjects objects;
++				objects.add(button);
++				objects.add(aoid);
++				objects.add(doubleClick ? 2 : 1);
++				LuaBase::instance()->callback("mouseCommand", objects);
++				return;
++			}
++		}
++	}
+ 	for (uint i = 0; i < hotspots.size(); i++) {
+ 		MouseHotspot &hs = hotspots[i];
+ 		if (_ctrlMode == Options && hs._region.contains(cursor)) {
+@@ -497,8 +743,10 @@ void HotspotMan::event(const Common::Point &cursor, const Common::Event &ev, boo
+ 			if ((_ctrlMode != Normal && _ctrlMode != NoWalk) ||
+ 			    hs._type >= 10 || hs._type == 3 || button == 0)
+ 				continue;
+-			if (gid <= 0 || gid >= (int)_hotobject.size() || !_hotobject[gid]._active)
++			if (gid <= 0 || gid >= (int)_hotobject.size() || !_hotobject[gid]._active || actorAway(gid, hs._region) ||
++			    outlineYields(gid, cursor, setup))
+ 				continue;
++			debug(1, "Grim Mouse: tap on %s", _hotobject[gid]._desc.c_str());
+ 			LuaObjects objects;
+ 			objects.add(button);
+ 			objects.add(gid);
+@@ -587,9 +835,12 @@ void HotspotMan::hover(const Common::Point &pos) {
+ 				continue;
+ 			int type = hotspots[i]._type;
+ 			if (_ctrlMode == Normal || _ctrlMode == NoWalk) {
+-				if (type >= 10)
++				if (type >= 10 || actorAway(oid, hotspots[i]._region) || outlineYields(oid, pos, setup))
+ 					continue;
+-				cursor->setCursor((type == 2 || type == 3) ? 2 : 1);
++				// Manny finds, the cursor confirms (14 Nov 2026): lit only
++				// over a thing his head has turned to; walking areas stay at rest.
++				bool noticed = oid > 0 && oid < (int)_hotobject.size() && _hotobject[oid]._noticed;
++				cursor->setCursor((type == 1 || type == 2) && noticed ? 1 : 0);
+ 				const Common::String &desc = (oid > 0 && !_hotobject[oid]._desc.empty()) ? _hotobject[oid]._desc : hotspots[i]._desc;
+ 				_hoverName = (desc == "_") ? Common::String() : desc;
+ 			} else if (_ctrlMode == Dialog) {
+@@ -609,6 +860,31 @@ void HotspotMan::hover(const Common::Point &pos) {
+ 		}
+ 	}
+ 
++	if (_ctrlMode == Normal || _ctrlMode == NoWalk) {
++		float adepth = 0.f;
++		int aoid = actorAt(pos, adepth);
++		if (aoid > 0) {
++			int ooid = outlineObjectAt(pos, setup);
++			if (ooid <= 0 || cameraDepth(_hotobject[ooid]._pos) >= adepth) {
++				cursor->setCursor(_hotobject[aoid]._noticed ? 1 : 0);
++				_hoverName = (_hotobject[aoid]._desc == "_") ? Common::String() : _hotobject[aoid]._desc;
++			}
++		}
++	}
++
++	// Copal's computer: pointing at a reply moves the selection there, by the
++	// game's own Up and Down (docs/moments.md line 11); the list scrolls only on a tap
++	if (_ctrlMode == Dialog && pos.x >= 160 && pos.x <= 500 && pos.y >= 140 && pos.y < 380 &&
++	    (_momKind == kMNone || _momKind == kMComputer) && momentKind() == kMComputer) {
++		int goal = (int)luaNumber("co.computer.top_line") + (pos.y - 140) / 40;
++		if (goal != (int)luaNumber("co.computer.selection") && (_momKind == kMNone || _momGoal != goal)) {
++			_momKind = kMComputer;
++			_momGoal = goal;
++			_momThen = 0;
++			_momStart = g_system->getMillis();
++		}
++		return;
++	}
+ 	if (_ctrlMode == Dialog) {
+ 		int dialog = inBox(pos), click = 0;
+ 		LuaObjects objects;
+@@ -616,16 +892,9 @@ void HotspotMan::hover(const Common::Point &pos) {
+ 		objects.add(click);
+ 		LuaBase::instance()->callback("dialogSelect", objects);
+ 	} else if (_ctrlMode == Inventory) {
+-		for (int j = 0, idx = 0; j < _rows; j++) {
+-			for (int i = 0; i < _cols; i++, idx++) {
+-				if (idx >= (int)_inventory.size())
+-					break;
+-				if (pos.x >= _x0 + i * _w && pos.x < _x0 + (i + 1) * _w &&
+-				    pos.y >= _y0 + j * _h && pos.y < _y0 + (j + 1) * _h) {
+-					cursor->setCursor(1);
+-				}
+-			}
+-		}
++		// The coat: no pointer at all (14 Nov 2026: it misled); a tap goes
++		// by where the finger lands (the app sends it to the matching third).
++		cursor->setCursor(7);
+ 	} else if (_ctrlMode == Options) {
+ 		LuaObjects objects;
+ 		objects.add(activeSet().c_str());
+@@ -645,6 +914,52 @@ Common::Point HotspotMan::mannyPos2D(float zOffset) {
+ 	return Common::Point(x, y);
+ }
+ 
++Common::String HotspotMan::mannyDrawn() {
++	Actor *manny = getManny();
++	if (!manny || manny->_screenBox.isEmpty())
++		return "-";
++	const Common::Rect &b = manny->_screenBox;
++	return Common::String::format("%d,%d-%d,%d %ums ago", b.left, b.top, b.right, b.bottom, g_system->getMillis() - manny->_screenBoxTime);
++}
++
++bool HotspotMan::tapOnManny(const Common::Point &p) {
++	Actor *manny = getManny();
++	if (!manny || !g_grim->getCurrSet())
++		return false;
++	manny->_screenBoxWanted = true;
++	bool drawn = !manny->_screenBox.isEmpty() && g_system->getMillis() - manny->_screenBoxTime < 250;
++	// his feet to the top of his head, a quarter of that either side
++	Common::Point feet = mannyPos2D(0.f), head = mannyPos2D(0.6f);
++	if (!feet.x && !feet.y)
++		return false;
++	int top = MIN(feet.y, head.y) - 8, bottom = MAX(feet.y, head.y) + 4, cx = (feet.x + head.x) / 2;
++	bool on = p.y >= top && p.y <= bottom && ABS(p.x - cx) <= MAX(20, (bottom - top) / 4);
++	if (on && drawn) {
++		// and where he's drawn, and at the height of his head only his head (a
++		// thing beside his head, over his shoulder, is that thing)
++		const Common::Rect &b = manny->_screenBox;
++		on = b.contains(p);
++		if (on && p.y < b.top + b.height() * 22 / 100 && ABS(p.x - head.x) > MAX(16, b.width() / 6))
++			on = false;
++	}
++	if (!on)
++		return false;
++	// An outlined thing nearer the camera than Manny wins. Nearer is measured
++	// with Manny taken at the thing's own height (PointyClicky Edition, 16 Nov
++	// 2026, the proof playthrough, Year 4): from a high camera a door's point,
++	// half way up the door, is nearer the lens than Manny's feet standing in
++	// front of it, so in the florist's doorway (fi) every tap on him was the
++	// door and the coat could not be opened there.
++	int ooid = outlineObjectAt(p, g_grim->getCurrSet()->getSetup());
++	if (ooid > 0) {
++		Math::Vector3d at = manny->getPos();
++		at.z() = _hotobject[ooid]._pos.z();
++		if (cameraDepth(_hotobject[ooid]._pos) < cameraDepth(at))
++			return false;
++	}
++	return true;
++}
++
+ void HotspotMan::freeClick(const Common::Point &cursor, int button, bool doubleClick, bool climbing) {
+ 	Math::Vector3d r0, r1;
+ 	if (!raycast(cursor.x, cursor.y, r0, r1))
+@@ -679,6 +994,7 @@ void HotspotMan::freeClick(const Common::Point &cursor, int button, bool doubleC
+ 			if (!sector->raycast(r0, r1, v))
+ 				continue;
+ 			if (sector->isPointInSector(v)) {
++				debug(1, "Grim Mouse: walk to %s (%.2f, %.2f, %.2f)", sector->getName().c_str(), v.x(), v.y(), v.z());
+ 				LuaObjects objects;
+ 				objects.add(button);
+ 				objects.add(doubleClick ? 1 : 0);
+@@ -698,6 +1014,8 @@ void HotspotMan::freeClick(const Common::Point &cursor, int button, bool doubleC
+ }
+ 
+ bool HotspotMan::restoreState(SaveGame *savedState) {
++	// a drive doesn't outlive a load (the engine lets go of every key itself)
++	driveStop("load", false);
+ 	// A save made without Grim Mouse has no HOTM section: start from the
+ 	// hotspot files and let the scripts register their objects again.
+ 	if (!savedState->hasSection('HOTM')) {
+@@ -758,6 +1076,17 @@ bool HotspotMan::restoreState(SaveGame *savedState) {
+ 		}
+ 	}
+ 	savedState->endSection();
++	if (savedState->hasSection('HNOT')) {
++		savedState->beginSection('HNOT');
++		int n = savedState->readLESint32();
++		for (int i = 0; i < n; i++) {
++			int id = savedState->readLESint32();
++			if (id >= 0 && id < (int)_hotobject.size())
++				_hotobject[id]._noticed = true;
++		}
++		savedState->endSection();
++	}
++	refreshOutlines();
+ 	_icons.clear();
+ 	_activeHS = nullptr;
+ 	loadFlashBitmaps();
+@@ -812,6 +1141,16 @@ void HotspotMan::saveState(SaveGame *savedState) {
+ 		}
+ 	}
+ 	savedState->endSection();
++	// What Manny has noticed, in a section of its own (PointyClicky Edition).
++	savedState->beginSection('HNOT');
++	int noticed = 0;
++	for (uint i = 0; i < _hotobject.size(); i++)
++		noticed += _hotobject[i]._noticed ? 1 : 0;
++	savedState->writeLESint32(noticed);
++	for (uint i = 0; i < _hotobject.size(); i++)
++		if (_hotobject[i]._noticed)
++			savedState->writeLESint32(i);
++	savedState->endSection();
+ }
+ 
+ int HotspotMan::inBox(const Common::Point &p) {
+@@ -919,4 +1258,1226 @@ void HotspotMan::addInventory(const Common::String &id, const Common::String &pi
+ 	_inventory.push_back(it);
+ }
+ 
++// ---- The vehicles: tap where to go ------------------------------------------
++//
++// PointyClicky Edition (docs/moments.md, lines 1-5; 15 Nov 2026: "the
++// point and click just works"). While the game's own key handler for a vehicle
++// is installed, a tap decides which of the 1998 keys are held and for how
++// long, and nothing else: the engine holds them as a player would, along the
++// game's own route, and lets go when the vehicle is there, blocked, in a cut
++// scene, after the scene changes or on a new tap (which re-targets). No
++// object, no script and no walk of the edition's moves a vehicle.
++//
++//   the Bone Wagon (bone_wagon_button_handler: sg, na, tr, bv, lb, bd) and the
++//   forklift (forklift_button_handler: de, wc) drive anywhere: Up gas (Down
++//   reverse for a near point behind) and the arrow that turns it;
++//   Glottis's ride through the albinizod tunnel (at_bw_handler) runs along the
++//   tunnel: Up forward, Down back;
++//   the crane (ew.buttonHandler) runs along its track: Left towards the
++//   crusher, Right back to the conveyor; a tap on the crane lowers or raises it;
++//   the ship's engine (engineButtonHandler) keeps its levers: each tap is one
++//   press, as each key press was one drive_ship.
++
++static const Common::KeyCode kDriveKeyCodes[] = {
++	Common::KEYCODE_UP, Common::KEYCODE_DOWN, Common::KEYCODE_LEFT, Common::KEYCODE_RIGHT
++};
++
++// Distances in world units, for the vehicle's own scale.
++struct DriveScale {
++	float arrive;      // there: its nose (or tail) this near the point tapped
++	float passed;      // ... or this near and the point is now behind
++	float waypoint;    // a waypoint on the way: this near, on to the next
++	float backUp;      // a point behind and no further than this is backed up to
++	float nearExit;    // a tap this near a way out is on it
++	float stallMove;   // blocked: in kDriveStall, it moved less than this ...
++	uint32 timeout;    // never longer than this (ms)
++};
++static const DriveScale kWagonScale    = { 1.2f, 2.0f, 1.5f, 5.0f, 1.5f, 0.05f, 25000 };
++// the forklift crawls (0.4 a second, 30 degrees a second) in a small cellar,
++// and in the elevator has a box of 0.6 by 0.7 to move in and two lanes 0.07
++// wide to line up with (de.lua's fork_box2/3): it goes where it's tapped to
++// within a few centimetres, and a tap only on a way out is one
++static const DriveScale kForkliftScale = { 0.06f, 0.15f, 0.12f, 1.5f, 0.08f, 0.005f, 45000 };
++
++static const float kDriveSteer = 6.f;         // steer while it is off by more (degrees)
++static const float kDriveThrottle = 70.f;     // gas (or reverse) only while it is off by less
++static const float kDriveBehind = 120.f;      // a tap this far round from the nose is "behind"
++static const uint32 kDriveStall = 1200;       // blocked: in this long, neither moved ...
++static const float kDriveStallTurn = 3.f;     // ... nor turned this much (degrees)
++static const float kTunnelArrive = 0.25f;     // the tunnel: there, along it
++static const uint32 kTunnelTimeout = 30000;
++static const int kCraneReach = 70;            // a tap this near the track (pixels) is on it
++static const int kCraneOnPoint = 14;          // ... this near a point: on the track, even over the crane
++static const uint32 kCraneTimeout = 40000;
++static const uint32 kCraneStall = 6000;       // no point passed in this long: stuck
++
++static float angleDiff(float a) {
++	while (a > 180.f)
++		a -= 360.f;
++	while (a <= -180.f)
++		a += 360.f;
++	return a;
++}
++
++// A number the game's Lua gives back (0 if it isn't one).
++static float luaNumber(const Common::String &expr) {
++	lua_beginblock();
++	lua_dostring(("return " + expr).c_str());
++	lua_Object o = lua_getresult(1);
++	float v = lua_isnumber(o) ? lua_getnumber(o) : 0.f;
++	lua_endblock();
++	return v;
++}
++
++static bool luaTrue(const Common::String &expr) {
++	return luaNumber("((" + expr + ") and 1 or 0)") > 0.5f;
++}
++
++// The actor of one of the game's Lua actor tables (glottis, ew.crane_actor).
++static Actor *luaActor(const Common::String &table) {
++	lua_beginblock();
++	lua_dostring(("return " + table + " and " + table + ".hActor").c_str());
++	lua_Object o = lua_getresult(1);
++	Actor *a = nullptr;
++	if (lua_isuserdata(o) && lua_tag(o) == MKTAG('A', 'C', 'T', 'R'))
++		a = Actor::getPool().getObject(lua_getuserdata(o));
++	lua_endblock();
++	return a;
++}
++
++static Math::Vector3d luaPoint(const Common::String &x, const Common::String &y, const Common::String &z) {
++	return Math::Vector3d(luaNumber(x), luaNumber(y), luaNumber(z));
++}
++
++// Which vehicle's handler the game has installed (kNoVehicle if none).
++int HotspotMan::vehicleKind() {
++	return (int)luaNumber(
++		"((bone_wagon_button_handler ~= nil and system.buttonHandler == bone_wagon_button_handler) and 1) or "
++		"((forklift_button_handler ~= nil and system.buttonHandler == forklift_button_handler) and 2) or "
++		"((at_bw_handler ~= nil and system.buttonHandler == at_bw_handler) and 3) or "
++		"((ew ~= nil and ew.buttonHandler ~= nil and system.buttonHandler == ew.buttonHandler) and 4) or "
++		"((engineButtonHandler ~= nil and system.buttonHandler == engineButtonHandler) and 5) or 0");
++}
++
++static const char *const kVehicleNames[] = { "", "Bone Wagon", "forklift", "tunnel ride", "crane", "ship's engine" };
++
++// The actor that is the vehicle: the selected one while Manny drives the Bone
++// Wagon (bonewagon:set_selected()) or the forklift (de.forklift_actor:mount);
++// Glottis's wagon in the tunnel; the crane.
++Actor *HotspotMan::vehicle(int kind) {
++	if (kind == kWagon || kind == kForklift) {
++		Actor *a = g_grim->getSelectedActor();
++		return a && a->getName() == (kind == kWagon ? "Bone Wagon" : "forklift") ? a : nullptr;
++	}
++	if (kind == kTunnel)
++		return luaActor("glottis");
++	if (kind == kCrane)
++		return luaActor("ew.crane_actor");
++	return nullptr;
++}
++
++// The vehicle as it is drawn this frame contains p.
++static bool onActor(Actor *a, const Common::Point &p) {
++	if (!a)
++		return false;
++	a->_screenBoxWanted = true;
++	return !a->_screenBox.isEmpty() && g_system->getMillis() - a->_screenBoxTime < 250 && a->_screenBox.contains(p) &&
++	       HotspotMan::cameraDepth(a->getWorldPos()) > 0.f;   // (behind the camera: not drawn)
++}
++
++// Where a tap lands on the ground: the first walk sector the ray meets (as a
++// walk tap does), else the plane the vehicle stands on. On one of the set's
++// ways out (a hot sector: the game's Doorman sends the object's walkOut when
++// the driven actor enters it), exit is set.
++bool HotspotMan::groundPoint(const Common::Point &cursor, float z, float nearExit, Math::Vector3d &out, bool &exit) {
++	exit = false;
++	Math::Vector3d r0, r1;
++	if (!raycast(cursor.x, cursor.y, r0, r1))
++		return false;
++	Set *set = g_grim->getCurrSet();
++	float best = -1.f, bestHot = -1.f;
++	Math::Vector3d hot;
++	for (int s = 0; s < set->getSectorCount(); s++) {
++		Sector *sector = set->getSectorBase(s);
++		bool isHot = sector->getType() == Sector::HotType;
++		if (((sector->getType() & Sector::WalkType) != Sector::WalkType && !isHot) || !sector->isVisible())
++			continue;
++		Math::Vector3d v;
++		if (!sector->raycast(r0, r1, v) || !sector->isPointInSector(v))
++			continue;
++		float d = (v - r0).getMagnitude();
++		float &b = isHot ? bestHot : best;
++		if (b < 0 || d < b) {
++			b = d;
++			(isHot ? hot : out) = v;
++		}
++	}
++	if (bestHot >= 0) {
++		out = hot;
++		exit = true;
++		return true;
++	}
++	if (best < 0) {
++		if (fabs(r1.z()) < 1e-6f)
++			return false;
++		float t = (z - r0.z()) / r1.z();
++		if (t <= 0.f)
++			return false;
++		out = r0 + r1 * t;
++	}
++	// A way out is often a sliver at the edge of the screen: a tap just short
++	// of one counts as on it (aimed well inside it, towards its middle).
++	float nearest = nearExit;
++	for (int s = 0; s < set->getSectorCount(); s++) {
++		Sector *sector = set->getSectorBase(s);
++		if (sector->getType() != Sector::HotType || !sector->isVisible() || sector->getNumVertices() < 3)
++			continue;
++		Math::Vector3d c = sector->getClosestPoint(out), mid;
++		float d = (c - out).getMagnitude();
++		if (d >= nearest)
++			continue;
++		for (int i = 0; i < sector->getNumVertices(); i++)
++			mid += sector->getVertices()[i];
++		mid /= (float)sector->getNumVertices();
++		Math::Vector3d in = mid - c;
++		float len = in.getMagnitude();
++		nearest = d;
++		hot = len > nearExit * 1.33f ? c + in * (nearExit * 1.33f / len) : mid;
++		exit = true;
++	}
++	if (exit)
++		out = hot;
++	return true;
++}
++
++void HotspotMan::driveKey(int key, bool down) {
++	if (_driveHeld[key] == down)
++		return;
++	_driveHeld[key] = down;
++	if (down)
++		_drivePressTime = g_system->getMillis();
++	g_grim->holdGameKey(kDriveKeyCodes[key], down);
++}
++
++void HotspotMan::driveStop(const char *why, bool release) {
++	if (!_driving)
++		return;
++	for (int i = 0; i < kDriveKeys; i++) {
++		if (release)
++			driveKey(i, false);
++		_driveHeld[i] = false;
++	}
++	_driving = false;
++	debug(1, "Grim Mouse: %s: drive ends (%s)", kVehicleNames[_driveKind], why);
++}
++
++// One key, pressed and let go, as the 1998 player pressed it.
++static void pressKey(Common::KeyCode code, uint16 ascii, const char *what) {
++	g_grim->pressGameKey(code, ascii);
++	debug(1, "Grim Mouse: key: %s", what);
++}
++
++bool HotspotMan::driveEvent(const Common::Event &ev, const Common::Point &cursor) {
++	if (ev.type != Common::EVENT_LBUTTONDOWN && ev.type != Common::EVENT_RBUTTONDOWN)
++		return false;
++	if (!g_grim->getCurrSet())
++		return false;
++	int kind = vehicleKind();
++	if (kind == kNoVehicle)
++		return false;
++	// the handler is the vehicle's: no tap goes anywhere else (the walk taps
++	// would move it by the scripts' own walks), and none in a cut scene, but
++	// for the crane's own: it runs along its track in one
++	if (_cutScene > 0 && !(kind == kCrane && craneMoving() != kNoKey))
++		return true;
++	if (ev.type == Common::EVENT_RBUTTONDOWN || ev.kbd.hasFlags(Common::KBD_ALT)) {
++		driveStop("look");
++		pressKey(Common::KEYCODE_e, 'e', "two fingers: E");
++		return true;
++	}
++	if (kind == kEngine)
++		return engineTap(cursor);
++	Actor *v = vehicle(kind);
++	if (!v)
++		return true;
++	if (kind == kCrane)
++		return craneTap(v, cursor);
++	if (kind == kTunnel)
++		return tunnelTap(v, cursor);
++
++	const DriveScale &sc = kind == kForklift ? kForkliftScale : kWagonScale;
++	// on the vehicle, as it is drawn: U, get out. The forklift: on its seat,
++	// where Manny sits (he is part of its costume while he drives). Seen from
++	// above in the cellar's small elevator its whole box covers the floor round
++	// it and the grating it must drive at, so the rest of it is where to drive
++	// (proof playthrough, 15 Nov 2026).
++	// (jammed in the shaft it can't move but back out, so a tap anywhere on
++	// it is still getting off, and anywhere else backing out)
++	bool onIt;
++	if (kind == kForklift && !luaTrue("de.shaft.stuck")) {
++		// (the seat is behind the forklift's centre, the mast and forks ahead)
++		float yr = v->getYaw().getRadians();
++		Math::Vector3d seat = v->getPos() + Math::Vector3d(sinf(yr) * 0.3f, -cosf(yr) * 0.3f, 0.45f);
++		Math::Vector3d rim = seat + Math::Vector3d(0.f, 0.f, 0.2f);
++		int sx, sy, rx, ry;
++		if (worldToScreen(seat, sx, sy) && worldToScreen(rim, rx, ry)) {
++			int r = MAX(18, (int)sqrtf((float)((rx - sx) * (rx - sx) + (ry - sy) * (ry - sy))));
++			onIt = onActor(v, cursor) && (cursor.x - sx) * (cursor.x - sx) + (cursor.y - sy) * (cursor.y - sy) <= r * r;
++			debug(1, "Grim Mouse: forklift tap %d,%d: seat %d,%d, reach %d: %s", cursor.x, cursor.y, sx, sy, r,
++			      onIt ? "on it" : "not on it");
++		} else
++			onIt = onActor(v, cursor);
++	} else
++		onIt = onActor(v, cursor);
++	if (onIt) {
++		driveStop("tap on the vehicle");
++		pressKey(Common::KEYCODE_u, 'u', "on the vehicle: U");
++		return true;
++	}
++	// the forklift stuck in the shaft only backs out (its handler's Down)
++	if (kind == kForklift && luaTrue("de.shaft.stuck")) {
++		driveStop("stuck in the shaft");
++		pressKey(Common::KEYCODE_DOWN, 0, "forklift stuck in the shaft: Down");
++		return true;
++	}
++	Math::Vector3d target;
++	bool exit;
++	if (!groundPoint(cursor, v->getPos().z(), sc.nearExit, target, exit))
++		return true;
++	// the way there: the game's own route through the sectors the vehicle may
++	// use (as a walk would take it), the point itself if there is none
++	Common::List<Math::Vector3d> path;
++	Math::Vector3d dest;
++	if (v->findPath(target, path, dest))
++		path.push_front(exit ? target : dest);   // a way out: into it, not to the nearest walk sector
++	else {
++		path.clear();
++		path.push_back(target);
++	}
++	float off = angleDiff(v->getYawTo(path.back()).getDegrees() - v->getYaw().getDegrees());
++	bool wasDriving = _driving;
++	_driving = true;
++	_driveKind = kind;
++	// behind it and near: back up (a long way round is driven forwards)
++	Math::Vector3d away = path.front() - v->getPos();
++	away.z() = 0;
++	_driveReverse = fabs(off) > kDriveBehind && away.getMagnitude() < sc.backUp;
++	_driveExit = exit;
++	// already as near the tap as the vehicle can get (the forklift in the
++	// elevator, a box it can barely move in): the tap is where to face, so it
++	// turns on the spot to face it (the 1998 arrows only, no gas), as a player
++	// turned it in a space too small to drive round in
++	_driveTurnOnly = false;
++	if (kind == kForklift && !exit && path.size() == 1) {
++		Math::Vector3d near = path.front() - v->getPos();
++		near.z() = 0;
++		float faceOff = angleDiff(v->getYawTo(target).getDegrees() - v->getYaw().getDegrees());
++		if (near.getMagnitude() < sc.arrive && fabs(faceOff) > kDriveSteer) {
++			_driveTurnOnly = true;
++			_driveReverse = false;
++			path.clear();
++			path.push_back(target);
++		}
++	}
++	_drivePath = path;
++	_driveTarget = path.front();
++	_driveSet = g_grim->getCurrSet()->getName();
++	_driveStart = _driveCheckTime = g_system->getMillis();
++	_driveCheckPos = v->getPos();
++	_driveCheckYaw = v->getYaw().getDegrees();
++	// a new tap mid-drive: the keys held now that the new target doesn't want
++	// are let go by the next update
++	debug(1, "Grim Mouse: %s: drive %s to %.2f,%.2f%s (tap %d,%d, %.0f deg off, %d waypoints)%s", kVehicleNames[kind],
++	      _driveTurnOnly ? "round to face" : _driveReverse ? "back" : "on", _driveTarget.x(), _driveTarget.y(), exit ? ", a way out" : "", cursor.x, cursor.y,
++	      off, _drivePath.size(), wasDriving ? ", re-targeted" : "");
++	driveUpdate();
++	return true;
++}
++
++// The tunnel: Glottis drives the wagon along it (at.drive_forward: y down;
++// at.drive_backward: y up). A tap on the wagon is the remote (I), a tap on the
++// catwalk (at.ledge, what the handler's U climbs onto) is U, anywhere else
++// along the tunnel is where to drive to.
++bool HotspotMan::tunnelTap(Actor *v, const Common::Point &cursor) {
++	// where along the tunnel: the point of Glottis's line (his x, from the
++	// fp sewer to the zw sewer) nearest the tap on screen, so that the tunnel
++	// beyond the wagon, which the wagon hides on screen, can be tapped too
++	Math::Vector3d pos = v->getPos(), target = pos;
++	int bestD = -1;
++	for (float y = -1.f; y <= 13.f; y += 0.1f) {
++		int x, sy;
++		if (!worldToScreen(Math::Vector3d(pos.x(), y, pos.z()), x, sy))
++			continue;
++		int d = (x - cursor.x) * (x - cursor.x) + (sy - cursor.y) * (sy - cursor.y);
++		if (bestD < 0 || d < bestD) {
++			bestD = d;
++			target.y() = y;
++		}
++	}
++	bool ground = bestD >= 0;
++	// on the wagon: the remote, unless the tap is on the tunnel well beyond it
++	if (onActor(v, cursor) && (!ground || fabs(target.y() - pos.y()) < 1.5f)) {
++		driveStop("tap on the wagon");
++		pressKey(Common::KEYCODE_i, 'i', "on the wagon: I (the remote)");
++		return true;
++	}
++	Set *set = g_grim->getCurrSet();
++	int hit = outlineObjectAt(cursor, set->getSetup());
++	if (hit > 0 && hit == (int)luaNumber("at.ledge.hotspot_id")) {
++		driveStop("tap on the catwalk");
++		pressKey(Common::KEYCODE_u, 'u', "on the catwalk: U");
++		return true;
++	}
++	if (!ground)
++		return true;
++	bool wasDriving = _driving;
++	_driving = true;
++	_driveKind = kTunnel;
++	_driveTarget = target;
++	_driveSet = set->getName();
++	_driveStart = _driveCheckTime = g_system->getMillis();
++	_driveCheckPos = v->getPos();
++	debug(1, "Grim Mouse: tunnel ride: to y %.2f from %.2f (tap %d,%d)%s", target.y(), v->getPos().y(), cursor.x, cursor.y,
++	      wasDriving ? ", re-targeted" : "");
++	driveUpdate();
++	return true;
++}
++
++// The crane: its track is the game's own ew.crane_points (0 at the conveyor
++// ... the crusher); Left runs it a point on (ew.crane_actor.move_left), Right a
++// point back, for as long as the key is held. A tap near the track is where to
++// stop; a tap on the crane lowers it (Down) or, lowered, raises it (Up); a tap
++// anywhere else is U, climb out (the game says when it can't, in between).
++bool HotspotMan::craneTap(Actor *v, const Common::Point &cursor) {
++	int n = (int)luaNumber("ew.crane_points.num_points");
++	int best = -1, bestD = kCraneReach * kCraneReach, bestX = 0, bestY = 0;
++	for (int i = 0; i < n; i++) {
++		Common::String p = Common::String::format("ew.crane_points[%d].pos", i);
++		Math::Vector3d w = luaPoint(p + ".x", p + ".y", p + ".z");
++		int x, y;
++		if (!worldToScreen(w, x, y))
++			continue;
++		int d = (x - cursor.x) * (x - cursor.x) + (y - cursor.y) * (y - cursor.y);
++		if (d < bestD) {
++			bestD = d;
++			best = i;
++			bestX = x;
++			bestY = y;
++		}
++	}
++	// PointyClicky Edition (the proof playthrough, 16 Nov 2026): the crane as
++	// drawn (boom and all) covers the track points beside it, so at the crusher
++	// end a tap on the track one or two points on lowered it instead. A tap
++	// right on another point of the track (kCraneOnPoint) is a tap on the track.
++	int cur = (int)luaNumber("ew.crane_actor.cur_point");
++	bool onPoint = best >= 0 && best != cur && bestD <= kCraneOnPoint * kCraneOnPoint;
++	if (onActor(v, cursor) && !onPoint && craneMoving() == kNoKey) {
++		driveStop("tap on the crane");
++		if (luaTrue("ew.crane_down"))
++			pressKey(Common::KEYCODE_UP, 0, "on the crane, lowered: Up");
++		else
++			pressKey(Common::KEYCODE_DOWN, 0, "on the crane: Down");
++		return true;
++	}
++	if (best < 0) {
++		driveStop("tap off the track");
++		pressKey(Common::KEYCODE_u, 'u', "off the track: U");
++		return true;
++	}
++	bool wasDriving = _driving;
++	_driving = true;
++	_driveKind = kCrane;
++	_cranePoint = best;
++	_driveSet = g_grim->getCurrSet()->getName();
++	_driveStart = _driveCheckTime = g_system->getMillis();
++	_craneLast = (int)luaNumber("ew.crane_actor.cur_point");
++	debug(1, "Grim Mouse: crane: to point %d (at %d,%d) from %d (tap %d,%d)%s", best, bestX, bestY, _craneLast, cursor.x, cursor.y,
++	      wasDriving ? ", re-targeted" : "");
++	driveUpdate();
++	return true;
++}
++
++// Which of the crane's runs is under way: kDriveLeft, kDriveRight or kNoKey.
++// (raise_crane_and_move counts as the key it is waiting on.)
++int HotspotMan::craneMoving() {
++	int m = (int)luaNumber("(find_script(ew.crane_actor.move_left) and 1) or (find_script(ew.crane_actor.move_right) and 2) or "
++	                       "(find_script(ew.raise_crane_and_move) and 3) or 0");
++	if (m == 1)
++		return kDriveLeft;
++	if (m == 2)
++		return kDriveRight;
++	if (m == 3)
++		return _driveHeld[kDriveLeft] ? kDriveLeft : _driveHeld[kDriveRight] ? kDriveRight : kNoKey;
++	return kNoKey;
++}
++
++// The ship's engine keeps its levers (moments.md line 3): the game's own
++// levers, dial and Manny as drawn. A tap on the left lever pushes it (the
++// handler's Right: drive_ship "starboard", mn_levers_left_up), on the right
++// lever its Left ("port", mn_levers_right_up); on the dials above them Up
++// (both levers ahead), on the console below them Down (both back); anywhere
++// else lets go of the controls (U). Each tap is one press.
++bool HotspotMan::engineTap(const Common::Point &cursor) {
++	int lx, ly, rx, ry;
++	if (!worldToScreen(luaPoint("ei.left_control.obj_x", "ei.left_control.obj_y", "ei.left_control.obj_z"), lx, ly) ||
++	    !worldToScreen(luaPoint("ei.right_control.obj_x", "ei.right_control.obj_y", "ei.right_control.obj_z"), rx, ry))
++		return true;
++	int mid = (lx + rx) / 2, band = (ly + ry) / 2, half = ABS(rx - lx) / 2 + 40;
++	debug(1, "Grim Mouse: ship's engine: levers at %d,%d and %d,%d, tap %d,%d", lx, ly, rx, ry, cursor.x, cursor.y);
++	if (ABS(cursor.x - mid) > half || cursor.y < band - 110 || cursor.y > band + 90)
++		pressKey(Common::KEYCODE_u, 'u', "away from the controls: U");
++	else if (cursor.y < band - 25)
++		pressKey(Common::KEYCODE_UP, 0, "the dials: Up (ahead)");
++	else if (cursor.y > band + 25)
++		pressKey(Common::KEYCODE_DOWN, 0, "the console below the levers: Down (reverse)");
++	else if (cursor.x < mid)
++		pressKey(Common::KEYCODE_RIGHT, 0, "the left lever: Right (starboard)");
++	else
++		pressKey(Common::KEYCODE_LEFT, 0, "the right lever: Left (port)");
++	return true;
++}
++
++void HotspotMan::driveUpdate() {
++	// every linked actor's box measured every frame, so that a first tap on a
++	// character or a vehicle finds it (a pointer that never hovered there too)
++	for (uint i = 1; i < _hotobject.size(); i++)
++		if (_hotobject[i]._actor)
++			if (Actor *a = Actor::getPool().getObject(_hotobject[i]._actor))
++				a->_screenBoxWanted = true;
++	if (!_driving)
++		return;
++	Set *set = g_grim->getCurrSet();
++	if (!set || set->getName() != _driveSet)
++		return driveStop("the scene changed");
++	if (g_grim->getMode() != GrimEngine::NormalMode)
++		return driveStop("not in play");
++	if (vehicleKind() != _driveKind)
++		return driveStop("out of the vehicle");
++	if (_driveKind == kCrane)
++		return craneUpdate();
++	if (_cutScene > 0)
++		return driveStop("cut scene");
++	Actor *v = vehicle(_driveKind);
++	if (!v)
++		return driveStop("no vehicle");
++	if (_driveKind == kTunnel)
++		return tunnelUpdate(v);
++	const DriveScale &sc = _driveKind == kForklift ? kForkliftScale : kWagonScale;
++	uint32 now = g_system->getMillis();
++	if (now - _driveStart > sc.timeout)
++		return driveStop("took too long");
++
++	Math::Vector3d pos = v->getPos();
++	float yaw = v->getYaw().getDegrees();
++	// how far the vehicle must turn to the next waypoint: its nose to it, or
++	// going back, its tail; a waypoint reached (or passed) gives the next
++	float off = 0.f, dist = 0.f;
++	for (;;) {
++		Math::Vector3d d = _drivePath.back() - pos;
++		d.z() = 0;
++		dist = d.getMagnitude();
++		off = angleDiff(v->getYawTo(_drivePath.back()).getDegrees() + (_driveReverse ? 180.f : 0.f) - yaw);
++		if (_drivePath.size() == 1 || !(dist < sc.waypoint || (dist < 2 * sc.waypoint && fabs(off) > 90.f)))
++			break;
++		_drivePath.pop_back();
++	}
++	debug(3, "Grim Mouse: drive t=%u at %.2f,%.2f yaw %.0f, %.0f deg off, %.2f to go, %d waypoints, keys %d%d%d%d",
++	      now - _driveStart, pos.x(), pos.y(), yaw, off, dist, _drivePath.size(),
++	      _driveHeld[0], _driveHeld[1], _driveHeld[2], _driveHeld[3]);
++	if (_driveTurnOnly) {
++		// turning on the spot to face the tap: the arrow that turns it, no gas
++		driveKey(kDriveUp, false);
++		driveKey(kDriveDown, false);
++		if (fabs(off) <= kDriveSteer)
++			return driveStop("facing it");
++		if (now - _driveCheckTime >= kDriveStall) {
++			if (fabs(angleDiff(yaw - _driveCheckYaw)) < kDriveStallTurn)
++				return driveStop("can't turn here");
++			_driveCheckTime = now;
++			_driveCheckYaw = yaw;
++		}
++		bool wantLeft = off > 0;
++		driveKey(wantLeft ? kDriveRight : kDriveLeft, false);
++		driveKey(wantLeft ? kDriveLeft : kDriveRight, true);
++		return;
++	}
++	// (on a way out, "there" is well inside it: by then the game has taken the
++	// scene away, or it had something to say instead: Glottis won't go yet)
++	if (_drivePath.size() == 1 && dist < (_driveExit ? sc.arrive / 3 : sc.arrive))
++		return driveStop("there");
++	if (_drivePath.size() == 1 && !_driveExit && dist < sc.passed && fabs(off) > 100.f)
++		return driveStop("went past it");
++
++	if (now - _driveCheckTime >= kDriveStall) {
++		Math::Vector3d moved = pos - _driveCheckPos;
++		moved.z() = 0;
++		if (moved.getMagnitude() < sc.stallMove && fabs(angleDiff(yaw - _driveCheckYaw)) < kDriveStallTurn)
++			return driveStop(_drivePath.size() == 1 && dist < 2 * sc.passed ? "as near as it gets" : "blocked");
++		_driveCheckTime = now;
++		_driveCheckPos = pos;
++		_driveCheckYaw = yaw;
++	}
++
++	// The throttle: Up (or Down going back) while roughly facing the point; let
++	// go to turn tighter. The Bone Wagon starts its gas script on the key going
++	// down and runs it while the key is held; once that script has rolled to a
++	// stop, holding on does nothing, so the key goes up and down again, as a
++	// player's would. (The forklift's forward runs for as long as it's held.)
++	int gas = _driveReverse ? kDriveDown : kDriveUp;
++	driveKey(_driveReverse ? kDriveUp : kDriveDown, false);
++	bool wantGas = fabs(off) < kDriveThrottle;
++	if (wantGas && _driveHeld[gas]) {
++		const char *running = _driveKind == kWagon ?
++			(_driveReverse ? "find_script(bonewagon.reverse)" : "find_script(bonewagon.gas)") :
++			(_driveReverse ? "find_script(de.forklift_actor.backward)" : "find_script(de.forklift_actor.forward)");
++		if (!luaTrue(running))
++			driveKey(gas, false);
++	}
++	driveKey(gas, wantGas);
++
++	// The steering: which arrow turns the vehicle the way it must go. The
++	// forklift: Left always turns it left (TurnActor 1). The Bone Wagon, by the
++	// rule of the game's own bonewagon.monitor_turns: rolling forward Left
++	// turns it left, rolling back Left turns it right, standing still Left
++	// turns it left on the spot.
++	if (fabs(off) <= kDriveSteer) {
++		driveKey(kDriveLeft, false);
++		driveKey(kDriveRight, false);
++	} else {
++		bool leftTurnsLeft = true;
++		if (_driveKind == kWagon) {
++			int st = (int)luaNumber(
++				"(((bonewagon.turn_rate > 1) and 1 or 0) + ((bonewagon.walk_rate > 0) and 2 or 0))");
++			bool rolling = (st & 1) != 0, forward = (st & 2) != 0 || _driveHeld[kDriveUp];
++			leftTurnsLeft = !rolling || forward;
++		}
++		bool wantLeft = (off > 0) == leftTurnsLeft;   // a positive yaw is a turn to the left
++		driveKey(wantLeft ? kDriveRight : kDriveLeft, false);
++		driveKey(wantLeft ? kDriveLeft : kDriveRight, true);
++	}
++}
++
++void HotspotMan::tunnelUpdate(Actor *v) {
++	uint32 now = g_system->getMillis();
++	if (now - _driveStart > kTunnelTimeout)
++		return driveStop("took too long");
++	float dy = _driveTarget.y() - v->getPos().y();
++	if (fabs(dy) < kTunnelArrive)
++		return driveStop("there");
++	if (now - _driveCheckTime >= kDriveStall) {
++		// at.drive_forward stops short of the albinizod by itself
++		if (fabs(v->getPos().y() - _driveCheckPos.y()) < 0.02f)
++			return driveStop("blocked");
++		_driveCheckTime = now;
++		_driveCheckPos = v->getPos();
++	}
++	int want = dy < 0 ? kDriveUp : kDriveDown;
++	driveKey(want == kDriveUp ? kDriveDown : kDriveUp, false);
++	driveKey(want, true);
++}
++
++void HotspotMan::craneUpdate() {
++	uint32 now = g_system->getMillis();
++	if (now - _driveStart > kCraneTimeout)
++		return driveStop("took too long");
++	int cur = (int)luaNumber("ew.crane_actor.cur_point");
++	int moving = craneMoving();
++	if (cur == _cranePoint && moving == kNoKey)
++		return driveStop("there");
++	if (cur != _craneLast) {
++		_craneLast = cur;
++		_driveCheckTime = now;
++	} else if (now - _driveCheckTime > kCraneStall)
++		return driveStop("blocked");
++	int want = _cranePoint > cur ? kDriveLeft : _cranePoint < cur ? kDriveRight : kNoKey;
++	if (moving != kNoKey) {
++		// running: on the way there, it lets go a point early, so that the run
++		// in hand ends on the point (move_left checks the key between points)
++		bool last = (moving == kDriveLeft && cur >= _cranePoint - 1) || (moving == kDriveRight && cur <= _cranePoint + 1);
++		if (moving != want || last) {
++			driveKey(kDriveLeft, false);
++			driveKey(kDriveRight, false);
++		}
++		return;
++	}
++	if (want == kNoKey)
++		return;
++	// standing: press the way there (the handler takes a key only out of a cut
++	// scene); a key held this long with nothing running wasn't taken: again
++	if (_driveHeld[want] && now - _drivePressTime > 300)
++		driveKey(want, false);
++	else if (_cutScene == 0) {
++		driveKey(want == kDriveLeft ? kDriveRight : kDriveLeft, false);
++		driveKey(want, true);
++	}
++}
++
++// ---------------------------------------------------------------------------
++// PointyClicky Edition: the other moments the game takes the controls
++// (docs/moments.md, lines 6-24). As with the vehicles, nothing here moves Manny
++// or works a machine: a tap becomes the original's keys for the game's own
++// handler, and the scripts do the rest.
++//
++//   the wheelbarrow (wheelbarrow_button_handler), the anchor room crawl
++//   (drift_button_handler, also how Manny comes back from the Lamancha), the
++//   conveyor chain (cy.drift_button_handler) and the ladders (the normal
++//   handler while is_climbing): a tap along Manny's way is where to go, Up or
++//   Down held until he's there;
++//   Copal's computer (co.computer), the ticket printer (tpButtonHandler) and
++//   the elevator's floors (br2): the arrows pressed one at a time until the
++//   reply, the dial or the floor tapped is the selected one, then U (Enter);
++//   the roulette panel, the vault's wheel, the broadaxe, the rope on the
++//   ledge, the meadow, the three one-key scenes and Chepito's hand-over: a
++//   tap on the thing is its key;
++//   the fire extinguisher: held, U is held (a quick tap is a tap).
++
++static const uint32 kMomentStall = 1500;      // along a line: no progress in this long, blocked
++static const uint32 kMomentTimeout = 30000;
++static const float kAxeThere = 0.06f;        // the broadaxe: this near the tap is there (the drop is 0.15-0.43 from the tile)
++static const int kAxeEdge = 10;              // ... a tap this near the screen's edge is past it
++static const float kAxeEdgeMore = 0.6f;      // ... by this much
++static const uint32 kQueueGap = 250;          // a queued press no sooner than this after the last
++static const uint32 kQueueHold = 100;         // ... and held this long
++static const uint32 kQueueTimeout = 8000;
++static const uint32 kFingerTap = 250;         // the extinguisher: a press let go sooner is a tap
++static const uint32 kFingerMinHold = 120;     // a key held for a finger is held at least this long
++
++static const char *const kMomentNames[] = { "", "wheelbarrow", "crawl", "chain", "computer", "roulette panel",
++	"ticket printer", "vault wheel", "broadaxe", "extinguisher", "extinguisher (spraying)", "rope", "meadow",
++	"one key", "hand-over", "elevator", "ladder" };
++
++// Which of the game's handlers is installed (kMNone if none of these).
++int HotspotMan::momentKind() {
++	return (int)luaNumber(
++		"((wheelbarrow_button_handler ~= nil and system.buttonHandler == wheelbarrow_button_handler) and 1) or "
++		"((drift_button_handler ~= nil and system.buttonHandler == drift_button_handler) and 2) or "
++		"((cy ~= nil and cy.drift_button_handler ~= nil and system.buttonHandler == cy.drift_button_handler) and 3) or "
++		"((co ~= nil and co.computer ~= nil and system.buttonHandler == co.computer) and 4) or "
++		"((roulettePanelButtonHandler ~= nil and system.buttonHandler == roulettePanelButtonHandler) and 5) or "
++		"((tpButtonHandler ~= nil and system.buttonHandler == tpButtonHandler) and 6) or "
++		"((vd ~= nil and vd.buttonHandler ~= nil and system.buttonHandler == vd.buttonHandler) and 7) or "
++		"((axeButtonHandler ~= nil and system.buttonHandler == axeButtonHandler) and 8) or "
++		"((fireExtinguisherHandler ~= nil and system.buttonHandler == fireExtinguisherHandler) and 10) or "
++		"((system.buttonHandler == SampleButtonHandler and bd ~= nil and system.currentSet == bd and manny.is_holding ~= nil and "
++		"manny.is_holding == bd.extinguisher) and 9) or "
++		"((ledge_rope_button_handler ~= nil and system.buttonHandler == ledge_rope_button_handler) and 11) or "
++		"((dead_button_handler ~= nil and system.buttonHandler == dead_button_handler) and 12) or "
++		"((shiver_button_handler ~= nil and system.buttonHandler == shiver_button_handler) and 13) or "
++		"((camera_button_handler ~= nil and system.buttonHandler == camera_button_handler) and 13) or "
++		"((pfButtonHandler ~= nil and system.buttonHandler == pfButtonHandler) and 13) or "
++		"((suButtonHandler ~= nil and system.buttonHandler == suButtonHandler) and 14) or "
++		"((br2 ~= nil and system.buttonHandler == br2) and 15) or "
++		"((system.buttonHandler == SampleButtonHandler and system.currentActor ~= nil and system.currentActor.is_climbing) and 16) or 0");
++}
++
++// Manny as drawn: from his feet to the top of his head, a quarter of that
++// either side (as the tap on Manny that opens the coat).
++static bool onManny(HotspotMan *hm, const Common::Point &p) {
++	Common::Point feet = hm->mannyPos2D(0.f), head = hm->mannyPos2D(0.6f);
++	if (!feet.x && !feet.y)
++		return false;
++	int top = MIN(feet.y, head.y) - 8, bottom = MAX(feet.y, head.y) + 4, cx = (feet.x + head.x) / 2;
++	return p.y >= top && p.y <= bottom && ABS(p.x - cx) <= MAX(20, (bottom - top) / 4);
++}
++
++// Which way an actor faces (Grim's own forward vector, Actor::walkForward).
++static Math::Vector3d facing(Actor *a) {
++	float y = a->getYaw().getRadians();
++	return Math::Vector3d(-sin(y), cos(y), 0.f);
++}
++
++void HotspotMan::momentHold(Common::KeyCode code, bool down) {
++	int i = 0;
++	while (i < _momNumHeld && _momHeld[i] != code)
++		i++;
++	if (down == (i < _momNumHeld))
++		return;
++	if (down) {
++		if (_momNumHeld >= 4)
++			return;
++		_momHeld[_momNumHeld++] = code;
++	} else
++		_momHeld[i] = _momHeld[--_momNumHeld];
++	g_grim->holdGameKey(code, down);
++}
++
++void HotspotMan::momentStop(const char *why) {
++	while (_momNumHeld > 0)
++		momentHold(_momHeld[0], false);
++	if (_momKind != kMNone)
++		debug(1, "Grim Mouse: %s: ends (%s)", kMomentNames[_momKind], why);
++	_momKind = kMNone;
++}
++
++// A tap along Manny's way: the point of his line (through where he is, along
++// the moment's axis) nearest the tap on screen. Up (or Down) is held until he
++// gets there.
++bool HotspotMan::momentLine(int kind, const Common::Point &cursor) {
++	Actor *manny = getManny();
++	if (!manny)
++		return true;
++	Math::Vector3d axis, ref;   // ref: the part of Manny the tap is measured against
++	float range = 8.f;
++	if (kind == kMWheelbarrow || kind == kMCrawl)
++		axis = facing(manny);
++	else if (kind == kMChain) {
++		// the chain runs from the game's own bottom drift point to its top one
++		axis = luaPoint("cy.chain_drift_top.pos.x", "cy.chain_drift_top.pos.y", "cy.chain_drift_top.pos.z") -
++		       luaPoint("cy.chain_drift_bottom.pos.x", "cy.chain_drift_bottom.pos.y", "cy.chain_drift_bottom.pos.z");
++		range = 3.f;
++	} else {
++		axis = Math::Vector3d(0, 0, 1);
++		ref = Math::Vector3d(0, 0, 0.25f);   // his middle on the ladder, not his feet
++		range = 15.f;
++	}
++	if (axis.getMagnitude() < 1e-4f)
++		return true;
++	axis.normalize();
++	Math::Vector3d at = manny->getPos() + ref;
++	float best = 0.f;
++	int bestD = -1;
++	for (float sv = -range; sv <= range; sv += 0.025f) {
++		int x, y;
++		if (!worldToScreen(at + axis * sv, x, y))
++			continue;
++		int d = (x - cursor.x) * (x - cursor.x) + (y - cursor.y) * (y - cursor.y);
++		if (bestD < 0 || d < bestD) {
++			bestD = d;
++			best = sv;
++		}
++	}
++	if (bestD < 0)
++		return true;
++	momentStop("re-targeted");
++	_momKind = kind;
++	_momAxis = axis;
++	_momOrigin = manny->getPos();
++	_momTarget = best;
++	_momCheckS = 0.f;
++	_momArrive = kind == kMLadder ? 0.15f : kind == kMChain ? 0.05f : 0.1f;
++	_momFwd = Common::KEYCODE_UP;
++	_momBack = Common::KEYCODE_DOWN;
++	_momStart = _momCheckTime = g_system->getMillis();
++	int fx = 0, fy = 0;
++	worldToScreen(manny->getPos(), fx, fy);
++	debug(1, "Grim Mouse: %s: to %.2f along the way (tap %d,%d; Manny's feet %d,%d)", kMomentNames[kind], best, cursor.x, cursor.y, fx, fy);
++	lineUpdate();
++	return true;
++}
++
++void HotspotMan::lineUpdate() {
++	Actor *manny = getManny();
++	if (!manny)
++		return momentStop("no Manny");
++	uint32 now = g_system->getMillis();
++	if (now - _momStart > kMomentTimeout)
++		return momentStop("took too long");
++	float s = (manny->getPos() - _momOrigin).dotProduct(_momAxis);
++	float togo = _momTarget - s;
++	if (fabs(togo) < _momArrive) {
++		int fx = 0, fy = 0;
++		worldToScreen(manny->getPos(), fx, fy);
++		debug(1, "Grim Mouse: %s: Manny's feet %d,%d", kMomentNames[_momKind], fx, fy);
++		return momentStop("there");
++	}
++	if (now - _momCheckTime >= kMomentStall) {
++		if (fabs(s - _momCheckS) < 0.01f)
++			return momentStop("as far as it goes");
++		_momCheckTime = now;
++		_momCheckS = s;
++	}
++	Common::KeyCode want = togo > 0 ? _momFwd : _momBack;
++	momentHold(want == _momFwd ? _momBack : _momFwd, false);
++	momentHold(want, true);
++}
++
++// The broadaxe: Manny drags it backwards, so a tap on the floor is turned to
++// (his back to it: Left or Right held), then backed to (Down held).
++void HotspotMan::axeUpdate() {
++	Actor *manny = getManny();
++	if (!manny)
++		return momentStop("no Manny");
++	uint32 now = g_system->getMillis();
++	if (now - _momStart > kMomentTimeout)
++		return momentStop("took too long");
++	Math::Vector3d d = _momPoint - manny->getPos();
++	d.z() = 0;
++	float dist = d.getMagnitude();
++	float off = angleDiff(manny->getYawTo(_momPoint).getDegrees() + 180.f - manny->getYaw().getDegrees());
++	// (an edge tap: on past the screen's edge, until the game changes the camera)
++	if (_momSetup >= 0 && g_grim->getCurrSet() && g_grim->getCurrSet()->getSetup() != _momSetup)
++		return momentStop("the camera changed");
++	if (dist < kAxeThere || (_momNumHeld && _momHeld[0] == Common::KEYCODE_DOWN && fabs(off) > 100.f))
++		return momentStop("there");
++	bool backing = false;
++	for (int i = 0; i < _momNumHeld; i++)
++		backing |= _momHeld[i] == Common::KEYCODE_DOWN;
++	if (fabs(off) > (backing ? 35.f : 12.f)) {
++		// vo.turn_left adds to the yaw (a positive turn), vo.turn_right takes away
++		momentHold(Common::KEYCODE_DOWN, false);
++		momentHold(off > 0 ? Common::KEYCODE_RIGHT : Common::KEYCODE_LEFT, false);
++		momentHold(off > 0 ? Common::KEYCODE_LEFT : Common::KEYCODE_RIGHT, true);
++		_momCheckTime = now;
++		return;
++	}
++	momentHold(Common::KEYCODE_LEFT, false);
++	momentHold(Common::KEYCODE_RIGHT, false);
++	if (now - _momCheckTime >= kMomentStall) {
++		Math::Vector3d moved = manny->getPos() - _momOrigin;
++		moved.z() = 0;
++		if (backing && moved.getMagnitude() < 0.02f)
++			return momentStop("blocked");
++		_momCheckTime = now;
++		_momOrigin = manny->getPos();
++	}
++	momentHold(Common::KEYCODE_DOWN, true);
++}
++
++// One press at a time, when the game is ready for the next, until the goal is
++// selected; then the press that acts on it (_momThen: a key, 0 for none).
++void HotspotMan::queueUpdate() {
++	uint32 now = g_system->getMillis();
++	if (now - _momStart > kQueueTimeout)
++		return momentStop("took too long");
++	// each press is held a moment (the game's scripts loop while the key is
++	// down, so a key let go in the same frame does nothing), then let go
++	if (_momNumHeld > 0) {
++		if (now - _momLastPress >= kQueueHold)
++			momentHold(_momHeld[0], false);
++		return;
++	}
++	if (now - _momLastPress < kQueueGap)
++		return;
++	int cur;
++	Common::KeyCode key = Common::KEYCODE_INVALID;
++	if (_momKind == kMComputer) {
++		if (!luaTrue("not find_script(co.computer.wait_for_joystick_release) and cutSceneLevel <= 0"))
++			return;
++		cur = (int)luaNumber("co.computer.selection");
++		if (cur != _momGoal)
++			key = cur < _momGoal ? Common::KEYCODE_DOWN : Common::KEYCODE_UP;
++	} else if (_momKind == kMPrinter) {
++		if (!luaTrue("not find_script(tp.move_left) and not find_script(tp.move_right) and not find_script(tp.push_up) and "
++		             "not find_script(tp.push_down) and cutSceneLevel <= 0"))
++			return;
++		// the hands go round the dials as tp.move_left takes them: race, day, week, print
++		static const char *const order[] = { "tp.RACE", "tp.DAY", "tp.WEEK", "tp.PRINT" };
++		cur = (int)luaNumber("tp.current_button");
++		int ci = -1, gi = -1;
++		for (int i = 0; i < 4; i++) {
++			int v = (int)luaNumber(order[i]);
++			if (v == cur)
++				ci = i;
++			if (v == _momGoal)
++				gi = i;
++		}
++		if (ci < 0 || gi < 0)
++			return momentStop("no such dial");
++		if (ci != gi)
++			key = ((gi - ci + 4) % 4) <= 2 ? Common::KEYCODE_LEFT : Common::KEYCODE_RIGHT;
++	} else {   // the elevator
++		if (!luaTrue("not find_script(br2.line_up) and not find_script(br2.line_down) and not find_script(br2.choose_line)"))
++			return;
++		cur = (int)luaNumber("br2.current_line");
++		if (cur != _momGoal)
++			key = cur < _momGoal ? Common::KEYCODE_DOWN : Common::KEYCODE_UP;
++	}
++	if (key == Common::KEYCODE_INVALID) {
++		int then = _momThen;
++		const char *what = kMomentNames[_momKind];
++		_momKind = kMNone;
++		if (then) {
++			g_grim->pressGameKey((Common::KeyCode)then, then < 128 ? then : 0);
++			debug(1, "Grim Mouse: %s: there, key %d", what, then);
++		} else
++			debug(1, "Grim Mouse: %s: there", what);
++		return;
++	}
++	momentHold(key, true);
++	_momLastPress = now;
++}
++
++bool HotspotMan::momentEvent(const Common::Event &ev, const Common::Point &cursor) {
++	if (_replaying || !g_grim->getCurrSet())
++		return false;
++	bool up = ev.type == Common::EVENT_LBUTTONUP || ev.type == Common::EVENT_RBUTTONUP;
++	if (up) {
++		// the finger lifts: a held-back press was a tap after all, or a held key goes up
++		if (_fingerPending) {
++			_fingerPending = false;
++			_replaying = true;
++			Common::Event e = _fingerEvent;
++			g_grim->replayMouseEvent(e);
++			_replaying = false;
++			debug(1, "Grim Mouse: extinguisher: a tap");
++			return true;
++		}
++		if (_fingerDown) {
++			_fingerRelease = true;
++			momentUpdate();
++			return true;
++		}
++		return false;
++	}
++	if (ev.type != Common::EVENT_LBUTTONDOWN && ev.type != Common::EVENT_RBUTTONDOWN)
++		return false;
++	int kind = momentKind();
++	if (kind == kMNone)
++		return false;
++	bool look = ev.type == Common::EVENT_RBUTTONDOWN || ev.kbd.hasFlags(Common::KBD_ALT);
++	if (kind == kMExtinguisher) {
++		// ready to spray: two fingers, a tap on Manny (put it away) and quick taps
++		// are the usual pointer; a press held is U held
++		if (look || onManny(this, cursor) || _cutScene > 0)
++			return false;
++		_fingerPending = true;
++		_fingerEvent = ev;
++		_fingerTime = g_system->getMillis();
++		return true;
++	}
++	// the game's handler has the controls: no tap goes anywhere else
++	if (_cutScene > 0 && kind != kMAnyKey)
++		return true;
++	if (look) {
++		momentStop("look");
++		pressKey(Common::KEYCODE_e, 'e', "two fingers: E");
++		return true;
++	}
++	Set *set = g_grim->getCurrSet();
++	int setup = set->getSetup();
++	Common::String region;
++	Common::Array<MouseHotspot> &hotspots = hotspotsOf(activeSet());
++	for (uint i = 0; i < hotspots.size(); i++)
++		if (hotspots[i]._setup == setup && hotspots[i]._type >= 10 && hotspots[i]._region.contains(cursor))
++			region = hotspots[i]._id;
++
++	switch (kind) {
++	case kMWheelbarrow:
++		if (onManny(this, cursor) || onActor(luaActor("tr.barrow"), cursor)) {
++			momentStop("let go");
++			pressKey(Common::KEYCODE_u, 'u', "wheelbarrow: U (let go)");
++			return true;
++		}
++		return momentLine(kind, cursor);
++	case kMCrawl:
++	case kMChain:
++	case kMLadder:
++		return momentLine(kind, cursor);
++	case kMComputer: {
++		// the six replies on screen (co.computer.text: from y 150, 40 apart)
++		int row = (cursor.y - 140) / 40;
++		if (cursor.y < 140 || row > 5 || cursor.x < 160 || cursor.x > 500)
++			return true;
++		int top = (int)luaNumber("co.computer.top_line");
++		bool more = (int)luaNumber("(co.computer.choices[co.computer.top_line + 6] ~= nil) and 1 or 0") != 0;
++		momentStop("re-targeted");
++		_momKind = kind;
++		_momStart = g_system->getMillis();
++		_momLastPress = 0;
++		if (row == 5 && more) {
++			_momGoal = top + 6;   // the next reply: the list scrolls
++			_momThen = 0;
++		} else if (row == 0 && top > 0) {
++			_momGoal = top - 1;   // the one before: the list scrolls back
++			_momThen = 0;
++		} else {
++			_momGoal = top + row;
++			_momThen = Common::KEYCODE_u;
++		}
++		debug(1, "Grim Mouse: computer: reply %d (row %d, top %d)%s", _momGoal + 1, row, top, _momThen ? ", then U" : "");
++		queueUpdate();
++		return true;
++	}
++	case kMRoulette:
++		if (region == "sxmagnet")
++			pressKey(Common::KEYCODE_u, 'u', "roulette panel: the switch, U");
++		return true;
++	case kMPrinter: {
++		const char *dial = nullptr;
++		int then = 0;
++		if (region == "sxlup" || region == "sxldn")
++			dial = "tp.WEEK";
++		else if (region == "sxmup" || region == "sxmdn")
++			dial = "tp.DAY";
++		else if (region == "sxrup" || region == "sxrdn")
++			dial = "tp.RACE";
++		else if (region == "sxprint")
++			dial = "tp.PRINT";
++		if (!dial)
++			return true;
++		then = region.hasSuffix("up") ? Common::KEYCODE_UP : Common::KEYCODE_DOWN;
++		momentStop("re-targeted");
++		_momKind = kind;
++		_momGoal = (int)luaNumber(dial);
++		_momThen = then;
++		_momStart = g_system->getMillis();
++		_momLastPress = 0;
++		debug(1, "Grim Mouse: ticket printer: %s, then %s", dial, then == Common::KEYCODE_UP ? "Up" : "Down");
++		queueUpdate();
++		return true;
++	}
++	case kMVault:
++		// the wheel's right half turns it clockwise (Right), its left half back (Left),
++		// for as long as the finger is down
++		// (the close-up has the halves outlined; on the wider view, the wheel's
++		// own point, vd.wheel, is its middle)
++		if (region != "sxleft" && region != "sxright") {
++			int wx, wy;
++			if (!worldToScreen(luaPoint("vd.wheel.obj_x", "vd.wheel.obj_y", "vd.wheel.obj_z"), wx, wy) ||
++			    ABS(cursor.x - wx) > 120 || ABS(cursor.y - wy) > 120)
++				return true;
++			region = cursor.x >= wx ? "sxright" : "sxleft";
++		}
++		_fingerKey = region == "sxright" ? Common::KEYCODE_RIGHT : Common::KEYCODE_LEFT;
++		_fingerDown = true;
++		_fingerRelease = false;
++		_fingerTime = g_system->getMillis();
++		g_grim->holdGameKey(_fingerKey, true);
++		debug(1, "Grim Mouse: vault wheel: %s held", region == "sxright" ? "Right" : "Left");
++		return true;
++	case kMAxe: {
++		if (onManny(this, cursor)) {
++			momentStop("drop");
++			pressKey(Common::KEYCODE_u, 'u', "broadaxe: U (drop it)");
++			return true;
++		}
++		Actor *manny = getManny();
++		Math::Vector3d target;
++		bool exit;
++		if (!manny || !groundPoint(cursor, manny->getPos().z(), 0.f, target, exit))
++			return true;
++		momentStop("re-targeted");
++		// PointyClicky Edition (the proof playthrough, 16 Nov 2026): a tap at the
++		// screen's edge is a point past it. In the vault's armour corner (vo,
++		// setup 2) the floor's last visible row is the camera's own boundary, so
++		// no tap could back Manny out of that view, and the drag to the secret
++		// door was a dead end. There the target goes on along the same line
++		// (kAxeEdgeMore) and the drag ends when the game changes the camera.
++		_momSetup = -1;
++		if (cursor.y >= kGameH - kAxeEdge || cursor.x < kAxeEdge || cursor.x >= kGameW - kAxeEdge) {
++			Math::Vector3d along = target - manny->getPos();
++			along.z() = 0;
++			if (along.getMagnitude() > 1e-3f) {
++				along.normalize();
++				target += along * kAxeEdgeMore;
++				_momSetup = g_grim->getCurrSet()->getSetup();
++			}
++		}
++		_momKind = kind;
++		_momPoint = target;
++		_momOrigin = manny->getPos();
++		_momStart = _momCheckTime = g_system->getMillis();
++		debug(1, "Grim Mouse: broadaxe: back to %.2f,%.2f (tap %d,%d)%s", target.x(), target.y(), cursor.x, cursor.y,
++		      _momSetup >= 0 ? ", past the edge" : "");
++		axeUpdate();
++		return true;
++	}
++	case kMSpraying:
++		// spraying with no finger on it (the game started it from a tap): this stops it
++		if (!_fingerDown) {
++			g_grim->holdGameKey(Common::KEYCODE_u, true);
++			g_grim->holdGameKey(Common::KEYCODE_u, false);
++		}
++		return true;
++	case kMRope:
++		if (onManny(this, cursor))
++			pressKey(Common::KEYCODE_i, 'i', "rope: on Manny, I");
++		else
++			pressKey(Common::KEYCODE_u, 'u', "rope: U (throw)");
++		return true;
++	case kMMeadow: {
++		int hit = outlineObjectAt(cursor, setup);
++		if (hit > 0 && hit == (int)luaNumber("mf.wound.hotspot_id"))
++			pressKey(Common::KEYCODE_u, 'u', "meadow: the wound, U");
++		else if (onActor(getManny(), cursor))   // (as drawn: he lies in the flowers)
++			pressKey(Common::KEYCODE_i, 'i', "meadow: on Manny, I");
++		else
++			pressKey(Common::KEYCODE_UP, 0, "meadow: Up (flail)");
++		return true;
++	}
++	case kMAnyKey:
++		pressKey(Common::KEYCODE_u, 'u', "one key: U");
++		return true;
++	case kMHandOver:
++		if (onActor(luaActor("glottis"), cursor))
++			pressKey(Common::KEYCODE_RIGHT, 0, "hand-over: on Glottis, Right");
++		return true;
++	case kMElevator: {
++		// the floors (Grim Mouse's layout of the list: four rows from y 366, 22
++		// apart), and its arrows above and below them
++		int top = (int)luaNumber("br2.top_line"), n = (int)luaNumber("br2.num_choices");
++		int goal = -1, then = Common::KEYCODE_RETURN;
++		if (region == "dxup")
++			goal = MAX(1, (int)luaNumber("br2.current_line") - 1), then = 0;
++		else if (region == "dxdown")
++			goal = MIN(n, (int)luaNumber("br2.current_line") + 1), then = 0;
++		else if (cursor.y >= 366 && cursor.y < 366 + 4 * 22 && cursor.x < 420) {
++			int row = (cursor.y - 366) / 22;
++			goal = top + row;
++			if (row == 3 && goal < n)
++				then = 0;   // "...": more follow, so this scrolls on to it
++			if (goal > n)
++				return true;
++		}
++		if (goal < 1)
++			return true;
++		momentStop("re-targeted");
++		_momKind = kind;
++		_momGoal = goal;
++		_momThen = then;
++		_momStart = g_system->getMillis();
++		_momLastPress = 0;
++		debug(1, "Grim Mouse: elevator: floor line %d of %d (top %d)%s", goal, n, top, then ? ", then Enter" : "");
++		queueUpdate();
++		return true;
++	}
++	default:
++		return true;
++	}
++}
++
++void HotspotMan::momentUpdate() {
++	uint32 now = g_system->getMillis();
++	if (Actor *manny = getManny())
++		manny->_screenBoxWanted = true;   // (where he's drawn, for the moments' taps on him)
++	// a press held back on the extinguisher: held long enough, it's a spray (U held)
++	if (_fingerPending && now - _fingerTime >= kFingerTap) {
++		_fingerPending = false;
++		if (momentKind() == kMExtinguisher && _cutScene == 0) {
++			_fingerKey = Common::KEYCODE_u;
++			_fingerDown = true;
++			_fingerRelease = false;
++			_fingerTime = now;
++			g_grim->holdGameKey(_fingerKey, true);
++			debug(1, "Grim Mouse: extinguisher: U held");
++		}
++	}
++	if (_fingerDown) {
++		// let go: no sooner than the game can see it (its scripts read the key a
++		// frame later), and for the extinguisher not before its own handler is
++		// in, which is the one that hears U go up
++		bool ready = now - _fingerTime >= kFingerMinHold;
++		if (ready && _fingerKey == Common::KEYCODE_u && momentKind() != kMSpraying && now - _fingerTime < 3000)
++			ready = false;
++		if (_fingerRelease && ready) {
++			g_grim->holdGameKey(_fingerKey, false);
++			_fingerDown = _fingerRelease = false;
++			debug(1, "Grim Mouse: finger lifted: key %d up", _fingerKey);
++		}
++	}
++	if (_momKind == kMNone)
++		return;
++	if (momentKind() != _momKind)
++		return momentStop("the game took the controls back");
++	if (g_grim->getMode() != GrimEngine::NormalMode)
++		return momentStop("not in play");
++	if (_momKind == kMComputer || _momKind == kMPrinter || _momKind == kMElevator)
++		return queueUpdate();
++	if (_cutScene > 0)
++		return momentStop("cut scene");
++	if (_momKind == kMAxe)
++		return axeUpdate();
++	lineUpdate();
++}
++
+ } // end of namespace Grim
+diff --git a/engines/grim/hotspotman.h b/engines/grim/hotspotman.h
+index 9d342ba..732f227 100644
+--- a/engines/grim/hotspotman.h
++++ b/engines/grim/hotspotman.h
+@@ -34,6 +34,7 @@
+ 
+ #include "common/rect.h"
+ #include "common/array.h"
++#include "common/list.h"
+ #include "common/hashmap.h"
+ #include "common/hash-str.h"
+ #include "common/events.h"
+@@ -43,6 +44,7 @@
+ 
+ namespace Grim {
+ 
++class Actor;
+ class Bitmap;
+ class SaveGame;
+ 
+@@ -61,6 +63,17 @@ struct HotObject {
+ 	Math::Vector3d _pos;
+ 	Common::Rect _rect;
+ 	bool _active;
++	// PointyClicky Edition: Manny's head has turned to it (the game's own
++	// hot_object), so the cursor confirms it. For good in a playthrough.
++	bool _noticed = false;
++	// PointyClicky Edition: the character it stands for (an Actor id, 0 if
++	// none): found where that character is drawn (LinkHotspotActor).
++	int _actor = 0;
++	// PointyClicky Edition: live wherever that actor is drawn, whatever the
++	// game's touchable flag says (the forklift: de.forklift_actor.monitor_objects
++	// flips it and the lever's by which is nearer Manny, for the keyboard's
++	// hot object, without telling the pointer). Set by LinkHotspotActor's third argument.
++	bool _alwaysLive = false;
+ };
+ 
+ struct MouseHotspot {
+@@ -88,6 +101,9 @@ public:
+ 	void disableAll();
+ 	HotObject *getObject(int idx) { return idx >= 0 && idx < (int)_hotobject.size() ? &_hotobject[idx] : nullptr; }
+ 
++	// how far in front of the camera p is (negative: behind it)
++	static float cameraDepth(const Math::Vector3d &p);
++
+ 	void initialize();
+ 	void event(const Common::Point &cursor, const Common::Event &ev, bool doubleClick);
+ 	void hover(const Common::Point &cursor);
+@@ -111,6 +127,39 @@ public:
+ 	void setOptionMode(const Common::String &name) { _curOption = name; }
+ 	const Common::String &getOptionMode() const { return _curOption; }
+ 	Common::Point mannyPos2D(float zOffset);
++	/**
++	 * PointyClicky Edition: is a tap at p on Manny (the coat)? Manny as drawn
++	 * this frame (his costume's box on screen) when the engine has it, else his
++	 * feet to the top of his head, a quarter of that either side. An object
++	 * outlined under the pointer nearer the camera than Manny wins (he stands
++	 * behind a desk), and so does one outside Manny as drawn.
++	 */
++	bool tapOnManny(const Common::Point &p);
++	Common::String mannyDrawn();
++
++	/**
++	 * PointyClicky Edition, the vehicles (docs/moments.md, lines 1-5): while
++	 * the game's own handler for the Bone Wagon, the forklift, the tunnel ride
++	 * or the crane is installed, a tap is where to go. The engine holds the
++	 * original's own arrow keys until the vehicle gets there, gives up when
++	 * it's blocked, and lets go; a new tap re-targets. The ship's engine keeps
++	 * its levers (a tap, a key). Nothing moves a vehicle but the game's own
++	 * key handler.
++	 */
++	bool driveEvent(const Common::Event &ev, const Common::Point &cursor);
++	void driveUpdate();
++
++	/**
++	 * PointyClicky Edition, the other moments the game takes the controls
++	 * (docs/moments.md, lines 6-24): while one of the game's own handlers is
++	 * installed (the wheelbarrow, the crawls, the climbs, the machines, the
++	 * one-key scenes, the hand-over, the elevator's floors), a tap is turned
++	 * into the 1998 keys for it: pressed, held until Manny gets where the tap
++	 * was, or held for as long as the finger is (the extinguisher). Button-up
++	 * events come here too.
++	 */
++	bool momentEvent(const Common::Event &ev, const Common::Point &cursor);
++	void momentUpdate();
+ 
+ 	/** The name of the hotspot under the cursor ("" if none): for the host's label. */
+ 	const Common::String &getHoverName() const { return _hoverName; }
+@@ -127,10 +176,75 @@ protected:
+ 	int inBox(const Common::Point &p);
+ 	void freeClick(const Common::Point &cursor, int button, bool doubleClick, bool climbing);
+ 	void loadFlashBitmaps();
++	void refreshOutlines();
++	Actor *liveActor(int oid);
++	bool actorAway(int oid, const HotPolygon &region);
++	bool outlineYields(int oid, const Common::Point &p, int setup);
++	int actorAt(const Common::Point &p, float &depth);
++	int outlineObjectAt(const Common::Point &p, int setup);
+ 	void restoreCursor();
+ 	Common::String activeSet();
+ 	Common::Array<MouseHotspot> &hotspotsOf(const Common::String &set);
+ 
++	// the vehicles (driveEvent)
++	enum { kDriveUp, kDriveDown, kDriveLeft, kDriveRight, kDriveKeys, kNoKey = -1 };
++	enum { kNoVehicle, kWagon, kForklift, kTunnel, kCrane, kEngine };
++	int vehicleKind();
++	Actor *vehicle(int kind);
++	bool groundPoint(const Common::Point &cursor, float z, float nearExit, Math::Vector3d &out, bool &exit);
++	void driveKey(int key, bool down);
++	void driveStop(const char *why, bool release = true);
++	bool tunnelTap(Actor *v, const Common::Point &cursor);
++	bool craneTap(Actor *v, const Common::Point &cursor);
++	bool engineTap(const Common::Point &cursor);
++	int craneMoving();
++	void tunnelUpdate(Actor *v);
++	void craneUpdate();
++	bool _driving;
++	int _driveKind;
++	bool _driveReverse;
++	bool _driveExit;      // the tap was on a way out: drive on until the game takes the scene away
++	bool _driveTurnOnly;  // already as near the tap as it can get: only turn to face it
++	Math::Vector3d _driveTarget;
++	Common::List<Math::Vector3d> _drivePath;   // the game's own route, next waypoint last
++	Common::String _driveSet;
++	uint32 _driveStart, _driveCheckTime, _drivePressTime;
++	Math::Vector3d _driveCheckPos;
++	float _driveCheckYaw;
++	bool _driveHeld[kDriveKeys];
++	int _cranePoint, _craneLast;   // the crane: the track point it's going to, the last it passed
++
++	// the moments (momentEvent)
++	enum { kMNone, kMWheelbarrow, kMCrawl, kMChain, kMComputer, kMRoulette, kMPrinter, kMVault, kMAxe,
++	       kMExtinguisher, kMSpraying, kMRope, kMMeadow, kMAnyKey, kMHandOver, kMElevator, kMLadder };
++	int momentKind();
++	void momentHold(Common::KeyCode code, bool down);
++	void momentStop(const char *why);
++	bool momentLine(int kind, const Common::Point &cursor);
++	void lineUpdate();
++	void axeUpdate();
++	void queueUpdate();
++	int _momKind;                 // the moment a held key or a queue belongs to (kMNone: nothing going on)
++	Common::KeyCode _momHeld[4];  // keys the moment holds down now
++	int _momNumHeld;
++	uint32 _momStart, _momCheckTime, _momLastPress;
++	// along a line (the wheelbarrow, the crawls, the climbs): Manny's place along
++	// _momAxis (from _momOrigin) is taken to _momTarget by holding _momFwd or _momBack
++	Math::Vector3d _momAxis, _momOrigin;
++	float _momTarget, _momCheckS, _momArrive;
++	Common::KeyCode _momFwd, _momBack;
++	// the broadaxe: back to this point
++	Math::Vector3d _momPoint;
++	int _momSetup;    // the broadaxe: the camera when the tap was made (-1: no edge tap)
++	// a queue (the computer, the printer, the elevator): the goal, then what to do there
++	int _momGoal, _momThen;
++	// a key held for as long as the finger is (the extinguisher, the vault's wheel)
++	Common::KeyCode _fingerKey;
++	bool _fingerDown, _fingerRelease;
++	uint32 _fingerTime;
++	Common::Event _fingerEvent;   // a press held back to see whether it's a tap (the extinguisher)
++	bool _fingerPending, _replaying;
++
+ 	int _cutScene;
+ 
+ 	// dialog support
+diff --git a/engines/grim/lua_v1.cpp b/engines/grim/lua_v1.cpp
+index 454708e..fcced61 100644
+--- a/engines/grim/lua_v1.cpp
++++ b/engines/grim/lua_v1.cpp
+@@ -66,7 +66,8 @@ void Lua_V1::new_dofile() {
+ // Debugging message functions
+ 
+ void Lua_V1::PrintDebug() {
+-	if (Debug::isChannelEnabled(Debug::Scripts | Debug::Info)) {
++	// (debug channels are ids now, not bits: Scripts | Info matched neither)
++	if (Debug::isChannelEnabled(Debug::Scripts) || Debug::isChannelEnabled(Debug::Info)) {
+ 		Common::String msg("Debug: ");
+ 		lua_Object strObj = lua_getparam(1);
+ 		if (lua_isnil(strObj))
+@@ -1027,6 +1028,7 @@ struct luaL_reg grimMainOpcodes[] = {
+ 	// Grim Mouse (lua_v1_mouse.cpp)
+ 	{ "RegisterHotspot", LUA_OPCODE(Lua_V1, RegisterHotspot) },
+ 	{ "ActivateHotspot", LUA_OPCODE(Lua_V1, ActivateHotspot) },
++	{ "NoticeHotspot", LUA_OPCODE(Lua_V1, NoticeHotspot) },
+ 	{ "UpdateHotspot", LUA_OPCODE(Lua_V1, MouseUpdateHotspot) },
+ 	{ "SwitchControlMode", LUA_OPCODE(Lua_V1, SwitchControlMode) },
+ 	{ "NotifyWalk", LUA_OPCODE(Lua_V1, NotifyWalk) },
+@@ -1036,6 +1038,8 @@ struct luaL_reg grimMainOpcodes[] = {
+ 	{ "RenameHotspot", LUA_OPCODE(Lua_V1, RenameHotspot) },
+ 	{ "GetControlMode", LUA_OPCODE(Lua_V1, GetControlMode) },
+ 	{ "SetOptionMode", LUA_OPCODE(Lua_V1, SetOptionMode) },
++	// PointyClicky Edition: new opcodes go last (a save names a C function by its index here)
++	{ "LinkHotspotActor", LUA_OPCODE(Lua_V1, LinkHotspotActor) },
+ };
+ 
+ static struct luaL_reg grimTextOpcodes[] = {
+diff --git a/engines/grim/lua_v1.h b/engines/grim/lua_v1.h
+index ab6749c..7ad1c3b 100644
+--- a/engines/grim/lua_v1.h
++++ b/engines/grim/lua_v1.h
+@@ -289,6 +289,7 @@ protected:
+ 	// Grim Mouse (lua_v1_mouse.cpp)
+ 	DECLARE_LUA_OPCODE(RegisterHotspot);
+ 	DECLARE_LUA_OPCODE(ActivateHotspot);
++	DECLARE_LUA_OPCODE(NoticeHotspot);
+ 	DECLARE_LUA_OPCODE(MouseUpdateHotspot);
+ 	DECLARE_LUA_OPCODE(SwitchControlMode);
+ 	DECLARE_LUA_OPCODE(NotifyWalk);
+@@ -298,6 +299,12 @@ protected:
+ 	DECLARE_LUA_OPCODE(RenameHotspot);
+ 	DECLARE_LUA_OPCODE(GetControlMode);
+ 	DECLARE_LUA_OPCODE(SetOptionMode);
++	// PointyClicky Edition (after SetOptionMode, so no saved index moves)
++	DECLARE_LUA_OPCODE(LinkHotspotActor);
++
++public:
++	/** After a load: the Grim Mouse opcodes' globals set again by name (see lua_v1_mouse.cpp). */
++	static void restoreMouseOpcodes();
+ };
+ 
+ }
+diff --git a/engines/grim/lua_v1_mouse.cpp b/engines/grim/lua_v1_mouse.cpp
+index 3f66842..96d533b 100644
+--- a/engines/grim/lua_v1_mouse.cpp
++++ b/engines/grim/lua_v1_mouse.cpp
+@@ -34,6 +34,7 @@
+ #include "engines/grim/lua_v1.h"
+ #include "engines/grim/grim.h"
+ #include "engines/grim/hotspotman.h"
++#include "engines/grim/actor.h"
+ 
+ #include "engines/grim/lua/lauxlib.h"
+ #include "engines/grim/lua/lua.h"
+@@ -59,6 +60,33 @@ void Lua_V1::RegisterHotspot() {
+ 	lua_pushnumber(n);
+ }
+ 
++// PointyClicky Edition: NoticeHotspot(id), called by mouse.lua each time the
++// game's Head_Control turns Manny's head to an object (hot_object).
++void Lua_V1::NoticeHotspot() {
++	HotspotMan *hm = hotspots();
++	if (!hm)
++		return;
++	if (HotObject *hs = hm->getObject((int)lua_getnumber(lua_getparam(1))))
++		hs->_noticed = true;
++}
++
++// PointyClicky Edition: LinkHotspotActor(id, actor[, alwaysLive]), called by
++// mouse.lua for each object that stands for a character (the game's X_obj for
++// actor X) or a vehicle: the pointer then finds it where the actor is drawn,
++// not on a fixed outline. alwaysLive: whatever the object's touchable flag.
++void Lua_V1::LinkHotspotActor() {
++	HotspotMan *hm = hotspots();
++	if (!hm)
++		return;
++	HotObject *hs = hm->getObject((int)lua_getnumber(lua_getparam(1)));
++	lua_Object actorObj = lua_getparam(2);
++	if (!hs || !lua_isuserdata(actorObj) || lua_tag(actorObj) != MKTAG('A','C','T','R'))
++		return;
++	Actor *actor = getactor(actorObj);
++	hs->_actor = actor ? actor->getId() : 0;
++	hs->_alwaysLive = getbool(3);
++}
++
+ void Lua_V1::ActivateHotspot() {
+ 	HotspotMan *hm = hotspots();
+ 	if (!hm)
+@@ -164,4 +192,30 @@ void Lua_V1::SetOptionMode() {
+ 	lua_pushstring(old.c_str());
+ }
+ 
++// PointyClicky Edition: a save holds the whole Lua state, globals included, and
++// names each C function by its place in the opcode tables. So after a load the
++// Grim Mouse opcodes are set again by name: one added since the save exists,
++// and none is bound to a neighbour's function if the table changed.
++void Lua_V1::restoreMouseOpcodes() {
++	static const luaL_reg mouseOpcodes[] = {
++		{ "RegisterHotspot", LUA_OPCODE(Lua_V1, RegisterHotspot) },
++		{ "ActivateHotspot", LUA_OPCODE(Lua_V1, ActivateHotspot) },
++		{ "NoticeHotspot", LUA_OPCODE(Lua_V1, NoticeHotspot) },
++		{ "UpdateHotspot", LUA_OPCODE(Lua_V1, MouseUpdateHotspot) },
++		{ "SwitchControlMode", LUA_OPCODE(Lua_V1, SwitchControlMode) },
++		{ "NotifyWalk", LUA_OPCODE(Lua_V1, NotifyWalk) },
++		{ "RegisterInventory", LUA_OPCODE(Lua_V1, RegisterInventory) },
++		{ "MouseDown", LUA_OPCODE(Lua_V1, MouseDown) },
++		{ "InteractMode", LUA_OPCODE(Lua_V1, InteractMode) },
++		{ "RenameHotspot", LUA_OPCODE(Lua_V1, RenameHotspot) },
++		{ "GetControlMode", LUA_OPCODE(Lua_V1, GetControlMode) },
++		{ "SetOptionMode", LUA_OPCODE(Lua_V1, SetOptionMode) },
++		{ "LinkHotspotActor", LUA_OPCODE(Lua_V1, LinkHotspotActor) },
++	};
++	lua_beginblock();
++	for (uint i = 0; i < ARRAYSIZE(mouseOpcodes); i++)
++		lua_register(mouseOpcodes[i].name, mouseOpcodes[i].func);
++	lua_endblock();
++}
++
+ } // end of namespace Grim
+diff --git a/engines/grim/movie/codecs/smush_decoder.cpp b/engines/grim/movie/codecs/smush_decoder.cpp
+index 0864e95..140ed91 100644
+--- a/engines/grim/movie/codecs/smush_decoder.cpp
++++ b/engines/grim/movie/codecs/smush_decoder.cpp
+@@ -244,6 +244,12 @@ bool SmushDecoder::handleFramesHeader() {
+ 	} while (pos < size);
+ 	delete[] f_header;
+ 
++	// PointyClicky Edition: a movie with no Wave chunk is silent (the end of
++	// the world's in Year 3 are); its track at 0 Hz asserted in the mixer
++	if (freq <= 0) {
++		freq = 22050;
++		channels = 2;
++	}
+ 	_audioTrack = new SmushAudioTrack(getSoundType(), true, freq, channels);
+ 	addTrack(_audioTrack);
+ 	return true;
+diff --git a/engines/grim/patchr.cpp b/engines/grim/patchr.cpp
+index bb49425..142c686 100644
+--- a/engines/grim/patchr.cpp
++++ b/engines/grim/patchr.cpp
+@@ -367,13 +367,16 @@ Common::SeekableReadStream *wrapPatchedFile(Common::SeekableReadStream *rs, cons
+ 
+ 	Common::Path patchfile = filename.append(".patchr");
+ 	int i = 1;
++	bool tried = false, patched = false;
+ 	while (SearchMan.hasFile(patchfile)) {
+ 		Debug::debug(Debug::Patchr, "Patch requested for %s (patch filename %s)", filename.toString().c_str(), patchfile.toString().c_str());
++		tried = true;
+ 
+ 		PatchedFile *pf = new PatchedFile;
+ 		if (pf->load(rs, patchfile)) {
+ 			rs = Common::wrapBufferedSeekableReadStream(pf, 1024, DisposeAfterUse::YES);
+ 			Debug::debug(Debug::Patchr, "Patch for %s successfully loaded", filename.toString().c_str());
++			patched = true;
+ 			break;
+ 		}
+ 
+@@ -381,6 +384,12 @@ Common::SeekableReadStream *wrapPatchedFile(Common::SeekableReadStream *rs, cons
+ 		patchfile = filename.append(Common::String::format("_%d.patchr", i++));
+ 	}
+ 
++	// PointyClicky Edition: a patch that doesn't fit the file the game reads
++	// is skipped and the file plays unpatched. Say so every time, not only
++	// with --debugflags=patchr (15 Nov 2026, docs/proof.md).
++	if (tried && !patched)
++		warning("Grim: no patch fits %s (size %d): it plays unpatched", filename.toString().c_str(), (int)rs->size());
++
+ 	return rs;
+ }
+ 

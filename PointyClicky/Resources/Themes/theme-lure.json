@@ -1,0 +1,20 @@
+{
+  "accent" : "#7351C9",
+  "accentDark" : "#3B266E",
+  "background" : "#0C0F16",
+  "bad" : "#EF5F5F",
+  "dim" : "#565D72",
+  "edgeDark" : "#05060A",
+  "edgeLight" : "#4A5472",
+  "extra" : "#E46BC2",
+  "game" : "lure",
+  "good" : "#7BD66B",
+  "info" : "#B6D861",
+  "infoDark" : "#6B7F39",
+  "mood" : "derived from the cover; tune by hand",
+  "muted" : "#969EB7",
+  "panel" : "#191D2B",
+  "raised" : "#2A3144",
+  "text" : "#F3E9D2",
+  "textOnAccent" : "#D9CDB0"
+}

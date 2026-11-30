@@ -1,0 +1,63 @@
+// Twin: PointyClickyApp.swift's WindowGroup (the shelf, portrait)
+package app.apexx.pointyclicky.app
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
+import app.apexx.pointyclicky.services.NotificationAsk
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/** The shelf's Activity, portrait (the manifest's), dark bars over our ink. The launch intent's
+ *  dev extras are read once: never on a recreation, nor reopened from Recents (Twin's mapping);
+ *  RootView applies them once the feed is in, as iOS does. */
+class MainActivity : ComponentActivity() {
+    private var pending by mutableStateOf(false)
+
+    /** The notification permission, asked the first time a download starts (NotificationAsk). */
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33) NotificationAsk.ask = { askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            DevArgs.read(intent)
+            app.apexx.pointyclicky.services.GOGAccount.devLaunch()   // flags the process start couldn't see yet
+            pending = true
+            handOver(intent)
+        }
+        setContent { RootView(pending) { pending = false } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handOver(intent)
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) NotificationAsk.ask = null
+        super.onDestroy()
+    }
+
+    /** A zip handed to the app (Quick Share, the Files app's "Open with"): Twin of RootView's
+     *  onOpenURL. Read through the content URI once, into the app's own storage (Installer). */
+    private fun handOver(intent: Intent) {
+        val uri: Uri? = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                                  else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            else -> null
+        }
+        uri ?: return
+        HandedOver.uri = uri                 // RootView takes it in, as iOS's onOpenURL does
+    }
+}

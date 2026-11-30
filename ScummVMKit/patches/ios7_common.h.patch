@@ -1,0 +1,43 @@
+diff --git a/backends/platform/ios7/ios7_common.h b/backends/platform/ios7/ios7_common.h
+index edc2c544..02f357af 100644
+--- a/backends/platform/ios7/ios7_common.h
++++ b/backends/platform/ios7/ios7_common.h
+@@ -48,7 +48,12 @@ enum InputEvent {
+ 	kInputJoystickButtonDown,
+ 	kInputJoystickButtonUp,
+ 	kInputScreenChanged,
+-	kInputTouchModeChanged
++	kInputTouchModeChanged,
++	// Host embedding (Point & Tap): injected by the host app, never by UIKit.
++	kInputHostQuit,        // -> Common::EVENT_QUIT, scummvm_main returns
++	kInputHostScreenshot,  // -> iOS7_hostScreenshotHandler with the game screen as RGBA
++	kInputHostKey,         // value1 = Common::KeyCode, value2 = ascii; key down, key up 50 ms later
++	kInputHostRun          // -> iOS7_hostRunHandler() on the engine thread (host-side job queue)
+ };
+ 
+ enum ScreenOrientation {
+@@ -109,4 +114,24 @@ Common::String iOS7_getAppBundleDir();
+ TouchMode iOS7_getCurrentTouchMode();
+ void iOS7_setSafeAreaInsets(int l, int r, int t, int b);
+ 
++// Host embedding (Point & Tap). When iOS7_hosted is true the backend does not
++// own the UIApplication: the host supplies the iPhoneView (see
++// +[iOS7AppDelegate setHostView:]), no on-screen buttons or gesture recognizers
++// are installed, the launcher is never shown (kFeatureNoQuit is off), fatal
++// errors are reported instead of abort()ed, and initBackend() may run once per
++// game session.
++extern bool iOS7_hosted;
++typedef void (*iOS7HostErrorHandler)(const char *message);
++typedef void (*iOS7HostScreenshotHandler)(const unsigned char *rgba, int width, int height);
++typedef void (*iOS7HostRunHandler)();
++extern iOS7HostErrorHandler iOS7_hostErrorHandler;
++extern iOS7HostScreenshotHandler iOS7_hostScreenshotHandler;
++extern iOS7HostRunHandler iOS7_hostRunHandler;
++// Makes g_system->getSavefileManager() usable before the first game session
++// (initBackend() has not run yet), so the host can list saves from its library.
++void iOS7_hostEnsureSavefileManager();
++// Host: make g_system the shared OSystem before any session, so the host can
++// use the filesystem (game detection) before the first game has run.
++void iOS7_hostEnsureSystem();
++
+ #endif

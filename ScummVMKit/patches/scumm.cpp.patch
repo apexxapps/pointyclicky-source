@@ -1,0 +1,78 @@
+diff --git a/engines/scumm/scumm.cpp b/engines/scumm/scumm.cpp
+index d1baa70b..243950ca 100644
+--- a/engines/scumm/scumm.cpp
++++ b/engines/scumm/scumm.cpp
+@@ -122,6 +122,12 @@ using Common::File;
+ 
+ namespace Scumm {
+ 
++// PointyClicky host (pt_state.cpp): the host shows its own save feedback and
++// gets the text of every message the engine would have put in a dialog.
++bool ptScummHosted();
++void ptScummHostFrame(Scumm::ScummEngine *vm);   // drains the host's queued room jumps / sentences / verb presses at a safe point
++void ptScummHostMessage(const char *message);
++
+ // Use g_scumm from error() ONLY
+ ScummEngine *g_scumm = nullptr;
+ 
+@@ -3145,6 +3151,11 @@ void ScummEngine_v0::scummLoop(int delta) {
+ }
+ 
+ void ScummEngine::scummLoop(int delta) {
++	// PointyClicky: anything the host asked for between frames runs here, where
++	// no script is mid-flight (the debugger's own commands run at this level).
++	if (ptScummHosted())
++		ptScummHostFrame(this);
++
+ 	// Notify the script about how much time has passed, in jiffies
+ 	if (VAR_TIMER != 0xFF)
+ 		VAR(VAR_TIMER) = delta;
+@@ -3490,9 +3501,15 @@ void ScummEngine::scummLoop_handleSaveLoad() {
+ 		if (!success) {
+ 			Common::U32String buf = Common::U32String::format(errMsg, filename.c_str());
+ 
+-			GUI::MessageDialog dialog(buf);
+-			runDialog(dialog);
+-		} else if (_saveLoadFlag == 1 && _saveLoadSlot != 0 && !_saveTemporaryState && !isUsingOriginalGUI()) {
++			if (ptScummHosted()) {
++				Common::String plain = buf.encode();
++				warning("PointyClicky: %s", plain.c_str());
++				ptScummHostMessage(plain.c_str());
++			} else {
++				GUI::MessageDialog dialog(buf);
++				runDialog(dialog);
++			}
++		} else if (_saveLoadFlag == 1 && _saveLoadSlot != 0 && !_saveTemporaryState && !isUsingOriginalGUI() && !ptScummHosted()) {
+ 			// Display "Save successful" message, except for auto saves
+ 			Common::U32String buf = Common::U32String::format(_("Successfully saved game in file:\n\n%s"), filename.c_str());
+ 
+@@ -4511,6 +4528,9 @@ char ScummEngine::displayMessage(const char *message, ...) {
+ 	vsnprintf(buf, STRINGBUFLEN, message, va);
+ 	va_end(va);
+ 
++	if (ptScummHosted())
++		ptScummHostMessage(buf);   // PointyClicky: the dialog itself is suppressed (GUI::g_hostSuppressModalDialogs)
++
+ 	GUI::MessageDialog dialog(buf);
+ 	return runDialog(dialog);
+ }
+@@ -4523,6 +4543,9 @@ bool ScummEngine::displayMessageYesNo(const char *message, ...) {
+ 	vsnprintf(buf, STRINGBUFLEN, message, va);
+ 	va_end(va);
+ 
++	if (ptScummHosted())
++		ptScummHostMessage(buf);   // PointyClicky: the dialog itself is suppressed (GUI::g_hostSuppressModalDialogs)
++
+ 	GUI::MessageDialog dialog(buf, _("Yes"), _("No"));
+ 	return runDialog(dialog) == GUI::kMessageOK;
+ }
+@@ -4535,6 +4558,9 @@ bool ScummEngine::displayMessageOKQuit(const char *message, ...) {
+ 	vsnprintf(buf, STRINGBUFLEN, message, va);
+ 	va_end(va);
+ 
++	if (ptScummHosted())
++		ptScummHostMessage(buf);   // PointyClicky: the dialog itself is suppressed (GUI::g_hostSuppressModalDialogs)
++
+ 	GUI::MessageDialog dialog(buf, _("OK"), _("Quit"));
+ 	return runDialog(dialog) == GUI::kMessageOK;
+ }

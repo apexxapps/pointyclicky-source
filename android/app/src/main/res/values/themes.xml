@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The window behind Compose: the app's ink (Palette.ink, the iOS icon's own dark and its
+     LaunchBackground colour), so the first frame never flashes white. The launch screen is the mark
+     on the ink (Twin's icon table). Compose draws everything else (design/). -->
+<resources>
+    <color name="ink">#FF16161B</color>
+    <style name="PointyClicky" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">@color/ink</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_mark</item>
+    </style>
+</resources>

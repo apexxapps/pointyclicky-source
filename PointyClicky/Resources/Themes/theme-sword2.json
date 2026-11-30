@@ -1,0 +1,20 @@
+{
+  "accent" : "#32BF70",
+  "accentDark" : "#0F4C2A",
+  "background" : "#160F0C",
+  "bad" : "#EF5F5F",
+  "dim" : "#725D56",
+  "edgeDark" : "#0A0605",
+  "edgeLight" : "#72544A",
+  "extra" : "#E46BC2",
+  "game" : "sword2",
+  "good" : "#7BD66B",
+  "info" : "#D861A4",
+  "infoDark" : "#7F3960",
+  "mood" : "derived from the cover; tune by hand",
+  "muted" : "#B79E96",
+  "panel" : "#2B1D19",
+  "raised" : "#44312A",
+  "text" : "#F3E9D2",
+  "textOnAccent" : "#D9CDB0"
+}

@@ -1,0 +1,13 @@
+diff --git a/backends/platform/ios7/ios7_video.h b/backends/platform/ios7/ios7_video.h
+index 011c75ae..bf65d151 100644
+--- a/backends/platform/ios7/ios7_video.h
++++ b/backends/platform/ios7/ios7_video.h
+@@ -68,6 +68,8 @@ uint getSizeNextPOT(uint size);
+ 
+ - (uint)createOpenGLContext;
+ - (void)destroyOpenGLContext;
++/// Host embedding: binds the engine's context to the calling (engine) thread.
++- (void)makeEngineContextCurrent;
+ - (void)refreshScreen;
+ - (int)getScreenWidth;
+ - (int)getScreenHeight;

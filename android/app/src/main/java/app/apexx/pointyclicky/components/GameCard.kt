@@ -1,0 +1,116 @@
+// Twin: GameCard.swift, CoverFill.swift, Logo.swift, VersionNotes.swift (GoldStar, QualityMark;
+// the version notes themselves come with the game's page)
+package app.apexx.pointyclicky.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import app.apexx.pointyclicky.design.Fill
+import app.apexx.pointyclicky.design.FillingFromBottom
+import app.apexx.pointyclicky.design.LocalTheme
+import app.apexx.pointyclicky.design.PixelFace
+import app.apexx.pointyclicky.design.PixelIcon
+import app.apexx.pointyclicky.design.PixelImage
+import app.apexx.pointyclicky.design.PixelText
+import app.apexx.pointyclicky.design.Space
+import app.apexx.pointyclicky.design.pixelShadow
+import app.apexx.pointyclicky.design.pixels
+import app.apexx.pointyclicky.design.ui
+import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.GameSource
+import app.apexx.pointyclicky.models.Installs
+import app.apexx.pointyclicky.models.LocalLibrary
+import app.apexx.pointyclicky.services.Extras
+import app.apexx.pointyclicky.services.Feed
+import app.apexx.pointyclicky.services.StorePrices
+
+/** A game box on the shelf: cover art with a title underneath. `wall`: the Hall of Fame, only
+ *  whether it's in the library, nothing else. */
+@Composable
+fun GameCard(game: Game, wall: Boolean = false) {
+    val theme = LocalTheme.current; val library = LocalLibrary.current
+    // A game arriving for the first time fills its cover as it comes in, on the Library's shelf only.
+    val fill = if (!wall && Installs.isArriving(game, library)) Installs.stage[game.id]?.bar else null
+    // What the corner of the box says. Downloading beats everything; then what's on this device;
+    // then how to get it; "Own it?" for a game no shop sells.
+    val unsold = game.source is GameSource.Unavailable
+    val ownIt = "Own it?" to theme.dim
+    val label: Pair<String, androidx.compose.ui.graphics.Color>? = if (wall) {
+        when {
+            library.isOnDevice(game) -> "In library" to theme.amber
+            game.isFree -> "Free" to theme.green
+            unsold -> ownIt
+            else -> null
+        }
+    } else {
+        val stage = Installs.stage[game.id]
+        val price = (game.source as? GameSource.Shop)?.let { StorePrices.price(game) }
+        when {
+            stage != null -> stage.badge to theme.cyan
+            library.isOnDevice(game) -> null   // the library is the collection: art and name; progress lives on Home
+            game.isFree || Extras.offers(game) -> "Download" to theme.amber
+            price != null -> price to theme.magenta
+            unsold -> ownIt
+            else -> null
+        }
+    }
+    val spoken = game.title + (if (game.experimental) ", experimental" else "") + (if (library.isOnDevice(game)) ", in your library" else "") +
+        (Installs.stage[game.id]?.let { ", " + it.caption() } ?: "")
+    Column(Modifier.pixels(width = WIDTH_PIXELS).clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(ui(Space.row))) {
+        Box(contentAlignment = Alignment.TopCenter) {
+            Box(contentAlignment = Alignment.BottomEnd) {
+                // Coming in: greyscale, filling with colour as it comes (CoverFill; 14 Nov 2026).
+                Box(Modifier.pixelShadow(depth = 2f)) { CoverFill(game.cover, fill) }
+                if (label != null) PixelBadge(label.first, Modifier.offset(ui(1f), ui(1f)), color = label.second)
+            }
+            // One line, centred across the top: the word is a little wider than the box.
+            if (game.experimental) ExperimentalBadge(Modifier.wrapContentWidth(unbounded = true).offset(y = -ui(1f)))
+        }
+        // The same small face everywhere a box has a name under it.
+        PixelText(game.shortTitle, face = PixelFace.Small, color = theme.cream, maxLines = 2, minLines = 2)
+    }
+}
+
+/** A cover's width in pixels. */
+const val WIDTH_PIXELS = 56f
+
+/** A game's cover while it comes in (14 Nov 2026): greyscale, filling with colour from the
+ *  bottom up, in whole rows of the cover's own pixels. With no fill it is the plain cover. */
+@Composable
+fun CoverFill(name: String, fill: Double?) {
+    val img = Feed.image(name)
+    if (fill != null && img != null) {
+        FillingFromBottom(Fill.lit(img.height, fill), base = { PixelImage(name, grey = true) }, lit = { PixelImage(name) })
+    } else PixelImage(name)
+}
+
+/** The brand: a hand-drawn wordmark, stacked for the boot screen, one line for the top of
+ *  the shelf. Never resampled: one UI pixel per image pixel. */
+@Composable
+fun Logo(wide: Boolean = false) = PixelImage(if (wide) "brand-logo-wide" else "brand-logo")
+
+/** The gold star, in its three sizes (tools/art.py, 13 Nov 2026): drawn on the pixel grid,
+ *  never scaled. Full colour, the same gold in every theme. */
+@Composable
+fun GoldStar(size: GoldStar.Size) {
+    Box(Modifier.semantics { contentDescription = "The best there is" }) { PixelImage("mark-star-${size.raw}") }
+}
+
+object GoldStar { enum class Size(val raw: String) { Small("small"), Regular("regular"), Big("big") } }
+
+/** The mark of a copy in place: the gold star when it's the best there is, else a tick. */
+@Composable
+fun QualityMark(best: Boolean) {
+    val theme = LocalTheme.current
+    Box(Modifier.semantics { contentDescription = if (best) "The best there is" else "In place" }) {
+        if (best) GoldStar(GoldStar.Size.Regular) else PixelIcon("check", color = theme.amber)
+    }
+}

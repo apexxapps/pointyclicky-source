@@ -1,0 +1,82 @@
+diff --git a/engines/scumm/saveload.cpp b/engines/scumm/saveload.cpp
+--- a/engines/scumm/saveload.cpp
++++ b/engines/scumm/saveload.cpp
+@@ -2107,11 +2107,14 @@
+ 	//
+ 	if (s.getVersion() >= VER(24)) {
+ 		AudioCDManager::Status info;
++		// The CD player in use: the system's, or the engine's own file-based
++		// one (MI1 SE, Loom's CDDA.SOU), whose music the system's status
++		// never shows, so a save there restored no music at all.
+ 		if (s.isSaving())
+-			info = _system->getAudioCDManager()->getStatus();
++			info = _sound->getCDStatus();
+ 		syncWithSerializer(s, info);
+ 
+-		if (s.isLoading() && info.playing) {
++		if (s.isLoading() && (info.playing || _sound->isLoopingFileBasedCDSound())) {
+ 			_sound->restoreCDAudioAfterLoad(info);
+ 		}
+ 	}
+diff --git a/engines/scumm/sound.h b/engines/scumm/sound.h
+--- a/engines/scumm/sound.h
++++ b/engines/scumm/sound.h
+@@ -181,6 +181,12 @@
+ 	void restoreCDAudioAfterLoad(AudioCDManager::Status &info) {
+ 		_soundCD->restoreCDAudioAfterLoad(info);
+ 	}
++	AudioCDManager::Status getCDStatus() {
++		return _soundCD->getCDStatus();
++	}
++	bool isLoopingFileBasedCDSound() {
++		return _soundCD->isLoopingFileBasedCDSound();
++	}
+ 	void setupMISEAudioParams(int32 scriptNum, int32 scriptOffset) {
+ 		_soundSE->setupMISEAudioParams(scriptNum, scriptOffset);
+ 	}
+diff --git a/engines/scumm/soundcd.h b/engines/scumm/soundcd.h
+--- a/engines/scumm/soundcd.h
++++ b/engines/scumm/soundcd.h
+@@ -81,6 +81,7 @@
+ 	int pollCD() const;
+ 	void updateCD();
+ 	AudioCDManager::Status getCDStatus();
++	bool isLoopingFileBasedCDSound();
+ 	int getCurrentCDSound() const { return _currentCDSound; }
+ 
+ 	int restoreAfterLoad();
+diff --git a/engines/scumm/soundcd.cpp b/engines/scumm/soundcd.cpp
+--- a/engines/scumm/soundcd.cpp
++++ b/engines/scumm/soundcd.cpp
+@@ -166,7 +166,10 @@
+ 			return;
+ 
+ 		Audio::Timestamp start = Audio::Timestamp(0, startFrame, 75);
+-		Audio::Timestamp end = Audio::Timestamp(0, startFrame + duration, 75);
++		// No duration means to the end of the track, as in the system's
++		// CD player (DefaultAudioCDManager::play). MI1 plays the lookout's
++		// part of track 17 that way (from 1:35.6); start == end dropped it.
++		Audio::Timestamp end = duration ? Audio::Timestamp(0, startFrame + duration, 75) : stream->getLength();
+ 
+ 		_mixer->playStream(Audio::Mixer::kMusicSoundType, _fileBasedCDAudioHandle,
+ 						   Audio::makeLoopingAudioStream(stream, start, end, (numLoops < 1) ? numLoops + 1 : numLoops));
+@@ -200,6 +203,19 @@
+ 		info.playing = _mixer->isSoundHandleActive(*_fileBasedCDAudioHandle);
+ 		return info;
+ 	}
++}
++
++// A looping track on the file-based CD player (MI1 SE). Saves made before
++// the CD status came from getCDStatus() recorded it as not playing; a
++// looping track still set as the current CD sound was playing all the same
++// (stopping it clears _currentCDSound).
++bool SoundCD::isLoopingFileBasedCDSound() {
++	if (!_hasFileBasedCDAudio || !_currentCDSound)
++		return false;
++
++	int loops = 1, start = 0, end = 0;
++	getCDTrackIdFromSoundId(_currentCDSound, loops, start, end);
++	return loops == 0xff;
+ }
+ 
+ int SoundCD::getCDTrackIdFromSoundId(int soundId, int &loops, int &start, int &end) {

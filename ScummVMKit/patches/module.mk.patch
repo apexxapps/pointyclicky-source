@@ -1,0 +1,12 @@
+diff --git a/engines/scumm/module.mk b/engines/scumm/module.mk
+index b0f7e3eb..f098b3a4 100644
+--- a/engines/scumm/module.mk
++++ b/engines/scumm/module.mk
+@@ -54,6 +54,7 @@ MODULE_OBJS := \
+ 	metaengine.o \
+ 	midiparser_ro.o \
+ 	object.o \
++	pt_state.o \
+ 	palette.o \
+ 	playback.o \
+ 	players/player_ad.o \

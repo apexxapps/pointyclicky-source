@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Downloads that keep going when the app is put away: a user-initiated data transfer job on
+         14+, and the notification Android requires for it (asked the first time a download
+         starts). Never a foreground service (Twin's Settled list; `twin.py manifest` refuses one):
+         on 12-13 a download lasts only while the app is open. -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-feature android:glEsVersion="0x00020000" android:required="true" />
+    <!-- Phones only at launch (DECISIONS.md, Q1; Twin's Settled list, "Phones only"): a phone's
+         radio is required, which no Chromebook and no Wi-Fi tablet has. The app never uses it
+         and asks no permission for it. Never <compatible-screens>: Play filters real phones by
+         it (`twin.py manifest` refuses one). -->
+    <uses-feature android:name="android.hardware.telephony" android:required="true" />
+
+    <!-- hasFragileUserData: uninstalling asks "keep app data?", as the player's saves live here
+         (PLAN.md risk 2). The backup agent chooses what the OS carries (app/Backup.kt). -->
+    <application
+        android:name=".app.PointyClickyApp"
+        android:label="PointyClicky"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:allowBackup="true"
+        android:backupAgent=".app.Backup"
+        android:fullBackupOnly="true"
+        android:hasFragileUserData="true"
+        android:theme="@style/PointyClicky"
+        android:supportsRtl="false"
+        tools:ignore="DataExtractionRules">
+        <!-- Portrait only is the product's design, as on iOS (Twin's mapping:
+             UISupportedInterfaceOrientations → screenOrientation="portrait"). -->
+        <activity
+            android:name=".app.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            tools:ignore="LockedOrientationActivity,DiscouragedApi"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- A zip handed to PointyClicky (Quick Share, the Files app's "Open with"): iOS's
+                 CFBundleDocumentTypes + onOpenURL (Twin's mapping). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+        </activity>
+        <!-- The game in play (Twin's mapping R2): landscape, never recreated under a running engine
+             (configChanges), immersive and into the cutout (PlayActivity). Not exported. -->
+        <activity
+            android:name=".play.PlayActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:theme="@style/PointyClicky"
+            tools:ignore="LockedOrientationActivity,DiscouragedApi" />
+        <service
+            android:name=".services.DownloadKeeper$DownloadJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+    </application>
+</manifest>

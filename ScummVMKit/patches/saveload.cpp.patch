@@ -1,0 +1,27 @@
+diff --git a/engines/scumm/saveload.cpp b/engines/scumm/saveload.cpp
+index d1d7a764..d9d65b2f 100644
+--- a/engines/scumm/saveload.cpp
++++ b/engines/scumm/saveload.cpp
+@@ -54,6 +54,9 @@
+ 
+ namespace Scumm {
+ 
++// PointyClicky host (pt_state.cpp).
++bool ptScummHosted();
++
+ struct SaveGameHeader {
+ 	uint32 type;
+ 	uint32 size;
+@@ -267,6 +270,12 @@ bool ScummEngine::canSaveGameStateCurrently(Common::U32String *msg) {
+ 		isOriginalMenuActive = _currentRoom == saveRoom || currentScriptSlotIs(saveMenuScript);
+ 	}
+ 
++	// PointyClicky: the host saves from its own UI at any moment (cutscenes,
++	// mid-dialogue); the save serialises the whole VM, so only the engine's
++	// hard limits above apply, not the scripts' main-menu switch.
++	if (ptScummHosted() && _currentRoom != 0 && !isOriginalMenuActive)
++		return true;
++
+ 	// SCUMM v4+ doesn't allow saving in room 0 or if
+ 	// VAR(VAR_MAINMENU_KEY) to set to zero.
+ 	return (VAR_MAINMENU_KEY == 0xFF || (VAR(VAR_MAINMENU_KEY) != 0 && _currentRoom != 0)) && !isOriginalMenuActive;

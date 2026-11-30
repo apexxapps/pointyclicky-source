@@ -1,0 +1,21 @@
+diff --git a/engines/scumm/scumm.h b/engines/scumm/scumm.h
+index 356a3602..b863addf 100644
+--- a/engines/scumm/scumm.h
++++ b/engines/scumm/scumm.h
+@@ -83,6 +83,8 @@ class FontSJIS;
+  * - Classic 2D LucasArts adventures
+  * - numerous Humongous Entertainment games
+  */
++class PTScummProbe;   // PointyClicky state probe (pt_state.h), a friend of ScummEngine
++
+ namespace Scumm {
+ 
+ class Actor;
+@@ -546,6 +548,7 @@ class ScummEngine : public Engine, public Common::Serializable {
+ 	friend class MacV6Gui;
+ 	friend class LogicHEBasketball;
+ 	friend class ScummEditor;
++	friend class ::PTScummProbe;   // PointyClicky state probe (pt_state.cpp)
+ 
+ public:
+ 	/* Put often used variables at the top.

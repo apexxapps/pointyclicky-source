@@ -1,0 +1,69 @@
+diff --git a/engines/grim/grim.h b/engines/grim/grim.h
+--- a/engines/grim/grim.h
++++ b/engines/grim/grim.h
+@@ -87,6 +87,13 @@
+ 	virtual const char *getUpdateFilename();
+ 	bool canLoadGameStateCurrently(Common::U32String *msg = nullptr) override { return true; }
+ 	Common::Error loadGameState(int slot) override;
++	// PointyClicky: saving from outside (the host's quicksave, autosave and
++	// Continue), Grim Fandango only; the save itself runs between frames.
++	bool canSaveGameStateCurrently(Common::U32String *msg = nullptr) override;
++	Common::Error saveGameState(int slot, const Common::String &desc, bool isAutosave = false) override;
++	Common::String getSaveStateName(int slot) const override { return Common::String::format("grim%02d.gsv", slot); }
++	// The host's name for the save being written (see savegameSave).
++	Common::String _hostSaveDescription;
+ 	bool isRemastered() const { return !!(_gameFlags & ADGF_REMASTERED); }
+ 
+ 	void setMode(EngineMode mode);
+diff --git a/engines/grim/grim.cpp b/engines/grim/grim.cpp
+--- a/engines/grim/grim.cpp
++++ b/engines/grim/grim.cpp
+@@ -1393,6 +1393,21 @@
+ 	if (g_imuse)
+ 		g_imuse->pause(true);
+ 	g_movie->pause(true);
++
++	// PointyClicky: a save the host asked for writes the lines the game's own
++	// menu would (its name, then the set it was made in): Grim's Lua writes
++	// them only from that menu, and ScummVM's save list stops without them.
++	if (!_hostSaveDescription.empty()) {
++		const Common::String set = _currSet ? _currSet->getName() : Common::String("mo.set");
++		const Common::String lines[3] = { _hostSaveDescription, _hostSaveDescription, set };
++		_savedState->beginSection('SUBS');
++		for (const Common::String &l : lines) {
++			_savedState->writeLESint32(l.size() + 1);
++			_savedState->write(l.c_str(), l.size() + 1);
++		}
++		_savedState->endSection();
++		_hostSaveDescription.clear();
++	}
+ 
+ 	savegameCallback();
+ 
+@@ -1666,9 +1681,25 @@
+ bool GrimEngine::hasFeature(EngineFeature f) const {
+ 	return
+ 		(f == kSupportsReturnToLauncher) ||
+-		(f == kSupportsLoadingDuringRuntime);
++		(f == kSupportsLoadingDuringRuntime) ||
++		(f == kSupportsSavingDuringRuntime && _gameType == GType_GRIM && !isRemastered());
+ }
+ 
++bool GrimEngine::canSaveGameStateCurrently(Common::U32String *msg) {
++	// In play, not in a film, not with a save or load already waiting.
++	return getGameType() == GType_GRIM && !isRemastered() && _mode == NormalMode &&
++	       !_savegameLoadRequest && !_savegameSaveRequest && !(g_movie && g_movie->isPlaying());
++}
++
++Common::Error GrimEngine::saveGameState(int slot, const Common::String &desc, bool isAutosave) {
++	if (getGameType() != GType_GRIM || isRemastered())
++		return Common::kUnsupportedGameidError;
++	_savegameFileName = getSaveStateName(slot);
++	_hostSaveDescription = desc;
++	_savegameSaveRequest = true;
++	return Common::kNoError;
++}
++
+ void GrimEngine::pauseEngineIntern(bool pause) {
+ 	if (g_imuse)
+ 		g_imuse->pause(pause);

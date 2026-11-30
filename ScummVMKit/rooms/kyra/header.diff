@@ -1,0 +1,10 @@
+--- a/engines/kyra/engine/kyra_v2.h
++++ b/engines/kyra/engine/kyra_v2.h
+@@ -51,6 +51,7 @@
+ class Screen_v2;
+ 
+ class KyraEngine_v2 : public KyraEngine_v1 {
++	friend struct PtRoomProbe; // PointyClicky: read-only room probe (pt_room.cpp)
+ friend class Debugger_v2;
+ friend class GUI_v2;
+ public:

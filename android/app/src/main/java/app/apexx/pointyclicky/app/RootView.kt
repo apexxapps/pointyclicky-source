@@ -1,0 +1,240 @@
+// Twin: RootView.swift
+package app.apexx.pointyclicky.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import app.apexx.pointyclicky.components.AppTab
+import app.apexx.pointyclicky.components.PixelNavigation
+import app.apexx.pointyclicky.components.PixelTabBar
+import app.apexx.pointyclicky.components.PixelToast
+import app.apexx.pointyclicky.components.ScreenTitle
+import app.apexx.pointyclicky.design.Edges
+import app.apexx.pointyclicky.design.LocalTheme
+import app.apexx.pointyclicky.design.PixelGrid
+import app.apexx.pointyclicky.design.Space
+import app.apexx.pointyclicky.design.pad
+import app.apexx.pointyclicky.hints.Shelves
+import app.apexx.pointyclicky.models.Catalog
+import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.Installs
+import app.apexx.pointyclicky.models.Library
+import app.apexx.pointyclicky.models.LocalLibrary
+import app.apexx.pointyclicky.models.Toast
+import app.apexx.pointyclicky.components.LocalOpenRoute
+import app.apexx.pointyclicky.components.MT32OfferDialog
+import app.apexx.pointyclicky.screens.AddGamesView
+import app.apexx.pointyclicky.screens.GameDetailView
+import app.apexx.pointyclicky.screens.LicencesView
+import app.apexx.pointyclicky.screens.ReviewSheet
+import app.apexx.pointyclicky.screens.SettingsView
+import app.apexx.pointyclicky.services.MT32Harvest
+import app.apexx.pointyclicky.services.ReviewAsk
+import app.apexx.pointyclicky.screens.HomeView
+import app.apexx.pointyclicky.screens.LibraryView
+import app.apexx.pointyclicky.services.Extras
+import app.apexx.pointyclicky.services.Feed
+import app.apexx.pointyclicky.services.Installer
+import app.apexx.pointyclicky.services.Sfx
+import app.apexx.pointyclicky.services.Usage
+import app.apexx.pointyclicky.play.EngineFactory
+import app.apexx.pointyclicky.play.PlayHost
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** The tab a file handed to the app asks for (one-shot: RootView clears it once it's there). */
+object HandedOver { var uri by mutableStateOf<android.net.Uri?>(null) }
+
+/** Tabs, navigation, the play screen and the toast. Everything hangs off here.
+ *
+ *  The pushed pages (a game's, Setup, Licences) are a stack of route names kept across a
+ *  recreation (Twin's mapping: where you are is `rememberSaveable`); each page is keyed by its
+ *  route, so its state is its own. Back pops it (the platform's Back, as iOS's back swipe). */
+@Composable
+fun RootView(launchPending: Boolean, consumed: () -> Unit) {
+    val library = Library.shared
+    val theme = app.apexx.pointyclicky.design.Theme.app
+    var tab by rememberSaveable { mutableStateOf(AppTab.Home.raw) }
+    val path = rememberSaveable(saver = listSaver({ it.toList() }, { it.toMutableStateList() })) { mutableStateListOf<String>() }
+    var started by rememberSaveable { mutableStateOf(false) }
+    var serverRefresh by androidx.compose.runtime.remember { mutableStateOf<Job?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    /** A game is in play over the shelf: the shelf's sheets wait for it. */
+    var playing by androidx.compose.runtime.remember { mutableStateOf(false) }
+
+    // A zip handed to the app (MainActivity.handOver) lands on Add, as iOS's onOpenURL does.
+    LaunchedEffect(HandedOver.uri) {
+        val uri = HandedOver.uri ?: return@LaunchedEffect
+        HandedOver.uri = null
+        tab = AppTab.Add.raw; path.clear()
+        AppWork.launch("import a handed-over file") { Installer.importItem(uri, library) }
+    }
+
+    fun open(game: Game) { path.add("game:${game.id}") }
+    fun start(game: Game, slot: Int?) {
+        if (!EngineFactory.canPlay(game)) { Toast.say("${game.title} isn't on this device", good = false); return }
+        // Never from files that are coming in (13 Nov 2026).
+        Installs.stage[game.id]?.let { stage ->
+            Sfx.play(Sfx.Error)
+            Toast.say("${game.shortTitle} is still ${if (stage.isDownloading) "downloading" else "being set up"}.", good = false)
+            return
+        }
+        library.touch(game)
+        Usage.played(game)
+        val before = library.percent(game)
+        // The play screen is its own landscape Activity (Twin's mapping R2).
+        val activity = context as? android.app.Activity ?: return
+        playing = true
+        PlayHost.present(activity, game, slot) {
+            playing = false
+            AppWork.launch("saves after play") {
+                library.refreshSaves()
+                // Real progress just made: the moment for the review ask, a beat later, if the shelf is quiet.
+                ReviewAsk.played(before, library.percent(game)) { !playing && Toast.message == null && MT32Harvest.offer == null }
+            }
+        }
+    }
+
+    /** What the server holds besides the feed, asked at launch and on every return to the front:
+     *  walkthroughs and room maps (then every save is scored again), and the extras password. */
+    fun refreshServer() {
+        if (serverRefresh != null) return
+        serverRefresh = AppWork.launch("server refresh") {
+            coroutineScope {
+                launch { Shelves.sync() }
+                launch { Extras.refresh() }
+            }
+            library.rescore()
+            serverRefresh = null
+            Shot.reach(Shot.Mark.Server)
+        }
+    }
+
+    /** The app is at the front: at launch (once the feed is in) and on every return. */
+    fun cameToFront() {
+        ReviewAsk.noteSession()
+        Usage.opened()                           // counted once a day per install (the server keeps one row)
+        refreshServer()
+    }
+
+    // The feed first: everything about games comes from it.
+    LaunchedEffect(Unit) {
+        if (started) return@LaunchedEffect
+        started = true
+        Feed.sync()
+        cameToFront()
+        app.apexx.pointyclicky.services.Downloader.fileArrived()   // a first launch's arrived files waited for the game list
+        val arrived = library.rescan()
+        library.refreshSaves()
+        library.rescore()
+        library.identifyCopies()
+        // Dev launch options (DevLaunch): it does the work; the screen it asks for is opened here.
+        if (launchPending) DevLaunch.run(library).let { jump ->
+            jump.tab?.let { tab = it.raw }
+            jump.route?.let { path.add(it) }
+            jump.game?.let { open(it) }
+            jump.play?.let { (game, resume) ->
+                AppWork.launch("dev play") {
+                    library.refreshSaves()           // `-resume` needs the save list first
+                    delay(300)
+                    start(game, if (resume) library.newestSlot(game) else null)
+                }
+            }
+            consumed()
+        }
+        Shot.reach(Shot.Mark.Launched)
+        // MT-32 files in games' folders: once after this update, and in games no install brought.
+        app.apexx.pointyclicky.services.MT32Harvest.launch(found = arrived.isNotEmpty())
+    }
+    // Back to the front: the server may have changed things meanwhile; saves copied in too.
+    var first by androidx.compose.runtime.remember { mutableStateOf(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (first) { first = false; return@LifecycleEventEffect }
+        cameToFront()
+        if (!playing) AppWork.launch("saves on return") { library.refreshSaves() }   // and saves copied in meanwhile
+    }
+    // Every message gets its own clock, so it clears whichever pane is up.
+    LaunchedEffect(Toast.message) {
+        if (Toast.message == null) return@LaunchedEffect
+        delay(3000)
+        Toast.clear()
+    }
+    BackHandler(enabled = path.isNotEmpty()) { Sfx.play(Sfx.Back); path.removeAt(path.lastIndex) }
+
+    CompositionLocalProvider(LocalLibrary provides library, LocalOpenRoute provides { r: String -> path.add(r) }) {
+        PixelGrid {
+            val bottom = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toFloat() }
+            key(Feed.revision) {      // a new feed redraws every screen from it
+                Box(Modifier.fillMaxSize().background(theme.ink)) {
+                    app.apexx.pointyclicky.design.PixelVStack(Modifier.fillMaxSize(), spacing = 0f) {
+                        Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding().then(if (path.isEmpty()) Modifier else Modifier.navigationBarsPadding())) {
+                            val top = path.lastOrNull()
+                            // The shelf, hidden from TalkBack while a page covers it.
+                            Box(if (top != null) Modifier.clearAndSetSemantics {} else Modifier) {
+                                when (AppTab.of(tab) ?: AppTab.Home) {
+                                    AppTab.Home -> HomeView({ tab = it.raw }, ::start, ::open) { path.add("setup") }
+                                    AppTab.Library -> LibraryView({ tab = it.raw }, ::open)
+                                    AppTab.Add -> AddGamesView(::open)
+                                }
+                            }
+                            if (top != null) key(top) { Page(top, ::start) { path.removeAt(path.lastIndex) } }
+                            Toast.message?.let { m ->
+                                PixelToast(m, Modifier.align(Alignment.BottomCenter).pad(Edges.Bottom, Space.screen),
+                                    icon = if (Toast.good) "check" else "close", color = if (Toast.good) theme.amber else theme.red)
+                            }
+                        }
+                        // The shelf's own (iOS: a safe-area inset on the root): a page pushed over it
+                        // covers the whole screen, as iOS's stack does.
+                        if (path.isEmpty()) PixelTabBar(AppTab.of(tab) ?: AppTab.Home, { tab = it.raw; path.clear() }, bottomInset = bottom)
+                    }
+                    // The review sheet: the automatic ask, or Setup's Rate and "Something wrong?" rows.
+                    ReviewAsk.mode?.let { if (!playing) ReviewSheet(it) }
+                    // MT-32 files a game came with: offered on the shelf, never over an install or its toast.
+                    MT32Harvest.offer?.let { offer -> if (Toast.message == null && Installs.stage.isEmpty()) MT32OfferDialog(offer) }
+                }
+            }
+        }
+    }
+}
+
+/** A page pushed onto the shelf: a game's page, Setup (at MT-32 sound for "mt32") or Licences,
+ *  under the pixel back bar. */
+@Composable
+private fun Page(route: String, play: (Game, Int?) -> Unit, back: () -> Unit) {
+    PixelNavigation("", back) {
+        Box(Modifier.fillMaxWidth().weight(1f).background(LocalTheme.current.ink)) {
+            when {
+                route.startsWith("game:") -> Catalog.game(route.removePrefix("game:"))?.let { GameDetailView(it, play) }
+                route == "licences" -> LicencesView()
+                else -> SettingsView(focusMT32 = route == "mt32", back = back)
+            }
+        }
+    }
+}

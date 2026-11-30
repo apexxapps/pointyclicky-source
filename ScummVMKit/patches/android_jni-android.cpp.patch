@@ -1,0 +1,13 @@
+--- a/backends/platform/android/jni-android.cpp
++++ b/backends/platform/android/jni-android.cpp
+@@ -938,7 +938,9 @@
+ 
+ 	LOGI("scummvm_main exited with code %d", res);
+ 
+-	_system->quit();
++	// Hosted: the backend (timer, mixer, events) serves the next session too.
++	if (!android_hosted)
++		_system->quit();
+ 
+ cleanup:
+ 	nargs--;

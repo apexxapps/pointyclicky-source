@@ -1,0 +1,118 @@
+diff --git a/backends/platform/ios7/ios7_osys_main.cpp b/backends/platform/ios7/ios7_osys_main.cpp
+index c09fc56e..407e24c1 100644
+--- a/backends/platform/ios7/ios7_osys_main.cpp
++++ b/backends/platform/ios7/ios7_osys_main.cpp
+@@ -61,6 +61,12 @@
+ #include "backends/platform/ios7/ios7_osys_main.h"
+ 
+ 
++// Host embedding hooks (see ios7_common.h). Off by default: stock behaviour.
++bool iOS7_hosted = false;
++iOS7HostErrorHandler iOS7_hostErrorHandler = nullptr;
++iOS7HostScreenshotHandler iOS7_hostScreenshotHandler = nullptr;
++iOS7HostRunHandler iOS7_hostRunHandler = nullptr;
++
+ AQCallbackStruct OSystem_iOS7::s_AudioQueue;
+ SoundProc OSystem_iOS7::s_soundCallback = NULL;
+ void *OSystem_iOS7::s_soundParam = NULL;
+@@ -154,9 +160,20 @@ int OSystem_iOS7::timerHandler(int t) {
+ }
+ 
+ void OSystem_iOS7::initBackend() {
++	// Hosted: scummvm_main() runs once per game session, so initBackend() is
++	// re-entered. The managers survive the previous session (scummvm_main only
++	// tears down its own singletons); just clear the sticky quit flags.
++	if (iOS7_hosted && _eventManager) {
++		hostSessionRestart();
++		_eventManager->resetQuit();
++		_eventManager->resetReturnToLauncher();
++		BaseBackend::initBackend();
++		return;
++	}
++
+ 	_eventManager = new DefaultEventManager(this);
+ 
+-	_savefileManager = new SandboxedSaveFileManager(Common::Path(_chrootBasePath, Common::Path::kNativeSeparator), "/Savegames");
++	hostEnsureSavefileManager();    // may already exist when hosted (library listed saves first)
+ 
+ 	_timerManager = new DefaultTimerManager();
+ 
+@@ -188,7 +205,6 @@ bool OSystem_iOS7::hasFeature(Feature f) {
+ 	case kFeatureClipboardSupport:
+ #endif
+ 	case kFeatureOpenUrl:
+-	case kFeatureNoQuit:
+ 	case kFeatureKbdMouseSpeed:
+ 	case kFeatureTouchscreen:
+ #ifdef SCUMMVM_NEON
+@@ -196,6 +212,10 @@ bool OSystem_iOS7::hasFeature(Feature f) {
+ #endif
+ 		return true;
+ 
++	case kFeatureNoQuit:
++		// Hosted: EVENT_QUIT must end scummvm_main() instead of showing the launcher.
++		return !iOS7_hosted;
++
+ 	default:
+ 		return ModularGraphicsBackend::hasFeature(f);
+ 	}
+@@ -241,6 +261,8 @@ void OSystem_iOS7::suspendLoop() {
+ 				done = true;
+ 			else if (event.type == kInputApplicationSaveState)
+ 				handleEvent_applicationSaveState();
++			else if (event.type == kInputHostRun && iOS7_hosted && iOS7_hostRunHandler)
++				iOS7_hostRunHandler();   // the host's engine-thread jobs (save listings, state) keep working while paused
+ 		}
+ 		usleep(100000);
+ 	}
+@@ -420,6 +442,20 @@ void iOS7_buildSharedOSystemInstance() {
+ 	OSystem_iOS7::sharedInstance();
+ }
+ 
++void OSystem_iOS7::hostEnsureSavefileManager() {
++	if (!_savefileManager)
++		_savefileManager = new SandboxedSaveFileManager(Common::Path(_chrootBasePath, Common::Path::kNativeSeparator), "/Savegames");
++}
++
++void iOS7_hostEnsureSystem() {
++	if (!g_system)
++		g_system = OSystem_iOS7::sharedInstance();
++}
++
++void iOS7_hostEnsureSavefileManager() {
++	OSystem_iOS7::sharedInstance()->hostEnsureSavefileManager();
++}
++
+ void iOS7_setSafeAreaInsets(int l, int r, int t, int b) {
+ 	ModularGraphicsBackend *sys = dynamic_cast<ModularGraphicsBackend *>(g_system);
+ 	if (!sys) {
+@@ -447,8 +483,10 @@ void iOS7_main(int argc, char **argv) {
+ 	//OSystem_iOS7::migrateApp();
+ 
+ 	Common::String logFilePath = iOS7_getDocumentsDir() + "/scummvm.log";
+-	// Only log to file when not attached to debugger console
+-	FILE *logFile = isatty(STDERR_FILENO) != 1 ? fopen(logFilePath.c_str(), "a") : nullptr;
++	// Only log to file when not attached to debugger console (and, when hosted,
++	// only once per process: later sessions keep writing to the same file).
++	static bool s_logRedirected = false;
++	FILE *logFile = (isatty(STDERR_FILENO) != 1 && !s_logRedirected) ? fopen(logFilePath.c_str(), "a") : nullptr;
+ 	if (logFile != nullptr) {
+ 		// We check for log file size; if it's too big, we rewrite it.
+ 		// This happens only upon app launch
+@@ -470,6 +508,7 @@ void iOS7_main(int argc, char **argv) {
+ 			*stderr = *logFile;
+ 			setbuf(stdout, NULL);
+ 			setbuf(stderr, NULL);
++			s_logRedirected = true;
+ 		}
+ 	}
+ 
+@@ -482,7 +521,7 @@ void iOS7_main(int argc, char **argv) {
+ 	scummvm_main(argc, (const char *const *) argv);
+ 	g_system->quit();       // TODO: Consider removing / replacing this!
+ 
+-	if (logFile != NULL) {
++	if (logFile != NULL && !iOS7_hosted) {
+ 		//*stdout = NULL;
+ 		//*stderr = NULL;
+ 		fclose(logFile);

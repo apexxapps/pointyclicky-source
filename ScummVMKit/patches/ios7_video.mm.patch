@@ -1,0 +1,61 @@
+diff --git a/backends/platform/ios7/ios7_video.mm b/backends/platform/ios7/ios7_video.mm
+index a64f0efe..7b5cdd1e 100644
+--- a/backends/platform/ios7/ios7_video.mm
++++ b/backends/platform/ios7/ios7_video.mm
+@@ -173,6 +173,11 @@ - (void)destroyOpenGLContext {
+ 	_openGLContext = nil;
+ }
+ 
++- (void)makeEngineContextCurrent {
++	if (_openGLContext)
++		[EAGLContext setCurrentContext:_openGLContext];
++}
++
+ - (void)refreshScreen {
+ 	glBindRenderbuffer(GL_RENDERBUFFER, _viewRenderbuffer);
+ 	[_openGLContext presentRenderbuffer:GL_RENDERBUFFER];
+@@ -391,6 +396,7 @@ - (id)initWithFrame:(struct CGRect)frame {
+ #if TARGET_OS_IOS
+ 	_currentOrientation = UIInterfaceOrientationUnknown;
+ 
++	if (!iOS7_hosted) {
+ 	// On-screen control buttons
+ 	UIImage *menuBtnImage = [UIImage imageNamed:@"ic_action_menu"];
+ 	_menuButton = [[UIButton alloc] initWithFrame:CGRectMake(self.frame.size.width - menuBtnImage.size.width, 0, menuBtnImage.size.width, menuBtnImage.size.height)];
+@@ -406,9 +412,12 @@ - (id)initWithFrame:(struct CGRect)frame {
+ 	[_toggleTouchModeButton setAlpha:0.5];
+ 	[_toggleTouchModeButton addTarget:self action:@selector(triggerTouchModeChanged) forControlEvents:UIControlEventTouchUpInside];
+ 	[self addSubview:_toggleTouchModeButton];
++	}
+ #endif
+ 
+-	[self setupGestureRecognizers];
++	// The host app translates its own gestures into events (see ScummVMKit).
++	if (!iOS7_hosted)
++		[self setupGestureRecognizers];
+ 
+ 	if (@available(iOS 14.0, tvOS 14.0, *)) {
+ 		_controllers.push_back([[MouseController alloc] initWithView:self]);
+@@ -485,7 +494,9 @@ - (void)dealloc {
+ - (void)initSurface {
+ 	[self setupRenderBuffer];
+ 
+-	if (_keyboardView == nil) {
++	// Hosted: no soft keyboard. It would take first-responder status whenever a
++	// hardware keyboard is around and resize this view for its accessory bar.
++	if (_keyboardView == nil && !iOS7_hosted) {
+ 		_keyboardView = [[SoftKeyboard alloc] initWithFrame:CGRectZero];
+ 		[_keyboardView setInputDelegate:self];
+ 		[self addSubview:[_keyboardView inputView]];
+@@ -517,6 +528,11 @@ -(void)adjustViewFrameForSafeArea {
+ 	// error: no viable conversion from 'id' to 'UIEdgeInsets'
+ 	// So for now disable this code when compiled with an older SDK, which means it is only
+ 	// available when running on iOS 11+ if it has been compiled on iOS 11+
++	// Hosted: the host decides where the view sits; the whole view is drawable.
++	if (iOS7_hosted) {
++		iOS7_setSafeAreaInsets(0, 0, 0, 0);
++		return;
++	}
+ #ifdef __IPHONE_11_0
+ 	if ( @available(iOS 11, tvOS 11, *) ) {
+ #if TARGET_OS_IOS

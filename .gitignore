@@ -1,0 +1,4 @@
+PointyClicky.xcodeproj/
+ScummVMKit/lib/*.a
+ScummVMKit/lib/android/*.a
+.DS_Store

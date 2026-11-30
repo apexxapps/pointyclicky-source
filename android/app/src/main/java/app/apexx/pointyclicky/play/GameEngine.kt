@@ -1,0 +1,83 @@
+// Twin: GameEngine.swift
+package app.apexx.pointyclicky.play
+
+import android.graphics.Bitmap
+import android.graphics.PointF
+import app.apexx.pointyclicky.hints.GameState
+import app.apexx.pointyclicky.models.DetectedCopy
+import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.Paths
+import java.time.Instant
+
+/** What the touch layer sends to whatever is running the game.
+ *  Points are in the game's own pixel space (320×200 for the classics). */
+enum class PointerButton { Left, Right }
+
+/** A save the engine itself wrote. The library mirrors these so the shelf can say where you left
+ *  off without the engine running. */
+data class EngineSave(val slot: Int, val name: String, val date: Instant?, val playTime: Double, val thumbnail: Bitmap?) {
+    /** The same save under another name (one the library already knew). */
+    fun named(name: String) = copy(name = name)
+}
+
+/** The game in play, behind one interface (iOS's protocol): the play screen never knows which
+ *  engine runs a game. Every call from the main thread; the suspend ones resume there. */
+interface GameEngine {
+    val nativeWidth: Int
+    val nativeHeight: Int
+
+    fun hover(at: PointF)
+    fun click(button: PointerButton, at: PointF)
+    /** Press or release a button without the other half (a held button). */
+    fun press(button: PointerButton, down: Boolean, at: PointF)
+    /** Lets go of every key held down: the game paused or the app left the front. */
+    fun releaseKeys()
+    /** Grim Fandango at one look (0 for any other game): the coat open, something in Manny's
+     *  hand (GrimState's bits). */
+    suspend fun grimState(): Int
+    /** Grim Fandango: puts away what Manny holds (the 1998 game's P). */
+    fun grimPutAway()
+    val canSkip: Boolean
+    fun skip()
+    fun pause(paused: Boolean)
+
+    /** The current frame (palette applied), for the ambient backdrop and save thumbnails. */
+    suspend fun screenshot(): Bitmap?
+
+    /** Where the player is and what they carry, for hints. null when the engine can't say. */
+    val supportsState: Boolean
+    suspend fun captureState(): GameState?
+    /** Just the verb line ("Use monkey with pump"), cheaply, for the hover tick. */
+    suspend fun currentSentence(): String?
+    /** The room the game is in, for every engine (-1: can't say yet). */
+    suspend fun currentRoom(): Int
+
+    /** Saving through the engine's own slots, drawn with our UI. */
+    val supportsSaves: Boolean
+    /** The engine's highest save slot (SaveFiles lays its slots out under it). */
+    val maxSaveSlot: Int
+    suspend fun listSaves(): List<EngineSave>
+    suspend fun canSaveNow(): Boolean
+    suspend fun save(slot: Int, name: String): Boolean
+    /** `force`: past a start screen that switches loading off (Continue at boot, MI2's "Check one"). */
+    suspend fun load(slot: Int, force: Boolean = false): Boolean
+    /** The save the engine booted straight into (a game whose `continue` is at-boot), so
+     *  Continue doesn't load it twice; null otherwise. */
+    val bootSlot: Int?
+
+    /** Starts the engine once its view is on screen (EngineSurface's first layout). */
+    fun start()
+    /** Set when the engine stops by itself (0: the game's own Quit); null while it runs. */
+    val exitCode: Int?
+    /** The play screen is done with it: the session ends (iOS: the engine's deinit). */
+    fun end()
+}
+
+/** Every game runs in ScummVM. One factory so the play screen never needs to know which engine
+ *  a game id maps to. */
+object EngineFactory {
+    fun make(game: Game, continuing: Int? = null, copy: DetectedCopy? = null): GameEngine = ScummVMEngine(game, continuing, copy)
+
+    /** Whether the files are actually there to run. */
+    fun canPlay(game: Game): Boolean = Paths.game(game).exists()
+}

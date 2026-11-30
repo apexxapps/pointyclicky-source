@@ -1,0 +1,16 @@
+diff --git a/gui/dialog.h b/gui/dialog.h
+index bca81a0b..89f6811d 100644
+--- a/gui/dialog.h
++++ b/gui/dialog.h
+@@ -35,6 +35,11 @@ struct Event;
+ 
+ namespace GUI {
+ 
++// PointyClicky: a hosted engine must never block on a modal dialog (the host
++// has no way to show or dismiss it). When set, Dialog::runModal() logs and
++// returns at once with result 1 (kMessageAlt / the "Quit"/"No" button).
++extern bool g_hostSuppressModalDialogs;
++
+ class EventRecorder;
+ 
+ class Widget;

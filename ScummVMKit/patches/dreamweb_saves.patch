@@ -1,0 +1,104 @@
+--- a/engines/dreamweb/dreamweb.h
++++ b/engines/dreamweb/dreamweb.h
+@@ -119,6 +119,16 @@
+ 
+ 	Common::Error loadGameState(int slot) override;
+ 	Common::Error saveGameState(int slot, const Common::String &desc, bool isAutosave = false) override;
++	// PointyClicky: ScummVM's save/load during play, through the game's own
++	// savePosition / doLoad. Saving is allowed in normal play (not watching a
++	// reel, not mid room change, not dead); a load waits for the main loop's
++	// safe point between frames (see dreamweb()).
++	bool canSaveGameStateCurrently(Common::U32String *msg = nullptr) override;
++	bool canLoadGameStateCurrently(Common::U32String *msg = nullptr) override;
++	bool _ptInPlay = false;
++	int _ptLoadSlot = -1;
++	// The save's real file name (DREAMWEB.D03), so ScummVM (and the host) find it.
++	Common::String getSaveStateName(int slot) const override { return getSavegameFilename(slot); }
+ 
+ 	uint8 randomNumber() { return _rnd.getRandomNumber(255); }
+ 
+--- a/engines/dreamweb/metaengine.cpp
++++ b/engines/dreamweb/metaengine.cpp
+@@ -139,6 +139,8 @@
+ bool DreamWeb::DreamWebEngine::hasFeature(EngineFeature f) const {
+ 	switch(f) {
+ 	case kSupportsReturnToLauncher:
++	case kSupportsSavingDuringRuntime:   // PointyClicky (see saveGameState)
++	case kSupportsLoadingDuringRuntime:
+ 		return true;
+ 	case kSupportsSubtitleOptions:
+ 		return _gameDescription->desc.flags & ADGF_CD;
+@@ -255,11 +257,36 @@
+ 
+ namespace DreamWeb {
+ 
++// PointyClicky: in normal play, as the game's own save menu would be.
++bool DreamWebEngine::canSaveGameStateCurrently(Common::U32String *msg) {
++	return _ptInPlay && _vars._watchingTime == 0 && _newLocation == 255 && _vars._manDead == 0;
++}
++
++bool DreamWebEngine::canLoadGameStateCurrently(Common::U32String *msg) {
++	return _ptInPlay;
++}
++
++// A load is carried out at the main loop's safe point (dreamweb()), the way the
++// game's own load menu does it (doLoad).
+ Common::Error DreamWebEngine::loadGameState(int slot) {
++	if (!canLoadGameStateCurrently() || slot < 0)
++		return Common::Error(Common::kUnknownError, "not now");
++	_ptLoadSlot = slot;
+ 	return Common::kNoError;
+ }
+ 
++// Saved at once, as the game's own save menu does (savePosition); the name in the
++// game's format (a marker byte, then up to 16 characters), so its menu shows it too.
+ Common::Error DreamWebEngine::saveGameState(int slot, const Common::String &desc, bool isAutosave) {
++	if (!canSaveGameStateCurrently() || slot < 0)
++		return Common::Error(Common::kUnknownError, "not now");
++	char name[17];
++	memset(name, 0, sizeof(name));
++	name[0] = 2;
++	Common::strlcpy(name + 1, desc.c_str(), 16);
++	if (slot < 21)
++		memcpy(&_saveNames[17 * slot], name, 17);
++	savePosition(slot, name);
+ 	return Common::kNoError;
+ }
+ 
+--- a/engines/dreamweb/stubs.cpp
++++ b/engines/dreamweb/stubs.cpp
+@@ -673,9 +673,12 @@
+ 		}
+ 
+ 		// main loop
++		_ptInPlay = true;   // PointyClicky: saving and loading from outside are possible from here
+ 		while (true) {
+-			if (_quitRequested)
++			if (_quitRequested) {
++				_ptInPlay = false;
+ 				return;
++			}
+ 
+ 			screenUpdate();
+ 
+@@ -717,9 +720,20 @@
+ 					startup();
+ 					_commandType = 255;
+ 					workToScreenM();
++				}
++
++				// PointyClicky: a load asked for from outside, at this safe point
++				// between frames, the way the game's own load menu finishes one.
++				if (_ptLoadSlot >= 0) {
++					int slot = _ptLoadSlot;
++					_ptLoadSlot = -1;
++					clearBeforeLoad();
++					doLoad(slot);
++					_commandType = 255;
+ 				}
+ 			}
+ 		}
++		_ptInPlay = false;
+ 
+ 		// "gameOver"
+ 		clearBeforeLoad();

@@ -1,0 +1,20 @@
+{
+  "accent" : "#3EBF50",
+  "accentDark" : "#175920",
+  "background" : "#16140C",
+  "bad" : "#EF5F5F",
+  "dim" : "#726B56",
+  "edgeDark" : "#0A0805",
+  "edgeLight" : "#72684A",
+  "extra" : "#E46BC2",
+  "game" : "queen",
+  "good" : "#7BD66B",
+  "info" : "#D861C8",
+  "infoDark" : "#7F3975",
+  "mood" : "derived from the cover; tune by hand",
+  "muted" : "#B7AF96",
+  "panel" : "#2B2619",
+  "raised" : "#443E2A",
+  "text" : "#F3E9D2",
+  "textOnAccent" : "#D9CDB0"
+}

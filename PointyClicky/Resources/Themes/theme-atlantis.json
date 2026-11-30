@@ -1,0 +1,20 @@
+{
+  "game": "atlantis",
+  "mood": "Lamplit brown and brass: the verb panel's wood, the sentence line's cyan, a highlight the colour of old gold.",
+  "background": "#140F08",
+  "panel": "#2E2412",
+  "raised": "#4A3A1E",
+  "edgeLight": "#7E6436",
+  "edgeDark": "#080502",
+  "text": "#F2E4C0",
+  "textOnAccent": "#2A1E08",
+  "muted": "#A89468",
+  "dim": "#6C5C3C",
+  "accent": "#E2B64A",
+  "accentDark": "#9C7220",
+  "info": "#4CCFC9",
+  "infoDark": "#1C7A78",
+  "good": "#C4D848",
+  "bad": "#E05A4A",
+  "extra": "#C87AB0"
+}

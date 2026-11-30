@@ -1,0 +1,217 @@
+// Android: play/PlaySession.kt (android/app/src/main/java/app/apexx/pointyclicky/)
+import SwiftUI
+
+/// Owns one play screen's engine, journal and hints, and the two things
+/// every part of the screen must agree on: whether the game is paused, and
+/// how a save or load is done. Built lazily so that constructing the view
+/// costs nothing (see PlayView.init).
+@MainActor @Observable
+final class PlaySession {
+    @ObservationIgnored let game: Game
+    @ObservationIgnored let slot: Int?  // the save to load at boot (Continue), nil for a fresh start
+    /// The copy on this device as ScummVM identified it (MT-32 sound asks).
+    @ObservationIgnored let copy: DetectedCopy?
+    init(game: Game, slot: Int?, copy: DetectedCopy? = nil) { self.game = game; self.slot = slot; self.copy = copy }
+    @ObservationIgnored lazy var engine: any GameEngine = EngineFactory.make(for: game, continuing: slot, copy: copy)
+    // Continue picks the journal up where it was; a fresh start wipes it.
+    @ObservationIgnored lazy var recorder = Recorder(game: game.id, fresh: slot == nil)
+    @ObservationIgnored lazy var hints: HintMatcher? = HintBook.load(for: game.id).map { HintMatcher(book: $0, recorder: recorder) }
+    @ObservationIgnored lazy var nudgeAI = NudgeAI()
+
+    // MARK: Play time
+
+    /// Time played not yet banked in the library. Only playing counts: the clock
+    /// stops while paused (the pause menu, a sheet, the guide, the app away) and
+    /// starts again on resume (15 Nov 2026: paused and background time
+    /// had been counted as played).
+    @ObservationIgnored private var clock = Stopwatch()
+    /// Opened at: a save written after this, with no journal of its own yet, was
+    /// made in this session from the game's own menu.
+    @ObservationIgnored private let opened = Date.now
+    /// An app save is being written (its journal follows in `write`).
+    @ObservationIgnored private var writing = false
+
+    /// Adds this session's time to the library (quit, leaving the app, an
+    /// engine stop), and to this playthrough's clock (Recorder.runNow).
+    func bankTime(_ library: Library) {
+        library.recordSession(game, duration: clock.elapsed)
+        clock.reset()
+        recorder.bankRun()
+    }
+
+    // MARK: Calm (every save waits for it)
+
+    /// One rule for every save (9 Nov 2026): is the game calm right now
+    /// (the engine says it can save)? Then save at once. If not, wait until it
+    /// is, then save. Same for every game. The play screen notes the engine's
+    /// answer on its two-second watch; a save asks the engine afresh.
+    @ObservationIgnored private var calm = false
+    func noteCanSave(_ can: Bool) { calm = can }
+
+    /// Calm at the last look (no waiting).
+    var isCalm: Bool { calm }
+
+    /// Calm now? True at once. Otherwise asks again twice a second, up to `maxWait` seconds.
+    func waitForCalm(maxWait: TimeInterval) async -> Bool {
+        let start = Date.now
+        while true {
+            noteCanSave(await engine.canSaveNow())
+            if isCalm { return true }
+            if Date.now.timeIntervalSince(start) >= maxWait { return false }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
+    // MARK: Pause
+
+    /// The player's pause: a menu, a sheet or the hint screen is up, or the
+    /// app has left the front. The engine itself is paused only here.
+    private(set) var paused = false
+    /// Work that needs the engine running under a pause (a kept moment saved
+    /// under the menu, a Rewind load, the last save and listing on quit).
+    @ObservationIgnored private var holds = 0
+
+    private func apply() { engine.pause(paused && holds == 0) }
+
+    /// Held keys (Grim's walking) go first: Manny never walks on under a menu,
+    /// a sheet, or while the app is away (the engine may stay awake to save).
+    func pause() { engine.releaseKeys(); paused = true; clock.stop(); recorder.clock(running: false); apply() }
+    func resume() { paused = false; clock.start(); recorder.clock(running: true); apply() }
+
+    /// Runs `work` with the engine awake, whatever the pause says, then puts it back.
+    func running<T>(_ work: () async -> T) async -> T {
+        holds += 1; apply()
+        let result = await work()
+        holds -= 1; apply()
+        return result
+    }
+
+    /// Pauses for the player at once, but lets the engine finish `work`
+    /// first (the resume point written as the menu opens).
+    func pause(after work: @escaping () async -> Void) {
+        holds += 1
+        pause()
+        Task { await work(); holds -= 1; apply() }
+    }
+
+    enum SaveResult: Equatable {
+        case saved(slot: Int)
+        /// Never calm within the wait: nothing written.
+        case notCalm
+        /// Calm, but no slot or the engine refused.
+        case failed
+    }
+
+    /// Every save goes this way: quicksave, a kept moment, the autosaves and
+    /// the sign-off. The calm rule (see above): calm now, save; if not, wait
+    /// up to `wait` seconds for calm (`settling` is told first, for a notice),
+    /// then save; 0 means only if calm now. Then the slot: the next of the
+    /// kind's five (autosave, quicksave), or the lowest free kept slot; the
+    /// name (`name` overrides the kind's own); the save; and the tidy of
+    /// older saves of its kind. Callers only say what happened.
+    func save(_ kind: SaveFiles.Kind, wait: TimeInterval, library: Library, name: String? = nil,
+              settling: () -> Void = {}) async -> SaveResult {
+        // A game that saves from its own menu is never saved by the app, not
+        // even an autosave (Sierra's engine would allow it; unproven there).
+        guard !library.savesInOwnMenu(game) else { return .failed }
+        let calmNow = await engine.canSaveNow()
+        noteCanSave(calmNow)
+        if !calmNow {
+            guard wait > 0 else { return .notCalm }
+            settling()
+            guard await waitForCalm(maxWait: wait) else { return .notCalm }
+        }
+        let slot = kind == .kept ? library.freeKeptSlot(for: game) : library.nextSlot(kind, for: game)
+        guard let slot else { return .failed }
+        let name = name ?? {
+            switch kind {
+            case .quick: "\(SaveFiles.quickName) · \(UIDevice.current.model) · \(Date.now.formatted(date: .omitted, time: .shortened))"
+            case .kept: SaveFiles.keptName
+            case .auto: SaveFiles.autoName
+            }
+        }()
+        guard await write(slot: slot, name: name, library: library) else { return .failed }
+        library.tidy(kind, for: game)
+        return .saved(slot: slot)
+    }
+
+    /// The write itself. The bridge answers once the file is on disk, so the
+    /// rest follows at once: the picture, the journal copied beside the save
+    /// (iCloud is told), then the library's list catches up.
+    private func write(slot: Int, name: String, library: Library) async -> Bool {
+        writing = true
+        defer { writing = false }
+        guard await engine.save(slot: slot, name: name) else { return false }
+        library.noteName(name, slot: slot, of: game)
+        // Our own picture of the moment, for engines that keep none in the save.
+        if let image = await engine.screenshot(), let data = image.pngData() {
+            try? FileManager.default.createDirectory(at: Paths.saves(for: game), withIntermediateDirectories: true)
+            try? data.write(to: SaveFiles.picture(slot: slot, game: game), options: .atomic)
+        }
+        library.journalSaved(game, slot: slot, run: recorder.runNow())
+        if engine.supportsSaves { library.syncSaves(game, with: await engine.listSaves()) }
+        return true
+    }
+
+    /// A save the game wrote from its own menu (no app save, so no journal
+    /// copied): seen on the play screen's two-second watch, it gets the live
+    /// journal now, which is that moment's within a tick. Only saves written in
+    /// this session whose journal is missing or older than the save itself.
+    func noteOwnSaves(library: Library) {
+        guard !writing else { return }      // the app's own save copies its journal itself
+        let fm = FileManager.default, root = Paths.root(for: game)
+        func modified(_ url: URL) -> Date? { (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
+        for (slot, file) in SaveFiles.files(for: game) {
+            guard let written = modified(file), written > opened else { continue }
+            let journal = root.appendingPathComponent(SaveFiles.journal(slot))
+            if fm.fileExists(atPath: journal.path), let kept = modified(journal), kept >= written.addingTimeInterval(-2) { continue }
+            NSLog("saves: %@ slot %d was saved from the game's own menu; its journal follows", game.id, slot)
+            library.journalSaved(game, slot: slot, run: recorder.runNow())
+        }
+    }
+
+    /// Every load goes this way (Continue, quickload, Rewind): the
+    /// save's journal becomes the live one; a save without one starts the
+    /// journal again. `verify` (Continue) also waits for the scene to change,
+    /// since a load can be accepted and still not take; engines that can't
+    /// report a room are trusted. `force`: load past a start screen that
+    /// switches loading off (MI2's "Check one").
+    func load(slot: Int, force: Bool = false, verify: Bool = false, library: Library) async -> Bool {
+        // An engine that booted straight into this save (Steel Sky) has loaded it already.
+        if engine.bootSlot == slot, force {
+            if library.journalLoaded(game, slot: slot) { recorder.reload() } else { recorder.reset(fromStart: false) }
+            return true
+        }
+        if verify, game.continueMode == .afterSkip {
+            engine.skip(); try? await Task.sleep(for: .milliseconds(1500))
+            engine.skip(); try? await Task.sleep(for: .milliseconds(1500))
+        }
+        let before = verify ? (await engine.captureState()?.room ?? -1) : -1
+        var ok = await engine.load(slot: slot, force: force)
+        // Simon the Sorcerer refuses a load during its intro and cutscenes, as the
+        // original's own quick load did: get past it (Skip) and ask again.
+        var tries = 0
+        while !ok, verify, game.continueMode == .whenAllowed, tries < 10 {
+            tries += 1
+            engine.skip()
+            try? await Task.sleep(for: .milliseconds(2500))
+            ok = await engine.load(slot: slot)
+        }
+        guard ok else { return false }
+        if verify, engine.supportsState {
+            // It took if the scene changed, or (a save made in the very room the
+            // game boots into) the game is in the room that save's journal recorded.
+            let saved = Journal.load(game: game.id, slot: slot)?.lastRoom ?? -1
+            let asked = Date.now
+            var moved = false
+            while !moved, Date.now.timeIntervalSince(asked) < 6 {
+                try? await Task.sleep(for: .milliseconds(250))
+                if let room = await engine.captureState()?.room, room > 0,
+                   room != before || (room == saved && Date.now.timeIntervalSince(asked) > 1) { moved = true }
+            }
+            guard moved else { return false }
+        }
+        if library.journalLoaded(game, slot: slot) { recorder.reload() } else { recorder.reset(fromStart: false) }
+        return true
+    }
+}

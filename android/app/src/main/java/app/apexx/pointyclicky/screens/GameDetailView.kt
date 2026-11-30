@@ -1,0 +1,359 @@
+// Twin: GameDetailView.swift
+package app.apexx.pointyclicky.screens
+
+import app.apexx.pointyclicky.app.AppWork
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import app.apexx.pointyclicky.app.DevArgs
+import app.apexx.pointyclicky.components.BestVersionNote
+import app.apexx.pointyclicky.components.ConfirmDialog
+import app.apexx.pointyclicky.components.ContinueButton
+import app.apexx.pointyclicky.components.ExperimentalBadge
+import app.apexx.pointyclicky.components.InstallBar
+import app.apexx.pointyclicky.components.Overlay
+import app.apexx.pointyclicky.components.PixelBadge
+import app.apexx.pointyclicky.components.PixelButton
+import app.apexx.pointyclicky.components.PixelButtonStyle
+import app.apexx.pointyclicky.components.PixelDialog
+import app.apexx.pointyclicky.components.PlayStats
+import app.apexx.pointyclicky.components.ProgressLine
+import app.apexx.pointyclicky.components.ReadyToPlay
+import app.apexx.pointyclicky.components.SaveCard
+import app.apexx.pointyclicky.components.SectionHeader
+import app.apexx.pointyclicky.components.SizeLine
+import app.apexx.pointyclicky.components.SizeWords
+import app.apexx.pointyclicky.components.UntrackedNote
+import app.apexx.pointyclicky.components.UpgradeNotice
+import app.apexx.pointyclicky.components.WeAddNote
+import app.apexx.pointyclicky.components.WhatMakesItBest
+import app.apexx.pointyclicky.components.YourVersionNote
+import app.apexx.pointyclicky.design.Edges
+import app.apexx.pointyclicky.design.LocalTheme
+import app.apexx.pointyclicky.design.PixelFace
+import app.apexx.pointyclicky.design.PixelGap
+import app.apexx.pointyclicky.design.PixelHStack
+import app.apexx.pointyclicky.design.PixelImage
+import app.apexx.pointyclicky.design.PixelRule
+import app.apexx.pointyclicky.design.PixelText
+import app.apexx.pointyclicky.design.PixelVStack
+import app.apexx.pointyclicky.design.Space
+import app.apexx.pointyclicky.design.pad
+import app.apexx.pointyclicky.design.pixelPanel
+import app.apexx.pointyclicky.design.pixelShadow
+import app.apexx.pointyclicky.hints.HintBook
+import app.apexx.pointyclicky.models.Edition
+import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.GameSource
+import app.apexx.pointyclicky.models.InstallOrigin
+import app.apexx.pointyclicky.models.Installs
+import app.apexx.pointyclicky.models.LocalLibrary
+import app.apexx.pointyclicky.models.SaveFiles
+import app.apexx.pointyclicky.models.Toast
+import app.apexx.pointyclicky.models.standing
+import app.apexx.pointyclicky.services.Extras
+import app.apexx.pointyclicky.services.GOGAccount
+import app.apexx.pointyclicky.services.Installer
+import app.apexx.pointyclicky.services.OldSaves
+import app.apexx.pointyclicky.services.StorePrices
+import app.apexx.pointyclicky.services.Upgrades
+import app.apexx.pointyclicky.services.downloadBytes
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** The one dialog open over the page, if any: two can never be open at once. */
+private enum class Dialog { Remove, Reset, StartAgain, BringBack, Readme, GogGuide, WhyBest }
+
+/** Where the player is with this game: not here (how to get it), here and not started, in play. */
+private enum class Phase { NotHere, Here, InPlay }
+
+/** One game: what it is, what to do next, and your saves. */
+@Composable
+fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
+    val theme = LocalTheme.current; val library = LocalLibrary.current
+    val scope = rememberCoroutineScope()
+    var dialog by rememberSaveable { mutableStateOf<Dialog?>(null) }
+    var showAllSaves by rememberSaveable { mutableStateOf(false) }
+    var showEarlier by rememberSaveable { mutableStateOf(false) }
+    /** The "Ready to play!" moment, shown once as an install lands while the page is open. */
+    var ready by remember { mutableStateOf(false) }
+
+    val phase = if (!library.isOnDevice(game)) Phase.NotHere else if (library.started(game)) Phase.InPlay else Phase.Here
+    val onDevice = phase != Phase.NotHere
+    val comingIn = Installs.stage[game.id] != null
+    // "I have the files": the picker (Twin's mapping: SAF, read through the ContentResolver).
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) AppWork.launch("import") { Installer.importItem(uri, library) }
+    }
+    val addFiles = { picker.launch(arrayOf("*/*")) }
+
+    LaunchedEffect(game.id) {
+        library.refreshSaves(game)      // a save copied in shows up here, unplayed
+        StorePrices.refresh(game)
+        if (GOGAccount.owns(game)) GOGAccount.pick(game)     // can it come straight from GOG?
+    }
+    // An install landed while the page was open, by any route: the moment.
+    LaunchedEffect(game.id) {
+        var was = library.isOnDevice(game)
+        snapshotFlow { library.isOnDevice(game) }.collect { now ->
+            if (!was && now) {
+                ready = true
+                delay(400)      // view-only: the page says it; the shelf's "… is ready" toast would say it twice
+                if (Toast.readyGame == game.id) Toast.clear()
+            }
+            was = now
+        }
+    }
+    LaunchedEffect(Unit) {                                       // dev: open the guide, the readme or the note
+        if (DevArgs.has("-gog")) dialog = Dialog.GogGuide
+        if (DevArgs.has("-readme")) dialog = Dialog.Readme
+        if (DevArgs.has("-whats-best")) dialog = Dialog.WhyBest
+        if (DevArgs.has("-ready")) ready = true
+    }
+
+    val upgrade = Upgrades.offer(game, library)
+    val oldSaves = run { library.saves(game); OldSaves.newestMoved(game) }     // re-read when the saves change
+
+    Box(Modifier.fillMaxSize()) {
+        val scroll = rememberScrollState()
+        Box(Modifier.then(if (dialog != null) Modifier.clearAndSetSemantics {} else Modifier)) {
+            PixelVStack(Modifier.fillMaxWidth().verticalScroll(scroll).pad(Edges.Horizontal, Space.screen).pad(Edges.Top, Space.header),
+                alignment = Alignment.Start, spacing = Space.screen) {
+                PixelHStack(alignment = Alignment.Top, spacing = Space.panel) {
+                    PixelImage(game.cover, Modifier.pixelShadow(depth = 2f))
+                    PixelVStack(Modifier.weight(1f), alignment = Alignment.Start, spacing = Space.tight) {
+                        PixelText(game.title.uppercase(), face = PixelFace.Display, color = theme.cream)
+                        PixelText("${game.developer}, ${game.year}", face = PixelFace.Small, color = theme.muted)
+                        Badges(game, onDevice)
+                        if (onDevice) { ProgressLine(game); PlayStats(game); UntrackedNote(game) }
+                    }
+                }
+                // The box's story until you start; then your own (Your last moment) takes its place.
+                if (phase != Phase.InPlay) Story(game)
+                when {
+                    comingIn -> InstallBar(game)
+                    onDevice -> PlayActions(game, play, ready, { ready = false }, showEarlier, { showEarlier = !showEarlier },
+                        showAllSaves, { showAllSaves = !showAllSaves }) { dialog = Dialog.StartAgain }
+                    else -> GetActions(game, addFiles) { dialog = Dialog.GogGuide }
+                }
+                // A better copy than this one, by a route the player has: quiet, under the button.
+                if (upgrade != null && !comingIn) UpgradeNotice(upgrade, game, "A better copy is ready") {
+                    AppWork.launch("upgrade") { Upgrades.start(upgrade, game, library) }
+                }
+                if (onDevice) Version(game, true, oldSaves?.second?.edition, { dialog = Dialog.WhyBest }) { dialog = Dialog.BringBack }
+                // A freeware game's licence travels with it: its readme, readable here.
+                if (game.readme != null) PixelButton("Readme and licence", icon = "external", style = PixelButtonStyle.Ghost) { dialog = Dialog.Readme }
+                if (!onDevice) Version(game, false, null, { dialog = Dialog.WhyBest }) {}
+                if (onDevice) {
+                    // Two ways out, side by side: back to the start, or off the device.
+                    PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
+                        if (phase == Phase.InPlay) PixelButton("Reset progress", Modifier.weight(1f), icon = "clock", style = PixelButtonStyle.Ghost, fullWidth = true) { dialog = Dialog.Reset }
+                        PixelButton("Remove game", Modifier.weight(1f), icon = "trash", style = PixelButtonStyle.Ghost, fullWidth = true) { dialog = Dialog.Remove }
+                    }
+                    if (library.canUndoReset(game))
+                        PixelButton("Bring back the saves you reset", icon = "clock", style = PixelButtonStyle.Ghost, fullWidth = true) { library.undoReset(game) }
+                }
+                PixelGap(Space.screen)
+            }
+        }
+        dialog?.let { which -> DialogOver(game, which, oldSaves?.second?.edition, play) { dialog = null } }
+    }
+}
+
+@Composable
+private fun Badges(game: Game, onDevice: Boolean) {
+    val theme = LocalTheme.current; val library = LocalLibrary.current
+    PixelHStack(spacing = Space.tight) {
+        if (game.experimental) ExperimentalBadge()
+        if (game.hours.isNotEmpty()) PixelBadge(game.hours, color = theme.raised, ink = theme.cream)
+        if (onDevice) library.features(game).forEach { PixelBadge(it.raw, color = theme.cyanDark, ink = theme.cream) }
+        else if (game.hasVoice) PixelBadge("Voice", color = theme.raised, ink = theme.cream)
+        // What PointyClicky brings: a Master Walkthrough behind the hint button.
+        if (HintBook.exists(game.id)) PixelBadge("Hints", color = theme.cyan)
+    }
+}
+
+/** The blurb as the back of the box: a panel with the game's colour along the top. */
+@Composable
+private fun Story(game: Game) {
+    val theme = LocalTheme.current
+    PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
+        SectionHeader("The story")
+        Box(Modifier.fillMaxWidth().pixelPanel(fill = theme.panel)) {
+            PixelText(game.synopsis, Modifier.fillMaxWidth().pad(Space.panel), color = theme.cream)
+            PixelRule(game.accentColor, Modifier.pad(Edges.Horizontal, Space.line))
+        }
+    }
+}
+
+/** Here: Continue or Play, your last moment, the earlier ones, a new game. */
+@Composable
+private fun PlayActions(
+    game: Game, play: (Game, Int?) -> Unit, ready: Boolean, readyDone: () -> Unit, showEarlier: Boolean, toggleEarlier: () -> Unit,
+    showAll: Boolean, toggleAll: () -> Unit, startAgain: () -> Unit,
+) {
+    val theme = LocalTheme.current; val library = LocalLibrary.current
+    PixelVStack(Modifier.fillMaxWidth(), spacing = Space.row) {
+        if (ready) ReadyToPlay(readyDone)
+        val current = library.continueSave(game)
+        ContinueButton(game, play)
+        // Where Continue picks up, joined to the button: the same moment, not another save to choose.
+        if (!library.savesInOwnMenu(game) && current != null && (current.story?.placeLine != null || current.story?.line != null)) {
+            SaveCard(current, "YOUR LAST MOMENT", Modifier.fillMaxWidth().pixelPanel(fill = theme.raised).pad(Space.row),
+                showsPercent = false, showsWhen = false)
+        }
+        // Earlier moments: one quiet Rewind link; the save cards only once it's opened.
+        val here = library.newestSlot(game)
+        val slots = if (library.savesInOwnMenu(game)) emptyList() else library.moments(game).filter { it.slot != here }
+        PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
+            if (library.savesInOwnMenu(game)) {
+                PixelText(if (library.canContinue(game)) "This game saves from its own menu. Continue opens your latest save."
+                    else "This game saves from its own menu: load your saves from there once it's running.", face = PixelFace.Small, color = theme.muted)
+            } else if (slots.isNotEmpty()) {
+                PixelButton(if (showEarlier) "Hide" else "Rewind", icon = "clock", trailing = if (showEarlier) null else "chevron-right",
+                    style = PixelButtonStyle.Ghost, fullWidth = true, action = toggleEarlier)
+                if (showEarlier) {
+                    if (Edition.mismatch(game))
+                        PixelText("These saves were made with a different copy of the game, so some may not load.", face = PixelFace.Small, color = theme.red)
+                    (if (showAll) slots else slots.take(5)).forEach { save ->
+                        SaveCard(save, SaveFiles.label(save.kind).uppercase(), Modifier.fillMaxWidth().pixelPanel(fill = theme.panel).pad(Space.row),
+                            picture = library.picture(save), showsPicture = true) { play(game, save.slot) }
+                    }
+                    if (slots.size > 5)
+                        PixelButton(if (showAll) "Show fewer" else "Show all ${slots.size} moments", style = PixelButtonStyle.Ghost, fullWidth = true, action = toggleAll)
+                }
+            }
+        }
+        if (current != null) PixelButton("Start a new game", style = PixelButtonStyle.Ghost, fullWidth = true, action = startAgain)
+    }
+}
+
+/** Not here: the ways to get it (free, from a shop or GOG, the private collection, your own files). */
+@Composable
+private fun GetActions(game: Game, addFiles: () -> Unit, buy: () -> Unit) {
+    val theme = LocalTheme.current; val library = LocalLibrary.current
+    val scope = rememberCoroutineScope()
+    val source = game.source
+    @Composable fun privateDownload() {
+        val grant = Extras.grant
+        if (Extras.offers(game) && grant != null)
+            PixelButton(grant.button, icon = "download", style = PixelButtonStyle.Download, fullWidth = true, caps = true) {
+                AppWork.launch("private download") { Installer.downloadPrivate(game, library) }
+            }
+    }
+    when {
+        game.isFree -> PixelVStack(Modifier.fillMaxWidth(), spacing = Space.tight) {
+            PixelButton("Free download", icon = "download", style = PixelButtonStyle.Download, fullWidth = true, big = true) {
+                AppWork.launch("download") { Installer.download(game, library) }
+            }
+            SizeLine(game.downloadBytes(InstallOrigin.Route.Free))
+        }
+        source is GameSource.Shop -> PixelVStack(Modifier.fillMaxWidth(), spacing = Space.row) {
+            // What GOG sells is the best version: its button wears the star (13 Nov 2026).
+            val gogIsBest = game.versions?.gogBest != null
+            if (GOGAccount.canInstall(game)) {
+                LaunchedEffect(game.id) { GOGAccount.measure(game) }     // the line below waits for GOG's own count
+                PixelButton("Install from GOG", icon = "download", trailing = if (gogIsBest) "star" else null, style = PixelButtonStyle.Primary, fullWidth = true, big = true) {
+                    AppWork.launch("GOG install") { GOGAccount.install(game, library) }
+                }
+                SizeLine(game.downloadBytes(InstallOrigin.Route.Gog), SizeWords.From("From your GOG library"))
+            } else {
+                PixelButton("Buy from ${source.store}", icon = "external", trailing = if (source.store == "GOG" && gogIsBest) "star" else null,
+                    detail = StorePrices.price(game), style = PixelButtonStyle.Primary, fullWidth = true, big = true, action = buy)
+            }
+            privateDownload()
+            PixelButton("I have the files", icon = "folder", style = PixelButtonStyle.Secondary, fullWidth = true, action = addFiles)
+            PixelText(game.buyNote.ifEmpty { "Already own it? Bring ${source.store}'s installer for Mac, Windows or Linux, a zip or your CD's files, and PointyClicky sets it up." },
+                face = PixelFace.Small, color = theme.muted)
+        }
+        source is GameSource.Unavailable -> PixelVStack(Modifier.fillMaxWidth(), spacing = Space.row) {
+            privateDownload()
+            PixelButton("I have the files", icon = "folder", style = PixelButtonStyle.Primary, fullWidth = true, big = true, action = addFiles)
+            PixelText(game.buyNote.ifEmpty { "Not on sale anywhere at the moment, because the rights are in limbo. If you have the CD, bring its files and PointyClicky sets it up." },
+                face = PixelFace.Small, color = theme.muted)
+        }
+    }
+}
+
+/** Your version: which copy this is and what it lacks, the best version and where to get it, and
+ *  what we add on top. Facts about versions, never a pitch. */
+@Composable
+private fun Version(game: Game, onDevice: Boolean, oldEdition: String?, why: () -> Unit, bringBack: () -> Unit) {
+    val library = LocalLibrary.current
+    val copy = if (onDevice) library.copy(game) else null
+    val edition = if (onDevice) library.edition(game) else null
+    val showBest = edition?.best != true
+    val adds = game.adds(edition, onDevice)
+    if (copy == null && !(showBest && game.bestNote != null) && adds.isEmpty() && oldEdition == null) return
+    PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
+        SectionHeader(if (onDevice) "Your version" else "Which version is best?")
+        PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.row) {
+            if (copy != null) YourVersionNote(game, copy, library.standing(game), onWhy = if (game.why == null) null else why)
+            if (showBest) game.bestNote?.let { BestVersionNote(it, lead = onDevice) }
+            if (adds.isNotEmpty()) WeAddNote(adds)
+            if (onDevice && oldEdition != null)
+                PixelButton("Bring back your $oldEdition saves", icon = "clock", style = PixelButtonStyle.Ghost, fullWidth = true, action = bringBack)
+        }
+    }
+}
+
+/** The dialog over the page; each closes by setting `dialog` back to null. */
+@Composable
+private fun DialogOver(game: Game, which: Dialog, oldEdition: String?, play: (Game, Int?) -> Unit, close: () -> Unit) {
+    val theme = LocalTheme.current; val library = LocalLibrary.current
+    val scope = rememberCoroutineScope()
+    when (which) {
+        Dialog.GogGuide -> (game.source as? GameSource.Shop)?.let { shop ->
+            GOGGuide(game, shop.store, shop.url, StorePrices.price(game), playNow = { close(); play(game, null) }, close = close)
+        }
+        Dialog.WhyBest -> WhatMakesItBest(game, close)
+        Dialog.Readme -> game.readme?.let { readme ->
+            Overlay {
+                PixelDialog("Readme", footer = { PixelButton("Close", style = PixelButtonStyle.Secondary, fullWidth = true, action = close) }) {
+                    PixelText(readme, face = PixelFace.Small, color = theme.cream)
+                }
+            }
+        }
+        Dialog.StartAgain -> ConfirmDialog(
+            "Start again?",
+            if (library.savesInOwnMenu(game)) "${game.shortTitle} starts from the top. Every save you have is kept, in the game's own menu."
+            else "${game.shortTitle} starts from the top. Every save you have is kept, and where you are now stays here as a kept moment to come back to.",
+            keep = "Not now", deed = "Start again", icon = "play", cancel = close,
+        ) { close(); library.startNewGame(game); play(game, null) }
+        Dialog.Reset -> ConfirmDialog(
+            "Reset ${game.shortTitle}?",
+            "Every save goes and the game starts from the top next time. Changed your mind? You can bring them back for a week, until you save again.",
+            deed = "Reset", icon = "clock", cancel = close,
+        ) { library.resetProgress(game); close() }
+        Dialog.BringBack -> if (oldEdition != null) ConfirmDialog(
+            "Bring them back?",
+            "Your $oldEdition saves go back in place, and the saves there now are kept aside. They were made with another copy of ${game.shortTitle}, so some may not load in this one.",
+            keep = "Not now", deed = "Bring back", icon = "clock", cancel = close,
+        ) {
+            OldSaves.bringBack(game, library.edition(game)?.name ?: "newer copy")
+            close()
+            AppWork.launch("saves brought back") { library.refreshSaves() }
+        }
+        Dialog.Remove -> ConfirmDialog(
+            "Remove ${game.shortTitle}?",
+            "The game files go from this device and it leaves the library. Your saves stay, for when it comes back.",
+            deed = "Remove", icon = "trash", cancel = close,
+        ) { library.removeFromDevice(game); close() }
+    }
+}

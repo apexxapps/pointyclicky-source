@@ -1,0 +1,10 @@
+--- a/engines/agos/agos.h
++++ b/engines/agos/agos.h
+@@ -238,6 +238,7 @@
+ #endif
+ 
+ class AGOSEngine : public Engine {
++	friend struct PtRoomProbe; // PointyClicky: read-only room probe (pt_room.cpp)
+ protected:
+ 	// List of Simon 1 DOS floppy SFX which use rhythm notes.
+ 	static const byte SIMON1_RHYTHM_SFX[];

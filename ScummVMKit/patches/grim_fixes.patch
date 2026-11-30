@@ -1,0 +1,236 @@
+grim_fixes.patch (PointyClicky, 17 Nov 2026): Grim Fandango's known bugs that reproduce on our
+copy (the 1998 English CD with the 1.01 update) and our build, fixed in our build only
+(docs/excellent/grim.md has the triage, the evidence and what was left). Both are ScummVM's own
+fixes made after 2026.4.0, brought back to it:
+ - bugs.scummvm.org #11818 (ScummVM f87be13f, 43da409c, 90c2bd1a): a costume's colormap stays on
+   the costume below it (Manny's Thunder Boy suit black or orange until the next scene).
+ - bugs.scummvm.org #13047 (ScummVM c8dea40e): a line's volume and pan from the game's scripts
+   (every line was played at full volume, centred: Glottis yelling over Nick, Hector's last words).
+Applies after the other patches (grim_mouse.patch and grim_edition.patch touch actor.cpp/.h).
+
+diff -ruN a/engines/grim/actor.cpp b/engines/grim/actor.cpp
+--- a/engines/grim/actor.cpp
++++ b/engines/grim/actor.cpp
+@@ -1155,7 +1155,7 @@
+ 		return Math::Angle::arcTangent2(-dpos.x(), dpos.y());
+ }
+ 
+-void Actor::sayLine(const char *msgId, bool background, float x, float y) {
++void Actor::sayLine(const char *msgId, bool background, float x, float y, int volume, int pan) {
+ 	assert(msgId);
+ 
+ 	if (msgId[0] == 0) {
+@@ -1206,7 +1206,9 @@
+ 		if (g_grim->getGameType() == GType_GRIM && getCurrentCostume()) {
+ 			_talkDelay = 500;
+ 		}
+-		g_sound->startVoice(_talkSoundName.c_str());
++		// PointyClicky (grim_fixes.patch): the SayLine table's volume and pan, as ScummVM's
++		// c8dea40e after 2026.4.0 (bugs.scummvm.org #13047); every line played at full volume.
++		g_sound->startVoice(_talkSoundName.c_str(), volume, pan);
+ 	}
+ 
+ 	// If the actor is clearly not visible then don't try to play the lip sync
+diff -ruN a/engines/grim/actor.h b/engines/grim/actor.h
+--- a/engines/grim/actor.h
++++ b/engines/grim/actor.h
+@@ -449,10 +449,12 @@
+ 	 *
+ 	 * @param msgId The id of the message to say.
+ 	 * @param background ?? actual meaning unknown yet.
++	 * @param volume The voice volume (0-127), the SayLine table's volume.
++	 * @param pan The voice pan (0-127), the SayLine table's pan.
+ 	 * @see isTalking
+ 	 * @see shutUp
+ 	 */
+-	void sayLine(const char *msgId, bool background, float x, float y);
++	void sayLine(const char *msgId, bool background, float x, float y, int volume, int pan);
+ 	// When we clean all text objects we don't want the actors to clean their
+ 	// objects again since they're already freed
+ 	void lineCleanup();
+diff -ruN a/engines/grim/costume/component.cpp b/engines/grim/costume/component.cpp
+--- a/engines/grim/costume/component.cpp
++++ b/engines/grim/costume/component.cpp
+@@ -45,6 +45,10 @@
+ void Component::setColormap(CMap *c) {
+ 	if (c)
+ 		_cmap = c;
++	refreshColormap();
++}
++
++void Component::refreshColormap() {
+ 	if (getCMap()) {
+ 		resetHierCMap();
+ 	}
+diff -ruN a/engines/grim/costume/component.h b/engines/grim/costume/component.h
+--- a/engines/grim/costume/component.h
++++ b/engines/grim/costume/component.h
+@@ -40,7 +40,8 @@
+ 	Component(Component *parent, int parentID, const char *name, tag32 tag);
+ 
+ 	CMap *getCMap();
+-	virtual void setColormap(CMap *c);
++	void setColormap(CMap *c);
++	virtual void refreshColormap();
+ 	bool isVisible();
+ 	Component *getParent() { return _parent; }
+ 	virtual void setMatrix(const Math::Matrix4 &) { };
+diff -ruN a/engines/grim/costume/main_model_component.cpp b/engines/grim/costume/main_model_component.cpp
+--- a/engines/grim/costume/main_model_component.cpp
++++ b/engines/grim/costume/main_model_component.cpp
+@@ -19,6 +19,7 @@
+  *
+  */
+ 
++#include "engines/grim/colormap.h"
+ #include "engines/grim/model.h"
+ #include "engines/grim/costume/model_component.h"
+ #include "engines/grim/costume/main_model_component.h"
+@@ -55,6 +56,10 @@
+ 
+ 	if (_parentModel) {
+ 		_parentModel->_children.remove(this);
++
++		// The model goes back to the colormap of the costumes below
++		if (_cmap)
++			_parentModel->refreshColormap();
+ 	}
+ }
+ 
+@@ -64,11 +69,37 @@
+ 	_hier->_hierVisible = _visible;
+ }
+ 
+-void MainModelComponent::setColormap(CMap *cmap) {
+-	Component::setColormap(cmap);
++void MainModelComponent::refreshColormap() {
++	Component::refreshColormap();
+ 	if (_parentModel) {
+-		_parentModel->setColormap(cmap);
++		_parentModel->refreshColormap();
+ 	}
++}
++
++// PointyClicky (grim_fixes.patch): ScummVM's own fix after 2026.4.0 (f87be13f, 43da409c,
++// 90c2bd1a; bugs.scummvm.org #11818). A costume pushed over one with the same main model wrote
++// its colormap into the costume below and it stayed after the pop: Manny's Thunder Boy suit
++// turned black after a knock, a ladder or the coffee pot, and orange at the snow machine.
++CMap *MainModelComponent::getStackCMap() const {
++	if (_cmap)
++		return _cmap;
++	for (MainModelComponent *child : _children) {
++		CMap *cmap = child->getStackCMap();
++		if (cmap)
++			return cmap;
++	}
++	return nullptr;
++}
++
++void MainModelComponent::resetColormap() {
++	const MainModelComponent *root = this;
++	while (root->_parentModel)
++		root = root->_parentModel;
++	CMap *cmap = root->getStackCMap();
++	if (!cmap)
++		cmap = getCMap();
++	if (_obj && cmap)
++		_obj->reload(cmap);
+ }
+ 
+ void MainModelComponent::reset() {
+diff -ruN a/engines/grim/costume/main_model_component.h b/engines/grim/costume/main_model_component.h
+--- a/engines/grim/costume/main_model_component.h
++++ b/engines/grim/costume/main_model_component.h
+@@ -32,11 +32,14 @@
+ public:
+ 	MainModelComponent(Component *parent, int parentID, const char *filename, Component *prevComponent, tag32 tag);
+ 	~MainModelComponent();
+-	void init();
+-	void setColormap(CMap *cmap);
+-	void reset();
++	void init() override;
++	void refreshColormap() override;
++	void resetColormap() override;
++	void reset() override;
+ 
+ private:
++	CMap *getStackCMap() const;
++
+ 	bool _hierShared;
+ 	Common::List<MainModelComponent*> _children;
+ 	MainModelComponent *_parentModel;
+diff -ruN a/engines/grim/costume/model_component.h b/engines/grim/costume/model_component.h
+--- a/engines/grim/costume/model_component.h
++++ b/engines/grim/costume/model_component.h
+@@ -34,13 +34,13 @@
+ 	ModelComponent(Component *parent, int parentID, const char *filename, Component *prevComponent, tag32 tag);
+ 	~ModelComponent();
+ 
+-	void init();
+-	void setKey(int val);
+-	int update(uint time);
+-	void animate();
+-	void reset();
+-	void resetColormap();
+-	void restoreState(SaveGame *state);
++	void init() override;
++	void setKey(int val) override;
++	int update(uint time) override;
++	void animate() override;
++	void reset() override;
++	void resetColormap() override;
++	void restoreState(SaveGame *state) override;
+ 	void translateObject(bool reset);
+ 	static void translateObject(ModelNode *node, bool reset);
+ 	AnimManager *getAnimManager() const;
+@@ -48,7 +48,7 @@
+ 	ModelNode *getHierarchy() { return _hier; }
+ 	int getNumNodes();
+ 	Model *getModel() { return _obj; }
+-	void draw();
++	void draw() override;
+ 	void getBoundingBox(int *x1, int *y1, int *x2, int *y2);
+ 
+ protected:
+diff -ruN a/engines/grim/costume.cpp b/engines/grim/costume.cpp
+--- a/engines/grim/costume.cpp
++++ b/engines/grim/costume.cpp
+@@ -359,7 +359,7 @@
+ 	_cmap = g_resourceloader->getColormap(map);
+ 	for (int i = 0; i < _numComponents; i++)
+ 		if (_components[i])
+-			_components[i]->setColormap(nullptr);
++			_components[i]->refreshColormap();
+ }
+ 
+ void Costume::stopChores(bool ignoreLoopingChores, int msecs) {
+diff -ruN a/engines/grim/lua_v1_text.cpp b/engines/grim/lua_v1_text.cpp
+--- a/engines/grim/lua_v1_text.cpp
++++ b/engines/grim/lua_v1_text.cpp
+@@ -270,7 +270,7 @@
+ }
+ 
+ void Lua_V1::SayLine() {
+-	int vol = 127, buffer = 64, paramId = 1;
++	int vol = 127, pan = 64, paramId = 1;
+ 	float x = -1, y = -1;
+ 	bool background = true;
+ 	const char *msgId = nullptr;
+@@ -289,7 +289,7 @@
+ 				if (!lua_isstring(paramObj) && !lua_isnumber(paramObj) && !lua_istable(paramObj))
+ 					break;
+ 				if (lua_istable(paramObj))
+-					parseSayLineTable(paramObj, &background, &vol, &buffer, &x, &y);
++					parseSayLineTable(paramObj, &background, &vol, &pan, &x, &y);
+ 				else {
+ 					if (lua_isnumber(paramObj))
+ 						background = false;
+@@ -300,7 +300,7 @@
+ 				paramObj = lua_getparam(paramId++);
+ 			}
+ 			if (msgId) {
+-				actor->sayLine(msgId, background, x, y); // background, vol, pan, x, y
++				actor->sayLine(msgId, background, x, y, vol, pan);
+ 			}
+ 		}
+ 	}

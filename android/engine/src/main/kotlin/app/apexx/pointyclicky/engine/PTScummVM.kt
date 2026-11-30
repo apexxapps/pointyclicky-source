@@ -1,0 +1,134 @@
+package app.apexx.pointyclicky.engine
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.util.Size
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
+
+/**
+ * The whole of ScummVM behind one object. Twin: ScummVMKit/bridge/PTScummVM.h, whose
+ * comments say what each call does; the logic both use is ScummVMKit/bridge/pt_host.
+ * Call from the main thread; every suspend call resumes there. Pointer coordinates are
+ * GAME pixels (0 until nativeSize).
+ */
+object PTScummVM {
+    /** Once at launch, before first use (the app's Paths root in filesDir). */
+    fun init(context: Context, filesRoot: String) {
+        this.filesRoot = filesRoot
+        EngineHost.init(context)
+        Native.nativeInit(filesRoot)
+    }
+
+    var filesRoot: String? = null
+        private set
+
+    var nativeSize = Size(320, 200)
+
+    private val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running
+    val isRunning: Boolean get() = Native.isRunning()
+
+    // For the next startGame only, cleared after use.
+    var extraArgs: List<String>? = null
+    var extraSettings: Map<String, String>? = null
+    var mt32Path: String? = null
+    var bootSaveFile: String? = null
+
+    fun startGame(gameId: String, dataPath: String, savePath: String, loadSlot: Int, completion: (Int) -> Unit) {
+        Native.setNextStart(extraArgs.orEmpty().toTypedArray(),
+            extraSettings.orEmpty().flatMap { listOf(it.key, it.value) }.toTypedArray(),
+            mt32Path.orEmpty(), bootSaveFile.orEmpty())
+        extraArgs = null; extraSettings = null; mt32Path = null; bootSaveFile = null
+        Native.startGame(gameId, dataPath, savePath, loadSlot, Native.token<Int> { code ->
+            _running.value = Native.isRunning()
+            completion(code)
+        })
+        _running.value = Native.isRunning()
+    }
+
+    // MARK: Input
+
+    /** Game pixel -> surface pixel (what the backend's mouse events carry), as iOS's windowPoint. */
+    private fun window(x: Int, y: Int): Pair<Int, Int> {
+        val w = EngineHost.surfaceWidth.toDouble(); val h = EngineHost.surfaceHeight.toDouble()
+        return Pair(((x + 0.5) * w / nativeSize.width).toInt(), ((y + 0.5) * h / nativeSize.height).toInt())
+    }
+
+    fun moveTo(x: Int, y: Int) {
+        if (!isRunning) return
+        val (wx, wy) = window(x, y)
+        EngineHost.pointer(wx, wy)
+    }
+
+    fun button(button: Button, down: Boolean, x: Int, y: Int) {
+        if (!isRunning) return
+        moveTo(x, y)    // button events fire at the current cursor position
+        val (wx, wy) = window(x, y)
+        EngineHost.button(button == Button.RIGHT, down, wx, wy)
+    }
+
+    fun keyEscape() = sendKey(Key.ESCAPE, 27)
+    fun sendKey(keycode: Int, ascii: Int) = Native.sendKey(keycode, ascii)
+    fun key(keycode: Int, ascii: Int, down: Boolean) = Native.key(keycode, ascii, down)
+    fun releaseAllKeys() = Native.releaseAllKeys()
+    suspend fun grimControlState(): Int = call { Native.grimControlState(it) }
+
+    fun pause(paused: Boolean) = Native.pause(paused)
+    fun quit() = Native.quit()
+    suspend fun captureScreenshot(): Bitmap? = call { Native.captureScreenshot(it) }
+
+    // MARK: Saves
+
+    val supportsSaves: Boolean get() = Native.supportsSaves()
+    val maximumSaveSlot: Int get() = Native.maximumSaveSlot()
+    val lastEngineMessage: String? get() = Native.lastEngineMessage()?.let(Native::game)
+    suspend fun listSaves(): List<SaveInfo> = call<Array<Any>> { Native.listSaves(it) }.map { it as SaveInfo }
+    suspend fun listSavesForGame(gameId: String, savePath: String): List<SaveInfo> =
+        call<Array<Any>> { Native.listSavesForGame(gameId, savePath, it) }.map { it as SaveInfo }
+    @Suppress("UNCHECKED_CAST")
+    suspend fun detectGamesIn(folders: List<String>): List<List<Map<String, String>>> =
+        call<Array<Any>> { Native.detectGamesIn(folders.toTypedArray(), it) }.map { it as List<Map<String, String>> }
+    suspend fun canSaveNow(): Boolean = call { Native.canSaveNow(it) }
+    suspend fun saveToSlot(slot: Int, name: String): Boolean = call { Native.saveToSlot(slot, name, it) }
+    suspend fun loadSlot(slot: Int, force: Boolean = false): Boolean = call { Native.loadSlot(slot, force, it) }
+    suspend fun quicksaveToSlot(slot: Int, name: String): Boolean = call { Native.quicksaveToSlot(slot, name, it) }
+
+    // MARK: Audio
+
+    val isSpeechPlaying: Boolean get() = Native.speechPlaying()
+    val isMusicPlaying: Boolean get() = Native.musicPlaying()
+    val mixerStatus: String get() = Native.mixerStatus()
+
+    // MARK: Game state
+
+    val supportsState: Boolean get() = Native.supportsState()
+    var bookValues: Map<String, String>? = null
+        set(v) { field = v; Native.setBookValues(v.orEmpty().flatMap { listOf(it.key, it.value) }.toTypedArray()) }
+    suspend fun captureState(): EngineState? = call { Native.captureState(false, -1, it) }
+    suspend fun captureFullState(stringNumber: Int): EngineState? = call { Native.captureState(true, stringNumber, it) }
+    suspend fun captureSentence(): String? = call<ByteArray?> { Native.captureSentence(it) }?.let(Native::game)
+    suspend fun currentRoom(): Int = call { Native.currentRoom(it) }
+    suspend fun captureRawVars(): List<Int>? = call<IntArray?> { Native.captureRawVars(it) }?.toList()
+
+    // MARK: Driving the game and the lab (SCUMM only)
+
+    fun act(verb: Int, objectA: Int, objectB: Int) = Native.act(verb, objectA, objectB)
+    fun pressVerb(verbId: Int) = Native.pressVerb(verbId)
+    fun gotoRoom(room: Int) = Native.gotoRoom(room)
+    suspend fun sentencesPending(): Int = call { Native.sentencesPending(it) }
+    suspend fun captureString(number: Int): ByteArray? = call { Native.captureString(number, it) }
+    suspend fun captureActors(): String? = call<ByteArray?> { Native.captureActors(it) }?.let { String(it, Charsets.UTF_8) }
+    fun setVar(v: Int, value: Int) = Native.setVar(v, value)
+    fun setBit(bit: Int, value: Int) = Native.setBit(bit, value)
+    fun setObjectState(obj: Int, state: Int) = Native.setObjectState(obj, state)
+    fun setObjectOwner(obj: Int, owner: Int) = Native.setObjectOwner(obj, owner)
+    fun giveObject(obj: Int, fromRoom: Int) = Native.giveObject(obj, fromRoom)
+    suspend fun dumpObjectTable(): String? = call<ByteArray?> { Native.dumpObjectTable(it) }?.let(Native::game)
+
+    private suspend fun <T> call(start: (Long) -> Unit): T = suspendCoroutine { c ->
+        start(Native.token<T> { c.resume(it) })
+    }
+}

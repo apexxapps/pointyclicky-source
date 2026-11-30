@@ -1,0 +1,20 @@
+{
+  "game": "gk1",
+  "mood": "New Orleans voodoo: bayou-night green, candle gold, blood red.",
+  "background": "#0B110C",
+  "panel": "#172219",
+  "raised": "#243426",
+  "edgeLight": "#45644A",
+  "edgeDark": "#040705",
+  "text": "#F2EAD6",
+  "textOnAccent": "#2A1A06",
+  "muted": "#A7B59E",
+  "dim": "#63735F",
+  "accent": "#E8B44A",
+  "accentDark": "#9A701E",
+  "info": "#D2585A",
+  "infoDark": "#7A2A2C",
+  "good": "#9CD06A",
+  "bad": "#E05252",
+  "extra": "#B87AD0"
+}

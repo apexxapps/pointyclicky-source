@@ -1,0 +1,67 @@
+--- a/backends/platform/android/android.cpp
++++ b/backends/platform/android/android.cpp
+@@ -107,7 +107,26 @@
+ 	}
+ }
+ 
++// Host embedding hooks (see android.h). Off by default: stock behaviour.
++bool android_hosted = false;
++AndroidHostErrorHandler android_hostErrorHandler = nullptr;
++AndroidHostRunHandler android_hostRunHandler = nullptr;
++
++void android_hostPushEvent(const Common::Event &event) {
++	OSystem_Android *system = dynamic_cast<OSystem_Android *>(g_system);
++	if (system)
++		system->pushEvent(event);
++}
++
+ static bool androidErrorHandler(const char *msg) {
++	if (android_hosted && android_hostErrorHandler) {
++		// Hosted: the host hears of it and the engine thread is parked for
++		// good (never abort(): the app stays up and says the game stopped).
++		__android_log_write(ANDROID_LOG_ERROR, android_log_tag, msg);
++		android_hostErrorHandler(msg);
++		for (;;)
++			sleep(1000);
++	}
+ 	if (g_system) {
+ 		g_system->quit();
+ 	}
+@@ -313,6 +332,16 @@
+ 
+ 	_main_thread = pthread_self();
+ 
++	// Hosted: scummvm_main() runs once per game session, so initBackend() is
++	// re-entered. The managers survive the previous session (scummvm_main only
++	// tears down its own singletons); just clear the sticky quit flags.
++	if (android_hosted && _eventManager) {
++		_eventManager->resetQuit();
++		_eventManager->resetReturnToLauncher();
++		BaseBackend::initBackend();
++		return;
++	}
++
+ 	if (!_logger)
+ 		_logger = new Backends::Log::Log(this);
+ 
+@@ -525,7 +554,7 @@
+ 
+ void OSystem_Android::updateOnScreenControls() {
+ 	int enableMask = SHOW_ON_SCREEN_ALL;
+-	if (!ConfMan.getBool("onscreen_control")) {
++	if (android_hosted || !ConfMan.getBool("onscreen_control")) {
+ 		enableMask = SHOW_ON_SCREEN_NONE;
+ 	} else if (!_engineRunning) {
+ 		// Don't show the menu icon if the engine is not running
+@@ -698,6 +727,11 @@
+ 
+ Common::KeymapperDefaultBindings *OSystem_Android::getKeymapperDefaultBindings() {
+ 	Common::KeymapperDefaultBindings *keymapperDefaultBindings = new Common::KeymapperDefaultBindings();
++
++	// Hosted: the host sends keys (Escape to skip, F5...), never Android's
++	// buttons; the engines' own default bindings hold, as on iOS.
++	if (android_hosted)
++		return keymapperDefaultBindings;
+ 
+ 	// The swap_menu_and_back is a legacy configuration key
+ 	// We now ignore it entirely (it as always false -- ie. back short press is AC_BACK)

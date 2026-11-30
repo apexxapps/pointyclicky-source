@@ -1,0 +1,249 @@
+// pt_host.h — the bridge's portable core: PTScummVM's logic in plain C++17, for
+// every platform's shell (Android: android/engine/src/main/cpp/pt_jni.cpp; iOS:
+// PTScummVM.mm). Both shells use pt::engine (every engine-thread read and write)
+// and the start's words; pt::Host (the session and its job queue) is Android's
+// only so far: iOS's is still PTScummVM.mm's own (docs/revamp/held.md).
+//
+// Two halves, as in PTScummVM.mm:
+//  - the session (pt::Host): main thread only. The arguments and the ini of a
+//    start, the queued start while one winds down, pause, quit, held keys, the
+//    engine-thread job queue. The platform does the rest through pt::Platform.
+//  - the engine-thread reads and writes (pt::engine): saves (the save rule, the
+//    request, the settled wait), loads, listings, detection, the readers table,
+//    the room adapters, Grim's controls, the screenshot, the mixer.
+// Strings that come from a game are its own 8-bit text (Latin-1 never fails);
+// the shells convert them.
+
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace pt {
+
+// MARK: - What the shells get back (plain structs)
+
+struct Save {
+    int slot = 0;
+    std::string name;
+    int year = 0, month = 0, day = 0, hour = 0, minute = 0;   // year 0: no date
+    double playTime = 0;                      // seconds
+    std::vector<uint8_t> thumbnail;           // RGBA, empty if none
+    int thumbWidth = 0, thumbHeight = 0;
+    bool isAutosave = false;
+};
+
+struct Object {
+    int id = 0;
+    std::string name;
+    bool hasRect = false;
+    int x = 0, y = 0, w = 0, h = 0;
+    int state = 0;
+    bool isActor = false;
+};
+
+struct State {
+    std::string gameId;
+    int room = -1;
+    std::string roomName;
+    std::vector<Object> objects;
+    std::vector<std::string> inventory;
+    std::vector<int> inventoryIds;
+    std::vector<std::string> recentText;
+    std::string sentence;
+    std::vector<std::string> verbs;
+    bool inCutscene = false;
+    std::vector<std::pair<std::string, int>> vars;
+    // captureFullState only:
+    std::optional<std::vector<int>> rawVars;
+    std::optional<std::vector<uint8_t>> bits, objectStates, owners, stringBytes;
+};
+
+using Detected = std::map<std::string, std::string>;   // engine, game, extra, platform, language, description, target, options
+
+struct Image { std::vector<uint8_t> rgba; int width = 0, height = 0; };
+
+// MARK: - The platform under the session
+
+/// What a shell does for pt::Host. Every method is called on the main thread.
+struct Platform {
+    virtual ~Platform() = default;
+    /// Runs `fn` on the main thread later (from any thread).
+    virtual void toMain(std::function<void()> fn) = 0;
+    /// Runs `fn` on the main thread after `ms` milliseconds.
+    virtual void toMainAfter(int ms, std::function<void()> fn) = 0;
+    /// The engine thread should call Host::runJobs() at its next poll (iOS: kInputHostRun).
+    virtual void wakeEngine() = 0;
+    /// Starts scummvm_main(args) on the engine thread once a surface is ready;
+    /// the shell calls Host::sessionEnded(code) on the main thread when it returns.
+    virtual void launch(const std::vector<std::string> &args) = 0;
+    /// Input to the backend's own queue (window pixels: the shell maps game pixels).
+    virtual void pointer(int x, int y) = 0;
+    virtual void mouseButton(bool right, bool down) = 0;
+    /// A key press and its release 50 ms later (iOS: kInputHostKey).
+    virtual void keyPress(int keycode, int ascii) = 0;
+    virtual void quitEvent() = 0;
+    /// Engine and audio suspended; host jobs keep running.
+    virtual void suspend(bool paused) = 0;
+    /// The engine thread when nothing runs (listings, detection), serial with sessions.
+    virtual void runIdle(std::function<void()> fn) = 0;
+    virtual void log(const std::string &line) = 0;
+};
+
+// MARK: - The session (main thread)
+
+/// One per process (ScummVM is built around globals).
+class Host {
+public:
+    using Job = std::function<void(bool alive)>;
+
+    explicit Host(Platform &platform);
+
+    /// The engine's whole filesystem: every host path goes in relative to it.
+    void setRoot(const std::string &root) { _root = root; }
+    const std::string &root() const { return _root; }
+    /// iOS's backend sees the files through a chroot at the root; Android's sees
+    /// real paths (false: paths go in whole, still only from inside the root).
+    bool chrooted = true;
+    /// A host path as the engine sees it ("/Games/Steel Sky/Game" under a chroot), or nullopt outside the root.
+    std::optional<std::string> chrootPath(const std::string &absolute) const;
+
+    // For the next start, cleared after use (PTScummVM.h).
+    std::vector<std::string> extraArgs;
+    std::map<std::string, std::string> extraSettings;
+    std::string mt32Path, bootSaveFile;
+    std::map<std::string, std::string> bookValues;
+
+    /// PTScummVM's startGame:. `completion` gets the exit code on the main thread.
+    void startGame(const std::string &gameId, const std::string &dataPath, const std::string &savePath,
+                   int loadSlot, std::function<void(int)> completion);
+    /// The shell, on the main thread, when scummvm_main() returned (or -2 for a fatal error).
+    void sessionEnded(int code);
+    void fatal(const std::string &message);
+
+    bool isRunning() const { return _running; }
+    bool paused() const { return _paused; }
+    const std::string &gameId() const { return _gameId; }
+    const std::string &wantedGameId() const { return _wanted; }
+
+    // Input (game pixels are the shell's: it maps them before calling pointer()).
+    void key(int keycode, int ascii, bool down);
+    void releaseAllKeys();
+    void pause(bool paused);
+    void quit();
+
+    // The engine-thread queue.
+    /// `job` runs on the engine thread at its next poll, or gets alive=false (main thread) if the session ends first.
+    void runOnEngine(Job job);
+    /// The same, once no save or load is pending (SCUMM performs them a frame late).
+    void runOnEngineWhenSettled(Job job);
+    /// Engine thread: everything queued so far (the backend's poll calls this).
+    void runJobs();
+
+    // Features, known once the engine is up.
+    bool supportsSaves = false, supportsState = false;
+    int maximumSaveSlot = 0;
+    std::string lastEngineMessage;
+
+    // Saves (completions on the main thread).
+    void listSaves(std::function<void(std::vector<Save>)> done);
+    void listSavesForGame(const std::string &gameId, const std::string &savePath, std::function<void(std::vector<Save>)> done);
+    void detectGamesIn(const std::vector<std::string> &folders, std::function<void(std::vector<std::vector<Detected>>)> done);
+    void canSaveNow(std::function<void(bool)> done);
+    void saveToSlot(int slot, const std::string &name, std::function<void(bool)> done);
+    void quicksaveToSlot(int slot, const std::string &name, std::function<void(bool)> done);
+    void loadSlot(int slot, bool force, std::function<void(bool)> done);
+
+    // State.
+    void captureState(bool full, int stringNumber, std::function<void(std::optional<State>)> done);
+    void captureSentence(std::function<void(std::optional<std::string>)> done);
+    void currentRoom(std::function<void(int)> done);
+    void grimControlState(std::function<void(int)> done);   // bit 0 coat, bit 1 holding
+    void captureScreenshot(std::function<void(std::optional<Image>)> done);
+
+    // Driving and the lab (SCUMM).
+    void act(int verb, int a, int b);
+    void pressVerb(int verb);
+    void gotoRoom(int room);
+    void sentencesPending(std::function<void(int)> done);
+    void captureString(int number, std::function<void(std::optional<std::vector<uint8_t>>)> done);
+    void captureActors(std::function<void(std::optional<std::string>)> done);
+    void captureRawVars(std::function<void(std::optional<std::vector<int>>)> done);
+    void dumpObjectTable(std::function<void(std::optional<std::string>)> done);
+    void setVar(int v, int value);
+    void setBit(int bit, int value);
+    void setObjectState(int obj, int state);
+    void setObjectOwner(int obj, int owner);
+    void giveObject(int obj, int room);
+
+    Platform &platform() { return _p; }
+
+private:
+    void probeEngineFeatures(int tries);
+    void completeWhenSettled(std::function<void(bool)> done, int savedSlot);
+    void noteEngineMessage();
+    void failPendingJobs();
+
+    Platform &_p;
+    std::string _root;
+    bool _running = false, _paused = false, _quitSent = false, _broken = false;
+    std::string _gameId, _wanted, _savePath;
+    std::function<void(int)> _completion;
+    std::function<void()> _queuedStart;
+    std::map<int, int> _heldKeys;
+    std::mutex _jobsLock;
+    std::vector<Job> _jobs;
+};
+
+// MARK: - The engine thread's reads and writes (engine thread only)
+
+namespace engine {
+
+/// engine->run() is on the stack (base_main_engine_in_run.patch): saving, loading and room reads wait for it.
+bool inPlay();
+/// The one answer to "can the game save right now?"; false says why.
+bool saveAllowed(std::string &why);
+/// Requests the save; true if the engine accepted it.
+bool requestSave(int slot, const std::string &desc, std::string &log);
+bool saveLoadPending();
+/// The save of `slot` is on disk (the engine's name, or its MetaEngine's).
+bool saveWritten(int slot, std::string &name);
+std::string takeEngineMessage();
+/// supports saves, max slot, supports state; false while no engine object exists.
+bool features(bool &saves, int &maxSlot, bool &state);
+bool supportsSavesNow();
+std::vector<Save> listRunning(bool &supports);
+/// No session: loads the plugins, asks the game's MetaEngine, tears them down (as scummvm_main does).
+std::vector<Save> listOffline(const std::string &gameId, const std::string &savePath, bool &supports, std::string &log);
+std::vector<std::vector<Detected>> detect(const std::vector<std::string> &chrootFolders);
+/// The first reader that reads the running game; false if none.
+bool capture(State &st, const std::map<std::string, std::string> &bookValues, bool full, int stringNumber);
+bool stateAvailable();
+bool sentence(std::string &line);
+int room();
+bool grim(bool &coat, bool &holding);
+bool screenshot(Image &img);
+/// Broken Sword II: a save made inside a conversation crashes the game when loaded.
+bool sword2SaveFileLoads(const std::string &file);
+bool sword2SlotLoads(int slot);
+bool loadAllowed(bool force);
+/// The mixer (any thread; false / "no mixer" without a running engine).
+bool speechPlaying();
+bool musicPlaying();
+std::string mixerStatus();
+
+} // namespace engine
+
+// MARK: - The start's words (pure; tested by both shells)
+
+/// The ini of a start, rewritten every time so our keys win (PTScummVM.mm's startGame:).
+std::string iniText(const std::string &dataChroot, bool mt32, const std::map<std::string, std::string> &extra);
+/// Both files of one MT-32 machine among `names` (any case).
+bool hasRomPair(const std::vector<std::string> &names);
+
+} // namespace pt

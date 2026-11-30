@@ -1,0 +1,220 @@
+// Twin: PlaySession.swift
+package app.apexx.pointyclicky.play
+
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.apexx.pointyclicky.hints.HintBook
+import app.apexx.pointyclicky.hints.HintMatcher
+import app.apexx.pointyclicky.hints.Journal
+import app.apexx.pointyclicky.hints.NudgeAI
+import app.apexx.pointyclicky.hints.Recorder
+import app.apexx.pointyclicky.models.ContinueMode
+import app.apexx.pointyclicky.models.DetectedCopy
+import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.Library
+import app.apexx.pointyclicky.models.Paths
+import app.apexx.pointyclicky.models.SaveFiles
+import app.apexx.pointyclicky.models.Stopwatch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+/** Owns one play screen's engine, journal and hints, and the two things every part of the screen
+ *  must agree on: whether the game is paused, and how a save or load is done. Process-wide while
+ *  the game runs (PlayHost), never the Activity's (Twin's mapping R2). */
+class PlaySession(val game: Game, val slot: Int?, val copy: DetectedCopy? = null) {
+    val engine: GameEngine by lazy { EngineFactory.make(game, slot, copy) }
+    // Continue picks the journal up where it was; a fresh start wipes it.
+    val recorder: Recorder by lazy { Recorder.live(game.id, fresh = slot == null) }
+    val hints: HintMatcher? by lazy { HintBook.load(game.id)?.let { HintMatcher(it, recorder) } }
+    val nudgeAI by lazy { NudgeAI() }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    // MARK: Play time
+
+    /** Time played not yet banked in the library. Only playing counts: the clock stops while
+     *  paused and starts again on resume (15 Nov 2026). */
+    private val clock = Stopwatch()
+    /** Opened at: a save written after this, with no journal of its own yet, was made in this
+     *  session from the game's own menu. */
+    private val opened = System.currentTimeMillis()
+    /** An app save is being written (its journal follows in `write`). */
+    private var writing = false
+
+    /** Adds this session's time to the library (quit, leaving the app, an engine stop), and to
+     *  this playthrough's clock. */
+    fun bankTime(library: Library) {
+        library.recordSession(game, clock.elapsed)
+        clock.reset()
+        recorder.bankRun()
+    }
+
+    // MARK: Calm (every save waits for it)
+
+    /** One rule for every save (9 Nov 2026): is the game calm right now (the engine says
+     *  it can save)? Then save at once. If not, wait until it is, then save. */
+    private var calm = false
+    fun noteCanSave(can: Boolean) { calm = can }
+    val isCalm: Boolean get() = calm
+
+    /** Calm now? True at once. Otherwise asks again twice a second, up to `maxWait` seconds. */
+    suspend fun waitForCalm(maxWait: Double): Boolean {
+        val start = System.nanoTime()
+        while (true) {
+            noteCanSave(engine.canSaveNow())
+            if (isCalm) return true
+            if ((System.nanoTime() - start) / 1e9 >= maxWait) return false
+            delay(500)
+        }
+    }
+
+    // MARK: Pause
+
+    /** The player's pause: a menu, a sheet or the hint screen is up, or the app has left the
+     *  front. The engine itself is paused only here. */
+    var paused by mutableStateOf(false); private set
+    /** Work that needs the engine running under a pause. */
+    private var holds = 0
+
+    private fun apply() = engine.pause(paused && holds == 0)
+
+    /** Held keys go first: Manny never walks on under a menu or while the app is away. */
+    fun pause() { engine.releaseKeys(); paused = true; clock.stop(); recorder.clock(false); apply() }
+    fun resume() { paused = false; clock.start(); recorder.clock(true); apply() }
+
+    /** Runs `work` with the engine awake, whatever the pause says, then puts it back. */
+    suspend fun <T> running(work: suspend () -> T): T {
+        holds += 1; apply()
+        try { return work() } finally { holds -= 1; apply() }
+    }
+
+    /** Pauses for the player at once, but lets the engine finish `work` first. */
+    fun pause(after: suspend () -> Unit) {
+        holds += 1
+        pause()
+        scope.launch { try { after() } finally { holds -= 1; apply() } }
+    }
+
+    sealed class SaveResult {
+        data class Saved(val slot: Int) : SaveResult()
+        /** Never calm within the wait: nothing written. */
+        data object NotCalm : SaveResult()
+        /** Calm, but no slot or the engine refused. */
+        data object Failed : SaveResult()
+    }
+
+    /** Every save goes this way: quicksave, a kept moment, the autosaves. The calm rule; then the
+     *  slot (the next of the kind's five, or the lowest free kept slot), the name, the save, and
+     *  the tidy of older saves of its kind. */
+    suspend fun save(kind: SaveFiles.Kind, wait: Double, library: Library, name: String? = null, settling: () -> Unit = {}): SaveResult {
+        // A game that saves from its own menu is never saved by the app, not even an autosave.
+        if (library.savesInOwnMenu(game)) return SaveResult.Failed
+        val calmNow = engine.canSaveNow()
+        noteCanSave(calmNow)
+        if (!calmNow) {
+            if (wait <= 0) return SaveResult.NotCalm
+            settling()
+            if (!waitForCalm(wait)) return SaveResult.NotCalm
+        }
+        val slot = (if (kind == SaveFiles.Kind.Kept) library.freeKeptSlot(game) else library.nextSlot(kind, game)) ?: return SaveResult.Failed
+        val named = name ?: when (kind) {
+            SaveFiles.Kind.Quick -> "${SaveFiles.QUICK_NAME} · $DEVICE · ${LocalTime.now().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))}"
+            SaveFiles.Kind.Kept -> SaveFiles.KEPT_NAME
+            SaveFiles.Kind.Auto -> SaveFiles.AUTO_NAME
+        }
+        if (!write(slot, named, library)) return SaveResult.Failed
+        library.tidy(kind, game)
+        return SaveResult.Saved(slot)
+    }
+
+    /** The write itself. The bridge answers once the file is on disk, so the rest follows at
+     *  once: the picture, the journal copied beside the save, then the library's list. */
+    private suspend fun write(slot: Int, name: String, library: Library): Boolean {
+        writing = true
+        try {
+            if (!engine.save(slot, name)) return false
+            library.noteName(name, slot, game)
+            // Our own picture of the moment, for engines that keep none in the save.
+            engine.screenshot()?.let { image ->
+                withContext(Dispatchers.IO) {
+                    Paths.saves(game).mkdirs()
+                    val to = SaveFiles.picture(slot, game)
+                    val temp = File(to.parentFile, ".copy-" + to.name)
+                    runCatching { temp.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }; temp.renameTo(to) }
+                }
+            }
+            library.journalSaved(game, slot, recorder.runNow())
+            if (engine.supportsSaves) library.syncSaves(game, engine.listSaves())
+            return true
+        } finally { writing = false }
+    }
+
+    /** A save the game wrote from its own menu (no app save, so no journal copied): seen on the
+     *  play screen's two-second watch, it gets the live journal now. */
+    fun noteOwnSaves(library: Library) {
+        if (writing) return
+        val root = Paths.root(game)
+        for ((s, file) in SaveFiles.files(game)) {
+            val written = file.lastModified()
+            if (written <= opened) continue
+            val journal = File(root, SaveFiles.journal(s))
+            if (journal.exists() && journal.lastModified() >= written - 2000) continue
+            Log.i("saves", "${game.id} slot $s was saved from the game's own menu; its journal follows")
+            library.journalSaved(game, s, recorder.runNow())
+        }
+    }
+
+    /** Every load goes this way (Continue, quickload, Rewind): the save's journal becomes the
+     *  live one; a save without one starts the journal again. `verify` (Continue) also waits for
+     *  the scene to change, since a load can be accepted and still not take. */
+    suspend fun load(slot: Int, force: Boolean = false, verify: Boolean = false, library: Library): Boolean {
+        // An engine that booted straight into this save (Steel Sky) has loaded it already.
+        if (engine.bootSlot == slot && force) {
+            if (library.journalLoaded(game, slot)) recorder.reload() else recorder.reset(fromStart = false)
+            return true
+        }
+        if (verify && game.continueMode == ContinueMode.AfterSkip) {
+            engine.skip(); delay(1500); engine.skip(); delay(1500)
+        }
+        val before = if (verify) engine.captureState()?.room ?: -1 else -1
+        var ok = engine.load(slot, force)
+        // Simon the Sorcerer refuses a load during its intro and cutscenes: Skip and ask again.
+        var tries = 0
+        while (!ok && verify && game.continueMode == ContinueMode.WhenAllowed && tries < 10) {
+            tries += 1
+            engine.skip()
+            delay(2500)
+            ok = engine.load(slot)
+        }
+        if (!ok) return false
+        if (verify && engine.supportsState) {
+            val saved = Journal.load(game.id, slot)?.lastRoom ?: -1
+            val asked = System.nanoTime()
+            fun since() = (System.nanoTime() - asked) / 1e9
+            var moved = false
+            while (!moved && since() < 6) {
+                delay(250)
+                val room = engine.captureState()?.room
+                if (room != null && room > 0 && (room != before || (room == saved && since() > 1))) moved = true
+            }
+            if (!moved) return false
+        }
+        if (library.journalLoaded(game, slot)) recorder.reload() else recorder.reset(fromStart = false)
+        return true
+    }
+
+    companion object {
+        /** iOS names a quicksave with UIDevice's model ("iPhone"); the Android twin says "Phone". */
+        const val DEVICE = "Phone"
+    }
+}

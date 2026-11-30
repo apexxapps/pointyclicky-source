@@ -1,0 +1,12 @@
+--- a/configure
++++ b/configure
+@@ -2231,6 +2231,9 @@
+ 	_ndk_version=$(grep "Pkg.Revision" $ANDROID_NDK_ROOT/source.properties | sed 's/[^0-9\.]//g' | sed 's/.//')
+ 	if test "$_ndk_version" = "$_ndk_gradle"; then
+ 		echo "$_ndk_version"
++	elif test -n "$ANDROID_NDK_ANY_VERSION"; then
++		# Hosted builds (PointyClicky) use a newer NDK than ScummVM's own app pins.
++		echo "$_ndk_version (Expected $_ndk_gradle; ANDROID_NDK_ANY_VERSION set)"
+ 	else
+ 		echo "$_ndk_version (Expected $_ndk_gradle)"
+ 		exit 1

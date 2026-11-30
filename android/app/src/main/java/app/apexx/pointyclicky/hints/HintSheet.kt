@@ -1,0 +1,279 @@
+// Twin: HintSheet.swift
+package app.apexx.pointyclicky.hints
+
+import app.apexx.pointyclicky.app.PlatformWords
+import app.apexx.pointyclicky.app.AppWork
+import android.util.Log
+import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import app.apexx.pointyclicky.app.DevArgs
+import app.apexx.pointyclicky.components.BlinkCursor
+import app.apexx.pointyclicky.components.Overlay
+import app.apexx.pointyclicky.components.PixelButton
+import app.apexx.pointyclicky.components.PixelButtonStyle
+import app.apexx.pointyclicky.components.PixelDialog
+import app.apexx.pointyclicky.components.RevealRow
+import app.apexx.pointyclicky.design.LocalTheme
+import app.apexx.pointyclicky.design.PixelFace
+import app.apexx.pointyclicky.design.PixelHStack
+import app.apexx.pointyclicky.design.PixelIcon
+import app.apexx.pointyclicky.design.PixelSpacer
+import app.apexx.pointyclicky.design.PixelText
+import app.apexx.pointyclicky.design.PixelVStack
+import app.apexx.pointyclicky.design.Space
+import app.apexx.pointyclicky.design.pad
+import app.apexx.pointyclicky.design.Edges
+import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.screens.PlusOffer
+import app.apexx.pointyclicky.screens.spelled
+import app.apexx.pointyclicky.services.AppLinks
+import app.apexx.pointyclicky.services.Plus
+import app.apexx.pointyclicky.services.Sfx
+import kotlinx.coroutines.launch
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+
+/** The hint screen: the puzzle in front of you, by its spoiler-free title, and three rungs
+ *  underneath, numbered in order (1 · Nudge, 2 · Hint, 3 · Just Tell Me), each from an advisor
+ *  talking to the player, in the game's tone. The nudge is there the moment it opens; each of the
+ *  other two is a RevealRow that opens in place, and only once the one before it is open. Off the
+ *  routes the walkthrough covers the rungs give way to one panel that says so.
+ *
+ *  Without PointyClicky+: three puzzles a week, counted by the server. The nudge waits for a tap
+ *  on a puzzle not yet counted, a small line says how many are left, and once the three are used
+ *  the same panel holds the offer. The hints ARE NudgeAI: no plain walkthrough text in the app. */
+@Composable
+fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> Unit) {
+    val theme = LocalTheme.current
+    val context = LocalContext.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    val said = remember { mutableStateMapOf<NudgeAI.Ask, String>() }
+    var loading by remember { mutableStateOf<NudgeAI.Ask?>(null) }
+    val failed = remember { mutableStateMapOf<NudgeAI.Ask, Trouble>() }
+    /** The server wants PointyClicky+ outright (no free week there): the offer as it was. */
+    var plusOnly by remember { mutableStateOf(false) }
+    /** The player tapped "Go unlimited": the offer, with free puzzles still left. */
+    var asked by remember { mutableStateOf(false) }
+
+    fun puzzle(step: HintBook.Step) = FreeWeek.key(matcher.book.game, step.id)
+    /** The offer instead of the rungs: no PointyClicky+, and the free puzzles are used (and this
+     *  isn't one of them) or there's no free week. */
+    val offer: Boolean = run {
+        if (!Plus.locked || matcher.offRoute != null) return@run false
+        if (plusOnly || asked) return@run true
+        val step = matcher.next ?: return@run false
+        FreeWeek.spent(puzzle(step))
+    }
+
+    fun fetch(ask: NudgeAI.Ask, step: HintBook.Step) {
+        if (loading != null) return
+        loading = ask; failed.remove(ask)
+        AppWork.launch("hint") {
+            var chain: NudgeAI.Ask? = null
+            try {
+                val text = nudgeAI.ask(ask, matcher).text
+                // The player moved on while we waited: this answer is for a puzzle that's gone.
+                if (matcher.next?.id != step.id) return@launch
+                said[ask] = text
+                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                matcher.record(text, step, ask)
+                // Dev: `-hints-all` fills every rung in turn, `-hints-two` the nudge and hint (screenshots).
+                val fill = if (DevArgs.has("-hints-all")) 3 else if (DevArgs.has("-hints-two")) 2 else 1
+                val after = NudgeAI.Ask.entries.getOrNull(ask.index + 1)
+                if (ask.index + 1 < fill && after != null && said[after] == null) chain = after
+            } catch (_: NudgeAI.Failure.FreeSpent) {
+                // The week's free puzzles are used: FreeWeek knows, and the panel turns to the offer.
+            } catch (e: NudgeAI.Failure.Http) {
+                if (e.code == 402 && e.reason == "subscription" && !e.fellBack && Plus.locked) plusOnly = true
+                else failed[ask] = explain(e)
+            } catch (e: Exception) {
+                failed[ask] = explain(e)
+            } finally {
+                loading = null
+            }
+            chain?.let { next -> AppWork.launch("hint, the next rung") { fetch(next, step) } }
+        }
+    }
+
+    /** Opening is the gesture: what NudgeAI already said about this puzzle comes back, and the
+     *  nudge is fetched if it hasn't been. Free: only a puzzle already counted this week is asked
+     *  straight away. */
+    fun open() {
+        if (offer) return
+        val step = matcher.next ?: return
+        val kept = matcher.rungs(step)
+        for (a in NudgeAI.Ask.entries) kept[a]?.let { said[a] = it }
+        val paidFor = !Plus.locked || FreeWeek.isCounted(puzzle(step)) || DevArgs.has("-hints-two") || DevArgs.has("-hints-all")
+        if (said[NudgeAI.Ask.Nudge] == null && paidFor) fetch(NudgeAI.Ask.Nudge, step)
+    }
+
+    LaunchedEffect(matcher.next?.id) { said.clear(); failed.clear(); open() }
+    var wasOffer by remember { mutableStateOf(offer) }
+    LaunchedEffect(offer) { if (wasOffer && !offer) open(); wasOffer = offer }   // subscribed, or Sunday came
+
+    /** Without PointyClicky+: how many free puzzles are left, in the title bar. */
+    val freeNote: String? = if (!Plus.locked || offer) null else when (val left = FreeWeek.left ?: FreeWeek.of) {
+        in Int.MIN_VALUE..0 -> "Free puzzles back Sunday"
+        1 -> "1 free puzzle left"
+        else -> "$left free puzzles left"
+    }
+
+    @Composable fun words(text: String) = PixelText(text, color = theme.cream)
+
+    /** The next rung to open: every one before it has said its piece, and nothing is on its way. */
+    fun reachable(ask: NudgeAI.Ask) = loading == null && NudgeAI.Ask.entries.filter { it.index < ask.index }.all { said[it] != null }
+
+    @Composable fun rung(ask: NudgeAI.Ask, name: String, closed: String, step: HintBook.Step, spoken: String? = null) {
+        val label = "${ask.index + 1} · ${name.uppercase()}"
+        if (said[ask] == null && loading != ask && failed[ask] == null) {
+            RevealRow(label, closed, reachable(ask), spoken = spoken ?: closed) { fetch(ask, step) }
+        } else PixelVStack(alignment = Alignment.Start, spacing = Space.tight) {
+            PixelText(label, face = PixelFace.Small, color = theme.amber)
+            val text = said[ask]; val why = failed[ask]
+            when {
+                text != null -> words(text)
+                loading == ask -> PixelHStack(spacing = Space.gap) { PixelText("Thinking", color = theme.muted); BlinkCursor() }
+                why != null -> {
+                    PixelText(why.text, face = PixelFace.Small, color = theme.red)
+                    PixelHStack(spacing = Space.row) {
+                        PixelButton("Try again", icon = "clock", style = PixelButtonStyle.Secondary) { fetch(ask, step) }
+                        if (why.restore) PixelButton(PlatformWords.CHECK_STORE, style = PixelButtonStyle.Secondary) {
+                            AppWork.launch("PointyClicky+ restore") { Plus.restore(); fetch(ask, step) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable fun link(text: String, url: String) =
+        PixelHStack(Modifier.clickable { AppLinks.open(context, url) }, spacing = Space.row) {
+            PixelText(text, face = PixelFace.Small, color = theme.cyan)
+            PixelIcon("external", color = theme.dim)
+        }
+
+    Overlay(dismiss = close) {
+        PixelDialog("Need a hand?", width = Space.wideDialog, note = freeNote,
+            action = if (Plus.locked && !offer && matcher.offRoute == null) ("Go unlimited" to { Sfx.play(Sfx.Tap); asked = true }) else null,
+            // One way out, where the thumb is after reading (tapping outside, or the bulb, also closes).
+            footer = {
+                PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
+                    if (!offer) NudgeAILabel()
+                    PixelSpacer()
+                    // "Not now" and "Back to the game" are different buttons: swap, never morph.
+                    key(offer) {
+                        PixelButton(if (offer) "Not now" else "Back to the game", icon = "play",
+                            style = if (offer) PixelButtonStyle.Secondary else PixelButtonStyle.Primary) {
+                            if (asked) { asked = false; open() } else close()
+                        }
+                    }
+                }
+            }) {
+            PixelVStack(Modifier.fillMaxWidth().pad(Edges.Bottom, Space.row), alignment = Alignment.Start, spacing = Space.header) {
+                val step = matcher.next
+                when {
+                    offer -> {
+                        // Out of free puzzles (not just asking): the week's three are spent.
+                        val spent = !plusOnly && !(asked && !(step?.let { FreeWeek.spent(puzzle(it)) } ?: false))
+                        val three = spelled(FreeWeek.of)
+                        PixelText(if (spent) "THAT'S YOUR ${three.uppercase()} FOR THIS WEEK" else "NUDGEAI", face = PixelFace.Small, color = theme.cyan)
+                        PixelText(if (spent) "STUCK AGAIN? WE'VE GOT YOU." else "STUCK? WE'VE GOT YOU.", face = PixelFace.Display, color = theme.cream)
+                        PlusOffer(unlocked = { said.clear(); plusOnly = false; asked = false; open() },
+                            pitch = if (spent) "You've had help with your $three free puzzles this week. PointyClicky+ gives you unlimited nudges, hints and answers, whenever you're stuck. Your next $three free puzzles arrive on Sunday."
+                                    else "PointyClicky+ gives you unlimited nudges, hints and answers, whenever you're stuck. Smart hints that know your adventure.",
+                            buy = "Unlock PointyClicky+")
+                        link("Free walkthroughs on pointyclicky.app", AppLinks.page("walkthroughs"))
+                    }
+                    matcher.watching -> words("Nothing to solve yet. Hints come back when you're in control.")
+                    matcher.state.room < 0 -> words("Hints wake up once the game is running.")
+                    matcher.offRoute != null -> {
+                        PixelText("OFF OUR WALKTHROUGH'S ROUTE", face = PixelFace.Small, color = theme.amber)
+                        PixelText("YOU'VE FOUND ANOTHER WAY", face = PixelFace.Display, color = theme.cream)
+                        words("Your game has gone a way our walkthrough doesn't follow. That means NudgeAI can't tell which puzzle comes next, and it won't guess. This doesn't use a free puzzle.")
+                        link("The full walkthrough on pointyclicky.app", AppLinks.page("walkthroughs/${game.id}"))
+                    }
+                    step != null -> {
+                        // Nothing left to solve in this room: say so before the puzzle elsewhere.
+                        if (!matcher.isHere(step)) PixelVStack(alignment = Alignment.Start, spacing = Space.tight) {
+                            PixelText("NOTHING TO SOLVE HERE YET", face = PixelFace.Small, color = theme.amber)
+                            PixelText(matcher.place(step)?.let { "Your next puzzle: $it." } ?: "Your next puzzle is somewhere else.", color = theme.cream)
+                        }
+                        // Which puzzle, by its spoiler-free title: proof it knows where you are.
+                        step.title?.let { PixelText(it.uppercase(), face = PixelFace.Display, color = theme.cream) }
+                        rung(NudgeAI.Ask.Nudge, "Nudge", "Give me a nudge", step)
+                        rung(NudgeAI.Ask.Hint, "Hint", "A little more help", step, spoken = "Show the hint")
+                        rung(NudgeAI.Ask.Next, "Just tell me", "The answer, straight", step, spoken = "Show the answer")
+                    }
+                    else -> words("Nothing open right now. Try another screen, or just explore.")
+                }
+            }
+        }
+    }
+}
+
+/** What went wrong, in a line, and whether Restore Purchases could fix it. */
+data class Trouble(val text: String, val restore: Boolean = false)
+
+/** Why NudgeAI didn't answer, one cause per line. By now it has already tried once more by itself
+ *  (NudgeAI.worthRetrying). "This iPhone" is "This phone" (DECISIONS.md); a line naming App Attest or Restore Purchases is PlatformWords' Android twin. */
+fun explain(error: Exception): Trouble {
+    when (error) {
+        is UnknownHostException, is ConnectException -> return Trouble("No connection. NudgeAI needs the internet.")
+        is SocketTimeoutException -> return Trouble("NudgeAI took too long. Try again in a moment.")
+        is NudgeAI.Failure.Http -> {
+            val code = error.code; val reason = error.reason; val fellBack = error.fellBack
+            when {
+                code == 402 && fellBack -> return Trouble(PlatformWords.NO_PROOF_NO_PLUS, true)
+                code == 402 -> return Trouble(PlatformWords.PLUS_UNCONFIRMED, true)
+                code == 401 && fellBack && Plus.locked -> return Trouble(PlatformWords.NO_PROOF_FREE, true)
+                code == 401 && fellBack -> return Trouble(PlatformWords.NO_PROOF_NO_PLUS_SENT, true)
+                code == 401 -> return Trouble("NudgeAI couldn't check this copy of the app. Try again in a moment.")
+                code == 429 && reason == "device_cap" -> return Trouble("That's plenty of hints for one day. More tomorrow!")
+                code == 429 && reason == "spend_cap" -> return Trouble("NudgeAI has done all its thinking for today. It's back tomorrow.")
+                code == 429 && reason == "rate" -> return Trouble("Slow down a moment, then try again.")
+                code == 429 || reason == "busy" -> return Trouble("NudgeAI is busy. Try again in a moment.")
+                reason == "drift" -> return Trouble("NudgeAI couldn't be sure of the answer. Try again.")
+                reason == "empty" -> return Trouble("No answer came back. Try again.")
+                reason?.startsWith("upstream") == true -> return Trouble("NudgeAI couldn't think just now. Try again in a moment.")
+                code in 500..599 && reason == null -> return Trouble("NudgeAI's server is down for a moment. Try again shortly.")
+                code == 400 -> { Log.i("nudgeai", "unexplained $error"); return Trouble("NudgeAI didn't understand the question. Try again, or update the app.") }
+                reason == null && error.msg.firstOrNull()?.isLetter() == true && !error.msg.startsWith("server ") ->
+                    return Trouble(error.msg.replaceFirstChar { it.uppercase() } + ".")   // an older server's own words
+            }
+        }
+        is NudgeAI.Failure.Refused -> return Trouble("NudgeAI wouldn't answer that one.")
+        is NudgeAI.Failure.Empty -> return Trouble("No answer came back. Try again.")
+        is IOException -> return Trouble("Couldn't reach NudgeAI. Check your connection and try again.")
+    }
+    Log.i("nudgeai", "unexplained failure $error")
+    return Trouble("NudgeAI is having a moment.")
+}
+
+/** Says the hints are written live by NudgeAI, not looked up. */
+@Composable
+fun NudgeAILabel() {
+    val theme = LocalTheme.current
+    PixelHStack(Modifier.clearAndSetSemantics { contentDescription = "Powered by NudgeAI" }, spacing = Space.gap) {
+        PixelIcon("bulb", color = theme.cyan)
+        PixelText("Powered by NudgeAI", face = PixelFace.Small, color = theme.cyan)
+    }
+}
