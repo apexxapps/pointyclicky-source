@@ -75,7 +75,7 @@
  
 --- a/engines/gob/gob.h
 +++ b/engines/gob/gob.h
-@@ -283,6 +283,64 @@
+@@ -283,6 +283,65 @@
  	 * is missing
  	 */
  	const char *getGameVersion() const;
@@ -115,6 +115,7 @@
 +	bool ptInLevel() const;
 +	int _ptLevel = -1;               // Gobliiins: the level a load is taking the game to
 +	int _ptEnergy = -1;              // ...and the energy it was entered with (-1: not known, the bar is left)
++	bool _ptLeftLevel = false;       // ...and the level it stops from outside, whose clean-up is ours (ptHandOver)
 +	bool ptOpening() const { return _ptLoadSlot >= 0 && isCurrentTot(_startTot); }
 +	bool ptCalm();
 +	bool ptRaiseLoad();
@@ -428,7 +429,7 @@ diff --git a/engines/gob/pt_saves.cpp b/engines/gob/pt_saves.cpp
 new file mode 100644
 --- /dev/null
 +++ b/engines/gob/pt_saves.cpp
-@@ -0,0 +1,558 @@
+@@ -0,0 +1,575 @@
 +/* PointyClicky: saving and loading the Coktel games from outside (ScummVM's
 + * saveGameState / loadGameState), which the engine never had: each game saves
 + * from its own menu, by its own script.
@@ -465,8 +466,10 @@ new file mode 100644
 +#include "gob/dataio.h"
 +#include "gob/game.h"
 +#include "gob/global.h"
++#include "gob/goblin.h"
 +#include "gob/hotspots.h"
 +#include "gob/inter.h"
++#include "gob/mult.h"
 +#include "gob/script.h"
 +#include "gob/variables.h"
 +#include "gob/save/saveload.h"
@@ -803,6 +806,12 @@ new file mode 100644
 +		// As a right code: to INTER.TOT (ptHandOver sets its values). The opening
 +		// script is left to hand over itself (it sets the pointer up).
 +		if (_game->_script && _game->_script->isLoaded() && !isCurrentTot(_startTot)) {
++			// A level stopped like this never runs its own way out, so ptHandOver
++			// frees what it loaded. Only a level: the opening and the code screen
++			// have nothing of the kind, and freeing then (a Continue) crashed. Kept
++			// if a second load comes before the hand-over (the level is down by then).
++			if (ptInLevel())
++				_ptLeftLevel = true;
 +			_game->_totToLoad = r->master;
 +			_inter->_terminate = 2;
 +		}
@@ -968,6 +977,15 @@ new file mode 100644
 +	}
 +	if (ptLevels()) {
 +		// Gobliiins: what a right code sets, then INTER.TOT enters the level.
++		// A level stopped from outside (loadGameState) never ran its clean-up
++		// (its freeObjects, freeAnim, freeMult, freeStatic): done here, or each
++		// such load leaves 5-7 of Scenery's 20 sprite slots taken and a few loads
++		// later Scenery::loadStatic asserts (Gobliiins only; 1.5.0's crash).
++		if (_ptLeftLevel) {
++			_mult->freeAll();
++			_goblin->freeAllObjects();
++			_ptLeftLevel = false;
++		}
 +		if (_ptLevel < 0)
 +			_ptLevel = ptSavedLevel(this, _ptLoadSlot, _ptEnergy);
 +		_ptLoadSlot = -1;

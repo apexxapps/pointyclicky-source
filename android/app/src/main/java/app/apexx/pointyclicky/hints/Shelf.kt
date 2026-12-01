@@ -88,16 +88,27 @@ class Shelf<Item : Any>(
         val etagKey = "${kind}ETag"
         val local = runCatching { indexFile.readText() }.getOrNull()?.let { entries(it, kind) }
         val tag = if (local != null) Prefs.string(etagKey) else null
-        val r = Http.get("v1/$kind", timeoutSeconds = 15, etag = tag) ?: return Synced.Done      // no network: next time
+        // The shelf is locked (1.5.1; ShelfPass): every request carries this session's token.
+        val pass = ShelfPass.headers()
+        val r = Http.get("v1/$kind", timeoutSeconds = 15, etag = tag, headers = pass) ?: return Synced.Done      // no network: next time
         if (r.status == 304) return Synced.Done
-        if (r.status == 404) return Synced.Missing
+        if (r.status == 404) {
+            // No such shelf, or a refusal: either way nothing is thrown away. Any request from 1.5.1 on
+            // (it says X-PC-Version, with or without a token: the session's ask may have failed) reads a
+            // 404 as a refusal, never as the shelf missing: no fallback, or the frozen v1 books would be
+            // written over the v2 ones (Twin, 30 Nov 2026; recce 1 Dec, C1). A refused token is asked
+            // for afresh next time. Only a debug run that sends no headers keeps the fallback.
+            if ("X-PC-Shelf" in pass) ShelfPass.drop()
+            if ("X-PC-Version" in pass) return Synced.Done
+            return Synced.Missing
+        }
         if (r.status != 200) return Synced.Done
         val text = r.body.decodeToString()
         val index = entries(text, kind) ?: return Synced.Missing
         val have = available.toMutableSet()
         for ((game, entry) in index) {
             if (game in pinned || (local?.get(game)?.sha == entry.sha && game in have)) continue
-            val body = Http.get("v1/$kind/$game")
+            val body = Http.get("v1/$kind/$game", headers = pass)
             val decoded = body?.takeIf { it.status == 200 }?.let { runCatching { decode(JSONObject(it.body.decodeToString())) }.getOrNull() }
             if (decoded == null || gameOf(decoded) != game) {
                 Log.w(kind, "$game didn't arrive whole; keeping what we have")

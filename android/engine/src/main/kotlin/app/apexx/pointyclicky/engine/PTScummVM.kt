@@ -25,6 +25,11 @@ object PTScummVM {
     var filesRoot: String? = null
         private set
 
+    /** Where a SCUMM game keeps its flags (pt::flagsInVariables): true when as bits of the
+     *  variables. The reader follows it; here for `-sync-test` to hold it. */
+    fun flagsInVariables(gameId: String, version: Int, platform: String): Boolean =
+        Native.flagsInVariables(gameId, version, platform)
+
     var nativeSize = Size(320, 200)
 
     private val _running = MutableStateFlow(false)
@@ -76,8 +81,12 @@ object PTScummVM {
     fun releaseAllKeys() = Native.releaseAllKeys()
     suspend fun grimControlState(): Int = call { Native.grimControlState(it) }
 
+    /** Freezes the engine; false resumes. Never once the session is quitting (pt_host). */
     fun pause(paused: Boolean) = Native.pause(paused)
     fun quit() = Native.quit()
+    /** The session's state in one line, for the log (a start that waits, a boot that never came up),
+     *  with where the engine thread is (Android's own: its stack, which iOS has no twin of). */
+    val sessionDescription: String get() = Native.sessionDescription() + "; " + EngineHost.describe()
     suspend fun captureScreenshot(): Bitmap? = call { Native.captureScreenshot(it) }
 
     // MARK: Saves

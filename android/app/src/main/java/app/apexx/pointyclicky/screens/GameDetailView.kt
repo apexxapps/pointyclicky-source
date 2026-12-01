@@ -26,6 +26,8 @@ import app.apexx.pointyclicky.components.BestVersionNote
 import app.apexx.pointyclicky.components.ConfirmDialog
 import app.apexx.pointyclicky.components.ContinueButton
 import app.apexx.pointyclicky.components.ExperimentalBadge
+import app.apexx.pointyclicky.components.PassTicketCorner
+import app.apexx.pointyclicky.components.Yours
 import app.apexx.pointyclicky.components.InstallBar
 import app.apexx.pointyclicky.components.LanguageButton
 import app.apexx.pointyclicky.components.LanguageDialog
@@ -147,7 +149,7 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
             PixelVStack(Modifier.fillMaxWidth().verticalScroll(scroll).pad(Edges.Horizontal, Space.screen).pad(Edges.Top, Space.header),
                 alignment = Alignment.Start, spacing = Space.screen) {
                 PixelHStack(alignment = Alignment.Top, spacing = Space.panel) {
-                    PixelImage(game.cover, Modifier.pixelShadow(depth = 2f))
+                    PassTicketCorner(game.id) { PixelImage(game.cover, Modifier.pixelShadow(depth = 2f)) }
                     PixelVStack(Modifier.weight(1f), alignment = Alignment.Start, spacing = Space.tight) {
                         PixelText(game.title.uppercase(), face = PixelFace.Display, color = theme.cream)
                         PixelText("${game.developer}, ${game.year}", face = PixelFace.Small, color = theme.muted)
@@ -155,6 +157,8 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
                         if (onDevice) { ProgressLine(game); PlayStats(game); UntrackedNote(game) }
                     }
                 }
+                // The game's Hint Pass, held: the gold ticket (on the box too) and what it means.
+                if (Plus.holdsPass(game.id)) PassHeld()
                 // The box's story until you start; then your own (Your last moment) takes its place.
                 if (phase != Phase.InPlay) Story(game)
                 when {
@@ -197,10 +201,17 @@ private fun Badges(game: Game, onDevice: Boolean) {
         if (game.hours.isNotEmpty()) PixelBadge(game.hours, color = theme.raised, ink = theme.cream)
         if (onDevice) library.features(game).forEach { PixelBadge(it.raw, color = theme.cyanDark, ink = theme.cream) }
         else if (game.hasVoice) PixelBadge("Voice", color = theme.raised, ink = theme.cream)
-        // What PointyClicky brings: a Master Walkthrough behind the hint button; with the game's
-        // Hint Pass held, unlimited (the badge says so).
-        if (HintBook.exists(game.id)) PixelBadge(if (Plus.holdsPass(game.id)) PassWords.NAME else "Hints", color = theme.cyan)
+        // What PointyClicky brings: a Master Walkthrough behind the hint button (with the game's
+        // Hint Pass held, the line under the box says so).
+        if (HintBook.exists(game.id)) PixelBadge("Hints", color = theme.cyan)
     }
+}
+
+/** The game's Hint Pass, held (1.5.1): the gold ticket, that it's yours and what that means, in one
+ *  line under the box. It comes as the pass is bought or restored and goes if it's refunded. */
+@Composable
+private fun PassHeld() {
+    Yours(PassWords.YOURS, ticket = true, what = PassWords.YOURS_WHAT, still = true)
 }
 
 /** The blurb as the back of the box: a panel with the game's colour along the top. */

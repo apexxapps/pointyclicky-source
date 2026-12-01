@@ -103,21 +103,34 @@ final class Shelf<Item: ShelfItem> {
         let fm = FileManager.default
         let server = AppLinks.server
         let etagKey = "\(kind)ETag"
+        // The shelf is locked (1.5.1; ShelfPass): every request carries this session's token.
+        let pass = await ShelfPass.shared.headers()
         var req = URLRequest(url: server.appendingPathComponent("v1/\(kind)"))
         req.timeoutInterval = 15
+        for (k, v) in pass { req.setValue(v, forHTTPHeaderField: k) }
         let local = (try? Data(contentsOf: indexFile)).flatMap { entries($0, kind) }
         if local != nil, let tag = UserDefaults.standard.string(forKey: etagKey) { req.setValue(tag, forHTTPHeaderField: "If-None-Match") }
         guard let (data, response) = try? await URLSession.shared.data(for: req),
               let http = response as? HTTPURLResponse else { return .done }     // no network: next time
         if http.statusCode == 304 { return .done }
-        if http.statusCode == 404 { return .missing }
+        if http.statusCode == 404 {
+            // No such shelf, or a refusal: either way nothing is thrown away. Any request from 1.5.1 on
+            // (it says X-PC-Version, with or without a token: the session's ask may have failed) reads a
+            // 404 as a refusal, never as the shelf missing: no fallback, or the frozen v1 books would be
+            // written over the v2 ones (Twin, 30 Nov 2026; recce 1 Dec, C1). A refused token is asked
+            // for afresh next time. Only a debug run that sends no headers keeps the fallback.
+            if pass["X-PC-Shelf"] != nil { await ShelfPass.shared.drop() }
+            if pass["X-PC-Version"] != nil { return .done }
+            return .missing
+        }
         guard http.statusCode == 200 else { return .done }
         guard let index = entries(data, kind) else { return .missing }
 
         var have = available
         for (game, entry) in index where !pinned.contains(game) && (local?[game]?.sha != entry.sha || !have.contains(game)) {
-            let url = server.appendingPathComponent("v1/\(kind)/\(game)")
-            guard let (body, r) = try? await URLSession.shared.data(from: url), (r as? HTTPURLResponse)?.statusCode == 200,
+            var item = URLRequest(url: server.appendingPathComponent("v1/\(kind)/\(game)"))
+            for (k, v) in pass { item.setValue(v, forHTTPHeaderField: k) }
+            guard let (body, r) = try? await URLSession.shared.data(for: item), (r as? HTTPURLResponse)?.statusCode == 200,
                   let decoded = try? JSONDecoder().decode(Item.self, from: body), decoded.game == game else {
                 NSLog("%@: %@ didn't arrive whole; keeping what we have", kind, game)
                 return .done     // try the whole index again next time

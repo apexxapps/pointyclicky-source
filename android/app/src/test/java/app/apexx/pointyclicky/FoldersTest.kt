@@ -165,7 +165,7 @@ class FoldersTest {
         assertNotNull(v.gogBest); assertNotNull(v.gogBest(lang("en")))
         assertNotNull("the list says where GOG's copy in a language is another edition", v.gogIn)
         for (code in v.gogIn!!.keys) assertNull(code, v.gogBest(lang(code)))
-        assertEquals(setOf("de", "fr", "it", "es"), v.gogIn!!.keys)
+        assertEquals(setOf("de", "fr", "it", "es"), v.gogIn.keys)
         // A game whose list names no language keeps one answer for all.
         val m = Catalog.game("monkey2")!!.versions!!
         assertEquals(m.gogBest, m.gogBest(lang("de")))

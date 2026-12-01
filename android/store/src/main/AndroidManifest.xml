@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The store's process (build.gradle.kts, android/DECISIONS.md 30 Nov 2026): our service and our
+     purchase screen, and every component Google's libraries bring, run in ":store" and nowhere
+     else. A Google component left to the app's own process would load Google's code beside the
+     engine: `twin.py manifest` refuses the merged release manifest if one is (twin.json
+     `android.storeProcess`). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <!-- Bound by the app (StoreWire.SERVICE): prices, what is held, the integrity token. -->
+        <service
+            android:name=".StoreService"
+            android:process=":store"
+            android:exported="false" />
+        <!-- Play's purchase sheet and review card need an activity: this one, transparent, over
+             whatever the app shows. Never recreated under a purchase (configChanges). -->
+        <activity
+            android:name=".StoreActivity"
+            android:process=":store"
+            android:exported="false"
+            android:screenOrientation="behind"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            tools:ignore="DiscouragedApi" />
+
+        <!-- Google's own components, moved into the store's process. -->
+        <activity
+            android:name="com.android.billingclient.api.ProxyBillingActivity"
+            android:process=":store"
+            tools:node="merge" />
+        <activity
+            android:name="com.android.billingclient.api.ProxyBillingActivityV2"
+            android:process=":store"
+            tools:node="merge" />
+        <activity
+            android:name="com.google.android.gms.common.api.GoogleApiActivity"
+            android:process=":store"
+            tools:node="merge" />
+        <activity
+            android:name="com.google.android.play.core.common.PlayCoreDialogWrapperActivity"
+            android:process=":store"
+            tools:node="merge" />
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            android:process=":store"
+            tools:node="merge" />
+        <service
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService"
+            android:process=":store"
+            tools:node="merge" />
+        <receiver
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"
+            android:process=":store"
+            tools:node="merge" />
+    </application>
+</manifest>

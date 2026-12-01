@@ -57,6 +57,14 @@ enum MatcherTest {
         let search = searchCases()
         log += search.log
         ran += search.ran; failed += search.failed
+        // Where the SCUMM reader takes each game's flags from (pt::flagsInVariables), from the same file.
+        for c in root["flags_in_variables"] as? [[String: Any]] ?? [] {
+            let game = c["game"] as? String ?? "", version = c["version"] as? Int ?? 0, platform = c["platform"] as? String ?? ""
+            let got = PTScummVM.flagsInVariables(forGame: game, version: Int32(version), platform: platform)
+            let name = "flags: \(game) v\(version) \(platform) \(got ? "in the variables" : "a table of their own")"
+            ran += 1
+            if got == c["in_variables"] as? Bool { log.append("ok   \(name)") } else { failed += 1; log.append("FAIL \(name)") }
+        }
         log.append("\(ran) cases: " + (failed == 0 ? "ALL PASS" : "\(failed) failed"))
     }
 

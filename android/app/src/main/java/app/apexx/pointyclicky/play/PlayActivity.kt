@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,29 +17,54 @@ import app.apexx.pointyclicky.design.PixelGrid
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.LocalLibrary
+import java.lang.ref.WeakReference
 
 /** The game in play, process-wide (Twin's mapping R2): the session and its engine outlive any
  *  Activity, which only lends them a surface. One game at a time. */
 object PlayHost {
     var session: PlaySession? = null; private set
     private var onDismissed: () -> Unit = {}
+    /** The play screen showing `session`, while it lives. */
+    private var screen: WeakReference<Activity>? = null
 
     /** Opens the play screen over the shelf: its own Activity, landscape, no animation in or out
-     *  (15 Nov 2026: "that would never have happened in the 90s"). */
+     *  (15 Nov 2026: "that would never have happened in the 90s"). One play screen at a
+     *  time: one still open behind this shelf (the app opened over it again) goes first, its
+     *  session ended, so two screens never steer one engine (the studio's Pixel, 1 Dec 2026). */
     fun present(from: Activity, game: Game, slot: Int?, onDismissed: () -> Unit) {
+        session?.let { old ->
+            Log.i("play", "a play screen was left open behind the shelf (${old.game.id}); ending it first")
+            old.engine.end()
+            screen?.get()?.finish()
+        }
         session = PlaySession(game, slot, Library.shared.copy(game), Library.shared.language(game), Library.shared.startLanguage(game))
         this.onDismissed = onDismissed
         from.startActivity(Intent(from, PlayActivity::class.java))
         noTransition(from, opening = true)
     }
 
-    /** The play screen is done: the engine's session ends, the shelf is told. */
-    fun dismiss(activity: Activity) {
-        session?.engine?.end()
-        session = null
+    /** The play screen for `session` is showing. */
+    fun shown(activity: Activity, session: PlaySession) { if (session === this.session) screen = WeakReference(activity) }
+
+    /** The play screen is done: the engine's session ends, the shelf is told. A screen whose session
+     *  is no longer the one in play (ended by a later present) only closes. */
+    fun dismiss(activity: Activity, session: PlaySession) {
+        if (session === this.session) {
+            session.engine.end()
+            this.session = null
+            screen = null
+            onDismissed().also { onDismissed = {} }
+        }
         activity.finish()
         noTransition(activity, opening = false)
-        onDismissed().also { onDismissed = {} }
+    }
+
+    /** The game in play, brought back to the front (the app opened again from the launcher or a
+     *  notification while a game was open: the player returns to it, as on iPhone). False when none. */
+    fun returnTo(from: Activity): Boolean {
+        val playing = screen?.get()?.takeIf { session != null && !it.isFinishing } ?: return false
+        from.startActivity(Intent(from, playing::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        return true
     }
 
     fun noTransition(a: Activity, opening: Boolean) {
@@ -56,6 +82,7 @@ class PlayActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val session = PlayHost.session ?: run { finish(); return }
+        PlayHost.shown(this, session)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -67,7 +94,7 @@ class PlayActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalLibrary provides Library.shared) {
                     // The shelf is portrait only, so the phone is upright as the player taps Play:
                     // the logo swings as on iOS (no swing on a recreation, already turned).
-                    PlayView(session, portraitHeld = savedInstanceState == null) { PlayHost.dismiss(this) }
+                    PlayView(session, portraitHeld = savedInstanceState == null) { PlayHost.dismiss(this, session) }
                 }
             }
         }

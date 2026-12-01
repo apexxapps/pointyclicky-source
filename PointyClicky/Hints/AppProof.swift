@@ -12,8 +12,9 @@ import CryptoKit
 /// secret on the Mac, never in the code.
 ///
 /// App Attest never stops a paying player (11 Nov 2026): when it can't prove
-/// anything, NudgeAI sends the subscription instead (see NudgeAI.send and
-/// docs/HINTS.md, "When something fails").
+/// anything, the request carries the subscription or a Hint Pass instead
+/// (`fallback`, below, for a hint and the shelf's token alike; docs/HINTS.md,
+/// "When something fails").
 actor AppProof {
     static let shared = AppProof()
 
@@ -89,5 +90,58 @@ actor AppProof {
         if code == 401 { throw Refused.attestation }
         guard code == 200 else { throw URLError(.badServerResponse) }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+}
+
+// MARK: The fallback
+
+/// What else shows a request is ours, beside App Attest or in its place (SERVER.md §4 and §7):
+/// one place for a hint (NudgeAI.send) and the shelf's token (ShelfPass.ask), so a header renamed
+/// or a new proof reaches both (recce 1 Dec, A1).
+extension AppProof {
+    #if DEBUG
+    /// Dev: `-proof-fallback` skips App Attest and takes the fallback. The simulator keeps its dev
+    /// token, which is what lets the server take a transaction from Xcode's local test store (see
+    /// `-plus-jws` in Plus).
+    nonisolated static var forcedFallback: Bool { DevArgs.has("-proof-fallback") }
+    #endif
+
+    /// The purchases that go with a request, and the fallback's own word: PointyClicky+'s
+    /// transaction (X-PC-Transaction), a Hint Pass's (X-PC-Pass), and, when `why` is given (App Attest
+    /// couldn't prove this phone), `X-PC-Proof: subscription; <why>`. `passFor`: that game's pass, if
+    /// held; nil: the first pass held (the shelf names no game). Also says whose pass went.
+    @MainActor static func fallback(why: String?, passFor game: String?) async -> (headers: [String: String], passGame: String?) {
+        var h: [String: String] = [:]
+        #if DEBUG
+        if forcedFallback, let token = ProcessInfo.processInfo.environment["PC_DEV_TOKEN"] { h["X-PC-Dev"] = token }
+        #endif
+        let plus = Plus.shared
+        if plus.receipt == nil { await plus.refresh() }        // the store may not have answered yet
+        var receipt = plus.receipt
+        #if DEBUG
+        if Plus.testingFree { receipt = nil }                   // the server sees a phone without PointyClicky+
+        #endif
+        if let receipt { h["X-PC-Transaction"] = receipt }
+        let pass: (game: String, jws: String)?
+        if let game {
+            pass = plus.holdsPass(game) ? plus.passes[game].map { (game, $0) } : nil
+        } else {
+            pass = plus.passes.sorted { $0.key < $1.key }.first { plus.holdsPass($0.key) }.map { ($0.key, $0.value) }
+        }
+        if let pass { h["X-PC-Pass"] = pass.jws }
+        if let why { h["X-PC-Proof"] = "subscription; \(why)" }
+        return (h, pass?.game)
+    }
+
+    /// A short word for why proof failed, for the server's counts (nothing that identifies anyone).
+    nonisolated static func word(for error: Error) -> String {
+        switch error {
+        case Unproven.unsupported: return "unsupported"
+        case Unproven.resting: return "resting"
+        case Refused.attestation: return "attestation refused"
+        case let e as DCError: return "dcerror \(e.code.rawValue)"
+        case let e as URLError: return "network \(e.code.rawValue)"
+        default: return "other"
+        }
     }
 }

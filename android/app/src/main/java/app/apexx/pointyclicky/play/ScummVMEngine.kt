@@ -52,6 +52,14 @@ class ScummVMEngine(
 
     /** Whether this instance started the session: only that one may end it. */
     private var started = false
+    /** Which start this instance made (every start counts, whichever instance): only the engine
+     *  that made the latest may pause or end the session. A play screen on its way out (a late
+     *  pause from its leave-the-app save, a screen left behind) must never steer the game the
+     *  next screen started (1 Dec 2026). */
+    private var startNumber = 0
+    private val ownsSession: Boolean get() = started && startNumber == latestStart
+    /** Started a session another start has since replaced: it saves and loads nothing more. */
+    private val retired: Boolean get() = started && !ownsSession
 
     /** The save this engine booted into, when the game's `continue` is at-boot; null otherwise. */
     override val bootSlot: Int? = if (game.continueMode == app.apexx.pointyclicky.models.ContinueMode.AtBoot) continuing else null
@@ -69,6 +77,8 @@ class ScummVMEngine(
     override fun start() {
         exitCode = null
         started = true
+        latestStart += 1
+        startNumber = latestStart
         GameAudio.playing(true)
         vm.nativeSize = Size(nativeWidth, nativeHeight)
         // ScummVM's own per-game language setting, as its launcher's would be (docs/LANGUAGES.md).
@@ -147,7 +157,7 @@ class ScummVMEngine(
 
     override val canSkip: Boolean get() = game.skipAllowed
     override fun skip() { if (canSkip) vm.keyEscape() }
-    override fun pause(paused: Boolean) = vm.pause(paused)
+    override fun pause(paused: Boolean) { if (ownsSession) vm.pause(paused) }
 
     /** The current frame (palette applied), e.g. for a save thumbnail. */
     override suspend fun screenshot(): Bitmap? = vm.captureScreenshot()
@@ -169,32 +179,35 @@ class ScummVMEngine(
 
     // MARK: Saves: the engine's own slots, laid out by SaveFiles, our UI.
 
-    override val supportsSaves: Boolean get() = vm.supportsSaves
+    override val supportsSaves: Boolean get() = !retired && vm.supportsSaves
     override var onGameAsked: ((save: Boolean) -> Unit)?
         get() = vm.gameAskedHandler
         set(v) { vm.gameAskedHandler = v }
     override val maxSaveSlot: Int get() = vm.maximumSaveSlot
 
     override suspend fun listSaves(): List<EngineSave> = vm.listSaves().map(::engineSave)
-    override suspend fun canSaveNow(): Boolean = vm.canSaveNow()
+    override suspend fun canSaveNow(): Boolean = !retired && vm.canSaveNow()
 
     override suspend fun save(slot: Int, name: String): Boolean {
+        if (retired) return false
         SaveHistory.keep(slot, game)       // whatever was in the slot is never just gone
         return vm.saveToSlot(slot, name)
     }
 
-    override suspend fun load(slot: Int, force: Boolean): Boolean = vm.loadSlot(slot, force)
+    override suspend fun load(slot: Int, force: Boolean): Boolean = !retired && vm.loadSlot(slot, force)
 
     /** The play screen is gone: end the session so the next one can start. Only the instance
      *  that started it may do so. */
     override fun end() {
-        if (!started) return
+        if (!ownsSession) return
         started = false
         vm.quit()
         GameAudio.playing(false)
     }
 
     companion object {
+        private var latestStart = 0
+
         /** Once at launch: the engine's whole filesystem is the app's own storage (Paths'
          *  root, iOS's PTScummVM.filesRoot), and the two services that ask ScummVM between
          *  games (detection, a game's saves with nothing running) are told where it is. */

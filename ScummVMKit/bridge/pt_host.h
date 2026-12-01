@@ -136,6 +136,8 @@ public:
     void releaseAllKeys();
     void pause(bool paused);
     void quit();
+    /// The session's state in one line, for the log (a start that waits, a boot that never came up).
+    std::string describe() const;
 
     // The engine-thread queue.
     /// `job` runs on the engine thread at its next poll, or gets alive=false (main thread) if the session ends first.
@@ -202,7 +204,7 @@ private:
     std::function<void(int)> _completion;
     std::function<void()> _queuedStart;
     std::map<int, int> _heldKeys;
-    std::mutex _jobsLock;
+    mutable std::mutex _jobsLock;
     std::vector<Job> _jobs;
 };
 
@@ -263,5 +265,10 @@ std::string mixerStatus();
 std::string iniText(const std::string &dataChroot, bool mt32, const std::map<std::string, std::string> &extra);
 /// Both files of one MT-32 machine among `names` (any case).
 bool hasRomPair(const std::vector<std::string> &names);
+/// Where a SCUMM game keeps its flags (ScummEngine::readVar): version 3 and below as bits of the
+/// variables, flag n bit n & 15 of Var[n >> 4], except Indy 3 on FM Towns and Loom on PC Engine,
+/// which have a flag table of their own. The reader gives the flags from wherever the game keeps
+/// them, so a book's b<n> means the same in every edition (Indy 3: GOG's DOS copy and FM Towns).
+bool flagsInVariables(const std::string &gameId, int version, const std::string &platform);
 
 } // namespace pt

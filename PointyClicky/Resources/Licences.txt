@@ -4,7 +4,7 @@ Copyright (C) 2026 Apexx Apps
 
 PointyClicky is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 of the License or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License below for details.
 
-Source code. Written offer: for at least three years after we last distribute any version of PointyClicky, we will give anyone a complete copy of that version's corresponding source code, free of charge (or for no more than the cost of providing it). To ask for it, email support@pointyclicky.app with the version number, shown in Setup.
+Source code. The complete source code of every version of PointyClicky is public at https://github.com/apexxapps/pointyclicky-source (each version is a tag), and pointyclicky.app/source/ links to it.
 
 PointyClicky is built on ScummVM and the software listed below. The games themselves are not part of PointyClicky and belong to their makers; Beneath a Steel Sky is included under Revolution Software's freeware licence and Flight of the Amazon Queen under its authors' freeware licence (each readme is on the game's page).
 

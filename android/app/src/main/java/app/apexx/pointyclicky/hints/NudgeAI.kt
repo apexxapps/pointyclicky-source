@@ -153,11 +153,7 @@ class NudgeAI(
      *  stopped by a key. The game's Hint Pass, when held, goes with it either way (X-PC-Play-Pass). */
     private suspend fun send(payload: ByteArray, game: String): Sent {
         val headers = linkedMapOf("Content-Type" to "application/json", "X-PC-Platform" to "android")
-        var fellBack: String? = null
-        if (BuildConfig.DEBUG && DevArgs.has("-proof-fallback")) {
-            fellBack = "forced"
-            DevArgs.value("-dev-token")?.let { headers["X-PC-Dev"] = it }
-        }
+        var fellBack: String? = if (AppProof.forcedFallback) "forced" else null     // dev: `-proof-fallback`
         if (fellBack == null) {
             try { headers += AppProof.headers(payload) } catch (e: Exception) {
                 fellBack = AppProof.word(e)
@@ -165,12 +161,8 @@ class NudgeAI(
             }
         }
         if (BuildConfig.DEBUG) DevArgs.value("-free-as")?.let { headers["X-PC-Test-Device"] = it }
-        if (Plus.token == null) Plus.refresh()       // the store may not have answered yet
-        var token = Plus.token
-        if (BuildConfig.DEBUG && Plus.testingFree) token = null     // the server sees a phone without PointyClicky+
-        token?.let { headers["X-PC-Play-Token"] = it }
-        if (Plus.holdsPass(game)) Plus.passes[game]?.let { headers["X-PC-Play-Pass"] = it }
-        fellBack?.let { headers["X-PC-Proof"] = "subscription; $it" }
+        // The purchases go either way; X-PC-Proof only when the key couldn't (AppProof.fallback).
+        headers += AppProof.fallback(fellBack, passFor = game).first
         // The server may hand a busy model's question down to the next one (about 32 s at worst).
         return withContext(Dispatchers.IO) {
             val c = URL(AppLinks.server.trimEnd('/') + "/v1/hint").openConnection() as HttpURLConnection
@@ -260,6 +252,8 @@ class NudgeAI(
             val own: (String) -> String = if (m.otherLanguage) GameLanguage::readable else { it -> it }
             s.append("\nJOURNAL\n")
             if (next != null && m.isHere(next)) {
+                // server/api/src/creditreview.ts (HERE) reads this sentence to count `here` and `standard`:
+                // change its words there too, or the credit review counts zero for this version.
                 s.append("Where: standing exactly where the NEXT puzzle happens. Do not send me anywhere.\n")
             } else if (next != null) {
                 m.place(next)?.let { s.append("Where: at ${m.hereName ?: "somewhere else"}, not where the NEXT puzzle is; that is at $it.\n") }

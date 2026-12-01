@@ -16,6 +16,8 @@ struct GameCard: View {
                 // Coming in: greyscale, filling with colour as it comes (CoverFill; 14 Nov 2026).
                 CoverFill(name: game.cover, fill: fill)
                     .pixelShadow(depth: 2)
+                    // My Games: the gold ticket while the game's Hint Pass is held (the wall says less).
+                    .if(!wall) { $0.passTicket(game.id) }
                 badge
             }
             // One line, centred across the top: the word is a little wider than the box.
@@ -32,6 +34,7 @@ struct GameCard: View {
         .frame(width: GameCard.widthPixels * px)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(game.title + (game.experimental ? ", experimental" : "") + (library.isOnDevice(game) ? ", in your library" : "")
+                            + (!wall && Plus.shared.holdsPass(game.id) ? ", " + PassWords.yours : "")
                             + (Installs.shared.stage[game.id].map { ", " + $0.caption() } ?? "")
                             + (scores ? Self.spoken(critic: game.critic, players: players?.avg) : ""))
     }

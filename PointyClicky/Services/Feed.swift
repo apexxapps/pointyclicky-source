@@ -33,8 +33,12 @@ final class Feed {
         syncing = true; unreachable = false
         defer { syncing = false }
         let server = AppLinks.server
+        // The game list is locked as the hint books are (1.5.1; ShelfPass): at a first launch this
+        // is where the session's token is asked for, before the list itself.
+        let pass = await ShelfPass.shared.headers()
         var req = URLRequest(url: server.appendingPathComponent("v1/feed"))
         req.timeoutInterval = 15
+        for (k, v) in pass { req.setValue(v, forHTTPHeaderField: k) }
         if FileManager.default.fileExists(atPath: Self.catalogFile.path), let tag = UserDefaults.standard.string(forKey: etagKey) {
             req.setValue(tag, forHTTPHeaderField: "If-None-Match")
         }
@@ -46,8 +50,15 @@ final class Feed {
         if !comingCovers.isEmpty { await Self.fetchCovers(comingCovers.flatMap { [$0, $0 + "-half"] }, from: server); revision += 1 }
         #endif
         if http.statusCode == 304 { return }
-        guard http.statusCode == 200,
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        if http.statusCode != 200 {
+            // Refused (no token, or ours out of date) or the server's trouble: keep the list we
+            // have; with none, the Add tab offers Try again, which asks for a token afresh.
+            if http.statusCode == 404, pass["X-PC-Shelf"] != nil { await ShelfPass.shared.drop() }
+            NSLog("feed: server %d; keeping what we have", http.statusCode)
+            unreachable = true
+            return
+        }
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let games = root["games"] as? [[String: Any]] else { return }
         // Every cover the feed names, fetched if we haven't got it.
         var names: [String] = []

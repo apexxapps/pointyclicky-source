@@ -13,9 +13,12 @@ add_library(scummvm SHARED
     ${KIT}/bridge/PTAgosProbe.cpp
     ${KIT}/bridge/PTBladeRunnerProbe.cpp
     ${KIT}/bridge/PTDiscworldProbe.cpp
+    ${KIT}/bridge/PTGobProbe.cpp
     ${KIT}/bridge/PTGrimProbe.cpp
+    ${KIT}/bridge/PTKyraProbe.cpp
     ${KIT}/bridge/PTMystProbe.cpp
     ${KIT}/bridge/PTQueenProbe.cpp
+    ${KIT}/bridge/PTSciProbe.cpp
     ${KIT}/bridge/PTSkyProbe.cpp
     ${KIT}/bridge/PTStarkProbe.cpp
     ${KIT}/bridge/PTSword1Probe.cpp

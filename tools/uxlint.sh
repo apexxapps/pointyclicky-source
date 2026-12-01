@@ -63,6 +63,11 @@ for pair in small:9x9 regular:19x18 big:37x35; do
   f=PointyClicky/Resources/Art/mark-star-${pair%%:*}.png
   got=$(size "$f"); [ "$got" = "${pair#*:}" ] || report "$f:1" "the ${pair%%:*} star is ${got}; it is drawn at ${pair#*:} (tools/art.py)"
 done
+# The gold ticket (a game's Hint Pass) and its sparkle's frames, the same way.
+for pair in ticket:12x9 sparkle-0:7x7 sparkle-1:7x7 sparkle-2:7x7; do
+  f=PointyClicky/Resources/Art/mark-${pair%%:*}.png
+  got=$(size "$f"); [ "$got" = "${pair#*:}" ] || report "$f:1" "mark-${pair%%:*} is ${got}; it is drawn at ${pair#*:} (tools/art.py)"
+done
 
 [ $fail -eq 0 ] && echo "UX lint: clean"
 exit $fail

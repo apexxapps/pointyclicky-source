@@ -285,7 +285,7 @@ extension ScummVMEngine {
 /// whose next move depends on what it shows (a quiz, a hero's sheet). Each line
 /// written to Documents/live-mouse.txt is run as `-mouse-steps` (ScummVMEngine),
 /// each line of Documents/live-type.txt as `-type-steps` (PlayView+TypeSteps;
-/// there `quicksave`, `quickload`, `pause` and `tray` press those buttons). A file is taken when
+/// there `quicksave`, `quickload`, `pause`, `tray` and `hints` press those buttons). A file is taken when
 /// it is read, and "live: done <file>" is logged when its lines have run.
 @MainActor
 enum LiveSteps {

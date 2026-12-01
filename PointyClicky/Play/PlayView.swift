@@ -63,6 +63,17 @@ struct PlayView: View {
     /// The engine stopped by itself: true if before the game ever drew (its
     /// files are missing or damaged), false if mid-game. nil while it runs.
     @State private var stoppedEarly: Bool?
+    /// The engine never answered while the card was up (the studio's Pixel, 1 Dec 2026: a
+    /// start that waited for ever on a session that never ended). The card never waits
+    /// for ever: after `bootLimit` it says so plainly, with a way back.
+    @State private var stuckAtBoot = false
+    /// The longest a boot card waits for the engine to answer: a first start after an update
+    /// unpacks the engine's data and a game with MT-32 music loads its ROMs first.
+    static let bootLimit: Duration = .seconds(40)
+    /// The longest leaving waits for its last save before the screen goes regardless.
+    static let leaveLimit: Duration = .seconds(15)
+    /// The play screen has been dismissed (once only: leaving's deadline may race its save).
+    @State private var left = false
     @State private var quitting = false
     /// Leaving: the bar on the shutdown card, emptying from full (15 Nov 2026).
     @State private var unloading = 1.0
@@ -118,6 +129,10 @@ struct PlayView: View {
                 }
                 if booted, failedSlot != nil { failedLoadDialog }
                 if let early = stoppedEarly { stoppedDialog(early: early) }
+                if stuckAtBoot, !engineUp, stoppedEarly == nil {
+                    endDialog(title: "The game got stuck",
+                              text: "It never finished starting. Close PointyClicky completely and open it again. Your saves are kept.")
+                }
                 if rewinding {
                     RewindSheet(game: game, session: session,
                                 onLoaded: { loadedSave(); Task { await resetAmbient() } }) { rewinding = false; session.resume() }
@@ -192,7 +207,7 @@ struct PlayView: View {
             if DevArgs.has("-typebox") { Task { try? await Task.sleep(for: .seconds(6)); openTypeBox() } }
             if let steps = DevArgs.value("-type-steps") { Task { await runTypeSteps(steps) } }
             // `-steps-live` (LiveSteps): the type box's steps as they are written to
-            // Documents/live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `pause`, `resume`, `tray` or `quit` presses that button.
+            // Documents/live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `pause`, `resume`, `tray`, `hints` or `quit` presses that button.
             if DevArgs.has("-steps-live") {
                 Task {
                     await LiveSteps.follow("live-type.txt") { line in
@@ -204,6 +219,7 @@ struct PlayView: View {
                         case "pause": session.pause()
                         case "resume": session.resume()
                         case "tray": showActions.toggle()
+                        case "hints": showHints = true
                         default: await runTypeSteps(line)
                         }
                     }
@@ -280,6 +296,14 @@ struct PlayView: View {
             // Where this engine's save slots end (SaveFiles lays them out under it),
             // and whether it saves the game during play (library.savesInOwnMenu).
             library.remember(maxSlot: engine.maxSaveSlot, engineSaves: engine.supportsSaves, for: game.id)
+        }
+        // The card never waits for ever: an engine that hasn't answered by the limit is stuck.
+        .task {
+            try? await Task.sleep(for: Self.bootLimit)
+            guard !engineUp, !quitting, stoppedEarly == nil else { return }
+            NSLog("play: the engine never came up in %@ (%@)", "\(Self.bootLimit)", PTScummVM.shared.sessionDescription)
+            stuckAtBoot = true
+            booted = true
         }
     }
 
@@ -635,18 +659,30 @@ struct PlayView: View {
     }
 
     private func stoppedDialog(early: Bool) -> some View {
+        endDialog(title: early ? "This game won't start" : "The game stopped",
+                  text: early ? "Some of its files are missing or damaged. Add it again from your download. Your saves are kept."
+                              : "It hit a problem it couldn't get past. Your saves are kept; Continue picks up from the last one.")
+    }
+
+    /// The game can't go on: what happened, and the one way back.
+    private func endDialog(title: String, text: String) -> some View {
         Overlay {
-            PixelDialog(title: early ? "This game won't start" : "The game stopped", footer: AnyView(
+            PixelDialog(title: title, footer: AnyView(
                 PixelButton("Back to menu", icon: "close", style: .primary, fullWidth: true) {
                     session.bankTime(library)
-                    Orientation.dismissPlay()
+                    leave()
                 })) {
-                PixelText(early ? "Some of its files are missing or damaged. Add it again from your download. Your saves are kept."
-                                : "It hit a problem it couldn't get past. Your saves are kept; Continue picks up from the last one.",
-                          face: .small, color: theme.muted)
+                PixelText(text, face: .small, color: theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// The play screen goes, once.
+    private func leave() {
+        guard !left else { return }
+        left = true
+        Orientation.dismissPlay()
     }
 
     func quit() {
@@ -655,6 +691,13 @@ struct PlayView: View {
         engine.onGameAsked = nil
         // The bar runs down as the game shuts; the last notch waits for the save to be done.
         let bar = Task { await TitleCard.run(from: TitleCard.notches - 1, to: 1) { unloading = $0 } }
+        // Leaving never waits for ever: an engine that doesn't answer the last save is left behind.
+        Task {
+            try? await Task.sleep(for: Self.leaveLimit)
+            guard !left else { return }
+            NSLog("play: leaving waited %@ for the engine; going anyway (%@)", "\(Self.leaveLimit)", PTScummVM.shared.sessionDescription)
+            leave()
+        }
         Task {
             // The engine is paused under the menu; wake it for the last save and the listing.
             await session.running {
@@ -667,7 +710,7 @@ struct PlayView: View {
             await bar.value
             unloading = 0
             try? await Task.sleep(for: .milliseconds(250))     // the empty bar on screen, then gone
-            Orientation.dismissPlay()
+            leave()
         }
     }
 }

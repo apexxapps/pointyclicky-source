@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.design.Theme
+import app.apexx.pointyclicky.hints.ShelfPass
 import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.Paths
 import kotlinx.coroutines.async
@@ -41,15 +42,26 @@ object Feed {
         if (syncing) return
         syncing = true; unreachable = false
         try {
+            // The game list is locked as the hint books are (1.5.1; ShelfPass): at a first launch this
+            // is where the session's token is asked for, before the list itself.
+            val pass = ShelfPass.headers()
             val tag = if (catalogFile.exists()) Prefs.string(ETAG_KEY) else null
-            val r = Http.get("v1/feed", 15, tag)
+            val r = Http.get("v1/feed", 15, tag, pass)
             if (r == null) { unreachable = true; return }
             if (BuildConfig.DEBUG) {
                 // Games not live yet (Documents/coming.json, Catalog): their covers too.
                 val coming = Catalog.all.map { it.cover }.filter { it.startsWith("cover-") }
                 if (coming.isNotEmpty()) { fetchCovers(coming.flatMap { listOf(it, "$it-half") }); revision += 1 }
             }
-            if (r.status == 304 || r.status != 200) return
+            if (r.status == 304) return
+            if (r.status != 200) {
+                // Refused (no token, or ours out of date) or the server's trouble: keep the list we
+                // have; with none, the Add tab offers Try again, which asks for a token afresh.
+                if (r.status == 404 && "X-PC-Shelf" in pass) ShelfPass.drop()
+                Log.i("feed", "server ${r.status}; keeping what we have")
+                unreachable = true
+                return
+            }
             val text = r.body.decodeToString()
             val games = runCatching { JSONObject(text).getJSONArray("games") }.getOrNull() ?: return
             // Every cover the feed names, fetched if we haven't got it.

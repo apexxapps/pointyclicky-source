@@ -503,6 +503,10 @@ static NSString *chrootPath(NSString *absolute) {
     s_filesRoot = [root copy];
 }
 
++ (BOOL)flagsInVariablesForGame:(NSString *)gameId version:(int)version platform:(NSString *)platform {
+    return pt::flagsInVariables(gameId.UTF8String, version, platform.UTF8String);
+}
+
 - (void)startGame:(NSString *)gameId dataPath:(NSString *)dataPath savePath:(NSString *)savePath
          loadSlot:(NSInteger)loadSlot completion:(void (^)(int))completion {
     NSString *data = chrootPath(dataPath), *saves = chrootPath(savePath);
@@ -517,9 +521,12 @@ static NSString *chrootPath(NSString *absolute) {
     if (_isRunning) {
         // Play -> quit -> play again: the old session is still winding down. Run
         // this start as soon as it has ended (only the latest request is kept).
-        NSLog(@"PTScummVM: startGame:%@ while a session runs - quitting it first", gameId);
+        NSLog(@"PTScummVM: startGame:%@ while a session runs - quitting it first (%@)", gameId, self.sessionDescription);
         [_queuedStart release];
         _queuedStart = [^{ [self startGame:gameId dataPath:dataPath savePath:savePath loadSlot:loadSlot completion:completion]; } copy];
+        // Always sent again, woken first: a quit asked for before may never have
+        // landed (the session suspended after it), and this start waits on it.
+        _quitSent = NO;
         [self quit];
         return;
     }
@@ -626,6 +633,8 @@ static NSString *chrootPath(NSString *absolute) {
     if (!_isRunning) return;
     NSLog(@"PTScummVM: session ended with code %d (quit requested by host: %d)", code, _quitSent);
     _isRunning = NO;
+    // Nothing suspended carries into the next session (its boot would wait on a resume no one sends).
+    if (_paused) { _paused = NO; [self.engineView applicationResume]; }
     _heldKeys.clear();                   // the engine is gone, and its idea of what's held with it
     [self failPendingJobs];
     void (^completion)(int) = _completion;
@@ -850,7 +859,10 @@ static void PTScummVMHostRun() {
 // MARK: - Lifecycle
 
 - (void)pause:(BOOL)paused {
-    if (!_isRunning || paused == _paused) return;
+    // A session told to quit is never suspended again: a pause that arrives after
+    // the quit (a leave-the-app save finishing late) would hold it short of the
+    // quit for ever, and every later start waits on it (1 Dec 2026).
+    if (!_isRunning || paused == _paused || (paused && _quitSent)) return;
     if (paused) [self releaseAllKeys];          // Manny never walks on under the pause menu
     _paused = paused;
     if (paused)
@@ -869,6 +881,13 @@ static void PTScummVMHostRun() {
     _quitSent = YES;
     [self pause:NO];                             // a suspended engine would never see the quit
     [self.engineView addEvent:InternalEvent(kInputHostQuit, 0, 0)];
+}
+
+- (NSString *)sessionDescription {
+    NSUInteger jobs;
+    @synchronized(_jobs) { jobs = _jobs.count; }
+    return [NSString stringWithFormat:@"running=%d game=%@ paused=%d quitSent=%d queuedStart=%d jobs=%lu broken=%d",
+            _isRunning, _gameId, _paused, _quitSent, _queuedStart != nil, (unsigned long)jobs, _broken];
 }
 
 // MARK: - Screenshot

@@ -87,6 +87,16 @@ internal object EngineHost {
 
     fun ended(code: Int) { main.post { Native.sessionEnded(code) } }
 
+    /** Main thread: where the engine thread is, for the log when a session doesn't answer
+     *  (waiting for a session, in one, or in idle work), and what waits for it. */
+    fun describe(): String {
+        val t = thread?.let { _ -> Thread.getAllStackTraces().keys.firstOrNull { it.name == "ScummVM" } }
+        // Our frames and ScummVM's (a native call shows as its Java method: main, runIdle), not the JDK's own.
+        val where = t?.stackTrace?.filterNot { f -> listOf("java.", "jdk.", "sun.", "dalvik.").any { f.className.startsWith(it) } }
+            ?.take(4)?.joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}" } ?: "not started"
+        return "engine thread ${t?.state ?: "-"} at $where; queued ${queue.size}, waiting for a surface ${pendingLaunch != null}, surface ready $surfaceReady"
+    }
+
     // events.cpp's JE_* (backends/platform/android)
     private const val JE_LMB_DOWN = 9
     private const val JE_LMB_UP = 10

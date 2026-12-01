@@ -1,0 +1,260 @@
+// PTSciProbe.cpp — the hint reader for Sierra's SCI games. See PTSciProbe.h.
+//
+// The engine's members are read directly, the walkthrough rig's way: its
+// headers (ScummVMKit/include/sci, copies from the tree the library was built
+// from, ScummVM 2026.4.0 with no patch to them) are compiled here with their
+// members opened. ENABLE_SCI32 is defined as build-lib.sh's engines.mk defines
+// it (sci32 is in ScummVMKit/engines.sh): it changes the engine's layout.
+// `layoutHolds` checks what's read against the library's own code (the room
+// adapter pt_room_sci, EngineState::initGlobals's script 0, the Kernel's own
+// SegManager), so a stale copy of the headers reads nothing rather than
+// garbage. Reading never makes the engine do anything: no kernel call, no
+// send; every address is checked before the engine's lookups are asked, since
+// theirs end the game on a bad one. The rig's hooks (rig/patches/sci.patch) are
+// the rig's only.
+//
+// The generations, as far as this file is concerned: the globals are script
+// 0's locals in every one; an object's properties are found by selector name
+// through the engine's own lookupSelector (SCI0's in-script tables, SCI1.1's
+// heap, SCI3's own layout); lists are the kernel's in every one. So nothing
+// here asks which SCI is running. What does differ is the games: where each
+// keeps its flags (the book's `probe` table says, flag by flag) and User's
+// property for typing or clicking (`canInput` to SCI1, `input` from SCI1.1).
+
+#define FORBIDDEN_SYMBOL_ALLOW_ALL
+
+// engines.mk: DEFINES += -DENABLE_SCI32 (build-lib.sh enables sci32).
+#ifndef ENABLE_SCI32
+#define ENABLE_SCI32
+#endif
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
+#include "common/scummsys.h"
+#include "common/config-manager.h"
+#include "common/str.h"
+#include "engines/engine.h"
+#include "engines/metaengine.h"
+#define private public
+#define protected public
+#include "sci/sci.h"
+#include "sci/engine/state.h"
+#include "sci/engine/vm.h"
+#include "sci/engine/kernel.h"
+#include "sci/engine/selector.h"
+#include "sci/engine/seg_manager.h"
+#include "sci/engine/segment.h"
+#include "sci/engine/script.h"
+#include "sci/engine/object.h"
+#undef private
+#undef protected
+#pragma clang diagnostic pop
+
+#include <cstdlib>
+#include <string>
+#include "PTSciProbe.h"
+
+#include "PTRunningEngine.h"
+
+extern "C" int pt_room_sci(void);       // ScummVMKit/rooms/sci: the library's own read of the room
+
+namespace {
+
+using namespace Sci;
+
+/// The running SCI engine, or null.
+SciEngine *engine() {
+	if (!pt_runningEngine("sci")) return nullptr;
+	return g_sci;
+}
+
+/// The running game once its globals exist (the engine is up before script 0
+/// is loaded), or null.
+SciEngine *vm() {
+	SciEngine *e = engine();
+	if (!e || !e->getEngineState() || !e->getKernel()) return nullptr;
+	EngineState *s = e->getEngineState();
+	return s->_segMan && s->variables[VAR_GLOBAL] && s->variablesMax[VAR_GLOBAL] > kGlobalVarNewRoomNo ? e : nullptr;
+}
+
+/// The library's own reads agree with this file's: the Kernel was made with
+/// the state's SegManager, the globals are script 0's locals (initGlobals) and
+/// the room adapter's room is global 13.
+bool layoutHolds(SciEngine *e) {
+	static bool warned = false;
+	EngineState *s = e->getEngineState();
+	Script *zero = s->_segMan->getScriptIfLoaded(s->_segMan->getScriptSegment(0));
+	bool ok = e->getKernel()->_segMan == s->_segMan
+		&& zero && zero->getLocalsBegin() == s->variables[VAR_GLOBAL] && (int)zero->getLocalsCount() == s->variablesMax[VAR_GLOBAL]
+		&& pt_room_sci() == (int)s->variables[VAR_GLOBAL][kGlobalVarNewRoomNo].toUint16();
+	if (!ok && !warned) {
+		warned = true;
+		warning("PTSciProbe: the engine's layout isn't what this build expects; reading nothing (script 0 %d, globals %d, room %d)",
+			zero ? (int)zero->getLocalsCount() : -1, s->variablesMax[VAR_GLOBAL], pt_room_sci());
+	}
+	return ok;
+}
+
+struct Game {
+	EngineState *s;
+	SegManager *seg;
+	Kernel *kernel;
+
+	reg_t global(int i) const {
+		return i >= 0 && i < s->variablesMax[VAR_GLOBAL] ? s->variables[VAR_GLOBAL][i] : NULL_REG;
+	}
+
+	bool isObject(reg_t r) const { return r.getSegment() && seg->isObject(r); }
+
+	/// An object's property by its selector's name; false when it has none.
+	bool property(reg_t obj, const char *name, reg_t &out) const {
+		if (!isObject(obj)) return false;
+		int id = kernel->findSelector(name);
+		if (id < 0) return false;
+		ObjVarRef ref;
+		if (lookupSelector(seg, obj, id, &ref, nullptr) != kSelectorVariable) return false;
+		reg_t *p = ref.getPointer(seg);
+		if (!p) return false;
+		out = *p;
+		return true;
+	}
+
+	/// A property that is a number; `otherwise` when the object hasn't got it.
+	int number(reg_t obj, const char *name, int otherwise) const {
+		reg_t r;
+		return property(obj, name, r) && r.isNumber() ? r.toSint16() : otherwise;
+	}
+
+	/// A collection's members (a Collect's `elements`, a kernel list), in order.
+	std::vector<reg_t> members(reg_t collection) const {
+		std::vector<reg_t> out;
+		reg_t el;
+		if (!property(collection, "elements", el) || seg->getSegmentType(el.getSegment()) != SEG_TYPE_LISTS) return out;
+		ListTable *lists = (ListTable *)seg->getSegmentObj(el.getSegment());
+		if (!lists || !lists->isValidEntry(el.getOffset())) return out;
+		reg_t n = (*lists)[el.getOffset()].first;
+		for (int guard = 0; !n.isNull() && guard < 2000; guard++) {
+			if (seg->getSegmentType(n.getSegment()) != SEG_TYPE_NODES) break;
+			Node *node = seg->lookupNode(n, false);
+			if (!node) break;
+			out.push_back(node->value);
+			n = node->succ;
+		}
+		return out;
+	}
+
+	/// A script's locals, or null while it isn't loaded.
+	reg_t *locals(int script, int &count) const {
+		Script *scr = seg->getScriptIfLoaded(seg->getScriptSegment(script));
+		count = scr ? (int)scr->getLocalsCount() : 0;
+		return scr ? scr->getLocalsBegin() : nullptr;
+	}
+
+	/// A `Wanted` value ("g134&2048", "l710.0"): false when it can't be read
+	/// (not written that way, out of range, a script not loaded, not a number).
+	bool read(const std::string &spec, int &out) const {
+		if (spec.size() < 2 || (spec[0] != 'g' && spec[0] != 'l')) return false;
+		const char *p = spec.c_str() + 1;
+		char *end = nullptr;
+		long a = strtol(p, &end, 10);
+		if (end == p || a < 0) return false;
+		reg_t r;
+		if (spec[0] == 'g') {
+			if (a >= s->variablesMax[VAR_GLOBAL]) return false;
+			r = s->variables[VAR_GLOBAL][a];
+		} else {
+			if (*end != '.') return false;
+			p = end + 1;
+			long n = strtol(p, &end, 10);
+			int count = 0;
+			reg_t *l = locals((int)a, count);
+			if (end == p || !l || n < 0 || n >= count) return false;
+			r = l[n];
+		}
+		if (!r.isNumber()) return false;
+		if (*end == '&') {
+			p = end + 1;
+			long mask = strtol(p, &end, 10);
+			if (end == p || *end) return false;
+			out = (r.toUint16() & (uint16)mask) ? 1 : 0;
+			return true;
+		}
+		if (*end) return false;
+		out = r.toSint16();
+		return true;
+	}
+};
+
+bool game(Game &g) {
+	SciEngine *e = vm();
+	if (!e || !layoutHolds(e)) return false;
+	g.s = e->getEngineState();
+	g.seg = g.s->_segMan;
+	g.kernel = e->getKernel();
+	return true;
+}
+
+/// Global n of a "g<n>" (the book's "inventory" and "ego"), else `otherwise`.
+int globalNamed(const PTSciProbe::Wanted &wanted, const char *key, int otherwise) {
+	for (const auto &kv : wanted)
+		if (kv.first == key && kv.second.size() > 1 && kv.second[0] == 'g') return atoi(kv.second.c_str() + 1);
+	return otherwise;
+}
+
+} // namespace
+
+bool PTSciProbe::available() {
+	// Asked once as the engine comes up, before the game's globals exist: the
+	// engine is enough then; once they exist, the layout must hold too.
+	if (!engine()) return false;
+	SciEngine *e = vm();
+	return !e || layoutHolds(e);
+}
+
+bool PTSciProbe::capture(PTScummProbe::State &out, const Wanted &wanted) {
+	Game g;
+	if (!game(g)) return false;
+	out = PTScummProbe::State();
+	out.gameId = ConfMan.get("gameid").c_str();
+	out.room = pt_room_sci();
+
+	// What the hero carries: the inventory's items, numbered by their place in
+	// its list (the game's own item numbers: `(gEgo get: 3)`), whose owner is the hero.
+	reg_t ego = g.global(globalNamed(wanted, "ego", kGlobalVarEgo));
+	if (ego.getSegment()) {
+		std::vector<reg_t> items = g.members(g.global(globalNamed(wanted, "inventory", 9)));
+		for (size_t i = 0; i < items.size(); i++) {
+			reg_t owner;
+			if (!g.property(items[i], "owner", owner) || owner != ego) continue;
+			out.inventory.push_back(g.seg->getObjectName(items[i]));
+			out.inventoryIds.push_back((int)i);
+		}
+	}
+
+	// The player's turn: User (global 80) takes the hero's moves and the
+	// player's clicks or typing; a game's handsOff turns both off. A game with
+	// no such User is read as always the player's.
+	reg_t user = g.global(kGlobalVarUser);
+	int controls = g.number(user, "controls", 1);
+	int input = g.number(user, "input", g.number(user, "canInput", 1));
+	out.inCutscene = !(controls && input);
+
+	// The book's values, each under its own key.
+	for (const auto &kv : wanted) {
+		int v;
+		if (kv.first != "inventory" && kv.first != "ego" && g.read(kv.second, v)) out.vars.push_back({kv.first, v});
+	}
+	return true;
+}
+
+bool PTSciProbe::rawVars(std::vector<int> &vars) {
+	Game g;
+	if (!game(g)) return false;
+	int n = g.s->variablesMax[VAR_GLOBAL];
+	vars.resize((size_t)n);
+	for (int i = 0; i < n; i++) {
+		reg_t r = g.s->variables[VAR_GLOBAL][i];
+		vars[(size_t)i] = r.isNumber() ? r.toSint16() : 0;
+	}
+	return true;
+}

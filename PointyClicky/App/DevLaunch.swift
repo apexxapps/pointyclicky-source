@@ -184,10 +184,8 @@ enum DevLaunch {
             try? out.write(to: Paths.documents.appendingPathComponent("hint-context.txt"), atomically: true, encoding: .utf8)
         }
         if let price = DevArgs.value("-plus-preview") { Plus.previewPrice = price }
-        // `-buy-pass <game>` presses the offer's Hint Pass button (run from Xcode: bought through StoreKit's
-        // local store, Plus.storekit; with `-pass-fail`: the purchase failing). `-buy-plus` presses PointyClicky+'s (with `-plus-fail`: failing; `-pass-wait`, `-plus-wait`: left waiting for approval). (`-restore` presses Setup's Restore purchases: SettingsView.)
-        if let game = DevArgs.value("-buy-pass") { Task { NSLog("plus: -buy-pass %@ -> %@", game, "\(await Plus.shared.buyPass(game))") } }
-        if DevArgs.has("-buy-plus") { Task { NSLog("plus: -buy-plus -> %@", "\(await Plus.shared.buy())") } }
+        // `-buy-pass <game>` and `-buy-plus` press the hint sheet's offer's buttons as its cards come up (HintOffer).
+        // (`-restore` presses Setup's Restore purchases: SettingsView.)
 
         if DevArgs.has("-home-upgrades") { Upgrades.forgetShownOnHome() }
         // `-bring-back <game>` presses "Bring back your … saves" (and its confirm).

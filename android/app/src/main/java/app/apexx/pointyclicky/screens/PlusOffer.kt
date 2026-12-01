@@ -1,14 +1,20 @@
 // Twin: PlusOffer.swift
 package app.apexx.pointyclicky.screens
 
-import app.apexx.pointyclicky.app.AppWork
-import app.apexx.pointyclicky.app.PlatformWords
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import app.apexx.pointyclicky.BuildConfig
+import app.apexx.pointyclicky.app.AppWork
+import app.apexx.pointyclicky.app.DevArgs
+import app.apexx.pointyclicky.app.PlatformWords
 import app.apexx.pointyclicky.components.OfferCard
 import app.apexx.pointyclicky.components.OfferCards
 import app.apexx.pointyclicky.components.PixelButton
@@ -19,10 +25,11 @@ import app.apexx.pointyclicky.design.PixelHStack
 import app.apexx.pointyclicky.design.PixelText
 import app.apexx.pointyclicky.design.PixelVStack
 import app.apexx.pointyclicky.design.Space
-import app.apexx.pointyclicky.services.AppLinks
 import app.apexx.pointyclicky.hints.FreePuzzles
 import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.services.AppLinks
 import app.apexx.pointyclicky.services.Plus
+import kotlinx.coroutines.delay
 
 /** PointyClicky+ for someone who hasn't subscribed: what it is, the price and renewal terms beside
  *  the button, Terms and Privacy (Restore purchases is Setup's next card, beside what's been
@@ -58,31 +65,55 @@ fun PlusOffer(previewPrice: String? = null) {
  *  game is played. This game's Hint Pass at Google Play's own price, and PointyClicky+. A pass the
  *  store doesn't give (a new book whose product isn't live yet) simply isn't offered:
  *  PointyClicky+ stands alone. A purchase that fails or waits says so above the two
- *  (`hintOfferTrouble`, which the sheet shows in the headline's place), and they keep their words. Under them the subscription's renewal terms, as short as Play's policy allows;
+ *  (`hintOfferTrouble`, which the sheet shows in the headline's place), and they keep their words. One that
+ *  goes through has its moment first (1.5.1: "a little bit of fanfare"): its card says it's yours,
+ *  with a sparkle (`yours`, which the sheet holds for `HINT_OFFER_FANFARE`), then the hint asked for. A card's
+ *  button is `get`: the sheet buys (so it holds the offer up from the tap through the moment). Under them the subscription's renewal terms, as short as Play's policy allows;
  *  Terms, Privacy and Restore purchases are `HintOfferLinks`, which the sheet puts in its footer
  *  beside the way out. */
 @Composable
-fun HintOffer(game: Game, previewPrice: String? = null, unlocked: () -> Unit = {}) {
+fun HintOffer(game: Game, previewPrice: String? = null, yours: Plus.Buying? = null, get: (Plus.Buying) -> Unit = {}) {
     val theme = LocalTheme.current
     val p = Plus
+    /** A card's words while its purchase has its moment (the gold ticket for a pass), else null. */
+    fun moment(what: Plus.Buying): Pair<String, Boolean>? =
+        if (yours != what) null else if (what == Plus.Buying.Plus) PassWords.PLUS_YOURS to false else PassWords.YOURS to true
     // The pass's product, asked of Google Play as the offer comes up.
     LaunchedEffect(game.id) { p.loadPass(game.id) }
+    // Two seconds since the offer came up: draw the cards even if the store hasn't answered for the pass.
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(game.id) { delay(2000); waited = true }
     val plusPrice = p.price ?: previewPrice
     // The pass, once the store has given it (its price is the store's).
     val passPrice = p.passPrice(game.id)
     PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.row) {
-        OfferCards {
-            if (passPrice != null) OfferCard(PassWords.passLabel(passPrice), PassWords.passWhat(game.shortTitle), PassWords.PASS_HOW, PassWords.GET_PASS) {
-                AppWork.launch("Hint Pass purchase") { if (p.buyPass(game.id) == Plus.Bought.Yes) unlocked() }
-            }
-            if (plusPrice != null) OfferCard(PassWords.plusLabel(plusPrice), PassWords.PLUS_WHAT, PassWords.PLUS_HOW, PassWords.GET_PLUS) {
-                AppWork.launch("PointyClicky+ purchase") { if (p.buy() == Plus.Bought.Yes) unlocked() }
-            }
+        // The cards are drawn once the store has answered for the pass (two seconds at most), so
+        // they appear together rather than PointyClicky+ alone then two (1 Dec 2026).
+        if (p.passAnswered(game.id) || waited) OfferCards {
+            if (passPrice != null) OfferCard(PassWords.passLabel(passPrice), PassWords.passWhat(game.shortTitle), PassWords.PASS_HOW, PassWords.GET_PASS,
+                yours = moment(Plus.Buying.Pass(game.id))) { get(Plus.Buying.Pass(game.id)) }
+            if (plusPrice != null) OfferCard(PassWords.plusLabel(plusPrice), PassWords.PLUS_WHAT, PassWords.PLUS_HOW, PassWords.GET_PLUS,
+                yours = moment(Plus.Buying.Plus)) { get(Plus.Buying.Plus) }
             else OfferCard(PassWords.PLUS_NAME, PlatformWords.PLUS_NOT_LOADED, null, "Try again", icon = "clock") { AppWork.launch("PointyClicky+ refresh") { p.refresh() } }
         }
         if (plusPrice != null) PixelText(PlatformWords.RENEWAL, face = PixelFace.Small, color = theme.muted)
     }
+    // Dev: `-buy-pass <game>` / `-buy-plus` press this offer's buttons as its cards come up, once a launch
+    // (`-pass-buys`, `-plus-buys`: going through; `-pass-fail`, `-plus-fail`: failing; `-pass-wait`, `-plus-wait`: waiting).
+    val up = p.passAnswered(game.id) || waited
+    LaunchedEffect(up) {
+        if (!BuildConfig.DEBUG || !up || devPressedFor === DevArgs.raw) return@LaunchedEffect
+        if (DevArgs.value("-buy-pass") == game.id) { devPressedFor = DevArgs.raw; get(Plus.Buying.Pass(game.id)) }
+        else if (DevArgs.has("-buy-plus")) { devPressedFor = DevArgs.raw; get(Plus.Buying.Plus) }
+    }
 }
+
+/** Dev: the launch whose `-buy-pass` / `-buy-plus` has pressed its button (its arguments: a new
+ *  launch intent into a running process is a new launch, as each launch is a new process on iOS). */
+private var devPressedFor: List<String>? = null
+
+/** How long a purchase's moment lasts before the hint asked for, in milliseconds. */
+const val HINT_OFFER_FANFARE = 2200L
 
 /** How the last try at this game's pass or at PointyClicky+ ended, if there's something to say: the words, and whether it's only waiting. */
 fun hintOfferTrouble(game: Game): Pair<String, Boolean>? {
@@ -133,6 +164,12 @@ object PassWords {
     const val HEADLINE = "NEVER GET STUCK AGAIN."
     fun used(of: Int) = if (of == 1) "You've used your free puzzle in this game." else "You've used your ${spelled(of)} free puzzles in this game."
     fun stillLeft(n: Int) = if (n == 1) "You have one free puzzle left in this game." else "You have ${spelled(n)} free puzzles left in this game."
+
+    /** A purchase's moment, on its card (HintOffer's `yours`); and a held pass on the game's page, in
+     *  the hint sheet's title bar (the name, beside the gold ticket) and on a cover in My Games (spoken). */
+    const val YOURS = "$NAME: yours"
+    const val PLUS_YOURS = "PointyClicky+: yours"
+    const val YOURS_WHAT = "Unlimited NudgeAI hints in this game."
 
     /** The pass's card: its name and the store's price, what it gives, how it's paid for, its button. */
     fun passLabel(price: String) = "${NAME.uppercase()} · $price"

@@ -83,6 +83,10 @@ typedef NS_OPTIONS(NSInteger, PTGrimState) {
 /// unset, it is Documents, as ScummVM's ios7 backend has it.
 @property (class, copy, nonatomic, nullable) NSString *filesRoot;
 
+/// Where a SCUMM game keeps its flags (pt::flagsInVariables): YES when as bits of the
+/// variables. The reader follows it; here for `-sync-test` to hold it.
++ (BOOL)flagsInVariablesForGame:(NSString *)gameId version:(int)version platform:(NSString *)platform;
+
 /// The view the game is drawn into. Put it on screen at a 16:10-ish frame; the
 /// engine (re)fits itself whenever the view is laid out.
 @property (readonly, nonatomic) UIView *gameView;
@@ -151,10 +155,12 @@ typedef NS_OPTIONS(NSInteger, PTGrimState) {
 /// it away). Empty when Grim isn't running.
 - (void)grimControlState:(void (^)(PTGrimState state))completion;
 
-/// Freezes the engine and its audio; NO resumes.
+/// Freezes the engine and its audio; NO resumes. Never once the session is quitting.
 - (void)pause:(BOOL)paused;
 /// Asks the engine to quit; `completion` from startGame: fires when it has.
 - (void)quit;
+/// The session's state in one line, for the log (a start that waits, a boot that never came up).
+@property (readonly, nonatomic) NSString *sessionDescription;
 
 /// Captures the game screen (palette applied). Asynchronous because only the
 /// engine thread may read the screen; `completion` runs on the main thread.

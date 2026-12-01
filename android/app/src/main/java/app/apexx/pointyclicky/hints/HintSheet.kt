@@ -41,6 +41,8 @@ import app.apexx.pointyclicky.design.Space
 import app.apexx.pointyclicky.design.pad
 import app.apexx.pointyclicky.design.Edges
 import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.components.GoldTicket
+import app.apexx.pointyclicky.screens.HINT_OFFER_FANFARE
 import app.apexx.pointyclicky.screens.HintOffer
 import app.apexx.pointyclicky.screens.HintOfferLinks
 import app.apexx.pointyclicky.screens.hintOfferTrouble
@@ -48,6 +50,7 @@ import app.apexx.pointyclicky.screens.PassWords
 import app.apexx.pointyclicky.services.AppLinks
 import app.apexx.pointyclicky.services.Plus
 import app.apexx.pointyclicky.services.Sfx
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.net.ConnectException
@@ -63,7 +66,9 @@ import java.net.UnknownHostException
  *  Without PointyClicky+ or the game's Hint Pass (from 1.5.0, docs/GAME-PASS.md): three puzzles
  *  in each game, for good, counted by the server. The nudge waits for a tap on a puzzle not yet
  *  counted, a small line says how many are left in this game, and once the three are used the
- *  same panel holds the offer: this game's pass, PointyClicky+, the free walkthrough. The hints
+ *  same panel holds the offer: this game's pass, PointyClicky+, the free walkthrough. A purchase
+ *  there has its moment before the rungs (`yours`); with the game's pass held the title bar's
+ *  corner shows the gold ticket for good (`corner`). The hints
  *  ARE NudgeAI: no plain walkthrough text in the app. */
 @Composable
 fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> Unit) {
@@ -78,6 +83,12 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
     var plusOnly by remember { mutableStateOf(false) }
     /** The player tapped "Unlock hints": the offer, with free puzzles still left. */
     var asked by remember { mutableStateOf(false) }
+    /** What a purchase from the offer just bought, while its moment lasts (HINT_OFFER_FANFARE): the
+     *  offer stays up, that card saying it's yours, then the rungs. */
+    var yours by remember { mutableStateOf<Plus.Buying?>(null) }
+    /** A purchase from the offer under way: the offer stays up until it ends (what's bought is held
+     *  a moment before the purchase returns, which would swap the offer for the rungs). */
+    var buying by remember { mutableStateOf(false) }
 
     val gameID = matcher.book.game
     /** Unlimited here: PointyClicky+, or this game's Hint Pass. */
@@ -85,6 +96,7 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
     /** The offer instead of the rungs: nothing bought, and either this game's free puzzles are
      *  used (and this isn't one of them) or the server gives none. */
     val offer: Boolean = run {
+        if (yours != null || buying) return@run true
         if (paid || matcher.offRoute != null) return@run false
         if (plusOnly || asked) return@run true
         val step = matcher.next ?: return@run false
@@ -154,6 +166,12 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
         else -> PassWords.stillLeft(FreePuzzles.left(gameID))
     }
 
+    /** The title bar's corner, one rule (1.5.1): PointyClicky+ says nothing there, as ever; this
+     *  game's Hint Pass, the gold ticket and its name, for good (it comes as the pass is bought, in
+     *  its moment, and goes if it's refunded); neither, the free puzzles (`freeNote`). */
+    val passHere = !Plus.entitled && Plus.holdsPass(gameID)
+    val corner: String? = if (passHere) PassWords.NAME else freeNote
+
     @Composable fun words(text: String) = PixelText(text, color = theme.cream)
 
     /** The next rung to open: every one before it has said its piece, and nothing is on its way. */
@@ -191,11 +209,33 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
     /** The pass bought, PointyClicky+ subscribed to, or either restored: back to the rungs. */
     val bought = { said.clear(); plusOnly = false; asked = false; open() }
 
+    /** Bought from the offer: its moment first (the card says it's yours, with the success blip
+     *  READY TO PLAY! has and a confirming tap), then straight on to the hint that was asked for. */
+    val celebrate = { what: Plus.Buying ->
+        yours = what
+        Sfx.play(Sfx.Download)
+        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        scope.launch { delay(HINT_OFFER_FANFARE); yours = null; bought() }   // view-only: the fanfare's beat, on this sheet's own state
+        Unit
+    }
+    /** Buy PointyClicky+ or this game's pass from the offer (Plus's one purchase routine); gone
+     *  through, its moment. */
+    val get = { what: Plus.Buying ->
+        buying = true
+        AppWork.launch("purchase") {
+            val how = when (what) { Plus.Buying.Plus -> Plus.buy(); is Plus.Buying.Pass -> Plus.buyPass(what.game) }
+            Log.i("plus", "$what -> $how")
+            buying = false
+            if (how == Plus.Bought.Yes) celebrate(what)
+        }
+        Unit
+    }
+
     Overlay(dismiss = close) {
         // The offer and the rungs are different pages of the one dialog: each starts at its top
         // (the offer is scrolled to reach PointyClicky+; the rungs after it came up with their title cut off).
         key(offer) {
-        PixelDialog("Need a hand?", width = Space.wideDialog, note = freeNote,
+        PixelDialog("Need a hand?", width = Space.wideDialog, note = corner, mark = if (passHere) ({ GoldTicket() }) else null,
             action = if (!paid && !offer && matcher.offRoute == null) (PassWords.UNLOCK to { Sfx.play(Sfx.Tap); asked = true }) else null,
             // One way out, where the thumb is after reading (tapping outside, or the bulb, also closes).
             footer = {
@@ -224,7 +264,7 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
                         if (trouble != null) PixelText(trouble.first, color = if (trouble.second) theme.amber else theme.red)
                         else PixelText(PassWords.HEADLINE, face = PixelFace.Display, color = theme.cream)
                         // Dev: `-plus-preview £2.99` shows PointyClicky+'s price here too when no store answers (as Setup's card does).
-                        HintOffer(game, previewPrice = if (BuildConfig.DEBUG) Plus.previewPrice else null, unlocked = bought)
+                        HintOffer(game, previewPrice = if (BuildConfig.DEBUG) Plus.previewPrice else null, yours = yours, get = get)
                         link(PassWords.WALKTHROUGH, AppLinks.page("walkthroughs/${game.id}"))
                     }
                     matcher.watching -> words("Nothing to solve yet. Hints come back when you're in control.")

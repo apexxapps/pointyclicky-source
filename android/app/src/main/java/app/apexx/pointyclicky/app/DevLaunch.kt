@@ -1,9 +1,9 @@
 // Twin: DevLaunch.swift
 package app.apexx.pointyclicky.app
 
-import android.util.Log
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.components.AppTab
+import app.apexx.pointyclicky.engine.PTScummVM
 import app.apexx.pointyclicky.hints.HintBook
 import app.apexx.pointyclicky.hints.HintMatcher
 import app.apexx.pointyclicky.hints.Journal
@@ -18,6 +18,7 @@ import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.Paths
 import app.apexx.pointyclicky.models.standing
 import app.apexx.pointyclicky.services.Extras
+import app.apexx.pointyclicky.services.FolderCheck
 import app.apexx.pointyclicky.services.GOGAccount
 import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.services.MT32
@@ -38,11 +39,11 @@ import java.io.File
  *  does what can be done here and says which screen to open; RootView opens it.
  *
  *  Read so far: -setup -mt32 -licences -sync-test -matcher-test -unlock -reset -undo-reset
- *  -fresh-install -new-game -download -stop-after -tab -game -play -resume -plus-preview -buy-pass -buy-plus
+ *  -fresh-install -new-game -download -stop-after -tab -game -play -resume -plus-preview
  *  -home-upgrades -bring-back -upgrade -mt32-keep -mt32-notnow -mt32-use -mt32-remove -review
  *  -review-tell -mt32-plant -set-language -gog-install -prefer -gog-choose, and in the screens -perfection -files -import's tab -gog -readme -whats-best
  *  -ready -language -gog-ready -gog-signin -gog-library -gog-check -gog-tick-all -gog-language -preferred-language
- *  -all-games -find -typing -ask -foot -top-rated -rate, and in play -typebox -type-steps -type-lower -type-hold -type-gap -type-log -vm-set -steps-live (and -mouse-steps' press). The rest of iOS's flags
+ *  -all-games -find -typing -ask -foot -top-rated -rate, -buy-pass -buy-plus (the hint sheet's offer), and in play -typebox -type-steps -type-lower -type-hold -type-gap -type-log -vm-set -steps-live (and -mouse-steps' press). The rest of iOS's flags
  *  (-mt32-add/-fake/-download, -gog-test, -gog-token-file, -gog-own/-gog-owns, -hint-context, -detect, -import's work,
  *  -watch-downloads, -attest-check, -dump-themes) are read with the services they press. */
 object DevLaunch {
@@ -63,7 +64,7 @@ object DevLaunch {
             // matcher-test.txt. (The save sync's half has no Android twin: no saves between devices, Q2.)
             if (DevArgs.has("-sync-test") || DevArgs.has("-matcher-test")) {
                 val cases = runCatching { File(Paths.documents, "matcher-cases.json").readText() }.getOrNull()
-                File(Paths.documents, "matcher-test.txt").writeText(MatcherTest.run(cases).joinToString("\n"))
+                File(Paths.documents, "matcher-test.txt").writeText(MatcherTest.run(cases, PTScummVM::flagsInVariables).joinToString("\n"))
             }
             // `-unlock <code>`: the seven taps and the code, for testing the private collection.
             DevArgs.value("-unlock")?.let { code -> scope.launch { Extras.unlock(code) } }
@@ -141,14 +142,13 @@ object DevLaunch {
             DevArgs.value("-stop-after")?.toDoubleOrNull()?.let { secs ->
                 scope.launch { delay((secs * 1000).toLong()); Installs.stage.keys.toList().forEach(Installs::stop) }
             }
-            if (DevArgs.has("-import")) jump.tab = AppTab.Add
+            // `-import <path>` checks that file or folder (in the app's files, or absolute) and adds
+            // every game it recognises, as Check a folder does with everything ticked (the sign-off's way in).
+            DevArgs.value("-import")?.let { p -> jump.tab = AppTab.Add; scope.launch { FolderCheck.importAll(p, library) } }
             // The screens' flags (Twin's part 2b), as DevLaunch.swift and RootView.swift read them.
             DevArgs.value("-plus-preview")?.let { Plus.previewPrice = it }
-            // `-buy-pass <game>` presses the offer's Hint Pass button (with `-pass-fail`: the purchase failing).
-            // `-buy-plus` presses PointyClicky+'s (with `-plus-fail`: failing; `-pass-wait`, `-plus-wait`: left waiting for approval).
+            // `-buy-pass <game>` and `-buy-plus` press the hint sheet's offer's buttons as its cards come up (HintOffer).
             // (`-restore` presses Setup's Restore purchases: SettingsView.)
-            DevArgs.value("-buy-pass")?.let { game -> AppWork.launch("dev -buy-pass") { Log.i("plus", "-buy-pass $game -> ${Plus.buyPass(game)}") } }
-            if (DevArgs.has("-buy-plus")) AppWork.launch("dev -buy-plus") { Log.i("plus", "-buy-plus -> ${Plus.buy()}") }
             if (DevArgs.has("-home-upgrades")) Upgrades.forgetShownOnHome()
             // `-bring-back <game>` presses "Bring back your … saves" (and its confirm).
             DevArgs.value("-bring-back")?.let(Catalog::game)?.let { g ->

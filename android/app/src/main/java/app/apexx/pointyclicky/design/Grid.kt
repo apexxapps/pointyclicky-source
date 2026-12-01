@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -158,11 +157,6 @@ fun PixelGrid(content: @Composable () -> Unit) {
     val d = LocalDensity.current
     CompositionLocalProvider(LocalPx provides px, LocalDensity provides Density(d.density, 1f), content = content)
 }
-
-/** Padding in named spaces as values (a scrolling list's content padding). */
-@Composable
-fun pixelPadding(horizontal: Float = 0f, vertical: Float = 0f, top: Float? = null, bottom: Float? = null): PaddingValues =
-    PaddingValues(start = ui(horizontal), end = ui(horizontal), top = ui(top ?: vertical), bottom = ui(bottom ?: vertical))
 
 /** A transparent view that still takes touches: Compose's boxes always do. */
 fun Modifier.touchable(): Modifier = this

@@ -19,15 +19,18 @@ import app.apexx.pointyclicky.services.Prefs
 import app.apexx.pointyclicky.services.Sfx
 import app.apexx.pointyclicky.services.Plus
 import app.apexx.pointyclicky.services.Usage
-import app.apexx.pointyclicky.hints.AppProof
 import app.apexx.pointyclicky.play.GameAudio
 import app.apexx.pointyclicky.play.ScummVMEngine
 
 /** The process: one library, from the first moment (iOS's App init). The interface is portrait,
- *  the games are landscape (the play Activity, R2 in Twin's mapping): that's the manifest's. */
+ *  the games are landscape (the play Activity, R2 in Twin's mapping): that's the manifest's.
+ *
+ *  Android makes this class in the store's process too (android/store: Google's libraries,
+ *  DECISIONS.md 30 Nov 2026). Nothing of the app starts there: no engine, no library, no files. */
 class PointyClickyApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        if (getProcessName() != packageName) return
         Assets.start(this)
         Paths.start(this)
         Prefs.start(this)
@@ -38,7 +41,6 @@ class PointyClickyApp : Application() {
         Installer.sweepStaging()        // half-finished imports from last time, a set-aside copy put back
         ScummVMEngine.install(this)     // the engine's filesystem is Paths' root; detection and saves ask it
         GameAudio.start(this)
-        AppProof.start(this)
         app.apexx.pointyclicky.hints.Ledger.start(this)   // this phone's name for its free count (FreePuzzles)
         Plus.start(this)                // listen for Play purchases from the first moment
         Usage.entitled = { Plus.entitled }

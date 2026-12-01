@@ -25,7 +25,9 @@ struct GameState {
     var bits: [UInt8] = []                  // every bit variable (the game's on/off flags), 0 or 1
     /// Flags kept as bits of the variables (SCUMM v3: Loom; the game's book says so, and
     /// HintMatcher sets it from the book): flag n is bit n & 15 of Var[n >> 4], as
-    /// ScummVM's readVar reads it.
+    /// ScummVM's readVar reads it. (From 1.5.1 the SCUMM reader already gives such a game's
+    /// flags from its variables, pt::flagsInVariables, so `bits` is right either way; the
+    /// book's word is for older apps.)
     var bitsInVars = false
     var objectStates: [UInt8] = []          // every object's state (Queen: shown or hidden), by object number
     var owners: [UInt8] = []                // every object's owner, by object number

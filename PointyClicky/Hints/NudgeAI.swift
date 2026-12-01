@@ -176,19 +176,13 @@ final class NudgeAI {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var fellBack: String?
         #if DEBUG
-        // Dev: `-proof-fallback` skips App Attest and takes the subscription path.
-        // The simulator keeps its dev token, which is what lets the server take
-        // a transaction from Xcode's local test store (see `-plus-jws` in Plus).
-        if DevArgs.has("-proof-fallback") {
-            fellBack = "forced"
-            if let token = ProcessInfo.processInfo.environment["PC_DEV_TOKEN"] { req.setValue(token, forHTTPHeaderField: "X-PC-Dev") }
-        }
+        if AppProof.forcedFallback { fellBack = "forced" }     // dev: `-proof-fallback`
         #endif
         if fellBack == nil {
             do {
                 for (k, v) in try await AppProof.shared.headers(for: payload) { req.setValue(v, forHTTPHeaderField: k) }
             } catch {
-                fellBack = Self.word(for: error)
+                fellBack = AppProof.word(for: error)
                 NSLog("appproof: couldn't prove this phone (%@), sending the subscription instead", "\(error)")
             }
         }
@@ -197,14 +191,8 @@ final class NudgeAI {
         // as a phone of that name (with the dev token; the simulator can't attest).
         if let name = DevArgs.value("-free-as") { req.setValue(name, forHTTPHeaderField: "X-PC-Test-Device") }
         #endif
-        if Plus.shared.receipt == nil { await Plus.shared.refresh() }   // the store may not have answered yet
-        var receipt = Plus.shared.receipt
-        #if DEBUG
-        if Plus.testingFree { receipt = nil }        // the server sees a phone without PointyClicky+
-        #endif
-        if let receipt { req.setValue(receipt, forHTTPHeaderField: "X-PC-Transaction") }
-        if Plus.shared.holdsPass(game), let pass = Plus.shared.passes[game] { req.setValue(pass, forHTTPHeaderField: "X-PC-Pass") }
-        if let fellBack { req.setValue("subscription; \(fellBack)", forHTTPHeaderField: "X-PC-Proof") }
+        // The purchases go either way; X-PC-Proof only when App Attest couldn't (AppProof.fallback).
+        for (k, v) in await AppProof.fallback(why: fellBack, passFor: game).headers { req.setValue(v, forHTTPHeaderField: k) }
         req.httpBody = payload
         // The server may hand a busy model's question down to the next one
         // (about 32 s at the very worst); usually it answers in a few seconds.
@@ -212,18 +200,6 @@ final class NudgeAI {
         let (data, response) = try await URLSession.shared.data(for: req)
         let http = response as? HTTPURLResponse
         return (data, http?.statusCode ?? 0, http, fellBack != nil)
-    }
-
-    /// A short word for why proof failed, for the server's counts (nothing that identifies anyone).
-    nonisolated private static func word(for error: Error) -> String {
-        switch error {
-        case AppProof.Unproven.unsupported: return "unsupported"
-        case AppProof.Unproven.resting: return "resting"
-        case AppProof.Refused.attestation: return "attestation refused"
-        case let e as DCError: return "dcerror \(e.code.rawValue)"
-        case let e as URLError: return "network \(e.code.rawValue)"
-        default: return "other"
-        }
     }
 
     // MARK: Prompt
@@ -273,6 +249,8 @@ final class NudgeAI {
         let own: (String) -> String = m.otherLanguage ? GameLanguage.readable : { $0 }
         s += "\nJOURNAL\n"
         if let next, m.isHere(next) {
+            // server/api/src/creditreview.ts (HERE) reads this sentence to count `here` and `standard`:
+            // change its words there too, or the credit review counts zero for this version.
             s += "Where: standing exactly where the NEXT puzzle happens. Do not send me anywhere.\n"
         } else if let next, let place = m.place(of: next) {
             s += "Where: at \(m.hereName ?? "somewhere else"), not where the NEXT puzzle is; that is at \(place).\n"

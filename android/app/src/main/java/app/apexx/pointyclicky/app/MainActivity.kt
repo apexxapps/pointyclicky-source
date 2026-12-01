@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
+import app.apexx.pointyclicky.play.PlayHost
 import app.apexx.pointyclicky.services.NotificationAsk
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -31,6 +32,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Opened again while a game is in play (the launcher's icon on a task another way started,
+        // a download's notification): Android would stack a second shelf over the game, and a game
+        // started there finds the first one's session still running (the studio's Pixel, 1 Dec 2026).
+        // The player goes back to the game instead, as an iPhone does; a zip handed over still arrives.
+        if (savedInstanceState == null && !isTaskRoot && PlayHost.returnTo(this)) {
+            handOver(intent)
+            finish()
+            return
+        }
         if (Build.VERSION.SDK_INT >= 33) NotificationAsk.ask = { askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {

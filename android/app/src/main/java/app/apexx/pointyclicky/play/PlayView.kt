@@ -65,6 +65,7 @@ import app.apexx.pointyclicky.design.pad
 import app.apexx.pointyclicky.design.pixelGlow
 import app.apexx.pointyclicky.design.pixels
 import app.apexx.pointyclicky.engine.EngineSurface
+import app.apexx.pointyclicky.engine.PTScummVM
 import app.apexx.pointyclicky.hints.GameState
 import app.apexx.pointyclicky.hints.HintSheet
 import app.apexx.pointyclicky.hints.Progress
@@ -115,6 +116,12 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     var resumeOK by remember { mutableStateOf(true) }
     var failedSlot by remember { mutableStateOf<Int?>(null) }
     var stoppedEarly by remember { mutableStateOf<Boolean?>(null) }
+    // The engine never answered while the card was up (the studio's Pixel, 1 Dec 2026: a start that
+    // waited for ever on a session that never ended). The card never waits for ever: after
+    // BOOT_LIMIT it says so plainly, with a way back.
+    var stuckAtBoot by remember { mutableStateOf(false) }
+    // The play screen has been dismissed (once only: leaving's deadline may race its save).
+    var left by remember { mutableStateOf(false) }
     var quitting by remember { mutableStateOf(false) }
     var unloading by remember { mutableStateOf(1.0) }
     var lastAutosave by remember { mutableStateOf(0L) }
@@ -182,6 +189,13 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
 
     fun openGuide() { if (!session.paused) { session.pause(); guideResumes = true }; showControls = true }
 
+    /** The play screen goes, once. */
+    fun leave() {
+        if (left) return
+        left = true
+        dismiss()
+    }
+
     fun quit() {
         if (quitting) return
         quitting = true
@@ -189,6 +203,13 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         engine.onGameAsked = null
         // The bar runs down as the game shuts; the last notch waits for the save to be done.
         val bar = scope.launch { TitleCard.run(TitleCard.NOTCHES - 1, 1) { unloading = it } }   // view-only: the card's own bar running down
+        // Leaving never waits for ever: an engine that doesn't answer the last save is left behind.
+        AppWork.launch("leave the game: its deadline") {
+            delay(LEAVE_LIMIT)
+            if (left) return@launch
+            Log.i("play", "leaving waited ${LEAVE_LIMIT / 1000} s for the engine; going anyway (${PTScummVM.sessionDescription})")
+            leave()
+        }
         AppWork.launch("leave the game") {
             // The engine is paused under the menu; wake it for the last save and the listing.
             session.running {
@@ -200,7 +221,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
             bar.join()
             unloading = 0.0
             delay(250)     // the empty bar on screen, then gone
-            dismiss()
+            leave()
         }
     }
 
@@ -280,7 +301,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         if (DevArgs.has("-typebox")) scope.launch { delay(6000); openTypeBox() }   // view-only: opens this screen's own box
         DevArgs.value("-type-steps")?.let { steps -> AppWork.launch("dev -type-steps") { runTypeSteps(steps, { typist }, ::openTypeBox) } }
         // `-steps-live` (LiveSteps): the type box's steps as they are written to the dev mailbox's
-        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `pause`, `resume`, `tray` or `quit` presses that button.
+        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `pause`, `resume`, `tray`, `hints` or `quit` presses that button.
         if (DevArgs.has("-steps-live")) AppWork.launch("dev -steps-live") {
             LiveSteps.follow("live-type.txt") { line ->
                 when (line) {
@@ -291,6 +312,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                     "pause" -> session.pause()
                     "resume" -> session.resume()
                     "tray" -> showActions = !showActions
+                    "hints" -> showHints = true
                     else -> runTypeSteps(line, { typist }, ::openTypeBox)
                 }
             }
@@ -371,6 +393,14 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         booted = cardDone && engineUp
         // Where this engine's save slots end, and whether it saves the game during play.
         library.remember(engine.maxSaveSlot, engine.supportsSaves, game.id)
+    }
+    // The card never waits for ever: an engine that hasn't answered by the limit is stuck.
+    LaunchedEffect(Unit) {
+        delay(BOOT_LIMIT)
+        if (engineUp || quitting || stoppedEarly != null) return@LaunchedEffect
+        Log.i("play", "the engine never came up in ${BOOT_LIMIT / 1000} s (${PTScummVM.sessionDescription})")
+        stuckAtBoot = true
+        booted = true
     }
 
     // The backdrop in step with the scene: a sample every 10 seconds (it crossfades over 5).
@@ -539,16 +569,20 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                     }) { PixelText("Your saves are untouched. Pick what to do.", face = PixelFace.Small, color = theme.muted) }
                 }
             }
+            /** The game can't go on: what happened, and the one way back. */
+            @Composable fun endDialog(title: String, text: String) = Overlay {
+                PixelDialog(title, footer = {
+                    PixelButton("Back to menu", icon = "close", style = PixelButtonStyle.Primary, fullWidth = true) { session.bankTime(library); leave() }
+                }) { PixelText(text, face = PixelFace.Small, color = theme.muted) }
+            }
             stoppedEarly?.let { early ->
-                Overlay {
-                    PixelDialog(if (early) "This game won't start" else "The game stopped", footer = {
-                        PixelButton("Back to menu", icon = "close", style = PixelButtonStyle.Primary, fullWidth = true) { session.bankTime(library); dismiss() }
-                    }) {
-                        PixelText(if (early) "Some of its files are missing or damaged. Add it again from your download. Your saves are kept."
-                                  else "It hit a problem it couldn't get past. Your saves are kept; Continue picks up from the last one.",
-                            face = PixelFace.Small, color = theme.muted)
-                    }
-                }
+                endDialog(if (early) "This game won't start" else "The game stopped",
+                    if (early) "Some of its files are missing or damaged. Add it again from your download. Your saves are kept."
+                    else "It hit a problem it couldn't get past. Your saves are kept; Continue picks up from the last one.")
+            }
+            if (stuckAtBoot && !engineUp && stoppedEarly == null) {
+                endDialog("The game got stuck",
+                    "It never finished starting. Close PointyClicky completely and open it again. Your saves are kept.")
             }
             if (rewinding) RewindSheet(game, session, library, onLoaded = { loadedSave(); AppWork.launch("backdrop after a rewind") { resetAmbient() } }) { rewinding = false; session.resume() }
             if (showHints && hints != null) HintSheet(hints, session.nudgeAI, game) { showHints = false; session.resume() }
@@ -562,6 +596,11 @@ private data class Notice(val text: String, val icon: String, val good: Boolean,
 
 /** The sides kept from Android's back gesture, in pixels (Twin's mapping: a full-screen game). */
 private const val EDGE_STRIP = 16f
+/** The longest a boot card waits for the engine to answer (iOS: PlayView.bootLimit): a first start
+ *  after an update unpacks the engine's data, and a game with MT-32 music loads its ROMs first. */
+private const val BOOT_LIMIT = 40_000L
+/** The longest leaving waits for its last save before the screen goes regardless (iOS: leaveLimit). */
+private const val LEAVE_LIMIT = 15_000L
 /** The store's bridge shot (Shot.swift): Monkey Island 2's first room you play in, the cursor in the night sky. */
 private const val SHOT_BRIDGE_ROOM = 7
 private val SHOT_SKY = PointF(112f, 30f)

@@ -31,7 +31,9 @@ import app.apexx.pointyclicky.models.GameSource
 import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.services.Extras
+import app.apexx.pointyclicky.screens.PassWords
 import app.apexx.pointyclicky.services.Feed
+import app.apexx.pointyclicky.services.Plus
 import app.apexx.pointyclicky.services.Ratings
 import app.apexx.pointyclicky.services.StorePrices
 
@@ -69,12 +71,15 @@ fun GameCard(game: Game, wall: Boolean = false, scores: Boolean = false) {
     // The players' average for this game, where the server has one to show (Ratings).
     val players = if (scores) Ratings.players[game.id] else null
     val spoken = game.title + (if (game.experimental) ", experimental" else "") + (if (library.isOnDevice(game)) ", in your library" else "") +
+        (if (!wall && Plus.holdsPass(game.id)) ", " + PassWords.YOURS else "") +
         (Installs.stage[game.id]?.let { ", " + it.caption() } ?: "") + (if (scores) spokenScores(game.critic, players?.avg) else "")
     Column(Modifier.pixels(width = WIDTH_PIXELS).clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(ui(Space.row))) {
         Box(contentAlignment = Alignment.TopCenter) {
             Box(contentAlignment = Alignment.BottomEnd) {
                 // Coming in: greyscale, filling with colour as it comes (CoverFill; 14 Nov 2026).
-                Box(Modifier.pixelShadow(depth = 2f)) { CoverFill(game.cover, fill) }
+                // My Games: the gold ticket while the game's Hint Pass is held (the wall says less).
+                val cover = @Composable { Box(Modifier.pixelShadow(depth = 2f)) { CoverFill(game.cover, fill) } }
+                if (wall) cover() else PassTicketCorner(game.id, cover)
                 if (label != null) PixelBadge(label.first, Modifier.offset(ui(1f), ui(1f)), color = label.second)
             }
             // One line, centred across the top: the word is a little wider than the box.

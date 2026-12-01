@@ -30,6 +30,9 @@
 #include "PTSkyProbe.h"
 #include "PTQueenProbe.h"
 #include "PTMystProbe.h"
+#include "PTSciProbe.h"
+#include "PTKyraProbe.h"
+#include "PTGobProbe.h"
 #include "PTGrimProbe.h"
 
 #include "pt_host.h"
@@ -79,6 +82,13 @@ void rawVarsOnly(Raw &r, int) {
     if (read(v)) r.vars = v;
 }
 
+/// The readers whose raw read is variables and flags (Blade Runner, Myst, Kyrandia).
+template <bool (*read)(std::vector<int> &, std::vector<unsigned char> &)>
+void rawVarsAndBits(Raw &r, int) {
+    std::vector<int> v; std::vector<unsigned char> b;
+    if (read(v, b)) { r.vars = v; r.bits = b; }
+}
+
 struct Reader {
     bool (*available)();
     bool (*capture)(PTScummProbe::State &st, const PTStarkProbe::Wanted &wanted);
@@ -98,11 +108,7 @@ const Reader readers[] = {
             std::vector<int> v; std::vector<unsigned char> b, s, o;
             if (PTAgosProbe::rawFlags(v, b, s, o)) { r.vars = v; r.bits = b; r.states = s; r.owners = o; }
         }},
-    {PTBladeRunnerProbe::available, [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTBladeRunnerProbe::capture(st); },
-        [](Raw &r, int) {
-            std::vector<int> v; std::vector<unsigned char> b;
-            if (PTBladeRunnerProbe::rawFlags(v, b)) { r.vars = v; r.bits = b; }
-        }},
+    {PTBladeRunnerProbe::available, [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTBladeRunnerProbe::capture(st); }, rawVarsAndBits<PTBladeRunnerProbe::rawFlags>},
     {PTStarkProbe::available,       [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTStarkProbe::capture(st, w); }, nullptr},
     {PTSword1Probe::available,      [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTSword1Probe::capture(st); }, rawVarsOnly<PTSword1Probe::rawVars>},
     {PTSword2Probe::available,      [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTSword2Probe::capture(st); }, rawVarsOnly<PTSword2Probe::rawVars>},
@@ -113,11 +119,10 @@ const Reader readers[] = {
             std::vector<int> v; std::vector<unsigned char> s;
             if (PTQueenProbe::rawFlags(v, s)) { r.vars = v; r.states = s; }
         }},
-    {PTMystProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTMystProbe::capture(st); },
-        [](Raw &r, int) {
-            std::vector<int> v; std::vector<unsigned char> b;
-            if (PTMystProbe::rawFlags(v, b)) { r.vars = v; r.bits = b; }
-        }},
+    {PTMystProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTMystProbe::capture(st); }, rawVarsAndBits<PTMystProbe::rawFlags>},
+    {PTSciProbe::available,         [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTSciProbe::capture(st, w); }, rawVarsOnly<PTSciProbe::rawVars>},
+    {PTKyraProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTKyraProbe::capture(st); }, rawVarsAndBits<PTKyraProbe::rawFlags>},
+    {PTGobProbe::available,         [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTGobProbe::capture(st); }, rawVarsOnly<PTGobProbe::rawVars>},
 };
 
 std::string lower(std::string s) {
@@ -204,6 +209,13 @@ bool hasRomPair(const std::vector<std::string> &names) {
     return (has("mt32_control.rom") && has("mt32_pcm.rom")) || (has("cm32l_control.rom") && has("cm32l_pcm.rom"));
 }
 
+bool flagsInVariables(const std::string &gameId, int version, const std::string &platform) {
+    if (version > 3) return false;
+    if (gameId == "indy3" && platform == "fmtowns") return false;
+    if (gameId == "loom" && platform == "pce") return false;
+    return true;
+}
+
 std::string iniText(const std::string &dataChroot, bool mt32, const std::map<std::string, std::string> &extra) {
     std::string music = mt32 ? "music_driver=mt32\nnative_mt32=true\nenable_gs=false\n"
                              : "music_driver=auto\nnative_mt32=false\n";
@@ -282,8 +294,11 @@ void Host::startGame(const std::string &gameIdIn, const std::string &dataPath, c
     if (_running) {
         // Play -> quit -> play again: the old session is still winding down. Run
         // this start as soon as it has ended (only the latest request is kept).
-        _p.log("PTScummVM: startGame:" + gameId + " while a session runs - quitting it first");
+        _p.log("PTScummVM: startGame:" + gameId + " while a session runs - quitting it first (" + describe() + ")");
         _queuedStart = [=]() { startGame(gameIdIn, dataPath, savePath, loadSlot, completion); };
+        // Always sent again, woken first: a quit asked for before may never have
+        // landed (the session suspended after it), and this start waits on it.
+        _quitSent = false;
         quit();
         return;
     }
@@ -345,6 +360,8 @@ void Host::sessionEnded(int code) {
     if (!_running) return;
     _p.log("PTScummVM: session ended with code " + std::to_string(code) + " (quit requested by host: " + std::to_string(_quitSent) + ")");
     _running = false;
+    // Nothing suspended carries into the next session (its boot would wait on a resume no one sends).
+    if (_paused) { _paused = false; _p.suspend(false); }
     _heldKeys.clear();                   // the engine is gone, and its idea of what's held with it
     failPendingJobs();
     auto completion = std::move(_completion);
@@ -438,7 +455,10 @@ void Host::releaseAllKeys() {
 }
 
 void Host::pause(bool paused) {
-    if (!_running || paused == _paused) return;
+    // A session told to quit is never suspended again: a pause that arrives after
+    // the quit (a leave-the-app save finishing late) would hold it short of the
+    // quit for ever, and every later start waits on it (1 Dec 2026).
+    if (!_running || paused == _paused || (paused && _quitSent)) return;
     if (paused) releaseAllKeys();          // Manny never walks on under the pause menu
     _paused = paused;
     _p.suspend(paused);
@@ -455,6 +475,14 @@ void Host::quit() {
     _quitSent = true;
     pause(false);                          // a suspended engine would never see the quit
     _p.quitEvent();
+}
+
+std::string Host::describe() const {
+    size_t jobs;
+    { std::lock_guard<std::mutex> g(_jobsLock); jobs = _jobs.size(); }
+    return "running=" + std::to_string(_running) + " game=" + _gameId + " paused=" + std::to_string(_paused) +
+           " quitSent=" + std::to_string(_quitSent) + " queuedStart=" + std::to_string(_queuedStart != nullptr) +
+           " jobs=" + std::to_string(jobs) + " broken=" + std::to_string(_broken);
 }
 
 // MARK: Saves
@@ -844,6 +872,39 @@ bool stateAvailable() {
     return false;
 }
 
+namespace {
+
+// The running SCUMM game's platform, found as ScummVM found it: by detecting the game's files
+// (a game started by its id has no platform in its target). Once per game and folder.
+std::string scummPlatform(const std::string &gameId) {
+    static std::string key, platform;
+    const Common::Path path = ConfMan.getPath("path");
+    const std::string k = gameId + "|" + path.toString().c_str();
+    if (k == key) return platform;
+    key = k;
+    platform.clear();
+    Common::FSNode dir(path);
+    Common::FSList files;
+    if (dir.isDirectory() && dir.getChildren(files, Common::FSNode::kListAll))
+        for (const DetectedGame &g : EngineMan.detectGames(files).listRecognizedGames())
+            if (g.gameId == gameId.c_str()) {
+                const char *code = Common::getPlatformCode(g.platform);
+                platform = code ? code : "";
+                break;
+            }
+    return platform;
+}
+
+// flagsInVariables for the running game (only Indy 3's and Loom's platform decide it).
+bool scummFlagsInVariables(const PTScummProbe::State &st) {
+    int version = 99;
+    for (const auto &kv : st.vars) if (kv.first == "version") version = kv.second;
+    const bool platformDecides = st.gameId == "indy3" || st.gameId == "loom";
+    return flagsInVariables(st.gameId, version, platformDecides && version <= 3 ? scummPlatform(st.gameId) : "");
+}
+
+} // namespace
+
 bool capture(State &out, const std::map<std::string, std::string> &bookValues, bool full, int stringNumber) {
     PTStarkProbe::Wanted wanted;
     for (const auto &kv : bookValues) wanted.push_back(kv);
@@ -859,6 +920,12 @@ bool capture(State &out, const std::map<std::string, std::string> &bookValues, b
             if (raw.states) out.objectStates = *raw.states;
             if (raw.owners) out.owners = *raw.owners;
             if (raw.string) out.stringBytes = *raw.string;
+            // (SCUMM version 3 and below: the flags where the game keeps them, flagsInVariables)
+            if (r.available == PTScummProbe::available && raw.vars && scummFlagsInVariables(st)) {
+                std::vector<uint8_t> bits(raw.vars->size() * 16);
+                for (size_t n = 0; n < bits.size(); n++) bits[n] = ((*raw.vars)[n >> 4] >> (n & 15)) & 1;
+                out.bits = bits;
+            }
         }
         return true;
     }

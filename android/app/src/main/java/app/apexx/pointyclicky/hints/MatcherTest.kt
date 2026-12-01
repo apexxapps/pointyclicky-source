@@ -9,9 +9,12 @@ import kotlin.math.abs
  *  Python twins run too, so the three can't drift. JUnit runs it on the repo's own file
  *  (HintMatcherTest); `-matcher-test` (and `-sync-test`) runs it on a copy pushed to the dev
  *  mailbox (a phone has no checkout) and writes matcher-test.txt. Each case's readings go
- *  through the Recorder and the matcher as a game's do. The log ends "ALL PASS" or what failed. */
+ *  through the Recorder and the matcher as a game's do. The log ends "ALL PASS" or what failed.
+ *  `flagsInVariables` is the engine's own rule (pt::flagsInVariables, in the shared C++): the app
+ *  passes PTScummVM's and checks every `flags_in_variables` row, as iOS's does; JUnit has no
+ *  native library and passes none, so those rows are held by the app's `-sync-test` alone. */
 object MatcherTest {
-    fun run(casesJson: String?): List<String> {
+    fun run(casesJson: String?, flagsInVariables: ((String, Int, String) -> Boolean)? = null): List<String> {
         val log = ArrayList<String>()
         val root = runCatching { JSONObject(casesJson!!) }.getOrNull()
         val books = root?.optJSONObject("books"); val cases = root?.optJSONArray("cases")
@@ -39,6 +42,14 @@ object MatcherTest {
                 problems += compare(m, c.optJSONObject("expect") ?: JSONObject(), "at the end")
             }
             if (problems.isEmpty()) log += "ok   $name" else { failed += 1; log += "FAIL $name"; log += problems.map { "     $it" } }
+        }
+        // Where the SCUMM reader takes each game's flags from (pt::flagsInVariables), from the same file.
+        if (flagsInVariables != null) for (c in Json.objects(root.optJSONArray("flags_in_variables"))) {
+            val game = c.optString("game", ""); val version = c.optInt("version", 0); val platform = c.optString("platform", "")
+            val got = flagsInVariables(game, version, platform)
+            val name = "flags: $game v$version $platform ${if (got) "in the variables" else "a table of their own"}"
+            ran += 1
+            if (c.has("in_variables") && got == c.optBoolean("in_variables")) log += "ok   $name" else { failed += 1; log += "FAIL $name" }
         }
         log += "$ran cases: " + if (failed == 0) "ALL PASS" else "$failed failed"
         return log

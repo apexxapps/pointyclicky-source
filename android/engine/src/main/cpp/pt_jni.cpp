@@ -269,6 +269,10 @@ FN(setNextStart)(JNIEnv *e, jclass, jobjectArray extraArgs, jobjectArray extraSe
 FN(setBookValues)(JNIEnv *e, jclass, jobjectArray kv) { g_host->bookValues = pairs(e, kv); }
 
 FNR(jboolean, isRunning)(JNIEnv *, jclass) { return g_host && g_host->isRunning(); }
+FNR(jstring, sessionDescription)(JNIEnv *e, jclass) { return e->NewStringUTF(g_host ? g_host->describe().c_str() : "no host"); }
+FNR(jboolean, flagsInVariables)(JNIEnv *e, jclass, jstring gameId, jint version, jstring platform) {
+    return pt::flagsInVariables(str(e, gameId), version, str(e, platform));
+}
 FNR(jboolean, supportsSaves)(JNIEnv *, jclass) { return g_host && g_host->supportsSaves; }
 FNR(jboolean, supportsState)(JNIEnv *, jclass) { return g_host && g_host->supportsState; }
 FNR(jint, maximumSaveSlot)(JNIEnv *, jclass) { return g_host ? g_host->maximumSaveSlot : 0; }

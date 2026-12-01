@@ -46,8 +46,10 @@ final class Plus {
     private(set) var passes: [String: String] = [:]
     /// The App Store's product for a game's pass, once asked for: the price is the store's, never ours.
     private(set) var passProducts: [String: Product] = [:]
+    /// The games whose pass the App Store has answered for (found, not found or failed): the offer waits for this.
+    private(set) var passAsked: Set<String> = []
     /// What can be bought: PointyClicky+, or one game's Hint Pass.
-    enum Buying: Equatable { case plus, pass(String) }
+    enum Buying: Hashable { case plus, pass(String) }
     /// How the last try at buying something ended, for the offer to say (nil: nothing to say).
     /// Emptied when the next purchase starts, and when what was being bought is held after all
     /// (a waiting one approved: `refresh`).
@@ -57,6 +59,7 @@ final class Plus {
         #if DEBUG
         if Self.testingFree { return false }                                   // dev: "Test as a free player" holds nothing
         if (DevArgs.value("-pass-held") ?? "").split(separator: ",").contains(Substring(game)) { return true }   // dev: as if bought
+        if devBought.contains(.pass(game)) { return true }                     // dev: bought by `-pass-buys`
         #endif
         return passes[game] != nil
     }
@@ -66,6 +69,7 @@ final class Plus {
         var games = Set(passes.keys)
         #if DEBUG
         games.formUnion((DevArgs.value("-pass-held") ?? "").split(separator: ",").map(String.init))
+        games.formUnion(devBought.compactMap { if case .pass(let game) = $0 { game } else { nil } })
         if Self.testingFree { games = [] }
         #endif
         return games.sorted()
@@ -83,9 +87,18 @@ final class Plus {
         return passProducts[game]?.displayPrice
     }
 
+    /// Whether the store has answered for this game's pass, so the offer can draw its cards once, not twice.
+    func passAnswered(_ game: String) -> Bool {
+        #if DEBUG
+        if DevArgs.value("-pass-preview") != nil || DevArgs.has("-pass-none") { return true }
+        #endif
+        return passAsked.contains(game)
+    }
+
     /// Ask the App Store for a game's pass (once: a product doesn't change while the app runs).
     func loadPass(_ game: String) async {
         guard passProducts[game] == nil else { return }
+        defer { passAsked.insert(game) }
         do {
             if let found = try await Product.products(for: [Self.passID(game)]).first { passProducts[game] = found }
             else { NSLog("plus: the App Store has no pass for %@", game) }
@@ -101,7 +114,10 @@ final class Plus {
     @discardableResult func buyPass(_ game: String) async -> Bought { await purchase(.pass(game)) }
 
     private func holds(_ what: Buying) -> Bool {
-        switch what {
+        #if DEBUG
+        if devBought.contains(what) { return true }
+        #endif
+        return switch what {
         case .plus: active
         case .pass(let game): holdsPass(game)
         }
@@ -128,6 +144,9 @@ final class Plus {
         // store to leave one waiting, and Android's emulator has none at all; twin/flows/hint-pass.yaml).
         if DevArgs.has(what == .plus ? "-plus-fail" : "-pass-fail") { return .failed }
         if DevArgs.has(what == .plus ? "-plus-wait" : "-pass-wait") { return .pending }
+        // And going through (`-pass-buys`, `-plus-buys`): held from then on, as a real one is, so the
+        // offer's moment, the sheet's ticket and the library's can be seen without a store.
+        if DevArgs.has(what == .plus ? "-plus-buys" : "-pass-buys") { devBought.insert(what); return .yes }
         #endif
         if case .pass(let game) = what { await loadPass(game) }
         let found: Product? = switch what {
@@ -149,13 +168,16 @@ final class Plus {
     /// The model's hints are for subscribers. Beta builds: only once it's on sale.
     var locked: Bool {
         #if DEBUG
-        if DevArgs.has("-plus-on") { return false }   // dev: see what a subscriber sees
+        if DevArgs.has("-plus-on") || devBought.contains(.plus) { return false }   // dev: see what a subscriber sees
         if DevArgs.has("-plus-off") || Self.testingFree { return true }   // dev: and someone without it (the free puzzles)
         #endif
         return Self.isBeta ? (product != nil && !active) : !active
     }
 
     #if DEBUG
+    /// Dev: what `-pass-buys` / `-plus-buys` bought this launch (`ask`).
+    private var devBought: Set<Buying> = []
+
     /// Xcode builds: Setup's "Test as a free player" switch. The app acts as if
     /// there's no subscription and doesn't send one to the hint server, so the
     /// server counts this phone's free puzzles for real.

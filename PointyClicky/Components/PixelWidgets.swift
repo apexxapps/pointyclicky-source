@@ -504,6 +504,8 @@ struct PixelDialog<Content: View>: View {
     var width: CGFloat = Space.dialog
     /// A short note at the right of the title bar, always in view (the hint screen's free count).
     var note: String? = nil
+    /// A mark before the note (the hint screen's gold ticket, its pass held).
+    var mark: AnyView? = nil
     /// A small action after the note, in the bar (the hint screen's "Unlock hints").
     var action: (label: String, run: () -> Void)? = nil
     /// The buttons (Done, Keep / the deed): always in view below the content,
@@ -519,6 +521,7 @@ struct PixelDialog<Content: View>: View {
             PixelHStack(alignment: .center) {
                 PixelText(title.uppercased(), face: .display, color: theme.ink)
                 Spacer(minLength: 0)
+                if let mark { mark }
                 if let note { PixelText(note, face: .small, color: theme.ink) }
                 if let action {
                     Button(action: action.run) {
@@ -565,6 +568,8 @@ struct PixelDialog<Content: View>: View {
 /// One way to buy on an offer (the hint sheet's: a game's Hint Pass, PointyClicky+): its
 /// name and price, what it gives, how it's paid for, and its button at the foot. Two side
 /// by side are the same width and height, with the same button: neither is the lesser one.
+/// Just bought (`yours`), the button gives way to the words that say so, with the gold
+/// ticket for a pass and a sparkle (Yours), in the button's own room so nothing moves.
 struct OfferCard: View {
     @Environment(\.theme) private var theme
     let label: String
@@ -572,6 +577,7 @@ struct OfferCard: View {
     var how: String? = nil
     let button: String
     var icon: String? = nil
+    var yours: (words: String, ticket: Bool)? = nil
     let action: () -> Void
 
     var body: some View {
@@ -581,6 +587,10 @@ struct OfferCard: View {
             if let how { PixelText(how, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true) }
             PixelSpacer(Space.line)
             PixelButton(button, icon: icon, style: .primary, fullWidth: true, action: action)
+                .opacity(yours == nil ? 1 : 0)
+                .disabled(yours != nil)
+                .accessibilityHidden(yours != nil)
+                .overlay { if let yours { Yours(words: yours.words, ticket: yours.ticket) } }
         }
         .pad(Space.tight)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

@@ -36,7 +36,10 @@ object AppLinks {
 /** Every request to our server (and the few to GOG's public API): one shape, so a header the
  *  server comes to want is added once. A request that gets no answer is null. */
 object Http {
-    class Reply(val status: Int, val body: ByteArray, val etag: String?)
+    class Reply(val status: Int, val body: ByteArray, val etag: String?, private val fields: Map<String, String> = emptyMap()) {
+        /** A header of the reply, by any case of its name. */
+        fun header(name: String): String? = fields[name.lowercase()]
+    }
 
     suspend fun get(path: String, timeoutSeconds: Int = 15, etag: String? = null, headers: Map<String, String> = emptyMap()): Reply? =
         request("GET", url(path), null, timeoutSeconds, etag, headers)
@@ -44,6 +47,10 @@ object Http {
     /** Every JSON POST to our server: the reply's body and HTTP status. */
     suspend fun post(path: String, body: JSONObject, timeoutSeconds: Int = 10, headers: Map<String, String> = emptyMap()): Reply? =
         request("POST", url(path), body.toString().toByteArray(), timeoutSeconds, null, headers + ("Content-Type" to "application/json"))
+
+    /** A POST of exactly these bytes (a body something signs, ShelfPass's), with the reply's headers. */
+    suspend fun post(path: String, body: ByteArray, timeoutSeconds: Int = 15, headers: Map<String, String> = emptyMap()): Reply? =
+        request("POST", url(path), body, timeoutSeconds, null, headers + ("Content-Type" to "application/json"))
 
     suspend fun absolute(url: String, method: String = "GET", timeoutSeconds: Int = 10, headers: Map<String, String> = emptyMap()): Reply? =
         request(method, url, null, timeoutSeconds, null, headers)
@@ -61,7 +68,8 @@ object Http {
                 if (body != null) { c.doOutput = true; c.outputStream.use { it.write(body) } }
                 val status = c.responseCode
                 val bytes = (if (status >= 400) c.errorStream else c.inputStream)?.use { it.readBytes() } ?: ByteArray(0)
-                Reply(status, bytes, c.getHeaderField("ETag")).also { c.disconnect() }
+                val fields = c.headerFields.entries.mapNotNull { (k, v) -> k?.let { it.lowercase() to v.joinToString(",") } }.toMap()
+                Reply(status, bytes, c.getHeaderField("ETag"), fields).also { c.disconnect() }
             }.getOrNull()
         }
 }

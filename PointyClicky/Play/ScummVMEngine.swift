@@ -16,6 +16,15 @@ final class ScummVMEngine: GameEngine {
     /// once (lazily, in PlaySession), but any other instance (a dev test's
     /// throwaway) must never quit the session the live one owns.
     @ObservationIgnored nonisolated(unsafe) private var started = false
+    /// Which start this instance made (every start counts, whichever instance): only the
+    /// engine that made the latest may pause or end the session. A play screen on its way
+    /// out (a late pause from its leave-the-app save, its engine's deinit) must never
+    /// steer the game the next screen started (1 Dec 2026).
+    @ObservationIgnored nonisolated(unsafe) private var startNumber = 0
+    nonisolated(unsafe) private static var latestStart = 0
+    nonisolated private var ownsSession: Bool { started && startNumber == Self.latestStart }
+    /// Started a session another start has since replaced: it saves and loads nothing more.
+    private var retired: Bool { started && !ownsSession }
 
     /// The save this engine booted into, when the game's `continue` is at-boot
     /// (see ContinueMode); nil otherwise.
@@ -42,6 +51,8 @@ final class ScummVMEngine: GameEngine {
     func start() {
         exitCode = nil
         started = true
+        Self.latestStart += 1
+        startNumber = Self.latestStart
         Sfx.gameAudio(true)
         // ScummVM's own per-game language setting, as its launcher's would be (docs/LANGUAGES.md).
         let args = (game.renderer.map { ["--renderer=\($0)"] } ?? []) + (language.map { ["--language=\($0)"] } ?? [])
@@ -179,7 +190,7 @@ final class ScummVMEngine: GameEngine {
 
     func skip() { if canSkip { vm.keyEscape() } }
 
-    func pause(_ paused: Bool) { vm.pause(paused) }
+    func pause(_ paused: Bool) { if ownsSession { vm.pause(paused) } }
 
     /// Asks the engine for the current frame (palette applied), e.g. for a save thumbnail.
     func screenshot() async -> UIImage? {
@@ -224,7 +235,7 @@ final class ScummVMEngine: GameEngine {
 
     // MARK: Saves — the engine's own slots, laid out by SaveFiles, our UI.
 
-    var supportsSaves: Bool { vm.supportsSaves }
+    var supportsSaves: Bool { !retired && vm.supportsSaves }
     var onGameAsked: ((_ save: Bool) -> Void)? {
         get { vm.gameAskedHandler.map { handler in { handler($0) } } }
         set { vm.gameAskedHandler = newValue.map { answer in { answer($0) } } }
@@ -247,22 +258,25 @@ final class ScummVMEngine: GameEngine {
     }
 
     func canSaveNow() async -> Bool {
-        await withCheckedContinuation { c in vm.canSaveNow { c.resume(returning: $0) } }
+        if retired { return false }
+        return await withCheckedContinuation { c in vm.canSaveNow { c.resume(returning: $0) } }
     }
 
     func save(slot: Int, name: String) async -> Bool {
+        if retired { return false }
         SaveHistory.keep(slot: slot, of: game)       // whatever was in the slot is never just gone
         return await withCheckedContinuation { c in vm.save(toSlot: Int32(slot), name: name) { c.resume(returning: $0) } }
     }
 
     func load(slot: Int, force: Bool) async -> Bool {
-        await withCheckedContinuation { c in vm.loadSlot(Int32(slot), force: force) { c.resume(returning: $0) } }
+        if retired { return false }
+        return await withCheckedContinuation { c in vm.loadSlot(Int32(slot), force: force) { c.resume(returning: $0) } }
     }
 
     deinit {
         // The play screen is gone: end the session so the next one can start.
-        // Only the instance that started it may do so (see `started`).
-        if started { PTScummVM.shared.quit(); Sfx.gameAudio(false) }
+        // Only the instance that started it may do so (see `startNumber`).
+        if ownsSession { PTScummVM.shared.quit(); Sfx.gameAudio(false) }
     }
 }
 

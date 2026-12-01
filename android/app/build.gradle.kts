@@ -100,12 +100,11 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.documentfile)
-    // The engine (android/engine, API.md), PointyClicky+ on Play Billing, Play's review prompt and
-    // Play Integrity at NudgeAI's registration (Twin, part 2c).
+    // The engine (android/engine, API.md). PointyClicky+ on Play Billing, Play's review prompt and
+    // Play Integrity live in :store, a process of their own reached only by IPC (Store.kt): never a
+    // Google Play library here, so the app's code can't import one (DECISIONS.md, 30 Nov 2026).
     implementation(project(":engine"))
-    implementation(libs.billing.ktx)
-    implementation(libs.play.review.ktx)
-    implementation(libs.play.integrity)
+    implementation(project(":store"))
     testImplementation(libs.junit)
     testImplementation(libs.json)
 }

@@ -605,7 +605,7 @@ class DiscImage(source: Source, parts: List<Source> = emptyList()) : Closeable {
                         continue
                     }
                     // A file in several pieces (over 4 GB on a DVD): its records follow one another.
-                    val extents = (if (pending?.first == r.name) pending!!.second else emptyList()) + Extent(r.lba, r.bytes)
+                    val extents = (if (pending?.first == r.name) pending.second else emptyList()) + Extent(r.lba, r.bytes)
                     if (r.more) { pending = Triple(r.name, extents, r.raw); continue }
                     pending = null
                     files += DiscFile(path, extents, r.raw && track.stride != SECTOR_SIZE)

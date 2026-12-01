@@ -40,6 +40,8 @@ internal object Native {
     @JvmStatic external fun setNextStart(extraArgs: Array<String>, extraSettings: Array<String>, mt32Path: String, bootSaveFile: String)
     @JvmStatic external fun setBookValues(kv: Array<String>)
     @JvmStatic external fun isRunning(): Boolean
+    @JvmStatic external fun sessionDescription(): String
+    @JvmStatic external fun flagsInVariables(gameId: String, version: Int, platform: String): Boolean
     @JvmStatic external fun supportsSaves(): Boolean
     @JvmStatic external fun supportsState(): Boolean
     @JvmStatic external fun maximumSaveSlot(): Int

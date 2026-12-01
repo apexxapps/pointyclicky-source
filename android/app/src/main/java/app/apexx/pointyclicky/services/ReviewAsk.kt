@@ -5,7 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.apexx.pointyclicky.BuildConfig
-import com.google.android.play.core.review.ReviewManagerFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -110,8 +109,7 @@ object ReviewAsk {
         mode = null
         val activity = Plus.Front.activity ?: return false
         if (fromSetup) { AppLinks.open(activity, LISTING); return false }
-        val manager = ReviewManagerFactory.create(activity)
-        manager.requestReviewFlow().addOnSuccessListener { info -> Plus.Front.activity?.let { manager.launchReviewFlow(it, info) } }
+        Store.review(activity)          // Play's card, from the store's process (Store.kt)
         return false
     }
 

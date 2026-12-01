@@ -22,6 +22,7 @@ import app.apexx.pointyclicky.design.PixelImage
 import app.apexx.pointyclicky.design.pixelPanel
 import app.apexx.pointyclicky.design.pixelShadow
 import app.apexx.pointyclicky.models.standing
+import app.apexx.pointyclicky.services.FolderCheck
 import app.apexx.pointyclicky.services.GOGAccount
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -246,7 +247,7 @@ fun AddGamesView(open: (Game) -> Unit) {
                         // (a zip, an installer, a CD's loose files) from "I have the files" under it,
                         // both iOS's own words (android/DECISIONS.md, 27 Nov 2026).
                         PixelButton("Check a folder", icon = "folder", style = PixelButtonStyle.Secondary, fullWidth = true, big = true) { folderPicker.launch(null) }
-                        PixelButton("I have the files", icon = "folder", style = PixelButtonStyle.Ghost, fullWidth = true) { picker.launch(arrayOf("*/*")) }
+                        PixelButton("I have the files", icon = "folder", style = PixelButtonStyle.Ghost, fullWidth = true) { picker.launch(FolderCheck.pickable) }
                         PixelText(PlatformWords.CHECK_A_FOLDER_NOTE, face = PixelFace.Small, color = theme.muted)
                     }
                 }

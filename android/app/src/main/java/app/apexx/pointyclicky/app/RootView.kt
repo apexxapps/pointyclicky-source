@@ -100,6 +100,10 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     /** A game is in play over the shelf: the shelf's sheets wait for it. */
     var playing by androidx.compose.runtime.remember { mutableStateOf(false) }
+    /** Unpacking yields to a game being played (Installer.yieldTo; RootView.swift's
+     *  onChange(of: playing)). Set here, not in an effect: the shelf stops drawing under the
+     *  play Activity, so an effect could wait for the return. */
+    fun setPlaying(now: Boolean) { playing = now; Installer.yieldTo(now) }
 
     // A zip or a disc image (.iso) handed to the app (MainActivity.handOver) lands on Add, as iOS's onOpenURL does.
     LaunchedEffect(HandedOver.uri) {
@@ -123,9 +127,9 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
         val before = library.percent(game)
         // The play screen is its own landscape Activity (Twin's mapping R2).
         val activity = context as? android.app.Activity ?: return
-        playing = true
+        setPlaying(true)
         PlayHost.present(activity, game, slot) {
-            playing = false
+            setPlaying(false)
             AppWork.launch("saves after play") {
                 library.refreshSaves()
                 // Real progress just made: the moment for the review ask, a beat later, if the shelf is quiet.

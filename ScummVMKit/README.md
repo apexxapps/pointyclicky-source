@@ -289,6 +289,63 @@ books as `b<n>`, numbered by `bridge/PTMystFields.h`, the one table the walkthro
 copies it) and engine/myst.py reads. The player's turn is `isInteractive`. Its layout check is `pt_room_mohawk` and
 the stack's `getVar(106)` (MystGameState's ending) against what it reads.
 
+**Sierra's SCI games' hint reader** (`bridge/PTSciProbe.cpp`, 30 Nov 2026), the same way, from `include/sci/`
+(2026.4.0 copies, byte for byte the release tarball's; no patch touches sci) plus `include/audio/mididrv.h` and
+`include/common/macresman.h`, `span.h` and `timer.h`, which sci's headers need; no patch, no rebuild. It defines
+`ENABLE_SCI32` as the library's build does (the engine's layout depends on it). One reader for every SCI game
+(SCI1 to SCI32), proved on Gabriel Knight (walkthroughs/games/gk1/probe.md): the room is global 13 as `pt_room_sci`
+gives it, every global is `v<n>` (signed 16 bits; 0 where the game keeps an object), what's carried is each item of
+the inventory's list (global 9) whose `owner` is the hero (global 0), numbered by its place in the list, and the
+player's turn is User's (global 80) `controls` and `input` (`canInput` before SCI1.1). Properties are found by
+selector name through the engine's own `lookupSelector`, so the reader never asks which SCI is running. What differs
+from game to game is in the game's book, not here: its `probe` table gives each flag where the game keeps it
+(`"b116": "g134&2048"`: global 134, mask 2048; `l<script>.<n>` reads a loaded script's local), written by
+`server/api/books.py` from the walkthrough's probe table, and `inventory` / `ego` name other globals for a game that
+keeps those elsewhere. Every address is checked before the engine's lookups are asked (theirs end the game on a bad
+one). Its layout check: the Kernel's SegManager is the state's, the globals are script 0's locals, and
+`pt_room_sci` agrees with global 13. Android compiles the same file (the engine's CMakeLists.txt; its library is
+built with sci32, so `ENABLE_SCI32` holds there too), signed off in android/engine/API.md.
+
+**The Legend of Kyrandia's hint reader** (`bridge/PTKyraProbe.cpp`, 1 Dec 2026), the same way, from `include/kyra/`
+(2026.4.0 copies, byte for byte the release tarball's: kyra_v1.h, engine/kyra_lok.h and what they include; the
+only patch near them, the room adapter's friend line, is in kyra_v2.h, which Book One doesn't need) plus
+`include/common/rendermode.h` and `formats/iff_container.h`; no patch, no rebuild. None of the copies' `#if`s
+(`RELEASE_BUILD`, `ENABLE_LOL`) touch a layout it reads. What it reads is walkthroughs/games/kyra1/probe.md,
+Book One (`KyraEngine_LoK`) only: the scene as `pt_room_kyra` gives it, Brandon's ten slots and the item in his
+hand (the game's item numbers, named by kyra.dat's table), the game's own tables as `v0`-`v15` and the 800
+flags as `b<n>`, numbered as engine/kyra.py numbers them. The player's turn is `_isSaveAllowed` (set only while
+the main loop polls, the app's save rule too), the ending counted as the player's once Malcolm is beaten. Its
+layout check: Brandon is `&_characterList[0]`, the scene is `pt_room_kyra`'s, and all 800 flags agree with the
+library's own `queryGameFlag`. Android compiles the same file (the engine's CMakeLists.txt).
+Book Two and Three (`KyraEngine_v2`: Hand of Fate, Malcolm's Revenge) would be branches of their own: they share
+the flags, but the hero is `_mainCharacter` (a struct) with twenty int16 slots (0xFFFF empty), the item in hand an
+int, the scene `_currentScene` (pt_room_kyra reads it), the items are named from the game's own text files, and
+their tables are their own; they'd need `include/kyra/engine/kyra_v2.h` (the patched copy), `kyra_hof.h` and
+`kyra_mr.h`, and each a walkthrough's probe.md first.
+
+**Gobliiins' hint reader** (`bridge/PTGobProbe.cpp`, 1 Dec 2026), the same way, from `include/gob/` (copies of the
+tree the library is built from: gob.h, game.h, inter.h, goblin.h, map.h, variables.h and what they include, three of
+them patched by `gob_saves.patch`, whose members it doesn't read; `--check-headers` keeps them current) plus
+`include/common/text-to-speech.h`; no patch, no rebuild. None of the copies' `#if`s (`USE_TTS`, off in both config.h
+files; `REDUCE_MEMORY_USAGE`, macros only) touch a layout it reads. What it reads is walkthroughs/games/gob1/probe.md,
+Gobliiins (`kGameTypeGob1`) only: the room is the running script as `pt_room_gob` hashes it (a level is one script,
+the ending FINAL.TOT); every variable is `v<n>` by byte offset (rawVars element n is the 32 bits at offset n: degob's
+`var32_n`, the app's saves' numbering); the level's things' objects' states are named vars `o<level*100+item>`
+(`_objects[_itemToObject[item]]->state`); what's carried is Dwayne's pocket, `level*100 + _itemIdInPocket`, named by
+the pocket box's own string (variable 1800, DOS code page 850, while 1164 says it names the pocket's object: "" for
+the moment before). The level is the walkthrough's (1-22), from a table of the levels' scripts and their numbers in
+v3012 (engine/gob.py's `_levels`). The player's turn: a level's script is up, v3012 is that level's (on a won level's
+code screen it is already the next one's, and typing a code writes it for a moment), its things are loaded (Map's
+`_sourceFile` is the script's name: for a moment after a level's script starts the pocket is the last level's), and
+v236 and v1140 are 0; the ending counts as the player's, so the last step ticks. Nothing level-bound is reported
+outside the player's turn. Its layout check: the game type is `getGameType()`'s, the script is `pt_room_gob`'s, and
+once a level has loaded, Goblin's variable references are the ones `initVarPointers` set (456 and 420) into these
+variables. Android compiles the same file (the engine's CMakeLists.txt).
+Gobliins 2 and Goblins 3 would be branches of their own: they share the variables and the room adapter, but a script
+is a screen of a world, not a level (their saves are the game's own, `kPtRecipes`), their goblins and things are
+`Mult::_objects` (Goblin_v2/v3, which never touch `_itemIdInPocket`), what's carried is kept by their scripts in
+variables, and the player's turn is another test; each needs its walkthrough's probe.md first.
+
 If you re-run the header dependency check after touching the bridge:
 `clang++ -MM PTScummVM.mm` with the flags from `project.yml` (plus `-I<build-dir>
 -I<scummvm-src>`) lists what to copy into `include/`; `--check-headers` keeps the copies current.
@@ -524,7 +581,10 @@ If you re-run the header dependency check after touching the bridge:
   and the script reads the file itself. The files are the game's own
   (`<game>.sNN`), shared with its menu both ways. Gobliiins, which has only a
   code per level, saves the level and loads it the way a right code does (the
-  level's start, with the energy the level was entered with). The game's own
+  level's start, with the energy the level was entered with); a load that
+  stops a level from outside frees what the level loaded, as its own way out
+  would (`_ptLeftLevel`, 1 Dec 2026: 1.5.0 leaked Scenery's sprite slots and
+  aborted after a few). The game's own
   list gets a short form of a long host name (`ptMenuName`), and the screen's
   "hotspot answered" variable is put back after a save. Listing, deleting and `--save-slot` in the MetaEngine. Only
   the copies whose main script the places were read from (its size is

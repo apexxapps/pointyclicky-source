@@ -36,7 +36,7 @@ struct GameDetailView: View {
         ScrollView {
             PixelVStack(alignment: .leading, spacing: Space.screen) {
                 PixelHStack(alignment: .top, spacing: Space.panel) {
-                    PixelImage(game.cover, scale: 1).pixelShadow(depth: 2)
+                    PixelImage(game.cover, scale: 1).pixelShadow(depth: 2).passTicket(game.id)
                     PixelVStack(alignment: .leading, spacing: Space.tight) {
                         PixelText(game.title.uppercased(), face: .display, color: theme.cream)
                             .fixedSize(horizontal: false, vertical: true)
@@ -49,9 +49,9 @@ struct GameDetailView: View {
                                     PixelBadge(text: f.rawValue, color: theme.cyanDark, ink: theme.cream)
                                 }
                             } else if game.hasVoice { PixelBadge(text: "Voice", color: theme.raised, ink: theme.cream) }
-                            // What PointyClicky brings: a Master Walkthrough behind the hint button;
-                            // with the game's Hint Pass held, unlimited (the badge says so).
-                            if HintBook.exists(for: game.id) { PixelBadge(text: Plus.shared.holdsPass(game.id) ? PassWords.name : "Hints", color: theme.cyan) }
+                            // What PointyClicky brings: a Master Walkthrough behind the hint button
+                            // (with the game's Hint Pass held, the line under the box says so).
+                            if HintBook.exists(for: game.id) { PixelBadge(text: "Hints", color: theme.cyan) }
                         }
                         if onDevice {
                             ProgressLine(game: game)
@@ -60,6 +60,8 @@ struct GameDetailView: View {
                         }
                     }
                 }
+                // The game's Hint Pass, held: the gold ticket (on the box too) and what it means.
+                if Plus.shared.holdsPass(game.id) { passHeld }
                 // The box's story until you start; then your own (Your last moment) takes
                 // its place (13 Nov 2026). Under the box, before the ways to get or play it.
                 if phase != .inPlay { story }
@@ -347,6 +349,12 @@ struct GameDetailView: View {
                 .pixelPanel(fill: theme.panel)
                 .overlay(alignment: .top) { PixelRule(game.accentColor).pad(.horizontal, Space.line) }
         }
+    }
+
+    /// The game's Hint Pass, held (1.5.1): the gold ticket, that it's yours and what that means,
+    /// in one line under the box. It comes as the pass is bought or restored and goes if it's refunded.
+    private var passHeld: some View {
+        Yours(words: PassWords.yours, ticket: true, what: PassWords.yoursWhat, still: true)
     }
 
     /// A granted extra download (the server's grant offers this game): a button

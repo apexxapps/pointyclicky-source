@@ -233,9 +233,6 @@ class Library {
     }
     private val featureCache = HashMap<String, Pair<Long, List<Installer.Feature>>>()
 
-    /** Everything in the library, in bytes. */
-    val sizeOnDeviceTotal: Long get() = games.sumOf { sizeOnDevice(it) }
-
     fun lastPlayed(game: Game): Instant? = owned[game.id]?.lastPlayed
 
     // MARK: Mutations

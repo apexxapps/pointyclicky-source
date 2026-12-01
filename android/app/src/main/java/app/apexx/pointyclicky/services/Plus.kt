@@ -10,25 +10,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.app.DevArgs
-import com.android.billingclient.api.AcknowledgePurchaseParams
-import com.android.billingclient.api.BillingClient
-import com.android.billingclient.api.BillingClientStateListener
-import com.android.billingclient.api.BillingFlowParams
-import com.android.billingclient.api.BillingResult
-import com.android.billingclient.api.PendingPurchasesParams
-import com.android.billingclient.api.ProductDetails
-import com.android.billingclient.api.Purchase
-import com.android.billingclient.api.QueryProductDetailsParams
-import com.android.billingclient.api.QueryPurchasesParams
-import com.android.billingclient.api.acknowledgePurchase
-import com.android.billingclient.api.queryProductDetails
-import com.android.billingclient.api.queryPurchasesAsync
-import kotlinx.coroutines.CompletableDeferred
+import app.apexx.pointyclicky.store.StoreWire
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 
 /** What NudgeAI sells (docs/GAME-PASS.md). PointyClicky+: £2.99 a month for unlimited NudgeAI in
@@ -42,15 +28,20 @@ import java.time.Instant
  *  shows PointyClicky+ (with a retry). Play has no TestFlight environment to tell (Twin's mapping:
  *  `AppTransaction.environment`): debug builds fail open, every Play build fails closed, and
  *  testers are licence testers. Play's listener only hears purchases made in the app while it's
- *  open, so the store is asked again on every return to the app (Front, below). */
+ *  open, so the store is asked again on every return to the app (Front, below).
+ *
+ *  Google Play's billing library runs in the store's own process, never in this one (Store.kt,
+ *  android/DECISIONS.md 30 Nov 2026): what Play holds comes back as plain data, and its purchase
+ *  sheet opens over the app from there. The rules about what is sold and held stay here. */
 object Plus {
     const val productID = "app.apexx.pointyclicky.plus.monthly"
-    private lateinit var client: BillingClient
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Debug screenshots: a price to show when the store has none (`-plus-preview`). */
     var previewPrice: String? = null
-    private var product by mutableStateOf<ProductDetails?>(null)
+    /** PointyClicky+ as Google Play gave it: whether it has it, and its price. */
+    private var product by mutableStateOf(false)
+    private var plusPrice by mutableStateOf<String?>(null)
     var active by mutableStateOf(false); private set
     var renews by mutableStateOf<Instant?>(null); private set
     /** The purchase token, sent as X-PC-Play-Token. */
@@ -68,8 +59,11 @@ object Plus {
 
     /** The games whose Hint Pass this Google account holds: each one's purchase token, sent as X-PC-Play-Pass. */
     var passes by mutableStateOf<Map<String, String>>(emptyMap()); private set
-    /** Google Play's product for a game's pass, once asked for: the price is the store's, never ours. */
-    private var passProducts by mutableStateOf<Map<String, ProductDetails>>(emptyMap())
+    /** The games whose pass Google Play has, once asked for, with its price (the store's, never
+     *  ours; null if Play gave none). */
+    private var passProducts by mutableStateOf<Map<String, String?>>(emptyMap())
+    /** The games whose pass Google Play has answered for (found, not found or failed): the offer waits for this. */
+    private var passAsked by mutableStateOf<Set<String>>(emptySet())
     /** What can be bought: PointyClicky+, or one game's Hint Pass. */
     sealed class Buying {
         data object Plus : Buying()
@@ -84,6 +78,7 @@ object Plus {
         if (BuildConfig.DEBUG) {
             if (testingFree) return false                                                 // dev: "Test as a free player" holds nothing
             if (game in (DevArgs.value("-pass-held") ?: "").split(",")) return true      // dev: as if bought
+            if (Buying.Pass(game) in devBought) return true                              // dev: bought by `-pass-buys`
         }
         return game in passes
     }
@@ -94,6 +89,7 @@ object Plus {
             var games = passes.keys
             if (BuildConfig.DEBUG) {
                 games = games + (DevArgs.value("-pass-held") ?: "").split(",").filter { it.isNotEmpty() }
+                games = games + devBought.filterIsInstance<Buying.Pass>().map { it.game }
                 if (testingFree) games = emptySet()
             }
             return games.sorted()
@@ -108,17 +104,22 @@ object Plus {
             DevArgs.value("-pass-preview")?.let { return it }                            // dev: an emulator has no products
             if (DevArgs.has("-pass-none")) return null                                   // dev: as if the store gave no pass for this game
         }
-        return passProducts[game]?.oneTimePurchaseOfferDetails?.formattedPrice
+        return passProducts[game]
+    }
+
+    /** Whether the store has answered for this game's pass, so the offer can draw its cards once, not twice. */
+    fun passAnswered(game: String): Boolean {
+        if (BuildConfig.DEBUG && (DevArgs.value("-pass-preview") != null || DevArgs.has("-pass-none"))) return true
+        return game in passAsked
     }
 
     /** Ask Google Play for a game's pass (once: a product doesn't change while the app runs). */
     suspend fun loadPass(game: String) {
-        if (game in passProducts || !::client.isInitialized || !connected()) return
-        val params = QueryProductDetailsParams.newBuilder().setProductList(listOf(
-            QueryProductDetailsParams.Product.newBuilder().setProductId(passID(game)).setProductType(BillingClient.ProductType.INAPP).build())).build()
-        val found = runCatching { client.queryProductDetails(params).productDetailsList?.firstOrNull() }
-            .onFailure { Log.i("plus", "pass for $game didn't load: $it") }.getOrNull()
-        if (found != null) passProducts = passProducts + (game to found) else Log.i("plus", "Google Play has no pass for $game")
+        if (game in passProducts) return
+        try {
+            val (found, price) = Store.product(passID(game), subs = false)
+            if (found) passProducts = passProducts + (game to price) else Log.i("plus", "Google Play has no pass for $game")
+        } finally { passAsked = passAsked + game }
     }
 
     enum class Bought { Yes, Cancelled, Pending, Failed }
@@ -130,7 +131,7 @@ object Plus {
     suspend fun buy(): Bought = purchase(Buying.Plus)
     suspend fun buyPass(game: String): Bought = purchase(Buying.Pass(game))
 
-    private fun holds(what: Buying): Boolean = when (what) {
+    private fun holds(what: Buying): Boolean = if (BuildConfig.DEBUG && what in devBought) true else when (what) {
         Buying.Plus -> active
         is Buying.Pass -> holdsPass(what.game)
     }
@@ -150,58 +151,40 @@ object Plus {
         } finally { busy = false }
     }
 
-    /** What the listener heard of the purchase on its way (`ask` waits for it). One listener
-     *  hears every product, and one purchase runs at a time, so there is one of these. */
-    private var asked: CompletableDeferred<Bought>? = null
-
-    /** Google Play's own purchase sheet, and what it answered. */
+    /** Google Play's own purchase sheet (opened by the store's process), and what it answered. */
     private suspend fun ask(what: Buying): Bought {
         if (BuildConfig.DEBUG) {
             // Dev: the purchase failing (`-pass-fail` a pass's, `-plus-fail` PointyClicky+'s), or
             // left waiting for approval (`-pass-wait`, `-plus-wait`): an emulator has no products.
             if (DevArgs.has(if (what == Buying.Plus) "-plus-fail" else "-pass-fail")) return Bought.Failed
             if (DevArgs.has(if (what == Buying.Plus) "-plus-wait" else "-pass-wait")) return Bought.Pending
+            // And going through (`-pass-buys`, `-plus-buys`): held from then on, as a real one is, so the
+            // offer's moment, the sheet's ticket and the library's can be seen without a store.
+            if (DevArgs.has(if (what == Buying.Plus) "-plus-buys" else "-pass-buys")) { devBought = devBought + what; return Bought.Yes }
         }
-        if (what is Buying.Pass) loadPass(what.game)
-        val details = when (what) {
-            Buying.Plus -> product
-            is Buying.Pass -> passProducts[what.game]
-        } ?: return Bought.Failed
         val activity = Front.activity ?: return Bought.Failed
-        if (!connected()) return Bought.Failed
-        val one = BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(details)
-        // A subscription is bought through one of its offers; a one-time product has none.
-        if (what == Buying.Plus) one.setOfferToken(details.subscriptionOfferDetails?.firstOrNull()?.offerToken ?: return Bought.Failed)
-        val params = BillingFlowParams.newBuilder().setProductDetailsParamsList(listOf(one.build())).build()
-        val done = CompletableDeferred<Bought>()
-        asked = done
-        try {
-            val r = client.launchBillingFlow(activity, params)
-            if (r.responseCode != BillingClient.BillingResponseCode.OK) { Log.i("plus", "purchase failed ${r.debugMessage}"); return Bought.Failed }
-            return done.await()
-        } finally { asked = null }
-    }
-
-    /** The listener's word of a purchase, in Bought's terms. */
-    private fun ended(result: BillingResult, purchases: List<Purchase>?): Bought = when (result.responseCode) {
-        BillingClient.BillingResponseCode.OK ->
-            if (purchases.orEmpty().any { it.purchaseState == Purchase.PurchaseState.PENDING }) Bought.Pending else Bought.Yes
-        BillingClient.BillingResponseCode.USER_CANCELED -> Bought.Cancelled
-        // Bought already (on another phone, or before a reinstall): the store read again finds it.
-        BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> Bought.Yes
-        else -> { Log.i("plus", "purchase failed ${result.debugMessage}"); Bought.Failed }
+        val ended = when (what) {
+            Buying.Plus -> Store.buy(activity, productID, subs = true)
+            is Buying.Pass -> Store.buy(activity, passID(what.game), subs = false)
+        }
+        return when (ended) {
+            StoreWire.YES -> Bought.Yes
+            StoreWire.CANCELLED -> Bought.Cancelled
+            StoreWire.PENDING -> Bought.Pending
+            else -> Bought.Failed
+        }
     }
 
     /** The product's price as the store shows it; null until the store answers. */
-    val price: String? get() = product?.subscriptionOfferDetails?.firstOrNull()?.pricingPhases?.pricingPhaseList?.lastOrNull()?.formattedPrice
+    val price: String? get() = plusPrice
 
     /** The model's hints are for subscribers. Debug builds: only once it's on sale (iOS's beta rule). */
     val locked: Boolean
         get() {
             if (BuildConfig.DEBUG) {
-                if (DevArgs.has("-plus-on")) return false        // dev: see what a subscriber sees
+                if (DevArgs.has("-plus-on") || Buying.Plus in devBought) return false        // dev: see what a subscriber sees
                 if (DevArgs.has("-plus-off") || testingFree) return true
-                return product != null && !active
+                return product && !active
             }
             return !active
         }
@@ -210,33 +193,20 @@ object Plus {
     val entitled: Boolean get() = !locked
     val isDebug: Boolean get() = BuildConfig.DEBUG
 
+    /** Dev: what `-pass-buys` / `-plus-buys` bought this launch (`ask`). */
+    private var devBought by mutableStateOf<Set<Buying>>(emptySet())
+
     /** Debug builds: Setup's "Test as a free player" switch: no subscription sent to the hint server. */
     var testingFree: Boolean
         get() = Prefs.bool("dev.testingFree")
         set(v) = Prefs.set("dev.testingFree", v)
 
     fun start(app: Application) {
-        client = BillingClient.newBuilder(app)
-            .setListener { result, purchases ->
-                // A purchase made in the app while it's open: acknowledged, then the store read again.
-                if (result.responseCode == BillingClient.BillingResponseCode.OK) scope.launch { purchases?.forEach { acknowledge(it) }; refresh() }
-                asked?.complete(ended(result, purchases))
-            }
-            .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
-            .enableAutoServiceReconnection()
-            .build()
+        Store.start(app)
+        // A purchase made in the app while it's open (the store acknowledges it): read again.
+        Store.changed = { scope.launch { refresh() } }
         Front.start(app)
         scope.launch { refresh() }
-    }
-
-    private suspend fun connected(): Boolean {
-        if (client.isReady) return true
-        val done = CompletableDeferred<Boolean>()
-        client.startConnection(object : BillingClientStateListener {
-            override fun onBillingSetupFinished(result: BillingResult) { done.complete(result.responseCode == BillingClient.BillingResponseCode.OK) }
-            override fun onBillingServiceDisconnected() { done.complete(false) }
-        })
-        return withTimeoutOrNull(10_000) { done.await() } ?: false
     }
 
     suspend fun refresh() {
@@ -244,38 +214,27 @@ object Plus {
         trouble?.let { if (holds(it.first)) trouble = null }   // it arrived after all
     }
 
-    /** What Google Play holds, read again. */
+    /** What Google Play holds, read again (the store acknowledges each purchase it reads: three
+     *  days, or Google refunds it; the server does too). */
     private suspend fun read() {
-        if (!::client.isInitialized || !connected()) { passes = passes + devPasses(); return }   // (dev: a pass held by flag needs no store)
-        if (product == null) {
-            val params = QueryProductDetailsParams.newBuilder().setProductList(listOf(
-                QueryProductDetailsParams.Product.newBuilder().setProductId(productID).setProductType(BillingClient.ProductType.SUBS).build())).build()
-            product = runCatching { client.queryProductDetails(params).productDetailsList?.firstOrNull() }.getOrNull()
-        }
-        val purchases = runCatching {
-            client.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.SUBS).build()).purchasesList
-        }.getOrNull() ?: return
-        val mine = purchases.filter { productID in it.products && it.purchaseState == Purchase.PurchaseState.PURCHASED }
-            .maxByOrNull { it.purchaseTime }
-        mine?.let { acknowledge(it) }
+        val held = Store.read()
+        if (!held.connected) { passes = passes + devPasses(); return }   // (dev: a pass held by flag needs no store)
+        if (!product) Store.product(productID, subs = true).let { (found, price) -> product = found; plusPrice = price }
+        val subs = held.subs ?: return
+        val mine = subs.filter { productID in it.products && it.purchased }.maxByOrNull { it.time }
         active = mine != null
-        token = mine?.purchaseToken
+        token = mine?.token
         // Play's client has no expiry (Twin's mapping: StoreKit's renewal info comes from the server).
         renews = null
         // Each game's Hint Pass: a one-time product, bought and not refunded (Play drops a refunded
         // one from its answer). A pending one unlocks nothing until Play says purchased.
-        val bought = runCatching {
-            client.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.INAPP).build()).purchasesList
-        }.getOrNull() ?: return
-        val held = HashMap<String, String>()
-        for (p in bought.sortedBy { it.purchaseTime }) {
-            if (p.purchaseState != Purchase.PurchaseState.PURCHASED) continue
-            val games = p.products.mapNotNull(::passGame)
-            if (games.isEmpty()) continue
-            acknowledge(p)                       // three days, or Google refunds it (the server does too)
-            games.forEach { held[it] = p.purchaseToken }
+        val bought = held.inapp ?: return
+        val got = HashMap<String, String>()
+        for (p in bought.sortedBy { it.time }) {
+            if (!p.purchased) continue
+            p.products.mapNotNull(::passGame).forEach { got[it] = p.token }
         }
-        passes = held + devPasses()
+        passes = got + devPasses()
     }
 
     /** Dev: `-pass-jws <game>=<file>` holds that game's pass with the purchase token in the file
@@ -287,11 +246,6 @@ object Plus {
         val token = java.io.File(app.apexx.pointyclicky.models.Paths.documents, pair[1])
             .takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyMap()
         return mapOf(pair[0] to token)
-    }
-
-    private suspend fun acknowledge(p: Purchase) {
-        if (p.purchaseState != Purchase.PurchaseState.PURCHASED || p.isAcknowledged) return
-        runCatching { client.acknowledgePurchase(AcknowledgePurchaseParams.newBuilder().setPurchaseToken(p.purchaseToken).build()) }
     }
 
     /** Restore purchases: Play keeps them with the Google Account (PointyClicky+ and every Hint

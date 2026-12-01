@@ -1,11 +1,11 @@
-# PointyClicky 1.5.0: source code
+# PointyClicky 1.5.1: source code
 
 PointyClicky is an app for playing classic point-and-click adventure games on
 iPhone and Android phones. It is a pixel-art front end over an embedded copy of
 ScummVM: players add copies of games they own (from GOG, for example), and two
 freeware games, Beneath a Steel Sky and Flight of the Amazon Queen, can be
 downloaded in the app. This repository is the source of the apps as built for the
-App Store and Google Play; each release is a tag (`v1.5.0` is this one).
+App Store and Google Play; each release is a tag (`v1.5.1` is this one).
 
 ## Licence, and ScummVM
 
@@ -49,6 +49,9 @@ apps show on their Licences page, and Android's own additions (Oboe) in
   Integrity (`android/gradle/libs.versions.toml`). They are Google's, under Google's
   own terms, and are not part of this source: Gradle fetches them from Google's Maven
   repository when you build. All of our code that uses them is here, under the GPL.
+  From 1.5.1 they, and the only code that calls them (`android/store`), run in a process
+  of their own, never in the app's process with ScummVM; the two talk only through
+  Android's ordinary messages between processes.
 - **The online service.** The game list and box art, NudgeAI's hints, hint books,
   downloads of the freeware games, ratings and purchase checks come from a
   separate online service run by the studio. It is not part of the apps, and its

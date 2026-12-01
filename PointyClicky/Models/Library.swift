@@ -263,9 +263,6 @@ final class Library {
     }
     @ObservationIgnored private var featureCache: [String: (stamp: Date?, features: [Installer.Feature])] = [:]
 
-    /// Everything in the library, in bytes.
-    var sizeOnDevice: Int64 { games.reduce(0) { $0 + sizeOnDevice($1) } }
-
     func lastPlayed(_ game: Game) -> Date? { owned[game.id]?.lastPlayed }
 
     // MARK: Mutations

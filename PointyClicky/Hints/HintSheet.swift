@@ -16,6 +16,8 @@ import SwiftUI
 /// for a tap on a puzzle not yet counted (opening shouldn't spend one), a small
 /// line says how many are left in this game, and once the three are used the
 /// same panel holds the offer: this game's pass, PointyClicky+, the free walkthrough.
+/// A purchase there has its moment before the rungs (`yours`); with the game's pass held
+/// the title bar's corner shows the gold ticket for good (`corner`).
 ///
 /// The rungs are written live by NudgeAI (the model, through our server) from
 /// the walkthrough step and what the game shows (where you are, what you
@@ -40,6 +42,12 @@ struct HintSheet: View {
     @State private var plusOnly = false
     /// The player tapped "Unlock hints" in the bar: the offer, with free puzzles still left.
     @State private var asked = false
+    /// What a purchase from the offer just bought, while its moment lasts (HintOffer.fanfare):
+    /// the offer stays up, that card saying it's yours, then the rungs.
+    @State private var yours: Plus.Buying?
+    /// A purchase from the offer under way: the offer stays up until it ends (what's bought is
+    /// held a moment before the purchase returns, which would swap the offer for the rungs).
+    @State private var buying = false
 
     private var free: FreePuzzles { FreePuzzles.shared }
     private var gameID: String { matcher.book.game }
@@ -49,6 +57,7 @@ struct HintSheet: View {
     /// The offer instead of the rungs: nothing bought, and either this game's
     /// free puzzles are used (and this isn't one of them) or the server gives none.
     private var offer: Bool {
+        if yours != nil || buying { return true }
         guard !paid, matcher.offRoute == nil else { return false }
         if plusOnly || asked { return true }
         guard let step = matcher.next else { return false }
@@ -57,7 +66,7 @@ struct HintSheet: View {
 
     var body: some View {
         Overlay(dismiss: close) {
-            PixelDialog(title: "Need a hand?", width: Space.wideDialog, note: freeNote,
+            PixelDialog(title: "Need a hand?", width: Space.wideDialog, note: corner.note, mark: corner.ticket ? AnyView(GoldTicket()) : nil,
                         action: !paid && !offer && matcher.offRoute == nil ? (label: PassWords.unlock, run: { Sfx.play(.tap); asked = true }) : nil,
                         // One way out, where the thumb is after reading (tapping outside, or the bulb, also closes):
                         // fixed below, the rungs scroll above it.
@@ -85,6 +94,7 @@ struct HintSheet: View {
         }
         .transition(.opacity)
         .sensoryFeedback(.impact(flexibility: .soft), trigger: said.count) { old, new in new > old }
+        .sensoryFeedback(.success, trigger: yours) { _, new in new != nil }
         .onChange(of: matcher.next?.id) { _, _ in said = [:]; failed = [:]; open() }
         .onChange(of: offer) { was, now in if was && !now { open() } }   // the pass bought, or subscribed
         .onAppear(perform: open)
@@ -180,6 +190,14 @@ struct HintSheet: View {
         PixelText(text, color: theme.cream).fixedSize(horizontal: false, vertical: true)
     }
 
+    /// The title bar's corner, one rule (1.5.1): PointyClicky+ says nothing there, as ever; this
+    /// game's Hint Pass, the gold ticket and its name, for good (it comes as the pass is bought, in
+    /// its moment, and goes if it's refunded); neither, the free puzzles (`freeNote`).
+    private var corner: (note: String?, ticket: Bool) {
+        if !Plus.shared.entitled && Plus.shared.holdsPass(gameID) { return (PassWords.name, true) }
+        return (freeNote, false)
+    }
+
     /// Nothing bought: how many free puzzles are left in this game, in the title
     /// bar so it stays in view however much the rungs say (11 Nov 2026).
     /// With the offer up the same place says it in a sentence (the game's three used,
@@ -207,7 +225,7 @@ struct HintSheet: View {
                 PixelText(PassWords.headline, face: .display, color: theme.cream)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HintOffer(game: game, previewPrice: previewPrice, unlocked: bought)
+            HintOffer(game: game, previewPrice: previewPrice, yours: yours, get: get)
             Button { openURL(AppLinks.page("walkthroughs/\(game.id)")) } label: {
                 PixelHStack(spacing: Space.row) {
                     PixelText(PassWords.walkthrough, face: .small, color: theme.cyan)
@@ -220,6 +238,33 @@ struct HintSheet: View {
 
     /// The pass bought, PointyClicky+ subscribed to, or either restored: back to the rungs.
     private func bought() { said = [:]; plusOnly = false; asked = false; open() }
+
+    /// Buy PointyClicky+ or this game's pass from the offer (Plus's one purchase routine); gone
+    /// through, its moment.
+    private func get(_ what: Plus.Buying) {
+        buying = true
+        Task {
+            let how: Plus.Bought = switch what {
+            case .plus: await Plus.shared.buy()
+            case .pass(let id): await Plus.shared.buyPass(id)
+            }
+            NSLog("plus: %@ -> %@", "\(what)", "\(how)")
+            buying = false
+            if how == .yes { celebrate(what) }
+        }
+    }
+
+    /// Bought from the offer: its moment first (the card says it's yours, with the success blip
+    /// READY TO PLAY! has and a tap), then straight on to the hint that was asked for.
+    private func celebrate(_ what: Plus.Buying) {
+        yours = what
+        Sfx.play(.download)
+        Task {
+            try? await Task.sleep(for: HintOffer.fanfare)
+            yours = nil
+            bought()
+        }
+    }
 
     /// Dev: `-plus-preview £2.99` shows PointyClicky+'s price here too when no store answers (as Setup's card does).
     private var previewPrice: String? {

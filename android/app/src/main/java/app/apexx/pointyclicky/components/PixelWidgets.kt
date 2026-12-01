@@ -371,12 +371,13 @@ fun Modifier.pixelScrollBar(state: ScrollState): Modifier {
 }
 
 /** Classic dialogue-box style frame with a title tab. Every dialog is `width` wide (the screen
- *  less its margins, if narrower). `note`: a short note at the right of the title bar. `action`:
+ *  less its margins, if narrower). `note`: a short note at the right of the title bar (`mark`
+ *  before it: the hint screen's gold ticket, its pass held). `action`:
  *  a small action after the note. `footer`: the buttons, always in view below the content, which
  *  scrolls on its own when the screen is short (15 Nov 2026). */
 @Composable
 fun PixelDialog(
-    title: String, width: Float = Space.dialog, note: String? = null, action: Pair<String, () -> Unit>? = null,
+    title: String, width: Float = Space.dialog, note: String? = null, mark: (@Composable () -> Unit)? = null, action: Pair<String, () -> Unit>? = null,
     footer: (@Composable () -> Unit)? = null, content: @Composable () -> Unit,
 ) {
     val theme = LocalTheme.current
@@ -387,6 +388,7 @@ fun PixelDialog(
         ) {
             PixelText(title.uppercase(), face = PixelFace.Display, color = theme.ink)
             Spacer(Modifier.weight(1f))
+            if (mark != null) mark()
             if (note != null) PixelText(note, face = PixelFace.Small, color = theme.ink)
             if (action != null) Box(Modifier.clickable(onClick = action.second).pixelPanel(fill = theme.cream).padding(horizontal = ui(Space.tight), vertical = ui(Space.line))) {
                 PixelText(action.first, face = PixelFace.Small, color = theme.ink)
@@ -405,16 +407,24 @@ fun PixelDialog(
 
 /** One way to buy on an offer (the hint sheet's: a game's Hint Pass, PointyClicky+): its name and
  *  price, what it gives, how it's paid for, and its button at the foot. Two side by side
- *  (`OfferCards`) are the same width and height, with the same button: neither is the lesser one. */
+ *  (`OfferCards`) are the same width and height, with the same button: neither is the lesser one.
+ *  Just bought (`yours`), the button gives way to the words that say so, with the gold ticket for
+ *  a pass and a sparkle (Yours), in the button's own room so nothing moves. */
 @Composable
-fun RowScope.OfferCard(label: String, what: String, how: String?, button: String, icon: String? = null, action: () -> Unit) {
+fun RowScope.OfferCard(label: String, what: String, how: String?, button: String, icon: String? = null,
+                       yours: Pair<String, Boolean>? = null, action: () -> Unit) {
     val theme = LocalTheme.current
     Column(Modifier.weight(1f).fillMaxHeight().pixelPanel().padding(ui(Space.tight)), verticalArrangement = Arrangement.spacedBy(ui(Space.line))) {
         PixelText(label, face = PixelFace.Small, color = theme.amber)
         PixelText(what, color = theme.cream)
         if (how != null) PixelText(how, face = PixelFace.Small, color = theme.muted)
         Spacer(Modifier.weight(1f).heightIn(min = ui(Space.line)))
-        PixelButton(button, icon = icon, style = PixelButtonStyle.Primary, fullWidth = true, action = action)
+        Box(contentAlignment = Alignment.Center) {
+            Box(Modifier.alpha(if (yours == null) 1f else 0f).then(if (yours != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+                PixelButton(button, icon = icon, style = PixelButtonStyle.Primary, fullWidth = true, enabled = yours == null, action = action)
+            }
+            if (yours != null) Yours(yours.first, ticket = yours.second)
+        }
     }
 }
 

@@ -13,3 +13,6 @@ include(":app")
 // own bare test screen (a dev tool, never shipped).
 include(":engine")
 include(":engine:testapp")
+// Google Play's libraries (Billing, In-App Review, Integrity) in a process of their own, never the
+// engine's (android/store, android/DECISIONS.md 30 Nov 2026).
+include(":store")

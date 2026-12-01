@@ -42,7 +42,10 @@ struct PlusOffer: View {
 /// Store's own price, and PointyClicky+. A pass the store doesn't give (a new book
 /// whose product isn't approved yet) simply isn't offered: PointyClicky+ stands
 /// alone. A purchase that fails or waits says so above the two (`trouble`,
-/// which the sheet shows in the headline's place), and they keep their words. Under them the subscription's renewal terms, as short as
+/// which the sheet shows in the headline's place), and they keep their words. One that goes
+/// through has its moment first (1.5.1: "a little bit of fanfare"): its card says it's
+/// yours, with a sparkle (`yours`, which the sheet holds for `fanfare`), then the hint asked for.
+/// Under them the subscription's renewal terms, as short as
 /// App Review allows; Terms, Privacy and Restore purchases are `HintOfferLinks`,
 /// which the sheet puts in its footer beside the way out.
 struct HintOffer: View {
@@ -50,8 +53,15 @@ struct HintOffer: View {
     let game: Game
     /// Debug screenshots: PointyClicky+'s price when StoreKit has none.
     var previewPrice: String? = nil
-    /// Called after a purchase that unlocked hints here.
-    var unlocked: () -> Void = {}
+    /// What was just bought here, while its moment lasts (the sheet's): that card says it's yours.
+    var yours: Plus.Buying? = nil
+    /// A card's button: buy PointyClicky+ or this game's pass. The sheet does it (HintSheet.get), so it
+    /// holds the offer up from the tap through the moment.
+    var get: (Plus.Buying) -> Void = { _ in }
+    /// How long a purchase's moment lasts before the hint asked for.
+    static let fanfare = Duration.milliseconds(2200)
+    /// Two seconds since the offer came up: draw the cards even if the store hasn't answered for the pass.
+    @State private var waited = false
 
     /// How the last try at this game's pass or at PointyClicky+ ended, if there's something to say: the words, and whether it's only waiting.
     static func trouble(_ game: Game) -> (words: String, waiting: Bool)? {
@@ -64,29 +74,52 @@ struct HintOffer: View {
         let p = Plus.shared
         let plusPrice = p.product?.displayPrice ?? previewPrice
         PixelVStack(alignment: .leading, spacing: Space.row) {
+            // The cards are drawn once the store has answered for the pass (two seconds at most), so
+            // they appear together rather than PointyClicky+ alone then two (1 Dec 2026).
+            if p.passAnswered(game.id) || waited {
             PixelHStack(alignment: .top, spacing: Space.header) {
                 // The pass, once the App Store has given it (its price is the store's).
                 if let price = p.passPrice(game.id) {
-                    OfferCard(label: PassWords.passLabel(price), what: PassWords.passWhat(game.shortTitle), how: PassWords.passHow, button: PassWords.getPass) {
-                        Task { if await p.buyPass(game.id) == .yes { unlocked() } }
-                    }
+                    OfferCard(label: PassWords.passLabel(price), what: PassWords.passWhat(game.shortTitle), how: PassWords.passHow, button: PassWords.getPass,
+                              yours: moment(.pass(game.id))) { get(.pass(game.id)) }
                 }
                 if let plusPrice {
-                    OfferCard(label: PassWords.plusLabel(plusPrice), what: PassWords.plusWhat, how: PassWords.plusHow, button: PassWords.getPlus) {
-                        Task { if await p.buy() == .yes { unlocked() } }
-                    }
+                    OfferCard(label: PassWords.plusLabel(plusPrice), what: PassWords.plusWhat, how: PassWords.plusHow, button: PassWords.getPlus,
+                              yours: moment(.plus)) { get(.plus) }
                 } else {
                     OfferCard(label: PassWords.plusName, what: PassWords.plusNotLoaded, how: nil, button: "Try again", icon: "clock") { Task { await p.refresh() } }
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+            }
             if plusPrice != nil {
                 PixelText(PassWords.renewal, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
         // The pass's product, asked of the App Store as the offer comes up.
         .task { await p.loadPass(game.id) }
+        .task { try? await Task.sleep(for: .seconds(2)); waited = true }
+        #if DEBUG
+        // Dev: `-buy-pass <game>` / `-buy-plus` press this offer's buttons as its cards come up, once a launch
+        // (`-pass-buys`, `-plus-buys`: going through; `-pass-fail`, `-plus-fail`: failing; `-pass-wait`, `-plus-wait`: waiting).
+        .task(id: p.passAnswered(game.id) || waited) {
+            guard p.passAnswered(game.id) || waited, !Self.pressed else { return }
+            if DevArgs.value("-buy-pass") == game.id { Self.pressed = true; get(.pass(game.id)) }
+            else if DevArgs.has("-buy-plus") { Self.pressed = true; get(.plus) }
+        }
+        #endif
     }
+
+    #if DEBUG
+    private static var pressed = false
+    #endif
+
+    /// A card's words while its purchase has its moment (the gold ticket for a pass), else nil.
+    private func moment(_ what: Plus.Buying) -> (words: String, ticket: Bool)? {
+        guard yours == what else { return nil }
+        return what == .plus ? (PassWords.plusYours, false) : (PassWords.yours, true)
+    }
+
 }
 
 /// Terms, Privacy and Restore purchases for the hint sheet's offer: in the
@@ -135,6 +168,12 @@ enum PassWords {
     static let headline = "NEVER GET STUCK AGAIN."
     static func used(_ of: Int) -> String { of == 1 ? "You've used your free puzzle in this game." : "You've used your \(spelled(of)) free puzzles in this game." }
     static func stillLeft(_ n: Int) -> String { n == 1 ? "You have one free puzzle left in this game." : "You have \(spelled(n)) free puzzles left in this game." }
+
+    /// A purchase's moment, on its card (HintOffer.yours); and a held pass on the game's page, in the
+    /// hint sheet's title bar (the name, beside the gold ticket) and on a cover in My Games (spoken).
+    static let yours = "\(name): yours"
+    static let plusYours = "PointyClicky+: yours"
+    static let yoursWhat = "Unlimited NudgeAI hints in this game."
 
     /// The pass's card: its name and the store's price, what it gives, how it's paid for, its button.
     static func passLabel(_ price: String) -> String { "\(name.uppercased()) · \(price)" }

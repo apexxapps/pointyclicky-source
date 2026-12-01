@@ -15,7 +15,9 @@ data class GameState(
     val vars: Map<String, Int> = emptyMap(),
     val raw: List<Int> = emptyList(),            // every script variable by number, when the engine gives them
     val bits: ByteArray = ByteArray(0),          // every bit variable (the game's on/off flags), 0 or 1
-    /** Flags kept as bits of the variables (SCUMM v3: Loom): flag n is bit n & 15 of Var[n >> 4]. */
+    /** Flags kept as bits of the variables (SCUMM v3: Loom): flag n is bit n & 15 of Var[n >> 4].
+     *  (From 1.5.1 the SCUMM reader already gives such a game's flags from its variables,
+     *  pt::flagsInVariables, so `bits` is right either way; the book's word is for older apps.) */
     val bitsInVars: Boolean = false,
     val objectStates: ByteArray = ByteArray(0),  // every object's state, by object number
     val owners: ByteArray = ByteArray(0),        // every object's owner, by object number
