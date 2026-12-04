@@ -54,6 +54,7 @@ PATCHES=(
   android_host_savefile.patch
   android_jni-android.cpp.patch
   base_main_engine_in_run.patch
+  base_main_no_launcher.patch
   bladerunner_fixes.patch
   dreamweb_saves.patch
   engine_host_signals.patch
@@ -182,6 +183,8 @@ for lib in "$WORK"/out/libscummvm-ios-arm64.a "$WORK"/out/libscummvm-iossim-arm6
     || die "$lib: pt_state.o does not reference instantiateScummFile"
   grep -q 'hotspotman.o:' <<<"$syms" \
     || die "$lib: no Grim Mouse (hotspotman.o)"
+  grep -qE 'main.o: +[0-9a-f]+ [BDS] _pt_launcherRefused$' <<<"$syms" \
+    || die "$lib: no pt_launcherRefused (base_main_no_launcher.patch: the launcher is never shown)"
 done
 
 # 7. Into the kit.

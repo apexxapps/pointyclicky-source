@@ -145,6 +145,13 @@ object DevLaunch {
             // `-import <path>` checks that file or folder (in the app's files, or absolute) and adds
             // every game it recognises, as Check a folder does with everything ticked (the sign-off's way in).
             DevArgs.value("-import")?.let { p -> jump.tab = AppTab.Add; scope.launch { FolderCheck.importAll(p, library) } }
+            // `-pick <folder>` (in the app's files, or absolute): every file in it, as if picked together
+            // with "I have the files" on a game's page (Installer.importPicked: a cue sheet and its .bin, two discs).
+            DevArgs.value("-pick")?.let { p ->
+                val dir = if (p.startsWith("/")) File(p) else File(Paths.documents, p)
+                val files = (dir.listFiles() ?: emptyArray()).filter { !it.name.startsWith(".") }.sortedBy { it.path }
+                scope.launch { Installer.importPicked(files.map { android.net.Uri.fromFile(it) }, library) }
+            }
             // The screens' flags (Twin's part 2b), as DevLaunch.swift and RootView.swift read them.
             DevArgs.value("-plus-preview")?.let { Plus.previewPrice = it }
             // `-buy-pass <game>` and `-buy-plus` press the hint sheet's offer's buttons as its cards come up (HintOffer).

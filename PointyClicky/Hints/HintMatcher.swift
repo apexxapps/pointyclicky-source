@@ -188,10 +188,17 @@ final class HintMatcher {
 
     /// Steps whose requirements are met and that aren't finished, in Book order,
     /// within the chapters the player has reached.
+    ///
+    /// An item never holds the whole frontier shut: when every step whose steps-before
+    /// are done waits on something the reading doesn't show carried, those steps are open
+    /// all the same. The reading can be wrong about an item (a name that changes with a
+    /// count: The Dig's "glowing crystals", which an app reading names never took for the
+    /// book's "glowing crystal", 1 Dec 2026), and a step's own hints say where to get one
+    /// that's really missing: "nothing open" while the game still has a puzzle helps nobody.
     var open: [HintBook.Step] {
-        candidates.filter { step in
-            step.needs.done.allSatisfy(settled) && step.needs.inventory.allSatisfy(carries)
-        }
+        let ready = candidates.filter { $0.needs.done.allSatisfy(settled) }
+        let held = ready.filter { $0.needs.inventory.allSatisfy(carries) }
+        return held.isEmpty ? ready : held
     }
 
     /// An item a step needs is carried when one of the game's own numbers for it is (the

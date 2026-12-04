@@ -16,6 +16,8 @@ object ScummVMDetection {
      *  `{ PTScummVM.detectGamesIn(it) }` (android/engine/API.md). Until then detection doesn't
      *  answer and imports go by file names only, as iOS does when its detection times out. */
     @Volatile var detector: (suspend (List<String>) -> List<List<Map<String, String>>>)? = null
+    /** Whether a game is running (the engine's singletons are busy, and detection answers nothing then). */
+    @Volatile var busy: () -> Boolean = { false }
 
     /** Every copy ScummVM recognises in each folder. Off the main thread: it waits for the
      *  engine's answer, a minute at most. */
@@ -34,5 +36,18 @@ object ScummVMDetection {
             return folders.map { emptyList() }
         }
         return found.map { list -> list.map(DetectedCopy::of) }
+    }
+
+    /** Whether ScummVM's detection finds `gameId` in `folder`, as a start would look for it
+     *  (`-p <folder> <id>`); null when it can't be asked now (no engine, a game running, or no
+     *  answer). Off the main thread. */
+    fun recognises(gameId: String, folder: File): Boolean? {
+        val ask = detector ?: return null
+        if (busy()) return null
+        val asked = CoroutineScope(Dispatchers.Default).async { ask(listOf(folder.path)) }
+        val found = runBlocking { withTimeoutOrNull(60_000) { asked.await() } } ?: return null
+        if (found.size != 1 || busy()) return null
+        val bare = gameId.substringAfterLast(':')
+        return found[0].any { it["game"] == bare }
     }
 }

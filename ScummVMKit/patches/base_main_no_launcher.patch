@@ -1,0 +1,24 @@
+diff --git a/base/main.cpp b/base/main.cpp
+--- a/base/main.cpp
++++ b/base/main.cpp
+@@ -100,7 +100,20 @@
+ 
+ #include "gui/dump-all-dialogs.h"
+ 
++// PointyClicky: a hosted engine never shows ScummVM's launcher. The host has
++// screens of its own, and a tap in the launcher only ended the session (Discworld
++// II from discs, 2 Dec 2026). A start that would open it (no game found at the
++// path, the game's id not among what is there, an engine that failed to start)
++// ends scummvm_main() instead, and this says why to the host (PTScummVM.mm, pt_host.cpp).
++bool pt_launcherRefused = false;
++
+ static bool launcherDialog() {
++	if (GUI::g_hostSuppressModalDialogs) {
++		warning("PointyClicky: no game to start; the launcher is not shown");
++		pt_launcherRefused = true;
++		ConfMan.setActiveDomain("");
++		return false;
++	}
+ 
+ 	// Discard any command line options. Those that affect the graphics
+ 	// mode and the others (like bootparam etc.) should not

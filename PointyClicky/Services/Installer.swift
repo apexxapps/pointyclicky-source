@@ -14,6 +14,10 @@ enum Installer {
         case notRecognised(String), missingFiles(String), notTheCopy(String), missingPart(String), partOnly(String), notInstaller(String)
         case incomplete(String), noSpace(Int64), noRoom(need: Int64, free: Int64), cantOpen(String), tooBig(String), failed(String), diskImage
         case discPart(String), unreadImage(String), damagedImage(String)
+        /// A game on several discs, with only some of them (Installer.onDiscs): the title and how many it comes on.
+        case otherDiscs(String, Int)
+        /// In place, but ScummVM's own detection doesn't recognise the copy, so it could never start (verified).
+        case notPlayable(String)
         var errorDescription: String? {
             switch self {
             case .notRecognised(let n): return "\(n) doesn't look like a game PointyClicky knows."
@@ -34,6 +38,8 @@ enum Installer {
             case .discPart(let f): return "The .cue file needs \(f) with it. Pick them together and try again."
             case .unreadImage(let n): return "PointyClicky can't read disc images like \(n) yet. An .iso works, and so does a .bin with its .cue."
             case .damagedImage(let n): return "\(n) is damaged or cut short, so nothing was added. Copy the disc again."
+            case .otherDiscs(let g, let n): return "\(g) comes on \(n) discs, and PointyClicky needs them all. Nothing was added. Try again and pick the files from every disc in one go. Each .cue goes with its .bin."
+            case .notPlayable(let g): return "PointyClicky found \(g), but not every file it needs to play it. It wasn't added. Try again with the game's complete files."
             }
         }
     }
@@ -483,9 +489,14 @@ enum Installer {
             }
             else if ["pkg", "exe"].contains(ext) { try openInstaller(item, parts: parts, to: staging, language: language, progress: progress) }   // GOG's Mac or Windows download
             else if isImage {                                                           // a disc image, read where it is
-                let disc = try DiscImage(url: item, parts: parts)
-                try disc.extract(to: staging, audio: tracks, progress: progress)
-                music = disc.music
+                let discs = DiscImage.discs([item] + parts)
+                if discs.count > 1 {                                                    // a game on several discs, picked together
+                    music = try openDiscs(discs, to: staging, tracks: tracks, progress: progress)
+                } else {
+                    let disc = try DiscImage(url: item, parts: parts)
+                    try disc.extract(to: staging, audio: tracks, progress: progress)
+                    music = disc.music
+                }
             }
             else if consume { try fm.moveItem(at: item, to: staging); moved = true }
             else { try fm.copyItem(at: item, to: staging) }
@@ -499,6 +510,7 @@ enum Installer {
             // Stopped by the player while it unpacked: nothing is placed (Installs.stop).
             if Installs.isStopped(hit.game.id) { continue }
             if let gone = missing(for: hit.game, in: hit.folder) { problem = .missingFiles(gone); continue }
+            if let discs = onDiscs[hit.game.id], missingDisc(for: hit.game, in: hit.folder) != nil { problem = .otherDiscs(hit.game.shortTitle, discs.count); continue }
             do {
                 // The disc's audio tracks go in with a game that plays them, and with no other.
                 if cdAudio[hit.game.id] != nil, !hasTracks(hit.folder) {
@@ -569,6 +581,28 @@ enum Installer {
         try openInstaller(main, parts: Array(files.dropFirst()), to: staging, language: language) { progress(1.0 / 3 + 2.0 / 3 * $0) }
     }
 
+    /// Several discs picked together (DiscImage.discs), each read into a folder of its own, then
+    /// made one game's folder in `staging` (DiscImage.merge). Every disc is opened before any is
+    /// written, so one that is missing or damaged fails first. A game on several discs plays its
+    /// music from the first: that disc's audio tracks go to `tracks`, the others' are dropped.
+    nonisolated private static func openDiscs(_ discs: [(image: URL, parts: [URL])], to staging: URL, tracks: URL, progress: (Double) -> Void) throws -> DiscImage.Music {
+        let opened = try discs.map { try DiscImage(url: $0.image, parts: $0.parts) }
+        let holder = Paths.staging.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: holder) }
+        let total = Double(max(1, opened.reduce(Int64(0)) { $0 + $1.bytes }))
+        var done: Int64 = 0, folders: [URL] = []
+        for (i, disc) in opened.enumerated() {
+            let folder = holder.appendingPathComponent("disc\(i + 1)")
+            try disc.extract(to: folder, audio: i == 0 ? tracks : holder.appendingPathComponent("audio\(i + 1)")) {
+                progress((Double(done) + $0 * Double(disc.bytes)) / total)
+            }
+            done += disc.bytes
+            folders.append(folder)
+        }
+        try DiscImage.merge(folders, into: staging)
+        return opened[0].music
+    }
+
     /// A disc image out of a zip into a folder of its own, read into `staging`
     /// (its audio tracks into `tracks`), then gone. Nil when what the zip held
     /// wasn't a disc image after all (a lone .bin of some other kind): nothing
@@ -607,6 +641,7 @@ enum Installer {
     nonisolated private static func explain(_ error: Error, _ name: String) -> InstallError {
         switch error {
         case let no as NoRoom: return .noSpace(no.short)
+        case is NotPlayable: return .notPlayable(name)
         case DiscImage.DiscError.damaged: return .damagedImage(name)
         case DiscImage.DiscError.unread: return .unreadImage(name)
         case DiscImage.DiscError.missingFile(let file): return .discPart(file)
@@ -674,13 +709,26 @@ enum Installer {
         "sword1": ["swordres.rif", "scripts.clu|scripts.clm", "text.clu|text.clm"], "sword2": ["general.clu"],
     ]
 
+    /// Games that come on several discs, with a file each disc brings once they are one folder
+    /// (DiscImage.merge names it with the disc's number; `a|b` means either, by language). From
+    /// ScummVM's detection tables: Discworld II's CD copies need english1.smp, its engine asks
+    /// for the second disc's english2.smp when the story moves there. Without one, the game would
+    /// stop at the disc change, so it isn't filed: the player is asked for every disc together.
+    nonisolated static let onDiscs: [String: [String]] = [
+        "dw2": ["english1.smp|us1.smp|french1.smp|german1.smp|japanese1.smp", "english2.smp|us2.smp|french2.smp|german2.smp|japanese2.smp"],
+    ]
+
+    /// The first disc (from 1) whose file is absent or empty, for a game in `onDiscs`.
+    nonisolated static func missingDisc(for game: Game, in folder: URL) -> Int? {
+        guard let discs = onDiscs[game.id] else { return nil }
+        let sizes = fileSizes(in: folder)
+        return discs.firstIndex { need in !need.split(separator: "|").contains { (sizes[String($0)] ?? 0) > 0 } }.map { $0 + 1 }
+    }
+
     /// The first required file that's absent or empty, if any. SCUMM games
     /// come as pairs: monkey.000 needs monkey.001, ft.la0 needs ft.la1.
     nonisolated static func missing(for game: Game, in folder: URL) -> String? {
-        var sizes: [String: Int] = [:]
-        if let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
-            for case let url as URL in e { sizes[url.lastPathComponent.lowercased()] = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
-        }
+        let sizes = fileSizes(in: folder)
         var needs = required[game.id] ?? []
         for sig in game.signatureFiles where sizes[sig] != nil {
             if sig.hasSuffix(".000") { needs.append(String(sig.dropLast(3)) + "001") }
@@ -688,6 +736,15 @@ enum Installer {
         }
         return needs.first { need in !need.split(separator: "|").contains { (sizes[String($0)] ?? 0) > 0 } }
             .map { $0.replacingOccurrences(of: "|", with: " or ") }
+    }
+
+    /// Every file under a folder, by its name in lower case, with its size (`missing`, `missingDisc`).
+    nonisolated private static func fileSizes(in folder: URL) -> [String: Int] {
+        var sizes: [String: Int] = [:]
+        if let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
+            for case let url as URL in e { sizes[url.lastPathComponent.lowercased()] = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+        }
+        return sizes
     }
 
     /// Every game inside an unpacked import: file names first (fast, and how
@@ -757,6 +814,9 @@ enum Installer {
     /// there and leaving Saves/ and Journal/ alone.
     /// A copy already there is set aside first and only deleted once the new
     /// one is in, so a failed re-import never leaves the game half gone.
+    /// The copy, laid out and trimmed, must be one ScummVM's detection recognises as the game
+    /// (the one test of "it can start": a start with any other opens no game). One it doesn't
+    /// is taken out again, the copy before it back, and `NotPlayable` thrown.
     nonisolated private static func place(_ folder: URL, as game: Game) throws {
         let fm = FileManager.default
         let dest = Paths.game(for: game)
@@ -770,12 +830,21 @@ enum Installer {
             if replacing { try? fm.moveItem(at: old, to: dest) }
             throw error
         }
-        try? fm.removeItem(at: old)
         arrange(dest, for: game)
         // Only what the game plays stays on the phone, however it came (Trim).
         Trim.trim(dest, for: game)
+        if ScummVMDetection.recognises(game.id, in: dest) == false {
+            NSLog("install: ScummVM doesn't recognise %@ in its folder as placed; not filed", game.id)
+            forceRemove(dest)
+            if replacing { try? fm.moveItem(at: old, to: dest) }
+            throw NotPlayable()
+        }
+        try? fm.removeItem(at: old)
         Trim.noteTrimmed(game)
     }
+
+    /// A copy ScummVM's detection doesn't recognise once it is in place (place).
+    private struct NotPlayable: Error {}
 
     /// Unpacking left over from an import the app didn't finish (it was
     /// closed mid-way): cleared at launch. A copy set aside to be replaced

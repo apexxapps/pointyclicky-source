@@ -42,17 +42,26 @@ object FolderCheck {
     }
 
     /** The files that go with a disc image among these, each with the image it belongs to: a cue
-     *  sheet's .bin and sound files, the sheets beside an image that aren't read. They are the
-     *  image's row, not rows of their own. */
+     *  sheet's .bin and sound files, the sheets beside an image that aren't read, and a game's
+     *  other discs (named as the first is, but for the disc's number) with theirs: one game, one
+     *  row, read as one (DiscImage.discs). They are the image's row, not rows of their own. */
     private fun withImages(files: List<DocumentFile>): Map<Uri, Uri> {
         val out = HashMap<Uri, Uri>()
         val sources = files.filter { !it.isDirectory }.map { Saf.source(it.uri) to it.uri }
         val uris = sources.toMap()
-        // A cue sheet's claim comes first: the .bin it names is its, whatever else shares the name.
-        val images = sources.filter { it.first.ext in DiscImage.read }.sortedBy { if (it.first.ext == "cue") 0 else 1 }
+        // A cue sheet's claim comes first: the .bin it names is its, whatever else shares the name. Disc 1 before disc 2.
+        val images = sources.filter { it.first.ext in DiscImage.read }
+            .sortedWith(compareBy({ if (it.first.ext == "cue") 0 else 1 }, { DiscImage.discNumber(it.first.name) ?: Int.MAX_VALUE }, { it.first.name }))
         for ((image, uri) in images) {
             if (uri in out) continue
             for (part in DiscImage.companions(image, sources.map { it.first })) uris[part]?.let { if (it !in out) out[it] = uri }
+            // A game's other discs (named as this one is, but for the disc's number), with theirs: one row, read as one.
+            val set = DiscImage.setName(image.name) ?: continue
+            for ((other, otherUri) in images) {
+                if (otherUri == uri || otherUri in out || DiscImage.setName(other.name) != set) continue
+                out[otherUri] = uri
+                for (part in DiscImage.companions(other, sources.map { it.first })) uris[part]?.let { if (it !in out) out[it] = uri }
+            }
         }
         return out
     }

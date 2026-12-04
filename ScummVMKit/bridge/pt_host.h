@@ -122,6 +122,9 @@ public:
     /// PTScummVM's startGame:. `completion` gets the exit code on the main thread.
     void startGame(const std::string &gameId, const std::string &dataPath, const std::string &savePath,
                    int loadSlot, std::function<void(int)> completion);
+    /// What a session's end says besides scummvm_main()'s own code: -2 a fatal error,
+    /// kNoGame no game ScummVM recognises at the game's path (its launcher, never shown, would have opened).
+    static constexpr int kNoGame = -3;
     /// The shell, on the main thread, when scummvm_main() returned (or -2 for a fatal error).
     void sessionEnded(int code);
     void fatal(const std::string &message);

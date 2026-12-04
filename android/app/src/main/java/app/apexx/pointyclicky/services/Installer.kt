@@ -52,6 +52,10 @@ object Installer {
         class DiscPart(f: String) : InstallError("The .cue file needs $f with it. Pick them together and try again.")
         class UnreadImage(n: String) : InstallError("PointyClicky can't read disc images like $n yet. An .iso works, and so does a .bin with its .cue.")
         class DamagedImage(n: String) : InstallError("$n is damaged or cut short, so nothing was added. Copy the disc again.")
+        /** A game on several discs, with only some of them (Installer.onDiscs): the title and how many it comes on. */
+        class OtherDiscs(g: String, n: Int) : InstallError("$g comes on $n discs, and PointyClicky needs them all. Nothing was added. Try again and pick the files from every disc in one go. Each .cue goes with its .bin.")
+        /** In place, but ScummVM's own detection doesn't recognise the copy, so it could never start (verified). */
+        class NotPlayable(g: String) : InstallError("PointyClicky found $g, but not every file it needs to play it. It wasn't added. Try again with the game's complete files.")
     }
 
     // MARK: Free games, installed for you
@@ -473,7 +477,10 @@ object Installer {
                     }
                 } else if (ext == "pkg" || ext == "exe") openInstaller(item, parts, staging, language, progress)   // GOG's Mac or Windows download
                 else if (isImage) {                                   // a disc image, read where it is
-                    DiscImage(picked?.first ?: DiscImage.OnDisk(item), picked?.second ?: parts.map(DiscImage::OnDisk)).use { disc ->
+                    val sources = picked?.let { listOf(it.first) + it.second } ?: (listOf(item) + parts).map(DiscImage::OnDisk)
+                    val discs = DiscImage.discs(sources)
+                    if (discs.size > 1) music = openDiscs(discs, staging, tracks, progress)   // a game on several discs, picked together
+                    else DiscImage(picked?.first ?: DiscImage.OnDisk(item), picked?.second ?: parts.map(DiscImage::OnDisk)).use { disc ->
                         disc.extract(staging, tracks, progress)
                         music = disc.music
                     }
@@ -494,6 +501,8 @@ object Installer {
                 if (Installs.isStopped(game.id)) continue
                 val gone = missing(game, folder)
                 if (gone != null) { problem = InstallError.MissingFiles(gone); continue }
+                val discs = onDiscs[game.id]
+                if (discs != null && missingDisc(game, folder) != null) { problem = InstallError.OtherDiscs(game.shortTitle, discs.size); continue }
                 try {
                     // The disc's audio tracks go in with a game that plays them, and with no other.
                     if (game.id in takers) {
@@ -562,6 +571,32 @@ object Installer {
             val main = files.firstOrNull() ?: throw ZipArchive.ZipError.Corrupt
             openInstaller(main, files.drop(1), staging, language) { progress(1.0 / 3 + 2.0 / 3 * it) }
         } finally { forceRemove(holder) }
+    }
+
+    /** Several discs picked together (DiscImage.discs), each read into a folder of its own, then
+     *  made one game's folder in `staging` (DiscImage.merge). Every disc is opened before any is
+     *  written, so one that is missing or damaged fails first. A game on several discs plays its
+     *  music from the first: that disc's audio tracks go to `tracks`, the others' are dropped. */
+    private fun openDiscs(discs: List<Pair<DiscImage.Source, List<DiscImage.Source>>>, staging: File, tracks: File, progress: (Double) -> Unit): DiscImage.Music {
+        val holder = File(Paths.staging, UUID.randomUUID().toString())
+        val opened = ArrayList<DiscImage>()
+        try {
+            for ((image, parts) in discs) opened += DiscImage(image, parts)
+            val total = maxOf(1L, opened.sumOf { it.bytes }).toDouble()
+            var done = 0L
+            val folders = ArrayList<File>()
+            opened.forEachIndexed { i, disc ->
+                val folder = File(holder, "disc${i + 1}")
+                disc.extract(folder, if (i == 0) tracks else File(holder, "audio${i + 1}")) { progress((done + it * disc.bytes) / total) }
+                done += disc.bytes
+                folders += folder
+            }
+            DiscImage.merge(folders, staging)
+            return opened[0].music
+        } finally {
+            for (d in opened) d.close()
+            forceRemove(holder)
+        }
     }
 
     /** A disc image out of a zip into a folder of its own, read into `staging` (its audio tracks
@@ -648,10 +683,31 @@ object Installer {
         "sword1" to listOf("swordres.rif", "scripts.clu|scripts.clm", "text.clu|text.clm"), "sword2" to listOf("general.clu"),
     )
 
+    /** Games that come on several discs, with a file each disc brings once they are one folder
+     *  (DiscImage.merge names it with the disc's number; `a|b` means either, by language). From
+     *  ScummVM's detection tables: Discworld II's CD copies need english1.smp, its engine asks for
+     *  the second disc's english2.smp when the story moves there. Without one, the game would stop
+     *  at the disc change, so it isn't filed: the player is asked for every disc together. */
+    val onDiscs: Map<String, List<String>> = mapOf(
+        "dw2" to listOf("english1.smp|us1.smp|french1.smp|german1.smp|japanese1.smp", "english2.smp|us2.smp|french2.smp|german2.smp|japanese2.smp"),
+    )
+
+    /** The first disc (from 1) whose file is absent or empty, for a game in `onDiscs`. */
+    fun missingDisc(game: Game, folder: File): Int? {
+        val discs = onDiscs[game.id] ?: return null
+        val sizes = fileSizes(folder)
+        val i = discs.indexOfFirst { need -> need.split("|").none { (sizes[it] ?: 0) > 0 } }
+        return if (i < 0) null else i + 1
+    }
+
+    /** Every file under a folder, by its name in lower case, with its size (`missing`, `missingDisc`). */
+    private fun fileSizes(folder: File): Map<String, Long> =
+        folder.walkTopDown().filter { it.isFile }.associate { it.name.lowercase() to it.length() }
+
     /** The first required file that's absent or empty, if any. SCUMM games come as pairs:
      *  monkey.000 needs monkey.001, ft.la0 needs ft.la1. */
     fun missing(game: Game, folder: File): String? {
-        val sizes = folder.walkTopDown().filter { it.isFile }.associate { it.name.lowercase() to it.length() }
+        val sizes = fileSizes(folder)
         val needs = (required[game.id] ?: emptyList()).toMutableList()
         for (sig in game.signatureFiles) if (sizes[sig] != null) {
             if (sig.endsWith(".000")) needs += sig.dropLast(3) + "001"
@@ -712,7 +768,10 @@ object Installer {
 
     /** Moves a found Game folder into place, replacing any Game files already there and leaving
      *  Saves/ and Journal/ alone. A copy already there is set aside first and only deleted once
-     *  the new one is in, so a failed re-import never leaves the game half gone. */
+     *  the new one is in, so a failed re-import never leaves the game half gone. The copy, laid
+     *  out and trimmed, must be one ScummVM's detection recognises as the game (the one test of
+     *  "it can start": a start with any other opens no game). One it doesn't is taken out again,
+     *  the copy before it back, and NotPlayable thrown. */
     private fun place(folder: File, game: Game) {
         val dest = Paths.game(game)
         Paths.root(game).mkdirs()
@@ -725,10 +784,16 @@ object Installer {
             if (!ok) { if (replacing) old.renameTo(dest); throw IOException("couldn't place ${game.id}") }
             folder.deleteRecursively()
         }
-        old.deleteRecursively()
         arrange(dest, game)
         // Only what the game plays stays on the phone, however it came (Trim).
         Trim.trim(dest, game)
+        if (ScummVMDetection.recognises(game.id, dest) == false) {
+            Log.w("install", "ScummVM doesn't recognise ${game.id} in its folder as placed; not filed")
+            forceRemove(dest)
+            if (replacing) old.renameTo(dest)
+            throw InstallError.NotPlayable(game.shortTitle)
+        }
+        old.deleteRecursively()
         Trim.noteTrimmed(game)
     }
 

@@ -171,9 +171,20 @@ class HintMatcher(
         get() { val limit = reachedChapter; return book.steps.filter { applies(it) && !closed(it.id) && reached(it, limit) } }
 
     /** Steps whose requirements are met and that aren't finished, in Book order, within the
-     *  chapters the player has reached. */
+     *  chapters the player has reached.
+     *
+     *  An item never holds the whole frontier shut: when every step whose steps-before are done
+     *  waits on something the reading doesn't show carried, those steps are open all the same.
+     *  The reading can be wrong about an item (a name that changes with a count: The Dig's
+     *  "glowing crystals", which an app reading names never took for the book's "glowing
+     *  crystal", 1 Dec 2026), and a step's own hints say where to get one that's really missing:
+     *  "nothing open" while the game still has a puzzle helps nobody. */
     val open: List<HintBook.Step>
-        get() = candidates.filter { step -> step.needs.done.all(::settled) && step.needs.inventory.all(::carries) }
+        get() {
+            val ready = candidates.filter { step -> step.needs.done.all(::settled) }
+            val held = ready.filter { step -> step.needs.inventory.all(::carries) }
+            return held.ifEmpty { ready }
+        }
 
     /** An item a step needs is carried when one of the game's own numbers for it is (the
      *  book's `items`), in every language. Only an item the book has no number for (a v1 book; a

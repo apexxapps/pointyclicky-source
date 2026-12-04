@@ -221,6 +221,44 @@ enum DiscImageTest {
               && DiscImage.choice(["a.iso", "b.iso"]) == nil && DiscImage.choice(["track1.ogg", "track2.ogg"]) == nil && DiscImage.choice([]) == nil)
         check("a zip of a Windows installer and its parts is still an installer", Installer.installerChoice(["setup_x.exe", "setup_x-1.bin"]) ?? [] == ["setup_x.exe", "setup_x-1.bin"])
 
+        // 8b. A game on two discs, picked together (Discworld II from its two CDs as .bin and .cue,
+        // 2 Dec 2026): each disc's own ENGLISH.SMP, the scenes on both, a file on one alone.
+        check("a disc's number and its set's name, by its name",
+              DiscImage.discNumber("Discworld II (Disc 2).cue") == 2 && DiscImage.discNumber("DW2_CD1.iso") == 1 && DiscImage.discNumber("game disk_02.bin") == 2
+              && DiscImage.discNumber("Discworld II.cue") == nil && DiscImage.discNumber("track 3.bin") == nil
+              && DiscImage.setName("Discworld II (Disc 1).cue") == DiscImage.setName("Discworld II (Disc 2).bin")
+              && DiscImage.setName("Discworld II (Disc 1).cue") != DiscImage.setName("Broken Sword (Disc 1).cue"))
+        let smp1 = bytes(9000, 71), smp2 = bytes(5000, 72), scene = bytes(3000, 73)
+        var cd1 = Disc(), cd2 = Disc()
+        cd1.add("DW2/DW2.SCN", scene); cd1.add("DW2/ENGLISH.SMP", smp1); cd1.add("DW2/INTRO.BMV", bytes(700, 74))
+        cd2.add("DW2/DW2.SCN", scene); cd2.add("DW2/ENGLISH.SMP", smp2); cd2.add("DW2/CREDITS.BMV", bytes(800, 75))
+        var picked: [URL] = []
+        for (n, cd) in [(2, cd2), (1, cd1)] {       // picked in any order: disc 2's files first here
+            picked.append(put("two/Discworld II (Disc \(n)).bin", Disc.raw(cd.image(.plain), mode: 1)))
+            picked.append(put("two/Discworld II (Disc \(n)).cue", Data("FILE \"Discworld II (Disc \(n)).bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n".utf8)))
+        }
+        let sets = DiscImage.discs(picked)
+        check("two discs picked together are two discs, disc 1 first, each cue with its .bin",
+              sets.map(\.image.lastPathComponent) == ["Discworld II (Disc 1).cue", "Discworld II (Disc 2).cue"]
+              && sets.map { $0.parts.map(\.lastPathComponent) } == [["Discworld II (Disc 1).bin"], ["Discworld II (Disc 2).bin"]]
+              && DiscImage.discs([picked[2], picked[3]]).count == 1)
+        let read = sets.enumerated().map { i, d in base.appendingPathComponent("two-out/disc\(i + 1)") }
+        let merged = base.appendingPathComponent("two-merged")
+        do {
+            for (d, folder) in zip(sets, read) { try DiscImage(url: d.image, parts: d.parts).extract(to: folder, audio: base.appendingPathComponent("two-audio")) }
+            try DiscImage.merge(read, into: merged)
+        } catch { check("two discs read and merged without an error (\(error))", false) }
+        check("two discs as one folder: what they share once, what differs numbered by disc (ScummVM's names), the rest as it is",
+              tree(merged) == ["DW2/DW2.SCN": scene, "DW2/ENGLISH1.SMP": smp1, "DW2/ENGLISH2.SMP": smp2,
+                               "DW2/INTRO.BMV": bytes(700, 74), "DW2/CREDITS.BMV": bytes(800, 75)])
+        if let dw2 = Catalog.game("dw2") {
+            _ = put("one-disc/dw2.scn", scene); _ = put("one-disc/english.smp", smp1)
+            _ = put("two-discs/dw2.scn", scene); _ = put("two-discs/english1.smp", smp1); _ = put("two-discs/english2.smp", smp2)
+            check("Discworld II from one disc is missing a disc; from both, none",
+                  Installer.missingDisc(for: dw2, in: base.appendingPathComponent("one-disc")) == 1
+                  && Installer.missingDisc(for: dw2, in: base.appendingPathComponent("two-discs")) == nil)
+        }
+
         // 9. Which games play the disc's audio tracks, and which files count as having them.
         func copy(_ game: String, _ description: String) -> DetectedCopy { DetectedCopy(["game": game, "description": description]) }
         func plays(_ c: DetectedCopy) -> Bool { Installer.cdAudio[c.game].map { GameEdition.fits($0, c) } ?? false }

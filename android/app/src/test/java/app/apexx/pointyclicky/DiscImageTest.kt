@@ -262,6 +262,37 @@ class DiscImageTest {
         check("a zip of a Windows installer and its parts is still an installer", Installer.installerChoice(listOf("setup_x.exe", "setup_x-1.bin")) == listOf("setup_x.exe", "setup_x-1.bin"))
     }
 
+    // 8b. A game on two discs, picked together (Discworld II from its two CDs as .bin and .cue,
+    // 2 Dec 2026): each disc's own ENGLISH.SMP, the scenes on both, a file on one alone.
+    @Test fun twoDiscs() {
+        check("a disc's number and its set's name, by its name",
+            DiscImage.discNumber("Discworld II (Disc 2).cue") == 2 && DiscImage.discNumber("DW2_CD1.iso") == 1 && DiscImage.discNumber("game disk_02.bin") == 2
+                && DiscImage.discNumber("Discworld II.cue") == null && DiscImage.discNumber("track 3.bin") == null
+                && DiscImage.setName("Discworld II (Disc 1).cue") == DiscImage.setName("Discworld II (Disc 2).bin")
+                && DiscImage.setName("Discworld II (Disc 1).cue") != DiscImage.setName("Broken Sword (Disc 1).cue"))
+        val smp1 = bytes(9000, 71); val smp2 = bytes(5000, 72); val scene = bytes(3000, 73)
+        val cd1 = Disc(); val cd2 = Disc()
+        cd1.add("DW2/DW2.SCN", scene); cd1.add("DW2/ENGLISH.SMP", smp1); cd1.add("DW2/INTRO.BMV", bytes(700, 74))
+        cd2.add("DW2/DW2.SCN", scene); cd2.add("DW2/ENGLISH.SMP", smp2); cd2.add("DW2/CREDITS.BMV", bytes(800, 75))
+        val picked = ArrayList<File>()
+        for ((n, cd) in listOf(2 to cd2, 1 to cd1)) {       // picked in any order: disc 2's files first here
+            picked += put("two/Discworld II (Disc $n).bin", Disc.raw(cd.image(Disc.Names.Plain), 1))
+            picked += put("two/Discworld II (Disc $n).cue", "FILE \"Discworld II (Disc $n).bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n".toByteArray())
+        }
+        val sets = DiscImage.discs(picked.map(::src))
+        check("two discs picked together are two discs, disc 1 first, each cue with its .bin",
+            sets.map { it.first.name } == listOf("Discworld II (Disc 1).cue", "Discworld II (Disc 2).cue")
+                && sets.map { s -> s.second.map { it.name } } == listOf(listOf("Discworld II (Disc 1).bin"), listOf("Discworld II (Disc 2).bin"))
+                && DiscImage.discs(listOf(picked[2], picked[3]).map(::src)).size == 1)
+        val read = sets.indices.map { File(base, "two-out/disc${it + 1}") }
+        for ((d, folder) in sets.zip(read)) DiscImage(d.first, d.second).use { it.extract(folder, File(base, "two-audio")) }
+        val merged = File(base, "two-merged")
+        DiscImage.merge(read, merged)
+        check("two discs as one folder: what they share once, what differs numbered by disc (ScummVM's names), the rest as it is",
+            same(tree(merged), mapOf("DW2/DW2.SCN" to scene, "DW2/ENGLISH1.SMP" to smp1, "DW2/ENGLISH2.SMP" to smp2,
+                "DW2/INTRO.BMV" to bytes(700, 74), "DW2/CREDITS.BMV" to bytes(800, 75))))
+    }
+
     // 9. Which games play the disc's audio tracks, and which files count as having them.
     @Test fun music() {
         fun copy(game: String, description: String) = DetectedCopy(game = game, description = description)

@@ -50,6 +50,7 @@ grep -q 'pt_state.o:.*instantiateScummFile' <<<"$syms" || die "pt_state.o does n
 grep -q 'hotspotman.o:' <<<"$syms" || die "no Grim Mouse (hotspotman.o)"
 grep -q 'jni-android.o:.*T JNI_OnLoad' <<<"$syms" || die "jni-android.o has no JNI_OnLoad"
 grep -qE ':android\.o: +[0-9a-f]+ [BD] android_hosted$' <<<"$syms" || die "no hosted mode (android_hosted): android_*.patch missing"
+grep -qE 'main\.o: +[0-9a-f]+ [BDS] pt_launcherRefused$' <<<"$syms" || die "no pt_launcherRefused (base_main_no_launcher.patch: the launcher is never shown)"
 grep -q ':ios7_[^:]*\.o:' <<<"$syms" && die "an ios7_ object in the Android archive"
 
 # 5. Into the kit, and the Java glue into :engine.

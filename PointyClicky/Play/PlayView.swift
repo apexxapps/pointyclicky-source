@@ -63,6 +63,9 @@ struct PlayView: View {
     /// The engine stopped by itself: true if before the game ever drew (its
     /// files are missing or damaged), false if mid-game. nil while it runs.
     @State private var stoppedEarly: Bool?
+    /// It stopped because ScummVM found no such game in the game's folder (PTScummVMNoGame):
+    /// where its own launcher would have opened, the player is told what to do instead.
+    @State private var noGame = false
     /// The engine never answered while the card was up (the studio's Pixel, 1 Dec 2026: a
     /// start that waited for ever on a session that never ended). The card never waits
     /// for ever: after `bootLimit` it says so plainly, with a way back.
@@ -654,13 +657,18 @@ struct PlayView: View {
     private func engineEnded(_ code: Int32?) {
         guard let code, !quitting, stoppedEarly == nil else { return }
         if code == 0, engineUp { quit(); return }        // the game's own Quit
+        if code == PTScummVMNoGame {
+            if engineUp { quit(); return }               // a game's own "return to launcher", after it ran
+            noGame = true
+        }
         stoppedEarly = !engineUp
         booted = true; session.resume(); rewinding = false; showHints = false
     }
 
     private func stoppedDialog(early: Bool) -> some View {
         endDialog(title: early ? "This game won't start" : "The game stopped",
-                  text: early ? "Some of its files are missing or damaged. Add it again from your download. Your saves are kept."
+                  text: noGame ? "PointyClicky couldn't find this game's files. Add the game again. If it came on more than one disc, pick the files from every disc in one go. Your saves are kept."
+                      : early ? "Some of its files are missing or damaged. Add it again from your download. Your saves are kept."
                               : "It hit a problem it couldn't get past. Your saves are kept; Continue picks up from the last one.")
     }
 

@@ -704,6 +704,71 @@ struct DiscImage {
         }
     }
 
+    // MARK: A game on several discs
+
+    /// Where a name says which disc it is: "Disc 2", "CD2", "disk_02", "(Disc 1 of 2)".
+    private static func discWord(_ name: String) -> (stem: String, range: Range<String.Index>)? {
+        let stem = ((name as NSString).lastPathComponent as NSString).deletingPathExtension
+        guard let r = stem.range(of: #"(?i)(disc|disk|cd)[ _.\-]*0*([0-9]{1,2})(?![0-9])"#, options: .regularExpression) else { return nil }
+        return (stem, r)
+    }
+    /// A disc's number, by its name. Nil when it names none.
+    static func discNumber(_ name: String) -> Int? { discWord(name).flatMap { w in Int(w.stem[w.range].filter(\.isNumber)) } }
+    /// The name a set of discs shares: a disc's name without its number, in lower case
+    /// ("discworld ii ()" for "Discworld II (Disc 2).cue"). Nil when it names no disc.
+    static func setName(_ name: String) -> String? {
+        discWord(name).map { w in w.stem.replacingCharacters(in: w.range, with: "").lowercased() }
+    }
+
+    /// The discs among files picked together: each image (a cue sheet, an .iso, a raw image
+    /// no sheet names) with the files it goes with, disc 1 first (by the number in its name,
+    /// else by name). A .bin that is no disc image (an installer's part) is none of them.
+    static func discs(_ files: [URL]) -> [(image: URL, parts: [URL])] {
+        func ext(_ u: URL) -> String { u.pathExtension.lowercased() }
+        let cues = files.filter { ext($0) == "cue" }
+        let named = Set(cues.flatMap { companions(of: $0, among: files) })
+        let bare = files.filter { !named.contains($0) && ["iso", "bin", "img", "mdf"].contains(ext($0)) && sniff($0) != .none }
+        return (cues + bare)
+            .sorted { (discNumber($0.lastPathComponent) ?? .max, $0.lastPathComponent) < (discNumber($1.lastPathComponent) ?? .max, $1.lastPathComponent) }
+            .map { ($0, companions(of: $0, among: files)) }
+    }
+
+    /// Several discs' files, each disc read into a folder of its own (disc 1 first), made one
+    /// game's folder by ScummVM's rule for a game on several discs (docs.scummvm.org, "Game
+    /// files"): a file the discs share whole is kept once; one that differs from disc to disc
+    /// is kept from each, its disc's number before its extension (Discworld II's ENGLISH.SMP:
+    /// ENGLISH1.SMP and ENGLISH2.SMP, the names its engine and its detection ask for). Names
+    /// are told apart without case, as a disc's are. The disc folders are emptied into `folder`.
+    static func merge(_ discs: [URL], into folder: URL) throws {
+        let fm = FileManager.default
+        var copies: [String: [(disc: Int, rel: String, url: URL)]] = [:], order: [String] = []
+        for (i, root) in discs.enumerated() {
+            let base = root.standardizedFileURL.path + "/"
+            guard let e = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else { continue }
+            for case let url as URL in e where (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true {
+                let rel = String(url.standardizedFileURL.path.dropFirst(base.count))
+                if copies[rel.lowercased()] == nil { order.append(rel.lowercased()) }
+                copies[rel.lowercased(), default: []].append((i + 1, rel, url))
+            }
+        }
+        func size(_ u: URL) -> Int { (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1 }
+        func put(_ url: URL, at rel: String) throws {
+            let target = folder.appendingPathComponent(rel)
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.moveItem(at: url, to: target)
+        }
+        for key in order {
+            guard let all = copies[key], let first = all.first else { continue }
+            let same = all.dropFirst().allSatisfy { size($0.url) == size(first.url) && fm.contentsEqual(atPath: $0.url.path, andPath: first.url.path) }
+            if same { try put(first.url, at: first.rel); continue }
+            for c in all {
+                let n = c.rel as NSString, ext = n.pathExtension
+                let numbered = n.deletingPathExtension + "\(c.disc)" + (ext.isEmpty ? "" : "." + ext)
+                try put(c.url, at: numbered)
+            }
+        }
+    }
+
     // MARK: A zip around an image
 
     /// Of a zip's entries, the disc image to open, its sheet first: nil when

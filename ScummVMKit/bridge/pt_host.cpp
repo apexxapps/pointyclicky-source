@@ -62,6 +62,7 @@ PT_ROOM_ADAPTERS(PT_ROOM_DECLARE)
 }
 
 extern bool pt_engineInRun;
+extern bool pt_launcherRefused;   // base_main_no_launcher.patch: a start that would have opened ScummVM's launcher
 // What a hosted engine tells its host (pt_deferredSave, pt_deferredSaveFailed, pt_gameAskedHandler)
 // is declared once, in engines/engine.h (engine_host_signals.patch), included above.
 
@@ -352,12 +353,16 @@ void Host::startGame(const std::string &gameIdIn, const std::string &dataPath, c
     supportsSaves = false;
     supportsState = false;
     maximumSaveSlot = 0;   // unknown again until this game's engine is up (the play screen waits on it before Continue)
+    pt_launcherRefused = false;
     _p.launch(args);
     probeEngineFeatures(0);
 }
 
 void Host::sessionEnded(int code) {
     if (!_running) return;
+    // No game at the path, or not the one asked for: ScummVM would have shown its launcher
+    // and was stopped (base_main_no_launcher.patch). The host says so in its own words.
+    if (pt_launcherRefused && code >= 0) code = kNoGame;
     _p.log("PTScummVM: session ended with code " + std::to_string(code) + " (quit requested by host: " + std::to_string(_quitSent) + ")");
     _running = false;
     // Nothing suspended carries into the next session (its boot would wait on a resume no one sends).

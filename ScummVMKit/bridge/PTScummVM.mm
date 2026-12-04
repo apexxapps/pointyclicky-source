@@ -55,6 +55,10 @@ static inline bool engineInPlay() { return pt::engine::inPlay(); }
 
 // Declared extern by the backend and normally defined by ios7_main.mm, which
 // is left out of the library because it defines main().
+// base_main_no_launcher.patch: a start that would have opened ScummVM's launcher (no such game
+// at the path) ended instead. Read on the engine thread as iOS7_main returns.
+extern bool pt_launcherRefused;
+
 int iOS7_argc = 0;
 char **iOS7_argv = nullptr;
 
@@ -617,8 +621,10 @@ static NSString *chrootPath(NSString *absolute) {
         if (pending) [view.engineView addEvent:InternalEvent(kInputHostRun, 0, 0)];
         PTBuildSystem();                                         // must happen on the main thread
         dispatch_async(me->_engineQueue, ^{
+            pt_launcherRefused = false;
             iOS7_main(iOS7_argc, iOS7_argv);                     // returns when the game quits
-            dispatch_async(dispatch_get_main_queue(), ^{ [me sessionEndedWithCode:0]; });
+            int code = pt_launcherRefused ? PTScummVMNoGame : 0;
+            dispatch_async(dispatch_get_main_queue(), ^{ [me sessionEndedWithCode:code]; });
         });
         [me probeEngineFeatures];
         [me runOnEngine:^(BOOL alive) { if (alive) PTMoveLogOutOfDocuments(); }];   // iOS7_main has it open by then

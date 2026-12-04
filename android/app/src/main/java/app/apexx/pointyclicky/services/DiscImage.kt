@@ -713,6 +713,77 @@ class DiscImage(source: Source, parts: List<Source> = emptyList()) : Closeable {
             while (i + 1 < d.size) { val a = d[i]; d[i] = d[i + 1]; d[i + 1] = a; i += 2 }
         }
 
+        // MARK: A game on several discs
+
+        /** Where a name says which disc it is: "Disc 2", "CD2", "disk_02", "(Disc 1 of 2)". */
+        private val discWord = Regex("(?i)(disc|disk|cd)[ _.\\-]*0*([0-9]{1,2})(?![0-9])")
+        private fun discMatch(name: String): Pair<String, MatchResult>? {
+            val stem = name.substringAfterLast('/').substringBeforeLast('.')
+            return discWord.find(stem)?.let { stem to it }
+        }
+        /** A disc's number, by its name. Null when it names none. */
+        fun discNumber(name: String): Int? = discMatch(name)?.second?.groupValues?.get(2)?.toIntOrNull()
+        /** The name a set of discs shares: a disc's name without its number, in lower case
+         *  ("discworld ii ()" for "Discworld II (Disc 2).cue"). Null when it names no disc. */
+        fun setName(name: String): String? = discMatch(name)?.let { (stem, m) -> stem.removeRange(m.range).lowercase() }
+
+        /** The discs among files picked together: each image (a cue sheet, an .iso, a raw image no
+         *  sheet names) with the files it goes with, disc 1 first (by the number in its name, else
+         *  by name). A .bin that is no disc image (an installer's part) is none of them. */
+        fun discs(files: List<Source>): List<Pair<Source, List<Source>>> {
+            val cues = files.filter { it.ext == "cue" }
+            val named = cues.flatMap { companions(it, files) }.toSet()
+            val bare = files.filter { it !in named && it.ext in listOf("iso", "bin", "img", "mdf") && sniff(it) != Kind.None }
+            return (cues + bare)
+                .sortedWith(compareBy<Source>({ discNumber(it.name) ?: Int.MAX_VALUE }, { it.name }))
+                .map { it to companions(it, files) }
+        }
+
+        /** Several discs' files, each disc read into a folder of its own (disc 1 first), made one
+         *  game's folder by ScummVM's rule for a game on several discs (docs.scummvm.org, "Game
+         *  files"): a file the discs share whole is kept once; one that differs from disc to disc is
+         *  kept from each, its disc's number before its extension (Discworld II's ENGLISH.SMP:
+         *  ENGLISH1.SMP and ENGLISH2.SMP, the names its engine and its detection ask for). Names are
+         *  told apart without case, as a disc's are. The disc folders are emptied into `folder`. */
+        fun merge(discs: List<File>, folder: File) {
+            val copies = LinkedHashMap<String, MutableList<Triple<Int, String, File>>>()
+            discs.forEachIndexed { i, root ->
+                for (f in root.walkTopDown().filter { it.isFile }) {
+                    val rel = f.relativeTo(root).path
+                    copies.getOrPut(rel.lowercase()) { ArrayList() } += Triple(i + 1, rel, f)
+                }
+            }
+            fun put(f: File, rel: String) {
+                val target = File(folder, rel)
+                target.parentFile?.mkdirs()
+                if (!f.renameTo(target)) { f.copyTo(target); f.delete() }
+            }
+            for (all in copies.values) {
+                val first = all.first()
+                val same = all.drop(1).all { it.third.length() == first.third.length() && sameBytes(it.third, first.third) }
+                if (same) { put(first.third, first.second); continue }
+                for ((disc, rel, f) in all) {
+                    val dir = rel.substringBeforeLast('/', ""); val base = rel.substringAfterLast('/')
+                    val dot = base.lastIndexOf('.')
+                    val numbered = if (dot < 0) "$base$disc" else base.substring(0, dot) + disc + base.substring(dot)
+                    put(f, if (dir.isEmpty()) numbered else "$dir/$numbered")
+                }
+            }
+        }
+
+        /** Whether two files hold the same bytes (only asked of two the same size). */
+        private fun sameBytes(a: File, b: File): Boolean {
+            a.inputStream().buffered(1 shl 16).use { x ->
+                b.inputStream().buffered(1 shl 16).use { y ->
+                    while (true) {
+                        val c = x.read()
+                        if (c != y.read()) return false
+                        if (c < 0) return true
+                    }
+                }
+            }
+        }
+
         // MARK: A zip around an image
 
         /** Of a zip's entries, the disc image to open, its sheet first: null when the zip holds

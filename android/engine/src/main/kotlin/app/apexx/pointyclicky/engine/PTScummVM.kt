@@ -42,6 +42,10 @@ object PTScummVM {
     var mt32Path: String? = null
     var bootSaveFile: String? = null
 
+    /** startGame's exit code when ScummVM recognised no `gameId` in `dataPath` (pt::Host::kNoGame):
+     *  its launcher, which it would have opened, never shows (base_main_no_launcher.patch). */
+    const val NO_GAME = -3
+
     fun startGame(gameId: String, dataPath: String, savePath: String, loadSlot: Int, completion: (Int) -> Unit) {
         Native.setNextStart(extraArgs.orEmpty().toTypedArray(),
             extraSettings.orEmpty().flatMap { listOf(it.key, it.value) }.toTypedArray(),

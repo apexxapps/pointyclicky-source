@@ -1,11 +1,11 @@
-# PointyClicky 1.5.1: source code
+# PointyClicky 1.5.2: source code
 
 PointyClicky is an app for playing classic point-and-click adventure games on
 iPhone and Android phones. It is a pixel-art front end over an embedded copy of
 ScummVM: players add copies of games they own (from GOG, for example), and two
 freeware games, Beneath a Steel Sky and Flight of the Amazon Queen, can be
 downloaded in the app. This repository is the source of the apps as built for the
-App Store and Google Play; each release is a tag (`v1.5.1` is this one).
+App Store and Google Play; each release is a tag (`v1.5.2` is this one).
 
 ## Licence, and ScummVM
 

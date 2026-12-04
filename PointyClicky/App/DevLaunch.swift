@@ -224,6 +224,14 @@ enum DevLaunch {
         // `-import <path>` checks that file or folder (in Documents, or absolute) and adds
         // every game it recognises, as Check a folder does with everything ticked (the sign-off's way in).
         if let p = DevArgs.value("-import") { jump.tab = .add; Task { await FolderCheck.importAll(p, into: library) } }
+        // `-pick <folder>` (in Documents, or absolute): every file in it, as if picked together
+        // with "I have the files" on a game's page (Installer.importPicked: a cue sheet and its .bin, two discs).
+        if let p = DevArgs.value("-pick") {
+            let dir = p.hasPrefix("/") ? URL(fileURLWithPath: p) : Paths.documents.appendingPathComponent(p)
+            let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+                .filter { !$0.lastPathComponent.hasPrefix(".") }.sorted { $0.path < $1.path }
+            Task { await Installer.importPicked(files, into: library) }
+        }
         #endif
         if let t = DevArgs.value("-tab").flatMap(AppTab.init(rawValue:)) { jump.tab = t }
         if let p = DevArgs.value("-watch-downloads") { Downloads.shared.grantPath(p) }     // a stand-in Downloads

@@ -41,14 +41,23 @@ enum FolderCheck {
 
     /// The files that go with a disc image among these, each with the image
     /// it belongs to: a cue sheet's .bin and sound files, the sheets beside an
-    /// image that aren't read. They are the image's row, not rows of their own.
+    /// image that aren't read, and a game's other discs (named as the first is,
+    /// but for the disc's number) with theirs: one game, one row, read as one
+    /// (DiscImage.discs). They are the image's row, not rows of their own.
     private static func withImages(_ files: [URL]) -> [URL: URL] {
         var out: [URL: URL] = [:]
-        // A cue sheet's claim comes first: the .bin it names is its, whatever else shares the name.
-        let images = files.filter { DiscImage.read.contains($0.pathExtension.lowercased()) }
-            .sorted { ($0.pathExtension.lowercased() == "cue" ? 0 : 1) < ($1.pathExtension.lowercased() == "cue" ? 0 : 1) }
+        // A cue sheet's claim comes first: the .bin it names is its, whatever else shares the name. Disc 1 before disc 2.
+        func rank(_ u: URL) -> (Int, Int, String) {
+            (u.pathExtension.lowercased() == "cue" ? 0 : 1, DiscImage.discNumber(u.lastPathComponent) ?? .max, u.lastPathComponent)
+        }
+        let images = files.filter { DiscImage.read.contains($0.pathExtension.lowercased()) }.sorted { rank($0) < rank($1) }
         for image in images where out[image] == nil {
             for part in DiscImage.companions(of: image, among: files) where out[part] == nil { out[part] = image }
+            guard let set = DiscImage.setName(image.lastPathComponent) else { continue }
+            for other in images where other != image && out[other] == nil && DiscImage.setName(other.lastPathComponent) == set {
+                out[other] = image
+                for part in DiscImage.companions(of: other, among: files) where out[part] == nil { out[part] = image }
+            }
         }
         return out
     }

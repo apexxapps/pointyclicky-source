@@ -116,6 +116,9 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     var resumeOK by remember { mutableStateOf(true) }
     var failedSlot by remember { mutableStateOf<Int?>(null) }
     var stoppedEarly by remember { mutableStateOf<Boolean?>(null) }
+    // It stopped because ScummVM found no such game in the game's folder (PTScummVM.NO_GAME): where
+    // its own launcher would have opened, the player is told what to do instead.
+    var noGame by remember { mutableStateOf(false) }
     // The engine never answered while the card was up (the studio's Pixel, 1 Dec 2026: a start that
     // waited for ever on a session that never ended). The card never waits for ever: after
     // BOOT_LIMIT it says so plainly, with a way back.
@@ -239,6 +242,10 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         val code = engine.exitCode ?: return@LaunchedEffect
         if (quitting || stoppedEarly != null) return@LaunchedEffect
         if (code == 0 && engineUp) { quit(); return@LaunchedEffect }       // the game's own Quit
+        if (code == PTScummVM.NO_GAME) {
+            if (engineUp) { quit(); return@LaunchedEffect }               // a game's own "return to launcher", after it ran
+            noGame = true
+        }
         stoppedEarly = !engineUp
         booted = true; session.resume(); rewinding = false; showHints = false
     }
@@ -577,7 +584,8 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
             }
             stoppedEarly?.let { early ->
                 endDialog(if (early) "This game won't start" else "The game stopped",
-                    if (early) "Some of its files are missing or damaged. Add it again from your download. Your saves are kept."
+                    if (noGame) "PointyClicky couldn't find this game's files. Add the game again. If it came on more than one disc, pick the files from every disc in one go. Your saves are kept."
+                    else if (early) "Some of its files are missing or damaged. Add it again from your download. Your saves are kept."
                     else "It hit a problem it couldn't get past. Your saves are kept; Continue picks up from the last one.")
             }
             if (stuckAtBoot && !engineUp && stoppedEarly == null) {

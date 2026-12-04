@@ -72,6 +72,9 @@ typedef NS_OPTIONS(NSInteger, PTGrimState) {
     PTGrimStateHolding = 1 << 1,
 };
 
+/// startGame:'s exit code when ScummVM recognised no `gameId` in `dataPath` (pt::Host::kNoGame).
+static const int PTScummVMNoGame = -3;
+
 @interface PTScummVM : NSObject
 
 /// One engine per process (ScummVM is built around globals).
@@ -101,7 +104,8 @@ typedef NS_OPTIONS(NSInteger, PTGrimState) {
 /// "scumm:monkey2" also works) using the data in `dataPath` and saves in
 /// `savePath` (both absolute paths inside filesRoot). `completion` is called on
 /// the main thread with ScummVM's exit code when the session ends (0 = clean
-/// quit, negative = refused or fatal error).
+/// quit, negative = refused or fatal error; PTScummVMNoGame: ScummVM found no
+/// such game at `dataPath`, and its launcher, which it would have opened, never shows).
 /// `loadSlot` >= 0 asks ScummVM to load that save as the game boots
 /// (--save-slot), but SCUMM ignores it in this build, so the app always
 /// passes -1 and loads the save itself once the engine is up.

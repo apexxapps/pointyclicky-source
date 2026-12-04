@@ -214,6 +214,7 @@ class ScummVMEngine(
         fun install(context: Context) {
             PTScummVM.init(context, Paths.appSupport.path)
             ScummVMDetection.detector = { PTScummVM.detectGamesIn(it) }
+            ScummVMDetection.busy = { PTScummVM.isRunning }
             Library.listSaves = ::listSaves
         }
 

@@ -7,7 +7,7 @@ import Foundation
 /// it off the main thread (the installer unpacks on a background task); the
 /// bridge itself runs on the main thread and the engine queue.
 enum ScummVMDetection {
-    private final class Box: @unchecked Sendable { var found: [[[String: String]]] = [] }
+    private final class Box: @unchecked Sendable { var found: [[[String: String]]] = []; var asked = false }
 
     nonisolated static func detect(_ folders: [URL]) -> [[DetectedCopy]] {
         guard !folders.isEmpty, !Thread.isMainThread else { return folders.map { _ in [] } }
@@ -21,5 +21,22 @@ enum ScummVMDetection {
             return folders.map { _ in [] }
         }
         return box.found.map { $0.map(DetectedCopy.init) }
+    }
+
+    /// Whether ScummVM's detection finds `gameID` in `folder`, as a start would look for it
+    /// (`-p <folder> <id>`); nil when it can't be asked now (a game is running: the engine's
+    /// singletons are busy; or it didn't answer). Blocking: never on the main thread.
+    nonisolated static func recognises(_ gameID: String, in folder: URL) -> Bool? {
+        guard !Thread.isMainThread else { return nil }
+        let box = Box(), done = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async {
+            // Checked on the main thread, as the bridge checks it: a running session answers nothing.
+            guard !PTScummVM.shared.isRunning else { done.signal(); return }
+            box.asked = true
+            PTScummVM.shared.detectGames(in: [folder.path]) { found in box.found = found; done.signal() }
+        }
+        guard done.wait(timeout: .now() + 60) == .success, box.asked, box.found.count == 1 else { return nil }
+        let bare = gameID.split(separator: ":").last.map(String.init) ?? gameID
+        return box.found[0].contains { $0["game"] == bare }
     }
 }
