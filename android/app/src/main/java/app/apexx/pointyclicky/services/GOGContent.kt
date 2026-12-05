@@ -27,9 +27,10 @@ import java.security.MessageDigest
  *  from GOG Galaxy's content system as heroic-gogdl and lgogdownloader read it. Generation 2 is
  *  chunked (zlib chunks by compressedMd5 through a secure link); generation 1 is one main.bin
  *  read by byte ranges. Files are written into the game's layout in files/Fetching/<game>, then
- *  go through the importer like any other. A fetch that stops for any reason takes the folder
- *  with it, and a launch sweeps away one a killed app left: an install works or it doesn't, never
- *  carried on from parts (27 Nov 2026). Any trouble before the first byte and GOGAccount
+ *  go through the importer like any other. What's fetched is kept and carried on from (5 Dec 2026,
+ *  reversing 27 Nov's "works or it doesn't"; docs/DOWNLOADS.md): a checked file is never fetched
+ *  again, a half-written one goes on from its last whole piece, each piece is asked for until it
+ *  comes (a fresh secure link when the CDNs refuse), and the app ending is no end (Installer.carryOn). Any trouble before the first byte and GOGAccount
  *  uses the installer instead. */
 object GOGContent {
     sealed class Outcome { data object Installed : Outcome(); data object Failed : Outcome(); data class Unavailable(val why: String) : Outcome() }
@@ -173,11 +174,19 @@ object GOGContent {
 
     // MARK: The plan (public: no sign-in needed)
 
-    private suspend fun fetch(url: String): ByteArray = withContext(Dispatchers.IO) {
+    /** One of GOG's public answers; during an install, asked until the connection lets it through
+     *  (Downloader.patiently), so a blip never sends the game to the installer route. */
+    private suspend fun fetch(url: String): ByteArray {
+        Downloader.installing()?.let { game -> return Downloader.patiently(game) { fetchOnce(url) } }
+        return fetchOnce(url)
+    }
+
+    private suspend fun fetchOnce(url: String): ByteArray = withContext(Dispatchers.IO) {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 30_000; c.readTimeout = 30_000
         try {
             val code = c.responseCode
+            if (code >= 500 || code == 429) throw Downloader.StatusError(code)
             if (code != 200) throw Problem("GOG answered $code")
             c.inputStream.use { it.readBytes() }
         } finally { c.disconnect() }
@@ -274,49 +283,87 @@ object GOGContent {
 
     // MARK: Fetching
 
-    /** Where a game's files gather before they're filed. */
+    /** Where a game's files gather before they're filed: kept across a failure and the app ending,
+     *  until the game is in, the player stops it, or it has been left for 14 days. */
     val fetching: File get() = File(Paths.appSupport, "Fetching")
     fun folder(game: Game) = File(fetching, game.id)
+
+    /** A plan's fingerprint: the build's files as fetched (paths, sizes, md5s). What's kept is
+     *  carried on only for the same files. */
+    fun fingerprint(plan: Plan): String {
+        val all = plan.files.map { "${it.path}|${it.size}|${it.md5 ?: ""}|${it.chunks.joinToString(",") { c -> c.compressedMd5 }}" }
+        return md5((listOf(plan.productID.toString(), plan.os, plan.generation.toString(), plan.root) + all).joinToString("\n").toByteArray())
+    }
+
+    /** A file fetched before is whole: renamed from its `.part` only once its md5 matched. */
+    fun kept(file: FileEntry, target: File) = target.isFile && target.length() == file.size
+
+    /** The secure link's CDNs, asked again when every one of them refuses (an old link). */
+    class Links(@Volatile var current: List<Endpoint>, private val ask: suspend () -> List<Endpoint>) {
+        suspend fun renew(): Boolean { val fresh = ask(); if (fresh.isEmpty()) return false; current = fresh; return true }
+    }
 
     /** The whole thing, for GOGAccount.install. `Unavailable` means try the installer; every other
      *  outcome has been ended with Installer.finish. */
     suspend fun install(game: Game, from: GOGProduct, library: Library, language: GameLanguage = GameLanguage.english): Outcome {
-        val plan = try { plan(game, from, language) } catch (e: Exception) { return Outcome.Unavailable(e.message ?: "no plan") }
+        val plan = try { plan(game, from, language) } catch (e: Exception) {
+            if (Installs.isStopped(game.id) || DownloadKeeper.isPaused(game.id)) { Installer.finish(game.id, Installer.End.Failed(Downloader.Cancelled())); return Outcome.Failed }
+            return Outcome.Unavailable(e.message ?: "no plan")
+        }
         // The build has the game, but not in the language asked for: GOG's installers may (GOGAccount's own route).
         if (plan.language != language && plan.languages.isEmpty() && GOGAccount.hasInstaller(game, language))
             return Outcome.Unavailable("the build is ${plan.language.name} only")
         Installer.expect(InstallOrigin(InstallOrigin.Route.Gog, language = plan.language.code), game.id)    // the language that is coming, said by the plan
         Log.i("gog", "GOGContent: ${game.id} from build gen${plan.generation} (${plan.os}) in ${plan.language.code}: ${plan.files.size} files, ${plan.bytes / 1_000_000} MB, download ${plan.download / 1_000_000} MB")
         GOGAccount.measured(game, plan.download)
-        Installer.noRoom(plan.bytes)?.let {
+        val dir = folder(game)
+        // What's kept is carried on only for the same build's files; another build starts from nothing.
+        val print = fingerprint(plan); val stamp = File(dir, ".plan")
+        if (runCatching { stamp.readText() }.getOrNull() != print) {
+            if (dir.exists()) Log.i("gog", "GOGContent: ${game.id}: another build than what's kept: starting again")
+            dir.deleteRecursively()
+        }
+        dir.mkdirs()
+        stamp.writeText(print)
+        // Room for the files still to come; the importer's move after is on the same volume.
+        val have = plan.files.sumOf { f ->
+            val target = File(dir, f.path.drop(plan.root.length))
+            if (kept(f, target)) f.size else File(target.path + ".part").length()
+        }
+        Installer.noRoom(plan.bytes - have)?.let {
             Installer.finish(game.id, Installer.End.Failed(Installer.InstallError.NoSpace(it.first - it.second))); return Outcome.Failed
         }
-        val linkData = runCatching { GOGAccount.secureLink(secureLinkURL(plan.productID, plan.generation, plan.os, plan.timestamp)) }.getOrNull()
-            ?: return Outcome.Unavailable("GOG didn't hand over a download link")
-        val endpoints = endpoints(linkData)
-        if (endpoints.isEmpty()) return Outcome.Unavailable("GOG didn't hand over a download link")
-        val dir = folder(game)
-        dir.deleteRecursively()         // always from nothing
-        dir.mkdirs()
+        val linkURL = secureLinkURL(plan.productID, plan.generation, plan.os, plan.timestamp)
+        val linkData = runCatching { GOGAccount.secureLink(linkURL) }.getOrNull()
+        if (linkData == null) {
+            if (Installs.isStopped(game.id) || DownloadKeeper.isPaused(game.id)) { Installer.finish(game.id, Installer.End.Failed(Downloader.Cancelled())); return Outcome.Failed }
+            // Files of this build are kept: never thrown over for the installer (another download altogether).
+            if (have > 0) { Installer.finish(game.id, Installer.End.Failed(Installer.InstallError.NotHandedOver(game.shortTitle))); return Outcome.Failed }
+            return Outcome.Unavailable("GOG didn't hand over a download link")
+        }
+        val first = endpoints(linkData)
+        if (first.isEmpty()) return Outcome.Unavailable("GOG didn't hand over a download link")
+        val links = Links(first) { runCatching { endpoints(GOGAccount.secureLink(linkURL)) }.getOrDefault(emptyList()) }
         val total = maxOf(plan.download, 1)
         var done = 0L
         val id = game.id
-        fun show(extra: Long) { Installs.stage[id] = Installs.Stage.Downloading((done + extra).toDouble() / total) }
+        fun show(extra: Long) { Installs.downloading(id, (done + extra).toDouble() / total) }
         try {
             for (file in plan.files) {
-                if (Installs.isStopped(id)) throw Problem("stopped")
+                Downloader.checkStopped(id)     // stopped before or between files
                 val target = File(dir, file.path.drop(plan.root.length))
-                withContext(Dispatchers.IO) { fetchFile(file, target, id, plan.generation, endpoints) { w -> withContext(Dispatchers.Main) { show(w) } } }
+                if (!kept(file, target))
+                    withContext(Dispatchers.IO) { fetchFile(file, target, id, plan.generation, links) { w -> withContext(Dispatchers.Main) { show(w) } } }
                 done += file.download; show(0)
             }
         } catch (e: Throwable) {       // an install always ends: an Error too (Twin's row; the 256 MB was an OutOfMemoryError, which no `Exception` catch takes)
             Log.w("gog", "GOGContent: ${game.id} stopped: ${e.javaClass.simpleName}: ${e.message}")
-            // Whatever came down goes: the next try starts from nothing.
-            dir.deleteRecursively()
-            Installer.finish(id, Installer.End.Failed(Installer.Said("The ${game.shortTitle} download stopped and none of it was kept. Tap \"Install from GOG\" to start it again from the beginning.")))
+            // What came down is kept for the next try where it can carry on from it (Installer.finish decides).
+            Installer.finish(id, Installer.End.Failed(Downloader.plain(e)))      // a full disk is said as such, and keeps what's here
             return Outcome.Failed
         }
         Installs.stage[id] = Installs.Stage.Recognising
+        stamp.delete()
         val (found, error) = Installer.take(dir, consume = true, library = library)
         dir.deleteRecursively()
         Installer.absent(game.id, found, error)?.let { Installer.finish(id, Installer.End.Failed(it)); return Outcome.Failed }
@@ -332,50 +379,101 @@ object GOGContent {
     fun ranges(size: Long, offset: Long): List<LongRange> =
         (0 until size step PIECE_SIZE).map { (offset + it)..(offset + minOf(it + PIECE_SIZE, size) - 1) }
 
-    /** One file: its chunks (gen 2) or byte ranges (gen 1), in order, to `<name>.part`,
-     *  checked, then renamed. Four pieces in flight. */
-    private suspend fun fetchFile(file: FileEntry, target: File, gameID: String, generation: Int, endpoints: List<Endpoint>,
+    /** The pieces of a `.part` already written: how many whole pieces its length holds, given each
+     *  piece's raw size in order; a length between two pieces' ends counts only the whole ones. */
+    fun whole(length: Long, raw: List<Long>): Pair<Int, Long> {
+        var n = 0; var acc = 0L
+        while (n < raw.size && acc + raw[n] <= length) { acc += raw[n]; n++ }
+        return n to acc
+    }
+
+    /** A piece damaged this many times running is the end of the fetch (GOG's copy is bad). */
+    const val DAMAGED_ALLOWED = 5
+
+    /** One file: its chunks (gen 2) or byte ranges (gen 1), in order, to `<name>.part`, checked,
+     *  then renamed. Four pieces in flight. A `.part` from before is carried on from its last whole
+     *  piece (read once to rebuild its md5). A file whose md5 fails is fetched once more from
+     *  nothing; twice is the honest end. */
+    private suspend fun fetchFile(file: FileEntry, target: File, gameID: String, generation: Int, links: Links,
                                   progress: suspend (Long) -> Unit) {
         target.parentFile?.mkdirs()
         val part = File(target.path + ".part")
-        part.delete()
-        val hasher = MessageDigest.getInstance("MD5")
-        data class Piece(val sub: String, val range: LongRange?, val chunk: Chunk?, val bytes: Long)
+        data class Piece(val sub: String, val range: LongRange?, val chunk: Chunk?, val bytes: Long, val raw: Long)
         val pieces = ArrayList<Piece>()
-        if (generation == 2) file.chunks.forEach { pieces += Piece(galaxyPath(it.compressedMd5), null, it, it.compressedSize) }
-        else ranges(file.size, file.offset).forEach { pieces += Piece("main.bin", it, null, it.last - it.first + 1) }
-        var written = 0L
-        FileOutputStream(part).use { out ->
-            for (batch in pieces.chunked(4)) {
-                val bodies = coroutineScope {
-                    batch.mapIndexed { n, p -> async { get(p.sub, p.range, Downloader.laneID(gameID, n + 1), endpoints) } }.awaitAll()
-                }
-                for ((p, body) in batch.zip(bodies)) {
-                    val raw = p.chunk?.let { open(body, it) } ?: body
-                    if (p.chunk == null && raw.size.toLong() != p.bytes) throw Problem("${file.path} didn't check out")
-                    out.write(raw); hasher.update(raw)
-                    written += p.bytes
-                }
-                progress(written)
+        if (generation == 2) file.chunks.forEach { pieces += Piece(galaxyPath(it.compressedMd5), null, it, it.compressedSize, it.size) }
+        else ranges(file.size, file.offset).forEach { pieces += Piece("main.bin", it, null, it.last - it.first + 1, it.last - it.first + 1) }
+        repeat(2) { attempt ->
+            val hasher = MessageDigest.getInstance("MD5")
+            val (index0, keep) = whole(part.length(), pieces.map { it.raw })
+            java.io.RandomAccessFile(part, "rw").use { it.setLength(keep) }
+            part.inputStream().use { input ->
+                val buf = ByteArray(8 shl 20)
+                while (true) { val n = input.read(buf); if (n < 0) break; hasher.update(buf, 0, n) }
             }
+            if (index0 > 0) Log.i("gog", "GOGContent: ${file.path} carried on from piece $index0 of ${pieces.size}")
+            var written = pieces.take(index0).sumOf { it.bytes }
+            progress(written)
+            FileOutputStream(part, true).use { out ->
+                for (batch in pieces.drop(index0).chunked(4)) {
+                    val bodies = coroutineScope {
+                        batch.mapIndexed { n, p -> async { get(p.sub, p.range, p.chunk, Downloader.laneID(gameID, n + 1), links, gameID) } }.awaitAll()
+                    }
+                    for ((p, raw) in batch.zip(bodies)) {
+                        out.write(raw); hasher.update(raw)
+                        written += p.bytes
+                    }
+                    out.fd.sync()
+                    progress(written)
+                }
+            }
+            val sum = hasher.digest().joinToString("") { "%02x".format(it) }
+            if (file.md5 != null && file.md5.lowercase() != sum) {
+                Log.w("gog", "GOGContent: ${file.path} didn't check out (try ${attempt + 1}): fetched again from nothing")
+                part.delete()
+                return@repeat
+            }
+            target.delete()
+            if (!part.renameTo(target)) throw IOException("couldn't keep ${file.path}")
+            return
         }
-        val sum = hasher.digest().joinToString("") { "%02x".format(it) }
-        if (file.md5 != null && file.md5.lowercase() != sum) { part.delete(); throw Problem("${file.path} didn't check out") }
-        target.delete()
-        if (!part.renameTo(target)) throw IOException("couldn't keep ${file.path}")
+        throw Installer.InstallError.DamagedDownload(Downloader.title(gameID))
     }
 
-    /** One piece through the Downloader, from the best CDN, the next on failure; three tries. */
-    private suspend fun get(sub: String, range: LongRange?, lane: String, endpoints: List<Endpoint>): ByteArray {
-        var last: Exception = Problem("GOG didn't hand over a download link")
-        for (attempt in 0 until maxOf(3, endpoints.size)) {
+    /** One piece through the Downloader, asked until it comes and checks out (inflated, for a
+     *  chunk), for as long as the player hasn't stopped the install: across the CDNs, a fresh
+     *  secure link when every one of them refuses, a pause when the connection is the trouble. */
+    private suspend fun get(sub: String, range: LongRange?, chunk: Chunk?, lane: String, links: Links, gameID: String): ByteArray {
+        val b = Downloader.Backoff()
+        var attempt = 0; var refused = 0; var renewals = 0; var damaged = 0
+        while (true) {
+            Downloader.checkStopped(gameID)
+            val endpoints = links.current
             val e = endpoints[attempt % endpoints.size]
+            attempt++
             val headers = range?.let { mapOf("Range" to "bytes=${it.first}-${it.last}") } ?: emptyMap()
             try {
                 val f = Downloader.download(e.url(sub), lane, headers) { _, _ -> }
-                try { return f.readBytes() } finally { f.parentFile?.deleteRecursively() }
-            } catch (x: Exception) { last = x }
+                val body = try { f.readBytes() } finally { f.parentFile?.deleteRecursively() }
+                // A chunk checks out by its md5s (before and after inflating), a range by its length.
+                if (chunk != null) runCatching { open(body, chunk) }.getOrNull()?.let { return it }
+                if (chunk == null && range != null && body.size.toLong() == range.last - range.first + 1) return body
+                damaged++
+                Log.w("gog", "GOGContent: a piece of $gameID arrived damaged ($damaged)")
+                if (damaged >= DAMAGED_ALLOWED) throw Installer.InstallError.DamagedDownload(Downloader.title(gameID))
+            } catch (x: Downloader.StatusError) {
+                if (x.code !in listOf(401, 403, 404, 410)) { if (Downloader.passing(x)) { Downloader.pause(b, gameID); continue } else throw x }
+                // This CDN won't: the next. When none will, the link is old: a fresh one.
+                refused++
+                if (refused >= endpoints.size) {
+                    refused = 0; renewals++
+                    Log.i("gog", "GOGContent: every CDN refused a piece of $gameID (${x.code}): a fresh secure link ($renewals)")
+                    if (renewals > Downloader.REFUSALS_ALLOWED) throw Installer.InstallError.NotHandedOver(Downloader.title(gameID))
+                    if (!links.renew()) Downloader.pause(b, gameID)
+                }
+            } catch (x: Throwable) {
+                if (!Downloader.passing(x)) throw x
+                Downloader.pause(b, gameID)
+            }
         }
-        throw last
     }
 }

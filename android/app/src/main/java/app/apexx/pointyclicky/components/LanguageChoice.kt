@@ -23,8 +23,8 @@ import app.apexx.pointyclicky.services.GOGAccount
 // the dialog behind it. Shown only where there is a choice: before a GOG install when GOG has the
 // game in more than one language, and under Your version when the copy here holds more than one,
 // or GOG has another. A choice made there is that game's alone. The language games come in unless
-// one is chosen is Setup's "Game language" (PreferredLanguageDialog; your GOG games' list
-// says it per game, and opens both). Names are in their own language (GameLanguage).
+// one is chosen is Setup's "Game language" (PreferredLanguageDialog, from Setup). Names are in
+// their own language (GameLanguage).
 
 /** "Language: Deutsch", with a chevron: opens the choice. */
 @Composable

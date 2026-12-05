@@ -73,6 +73,8 @@ PATCHES=(
   ios7_video.h.patch
   ios7_video.mm.patch
   log_ceiling.patch
+  lure_adlib_volume.patch
+  lure_npc_blocked_exit.patch
   module.mk.patch
   mt32_lcd_off.patch
   pt_state.patch

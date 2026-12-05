@@ -54,7 +54,7 @@ struct GOGGuide: View {
                 }
             }
         }
-        .overlay { if signingIn { GOGFlow(step: .signIn, backAfterSignIn: true) { signingIn = false } } }
+        .overlay { if signingIn { GOGFlow { signingIn = false } } }
         .task {
             if gog.connected { _ = await gog.pick(for: game) }     // does GOG have a file we can open?
             var tick = 0

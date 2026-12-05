@@ -39,9 +39,9 @@ object PlatformWords {
      *  iOS: "This iPhone couldn't vouch for the app, and no PointyClicky+ came with the question. Try Restore purchases." */
     const val NO_PROOF_NO_PLUS_SENT = "This phone couldn't prove the app is genuine, and no PointyClicky+ came with the question. $TRY_CHECK_STORE"
 
-    /** Under Add's Check a folder: what it takes, and where from.
-     *  iOS: "A folder, a zip, a GOG installer or a disc image, from Files." */
-    const val CHECK_A_FOLDER_NOTE = "A folder, a zip, a GOG installer or a disc image, from your files."
+    /** Under Add's Check a folder: what it takes, and where from (through the copy editor, 5 Dec 2026).
+     *  iOS: "A folder, a zip, a disc image or an offline installer, from the Files app. Steam folders and whole ScummVM collections work too." (`AddGamesView.filesCaption`) */
+    const val CHECK_A_FOLDER_NOTE = "A folder, a zip, a disc image or an offline installer, from your files. Steam folders and whole ScummVM collections work too."
 
     // MARK: Google Play, where iOS names the App Store
 
@@ -107,16 +107,4 @@ object PlatformWords {
     const val DOWNLOADING_NOTHING = "PointyClicky"
     /** The text before the first caption. */
     const val DOWNLOADING = "Downloading…"
-
-    // A download on Android 12-13 lasts only while the app is open
-    // (Twin's mapping: no foreground service), so leaving mid-download stops it. Said on the
-    // return (DownloadKeeper). Through the copy editor, 27 Nov 2026 (android/PLATFORM-WORDS.md).
-
-    /** One game stopped because the player left the app. */
-    fun leftMidDownload(title: String) =
-        "$title stopped downloading when you left PointyClicky. None of it was kept. Try again, and keep the app open until it's finished."
-
-    /** Two or more games stopped because the player left the app. */
-    const val LEFT_MID_DOWNLOADS =
-        "Your downloads stopped when you left PointyClicky. None of them were kept. Try again, and keep the app open until they're finished."
 }

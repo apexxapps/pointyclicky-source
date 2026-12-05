@@ -378,9 +378,6 @@ object GOGAccount {
     fun offersInstall(game: Game): Boolean =
         canInstall(game) || (connected && held(game)?.let { it.id != game.gogID } == true)
 
-    /** The owned games that could come in from GOG now. */
-    fun waiting(library: Library): List<Game> = ownedGames.filter { !library.isOnDevice(it) && canInstall(it) }
-
     val installers = listOf("mac", "linux", "windows")
 
     /** The game list's `gog_files`, in order: "mac", "linux" and "windows" are GOG's installers
@@ -444,6 +441,15 @@ object GOGAccount {
     /** Downloads and installs a game the player owns. Every way it can end is said here, unless
      *  the caller has its own next step (`quietIfNoFile`). */
     suspend fun install(game: Game, library: Library, quietIfNoFile: Boolean = false): GOGInstallOutcome {
+        if (Installs.stage[game.id] != null) return GOGInstallOutcome.Failed   // already on its way
+        Installs.stage[game.id] = Installs.Stage.Downloading(0.0)
+        if (!fake) Installer.begin(game.id)     // every way out below ends with Installer.finish (here, or in GOGContent / Installer.download)
+        // Every question to GOG on the way is asked until the connection lets it through, for as
+        // long as the player hasn't stopped it (Downloader.patiently): a blip is never "GOG has no download".
+        return withContext(Downloader.Installing(game.id)) { installing(game, library, quietIfNoFile) }
+    }
+
+    private suspend fun installing(game: Game, library: Library, quietIfNoFile: Boolean): GOGInstallOutcome {
         // The language to ask GOG for: the one chosen for this game, or Setup's preferred one
         // where GOG has the game in it (GOG says which it has: measure). English otherwise.
         if (offered[game.id] == null) measure(game)
@@ -467,11 +473,10 @@ object GOGAccount {
     /** The install itself. A split Windows installer's .bin parts come down first, each into its
      *  own Arrived folder ("<game>~part1" …), where the importer finds them with the setup .exe. */
     private suspend fun fetch(game: Game, library: Library, language: GameLanguage): GOGInstallOutcome {
-        if (Installs.stage[game.id] != null) return GOGInstallOutcome.Failed   // already on its way
-        Installs.stage[game.id] = Installs.Stage.Downloading(0.0)
         Installer.expect(InstallOrigin(InstallOrigin.Route.Gog, language = language.code), game.id)     // Your version: this copy came from GOG
         if (fake) return fakeInstall(game)
-        Installer.begin(game.id)
+        // Carried on at the next launch if the app ends before this does (Installer.carryOn).
+        Installer.record(game.id, Installer.Job(Installer.Job.Route.Gog, language.code))
         // Only the files the game plays, fetched one by one from GOG's content system (GOGContent),
         // when the game list says which and GOG's build has them; otherwise, and for games whose
         // files are a goodie, the installer. All of it from the product the account holds
@@ -492,47 +497,62 @@ object GOGAccount {
         else if (language != GameLanguage.english)
             Installer.expect(InstallOrigin(InstallOrigin.Route.Gog, language = GameLanguage.english.code), game.id)   // GOG has no such installer: English
         measured(game, pick.bytes)
+        val factor = Installer.unpackFactor(if (pick.name == "Mac installer") "pkg" else "exe")
         var fetched = 0L
         for ((n, part) in pick.parts.withIndex()) {
-            val link = runCatching { getJSON(part).getString("downlink") }.getOrNull()
-            if (link == null || !opensHere(link)) {
-                Installer.finish(game.id, Installer.End.Failed(Installer.Said("GOG didn't hand over ${game.shortTitle}. Try again."))); return GOGInstallOutcome.Failed
+            val link = link(part)
+            if (link == null || !opensHere(link.downlink)) {
+                Installer.finish(game.id, Installer.End.Failed(Installer.InstallError.NotHandedOver(game.shortTitle))); return GOGInstallOutcome.Failed
             }
             val total = maxOf(pick.bytes, 1); val before = fetched
             try {
-                val file = Downloader.download(link, Downloader.partID(game.id, n + 1)) { written, _ ->
-                    kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch { Installs.stage[game.id] = Installs.Stage.Downloading((before + written).toDouble() / total) }
+                // Each part carries on from what was kept of it, and a part that came whole before is handed straight back.
+                val file = Downloader.download(fetch(Downloader.partID(game.id, n + 1), part, link) { size -> maxOf(0, pick.bytes - before - size) + (pick.bytes * factor).toLong() }) { written, _ ->
+                    kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+                        Installs.downloading(game.id, (before + written).toDouble() / total)
+                    }
                 }
                 fetched += file.length()
             } catch (e: Throwable) {        // an install always ends
-                Installer.finish(game.id, Installer.End.Failed(e)); return GOGInstallOutcome.Failed     // the parts that came down go with it (Downloader.clear)
+                Installer.finish(game.id, Installer.End.Failed(e)); return GOGInstallOutcome.Failed     // Installer.finish decides whether the parts are kept
             }
         }
-        val link = runCatching { getJSON(pick.downlink).getString("downlink") }.getOrNull()
-            ?: run { Installer.finish(game.id, Installer.End.Failed(Installer.Said("GOG didn't hand over ${game.shortTitle}. Try again."))); return GOGInstallOutcome.Failed }
-        if (!opensHere(link)) {
+        val link = link(pick.downlink)
+            ?: run { Installer.finish(game.id, Installer.End.Failed(Installer.InstallError.NotHandedOver(game.shortTitle))); return GOGInstallOutcome.Failed }
+        if (!opensHere(link.downlink)) {
             files[from.id] = null
             return if (Installer.finish(game.id, Installer.End.Quiet)) GOGInstallOutcome.Failed else GOGInstallOutcome.NoFile
         }
         // The setup file's bar carries on from the parts; Installer.download ends the install.
-        Installer.download(game, link, pick.bytes, fetched, emptyMap(), library)
+        val before = fetched
+        Installer.download(game, fetch(game.id, pick.downlink, link) { size -> maxOf(0, pick.bytes - before - size) + (pick.bytes * factor).toLong() },
+            pick.bytes, fetched, library)
         return if (library.isOnDevice(game)) GOGInstallOutcome.Installed else GOGInstallOutcome.Failed
     }
 
-    /** Installing the ticked games one after another (the GOG sheet's Install). */
-    var installingAll by mutableStateOf(false); private set
+    /** GOG's answer to a file's authorised link: the real link (signed, good for a day) and where its
+     *  checksum file is (an installer's; a goodie's has none). */
+    data class Link(val downlink: String, val checksum: String?)
 
-    suspend fun install(games: List<Game>, library: Library) {
-        if (installingAll) return
-        installingAll = true
-        try {
-            for (game in games) {
-                if (library.isOnDevice(game)) continue
-                if (pick(game) == null) continue
-                install(game, library)
-            }
-        } finally { installingAll = false }
+    /** The link for one of GOG's files, asked (patiently, during an install) until GOG answers. */
+    private suspend fun link(downlink: String): Link? = runCatching {
+        val j = getJSON(downlink)
+        Link(j.getString("downlink"), j.optString("checksum").takeIf { it.isNotEmpty() })
+    }.getOrNull()
+
+    /** One of GOG's files as the Downloader fetches it: a fresh link whenever the old one is refused,
+     *  and the whole file's md5 from GOG's checksum file where it has one. */
+    private suspend fun fetch(id: String, downlink: String, link: Link, room: (Long) -> Long): Downloader.Fetch {
+        val md5 = link.checksum?.let { c ->
+            runCatching { Downloader.patiently(Downloader.game(id)) { http(c, null) } }.getOrNull()
+                ?.takeIf { it.first == 200 }?.let { md5FromChecksum(String(it.second)) }
+        }
+        return Downloader.Fetch(id, link.downlink, renew = { link(downlink)?.downlink }, md5 = md5, room = room)
     }
+
+    /** The whole file's md5 in GOG's checksum file (`<file name=… md5="…" chunks=…>`). */
+    fun md5FromChecksum(xml: String): String? =
+        Regex("<file[^>]*>").find(xml)?.value?.let { Regex("md5=\"([0-9a-fA-F]{32})\"").find(it)?.groupValues?.get(1)?.lowercase() }
 
     /** `-gog-fake`: a download that climbs to 40% and stays there, for screenshots. */
     private suspend fun fakeInstall(game: Game): GOGInstallOutcome {
@@ -545,24 +565,38 @@ object GOGAccount {
 
     /** A content-system secure link (GOGContent): signed, refreshed once if stale. */
     suspend fun secureLink(url: String): ByteArray {
-        if (fake) throw IOException("not signed in")
-        val t = freshTokens() ?: throw IOException("not signed in")
+        Downloader.installing()?.let { game -> return Downloader.patiently(game) { secureLinkOnce(url) } }
+        return secureLinkOnce(url)
+    }
+
+    private suspend fun secureLinkOnce(url: String): ByteArray {
+        if (fake) throw Downloader.SignedOut()
+        val t = freshTokens() ?: throw signedOut()
         var r = http(url, t.access)
         if (r.first == 401) freshTokens(force = true)?.let { r = http(url, it.access) }
-        if (r.first != 200) throw IOException("GOG answered ${r.first}")
+        if (r.first != 200) throw Downloader.StatusError(r.first)
         return r.second
     }
 
     /** A GET, signed with the access token (refreshed when due, and once more if GOG says it's
-     *  stale), as JSON. */
+     *  stale), as JSON. During an install, asked until the connection lets it through. */
     private suspend fun getJSON(url: String, auth: Boolean = true): JSONObject {
+        Downloader.installing()?.let { game -> return Downloader.patiently(game) { getJSONOnce(url, auth) } }
+        return getJSONOnce(url, auth)
+    }
+
+    private suspend fun getJSONOnce(url: String, auth: Boolean): JSONObject {
         var token: String? = null
-        if (auth) token = (freshTokens() ?: throw IOException("not signed in")).access
+        if (auth) token = (freshTokens() ?: throw signedOut()).access
         var r = http(url, token)
         if (auth && r.first == 401) freshTokens(force = true)?.let { r = http(url, it.access) }
-        if (r.first != 200) throw IOException("GOG answered ${r.first}")
+        if (r.first != 200) throw Downloader.StatusError(r.first)
         return JSONObject(String(r.second))
     }
+
+    /** No tokens to sign with: signed out (or a borrowed reply that's run out), which waiting won't
+     *  change; or still signed in with a refresh that didn't get through, which it may. */
+    private fun signedOut(): IOException = if (tokens == null || borrowed) Downloader.SignedOut() else java.net.ConnectException("token refresh didn't get through")
 
     private suspend fun http(url: String, bearer: String?): Pair<Int, ByteArray> = withContext(Dispatchers.IO) {
         val c = URL(url).openConnection() as HttpURLConnection

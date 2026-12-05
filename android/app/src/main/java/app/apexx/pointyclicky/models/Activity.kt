@@ -61,6 +61,13 @@ object Installs {
     /** Everything coming in, as one fill for the Library tab's arrow. Null when nothing is coming in. */
     val total: Double? get() = if (stage.isEmpty()) null else stage.values.sumOf { it.bar } / stage.size
 
+    /** A download's progress, `fraction` of the whole: the bar moves only while the install is still
+     *  downloading (or waiting for its connection), so a late callback never overwrites Unpacking or
+     *  brings back a bar that has ended. Every download's progress comes through here. */
+    fun downloading(id: String, fraction: Double) {
+        if (stage[id]?.isDownloading == true) stage[id] = Stage.Downloading(fraction)
+    }
+
     /** The games arriving for the first time, which the Library shows before they're in. */
     fun arriving(library: Library): List<Game> = stage.keys.sorted().mapNotNull(Catalog::game).filter { isArriving(it, library) }
     fun isArriving(game: Game, library: Library): Boolean {
@@ -75,6 +82,8 @@ object Installs {
     private val heard = HashMap<String, Pair<Double, Instant>>()
     /** The phone has no way out to the internet (Twin's mapping: NWPathMonitor → ConnectivityManager). */
     @Volatile private var offline = false
+    /** The phone has a way out (Downloader waits for it). */
+    val online: Boolean get() = !offline
     private var started = false
 
     fun start(context: Context) {

@@ -13,5 +13,7 @@
 # shaders / TinyGL; stark also needs FreeType and bink) for Blade Runner, Grim
 # Fandango and The Longest Journey. grim's monkey4 (Escape from Monkey Island)
 # is off.
-ENGINES=${ENGINES:-sky,scumm,scumm_7_8,agos,agos2,tinsel,queen,drascula,dreamweb,sword1,sword2,sci,sci32,gob,kyra,mohawk,myst,mystme,cruise,tucker,saga,tony,groovie,bladerunner,grim,stark}
+# 4 Dec 2026: lure for Lure of the Temptress, the third free game (lure.dat in
+# ScummVMKit/data).
+ENGINES=${ENGINES:-sky,scumm,scumm_7_8,agos,agos2,tinsel,queen,drascula,dreamweb,sword1,sword2,sci,sci32,gob,kyra,mohawk,myst,mystme,cruise,tucker,saga,tony,groovie,bladerunner,grim,stark,lure}
 UNUSED=riven,cstime,lol,eob,ihnm,groovie2,monkey4

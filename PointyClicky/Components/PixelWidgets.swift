@@ -354,6 +354,38 @@ struct PixelTabs<T: Hashable>: View {
     }
 }
 
+/// A row of small filters over a list (Add › All games: All · Free · Your GOG;
+/// 4 Dec 2026). Lighter than the tabs above it, so it reads as a way of
+/// looking at the same list, not another page: each word in a notched box, the
+/// picked one raised with a light edge, the others muted on the dark edge colour.
+struct PixelFilter<T: Hashable>: View {
+    @Environment(\.px) private var px
+    @Environment(\.theme) private var theme
+    let items: [(T, String)]
+    @Binding var selection: T
+
+    var body: some View {
+        HStack(spacing: px * Space.gap) {
+            ForEach(items, id: \.0) { item in
+                let on = item.0 == selection
+                Button {
+                    if !on { Sfx.play(.tap); selection = item.0 }
+                } label: {
+                    PixelText(item.1.uppercased(), face: .small, color: on ? theme.cream : theme.muted)
+                        .padding(.horizontal, px * Space.header)
+                        .padding(.vertical, px * Space.row)
+                        .background(NotchedRect(notch: px).fill(on ? theme.raised : theme.edgeDark))
+                        .overlay(NotchedRect(notch: px).stroke(on ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
 /// A tab: notched at the top two corners, square and open at the bottom.
 struct TabShape: Shape {
     var notch: CGFloat

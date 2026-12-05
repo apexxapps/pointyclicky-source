@@ -47,6 +47,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextAlign
 import app.apexx.pointyclicky.app.Shot
 import app.apexx.pointyclicky.design.Edges
@@ -284,6 +287,33 @@ fun <T> PixelTabs(items: List<Pair<T, String>>, selection: T, onSelect: (T) -> U
             ) {
                 PixelText(title.uppercase(), face = PixelFace.Small, color = if (on) theme.cream else theme.muted, maxLines = 1, softWrap = false)
                 if (star == key) GoldStar(GoldStar.Size.Small)
+            }
+        }
+    }
+}
+
+/** A row of small filters over a list (Add › Games: All · Hall of Fame · Free · Your GOG; Simon,
+ *  4 Dec 2026). Lighter than the tabs above it, so it reads as a way of looking at the same list,
+ *  not another page: each word in a notched box, the picked one raised with a light edge, the
+ *  others muted on the dark edge colour. */
+@Composable
+fun <T> PixelFilter(items: List<Pair<T, String>>, selection: T, onSelect: (T) -> Unit) {
+    val px = LocalPx.current; val theme = LocalTheme.current
+    SelectionFeel(selection)
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(ui(Space.gap)), Alignment.CenterVertically) {
+        for ((key, title) in items) {
+            val on = key == selection
+            Box(
+                Modifier
+                    .drawBehind {
+                        pixelFill(NotchedRect.path(size, px), if (on) theme.raised else theme.edgeDark)
+                        pixelOutline(NotchedRect.path(Size(size.width - px, size.height - px), px, Offset(px / 2, px / 2)), if (on) theme.edgeLight else theme.raised, px) // iOS pads it
+                    }
+                    .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { if (!on) { Sfx.play(Sfx.Tap); onSelect(key) } }
+                    .semantics { selected = on }
+                    .padding(horizontal = ui(Space.header), vertical = ui(Space.row)),
+            ) {
+                PixelText(title.uppercase(), face = PixelFace.Small, color = if (on) theme.cream else theme.muted, maxLines = 1, softWrap = false)
             }
         }
     }

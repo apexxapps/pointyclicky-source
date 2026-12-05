@@ -247,9 +247,10 @@ fun EmptyCard(title: String, message: String, button: String, action: () -> Unit
     }
 }
 
-/** A brand-new player's first choice: pick one of the two free classics to get started, or say no
+/** A brand-new player's first choice: pick one of the free classics to get started, or say no
  *  thanks. Getting it shows each step a game goes through (download, unpack, recognise), so the
- *  first minute is a demo of the app. */
+ *  first minute is a demo of the app. Then it says the others are free any time in All games
+ *  (Lure of the Temptress, the third since 4 Dec 2026, isn't on the Hall of Fame wall). */
 @Composable
 fun FreeGamesCard(games: List<Game>, play: (Game) -> Unit, bringMore: () -> Unit) {
     val theme = LocalTheme.current; val library = LocalLibrary.current
@@ -264,12 +265,12 @@ fun FreeGamesCard(games: List<Game>, play: (Game) -> Unit, bringMore: () -> Unit
                 Box(Modifier.pixelShadow(depth = 2f)) { PixelImage(picked.cover) }
                 PixelVStack(alignment = Alignment.Start, spacing = Space.row) {
                     PixelText(picked.title, color = theme.cream)
-                    val other = games.firstOrNull { it.id != picked.id }
+                    val others = freeOthersLine(games.filter { it.id != picked.id })
                     if (Installs.stage[picked.id] != null) {
                         InstallBar(picked)
                         PixelText("This is how every game you bring arrives.", face = PixelFace.Small, color = theme.muted)
-                    } else if (ready && other != null) {
-                        PixelText("${other.title} is free too, whenever you want it: it's in the Hall of Fame, under Add.", face = PixelFace.Small, color = theme.muted)
+                    } else if (ready && others != null) {
+                        PixelText(others, face = PixelFace.Small, color = theme.muted)
                     }
                 }
             }
@@ -279,7 +280,7 @@ fun FreeGamesCard(games: List<Game>, play: (Game) -> Unit, bringMore: () -> Unit
             }
         } else {
             PixelText("PICK ONE TO GET STARTED", face = PixelFace.Display, color = theme.cream)
-            PixelText("Two classics, free from their makers. Tap one and it's yours.", color = theme.muted)
+            PixelText(freePickLine(games.size), color = theme.muted)
             // The same tiles as the Library and the Hall of Fame, side by side in the middle.
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 PixelHStack(alignment = Alignment.Top, spacing = Space.screen) {
@@ -295,4 +296,16 @@ fun FreeGamesCard(games: List<Game>, play: (Game) -> Unit, bringMore: () -> Unit
             PixelButton("No thanks, I've got my own games", style = PixelButtonStyle.Ghost, fullWidth = true) { Installer.endWelcome(); bringMore() }
         }
     }
+}
+
+// The words (through the copy editor, 4 Dec 2026).
+private val countedClassics = listOf("No classics", "One classic", "Two classics", "Three classics", "Four classics", "Five classics")
+fun freePickLine(count: Int): String =
+    "${countedClassics[minOf(count, countedClassics.size - 1)]}, free from their makers. Tap one and it's yours."
+/** The free games not picked, said once the picked one is ready. */
+fun freeOthersLine(others: List<Game>): String? = when (others.size) {
+    0 -> null
+    1 -> "${others[0].title} is free too. It's in All games, under Add, whenever you want it."
+    else -> others.dropLast(1).joinToString(", ") { it.title } + " and " + others.last().title +
+        " are free too. They're in All games, under Add, whenever you want them."
 }

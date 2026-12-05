@@ -71,7 +71,7 @@ struct FoundList: View {
     /// The list and its Install, as one choice (TickList in the content, TickFooter below).
     private var choice: TickChoice {
         TickChoice(rows: items.map(row), ticked: $ticked, busy: importing,
-                   busyLabel: fetchingName.map { "Fetching \($0)…" } ?? stage?.caption() ?? "Installing…", sizeWords: .install, install: importTicked)
+                   busyLabel: fetchingName.map { "Fetching \($0)…" } ?? stage?.caption() ?? "Installing…", install: importTicked)
     }
 
     // MARK: Rows
@@ -87,7 +87,7 @@ struct FoundList: View {
         return .ready
     }
 
-    /// One file in the tick-list, in our words; a game already here says Installed, as on the GOG sheet.
+    /// One file in the tick-list, in our words; a game already here says Installed.
     private func row(_ c: Downloads.Candidate) -> TickRow {
         let st = status(c)
         let name = c.game?.shortTitle ?? c.name

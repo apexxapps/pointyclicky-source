@@ -2,7 +2,7 @@
 import SwiftUI
 
 /// The one text field in the app (the code in Setup, the review sheet's note and email,
-/// All games' search): the reading face on the grid, in a raised panel. A note
+/// All games' search): the reading face on the grid, in a sunk panel. A note
 /// (`lines`) grows over a few lines and keeps the keyboard's corrections.
 struct PixelTextField: View {
     @Environment(\.px) private var px
@@ -19,9 +19,28 @@ struct PixelTextField: View {
     var prompt: String? = nil
     /// The screen's hold on the keyboard, where it needs to raise or drop it.
     var focus: FocusState<Bool>.Binding? = nil
+    /// A search: the magnifier at its start.
+    var search = false
 
     var body: some View {
-        field
+        // An input sits into the screen, not out of it (5 Dec 2026): the ink, the bevel reversed.
+        PixelHStack(spacing: Space.gap) {
+            if search { PixelIcon("search", color: theme.muted) }
+            field
+        }
+            // A one-line field with something in it can be emptied in one tap (5 Dec 2026): a
+            // small X laid over the field's end, so the box never grows; its touch wider than it.
+            .pad(.trailing, clearable ? Space.screen : 0)
+            .overlay(alignment: .trailing) {
+                if clearable {
+                    PixelIcon("clear", color: theme.muted)
+                        .contentShape(Rectangle().inset(by: -Space.row))
+                        .onTapGesture { text = "" }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Clear")
+                        .accessibilityAddTraits(.isButton)
+                }
+            }
             .lineLimit(lines ?? 1...1)
             .font(.pixel(.ui, pointsPerPixel: px, displayScale: displayScale))
             .foregroundStyle(theme.cream)
@@ -30,9 +49,11 @@ struct PixelTextField: View {
             .keyboardType(email ? .emailAddress : .default)
             .textContentType(email ? .emailAddress : nil)
             .pad(Space.row)
-            .pixelPanel(fill: theme.raised)
+            .pixelPanel(fill: theme.ink, pressed: true)
             .onSubmit(onSubmit)
     }
+
+    private var clearable: Bool { lines == nil && !text.isEmpty }
 
     @ViewBuilder
     private var field: some View {

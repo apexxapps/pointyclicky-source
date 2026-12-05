@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Process
 import android.os.StatFs
 import android.util.Log
+import app.apexx.pointyclicky.app.AppWork
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.app.PlatformWords
 import app.apexx.pointyclicky.models.Catalog
@@ -56,12 +57,19 @@ object Installer {
         class OtherDiscs(g: String, n: Int) : InstallError("$g comes on $n discs, and PointyClicky needs them all. Nothing was added. Try again and pick the files from every disc in one go. Each .cue goes with its .bin.")
         /** In place, but ScummVM's own detection doesn't recognise the copy, so it could never start (verified). */
         class NotPlayable(g: String) : InstallError("PointyClicky found $g, but not every file it needs to play it. It wasn't added. Try again with the game's complete files.")
+        /** GOG kept refusing the download (fresh links and all), or the account has gone: what came down is kept. */
+        class NotHandedOver(g: String) : InstallError("GOG didn't hand over $g. Try again.")
+        /** The finished download failed its check twice (Downloader): thrown away, never installed. */
+        class DamagedDownload(g: String) : InstallError("$g arrived damaged twice, so it wasn't installed. Try again.")
     }
 
     // MARK: Free games, installed for you
 
-    /** The free games: Beneath a Steel Sky and Flight of the Amazon Queen. Never downloaded
-     *  without a tap (8 Nov 2026): a new player's Home offers a pick of one. */
+    /** The free games: Beneath a Steel Sky, Flight of the Amazon Queen (Lure of the Temptress
+     *  waits: below). Never downloaded without a tap (8 Nov 2026): a new player's Home offers
+     *  a pick of one. Each stays free on All games (Steel Sky and Amazon Queen on the Hall of Fame
+     *  wall too). Lure is held back until its walkthrough is done (5 Dec 2026: no new game
+     *  without one); its required files and readme stay, ready for its release. */
     val freeOffer = listOf("sky", "queen")
     private const val WELCOME_KEY = "freePickDone"
     private var welcomeUsed = false
@@ -88,23 +96,36 @@ object Installer {
 
     /** "Free download" on a game's page. */
     suspend fun download(game: Game, library: Library) {
-        val src = game.source as? GameSource.Freeware ?: return
+        val src = game.source as? GameSource.Freeware ?: run {
+            // No longer free (withdrawn or held back) after a launch's carry-on: its job is forgotten,
+            // so what it kept goes with the 14-day sweep instead of being carried on for ever.
+            if (jobs()[game.id]?.route == Job.Route.Free) forgetJob(game.id)
+            return
+        }
+        if (Installs.stage[game.id] != null) return       // already on its way (a tap and a launch's carry-on)
         expect(InstallOrigin(InstallOrigin.Route.Free), game.id)
-        download(game, src.url, src.bytes, 0, emptyMap(), library)
+        record(game.id, Job(Job.Route.Free))
+        download(game, hosted(game, src.url), src.bytes, 0, library)
+    }
+
+    /** A game from our own server (a free one, the private collection's): its ETag is the file's
+     *  md5 (R2's, for a file uploaded whole), checked before it's unpacked. */
+    fun hosted(game: Game, url: String, headers: Map<String, String> = emptyMap()): Downloader.Fetch {
+        val ext = url.substringAfterLast('/').substringAfterLast('.', "zip").lowercase()
+        return Downloader.Fetch(game.id, url, headers, md5InETag = true, room = { (it * unpackFactor(ext)).toLong() })
     }
 
     /** The same path for any archive of a known game: the free ones from our storage, a granted
-     *  extra with its password in a header. `already`: bytes of the same download fetched before
-     *  this file (a split installer's parts), with `expected` the whole. */
-    suspend fun download(game: Game, url: String, expected: Long = 0, already: Long = 0,
-                         headers: Map<String, String> = emptyMap(), library: Library) {
+     *  extra with its password in a header, GOG's installer. `already`: bytes of the same download
+     *  fetched before this file (a split installer's parts), with `expected` the whole. */
+    suspend fun download(game: Game, fetch: Downloader.Fetch, expected: Long = 0, already: Long = 0, library: Library) {
         begin(game.id)
         val start = if (expected > 0) already.toDouble() / expected else 0.0
         Installs.stage[game.id] = Installs.Stage.Downloading(start)
         try {
-            val file = Downloader.download(url, game.id, headers) { written, total ->
+            val file = Downloader.download(fetch) { written, total ->
                 val size = already + if (total > 0) total else maxOf(expected - already, 1)
-                main { if (Installs.stage[game.id]?.isDownloading == true) Installs.stage[game.id] = Installs.Stage.Downloading((already + written).toDouble() / size) }
+                main { Installs.downloading(game.id, (already + written).toDouble() / size) }
             }
             fileDownload(file, game.id, library)
             finish(game.id, End.Installed)
@@ -153,14 +174,25 @@ object Installer {
         val game = Catalog.game(gameID)
         val stopped = Installs.end(gameID)
         DownloadKeeper.update()                             // the job that kept the process goes with the last download
-        val leftApp = DownloadKeeper.leftBehind(gameID)     // asked on every end, so none is left over
+        // Paused by the player leaving the app (31-33): nothing is said or deleted, and the job stays
+        // for the return to carry on (DownloadKeeper). Asked on every end, so none is left over.
+        if (DownloadKeeper.pausedBehind(gameID) && end !is End.Installed && !stopped) {
+            Log.i("PointyClicky", "install $gameID paused: the app was left")
+            // Back already (its transfer took a while to end): carried on now, not at the next launch.
+            if (DownloadKeeper.inFront) carryOn(Library.shared)
+            return false
+        }
+        forgetJob(gameID)               // ended, however: nothing carries it on at the next launch
         if (end is End.Installed) {
             Sfx.play(Sfx.Download)
             Toast.ready(gameID, game?.title ?: "Your game")
             return false
         }
         forgetExpected(gameID)          // the next copy of the game is from files again
-        Downloader.clear(gameID)        // nothing of a download that didn't become the game is kept (a split installer's parts too)
+        // What came down is kept for the next tap where that tap can carry on from it (no room, GOG
+        // refusing, the connection); a stop, a damaged file, or a file that came whole and didn't make
+        // the game (whose next try needs it fetched again) take it all (docs/DOWNLOADS.md).
+        if (stopped || !keepsDownload(end)) Downloader.clear(gameID)
         // Every end that isn't "installed" says so in the log, so none is silent (Twin's download row).
         Log.w("PointyClicky", "install $gameID ended: " + when {
             stopped -> "stopped"
@@ -168,8 +200,6 @@ object Installer {
             else -> "quiet (the route said why)"
         })
         if (stopped) {
-            // Stopped by the player leaving the app (31-33): the return says why, once (DownloadKeeper).
-            if (leftApp) return true
             Toast.say("Stopped. ${game?.shortTitle ?: "The game"} wasn't installed.")
             return true
         }
@@ -202,6 +232,7 @@ object Installer {
         // A split Windows installer's .bin parts came down first, each in its own folder (GOGAccount).
         val partFolders = Downloader.partFolders(gameID)
         val parts = partFolders.flatMap { it.listFiles()?.toList() ?: emptyList() }
+        var placed = false
         try {
             Installs.stage[gameID] = Installs.Stage.Unpacking(0.0)
             // The one import path: off the screen's thread, free space checked, recognised by
@@ -212,9 +243,11 @@ object Installer {
                 if (Installs.stage[gameID] != null) Installs.stage[gameID] = s
             }
             absent(gameID, found, error)?.let { throw it }
+            placed = true
         } finally {
             filing -= gameID
-            Downloader.clear(gameID)        // the file's own folder (Arrived/<game>) and the parts
+            // In: the file's own folder (Arrived/<game>), the parts and what's in Partial go. Not in: `finish` decides.
+            if (placed) Downloader.clear(gameID)
         }
     }
 
@@ -370,9 +403,81 @@ object Installer {
     /** The private collection's copy of a game, recorded as such with the master the server
      *  names now (Extras), through the one download path. */
     suspend fun downloadPrivate(game: Game, library: Library) {
+        if (Installs.stage[game.id] != null) return       // already on its way
         expect(InstallOrigin(InstallOrigin.Route.PrivateCollection, Extras.master(game)?.version), game.id)
-        download(game, AppLinks.server.trimEnd('/') + "/" + Extras.url(game.id), headers = Extras.headers, library = library)
+        record(game.id, Job(Job.Route.PrivateCollection))
+        download(game, hosted(game, AppLinks.server.trimEnd('/') + "/" + Extras.url(game.id), Extras.headers), library = library)
     }
+
+    // MARK: Downloads carried on after the app ends (docs/DOWNLOADS.md)
+
+    /** An install under way, from its route's start to its one end (`finish`): the route it came
+     *  by and, from GOG, the language asked for. A launch carries on every one still here. */
+    data class Job(val route: Route, val language: String? = null) {
+        enum class Route(val code: String) { Free("free"), PrivateCollection("privateCollection"), Gog("gog") }
+    }
+    private const val JOBS_KEY = "downloadJobs"
+
+    fun jobs(): Map<String, Job> = runCatching {
+        val j = JSONObject(Prefs.string(JOBS_KEY) ?: "{}")
+        j.keys().asSequence().mapNotNull { id ->
+            val o = j.getJSONObject(id)
+            val route = Job.Route.entries.firstOrNull { it.code == o.optString("route") } ?: return@mapNotNull null
+            id to Job(route, if (o.isNull("language")) null else o.optString("language"))
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    fun record(gameID: String, job: Job) {
+        val j = runCatching { JSONObject(Prefs.string(JOBS_KEY) ?: "{}") }.getOrDefault(JSONObject())
+        j.put(gameID, JSONObject().put("route", job.route.code).put("language", job.language ?: JSONObject.NULL))
+        Prefs.set(JOBS_KEY, j.toString())
+    }
+
+    fun forgetJob(gameID: String) {
+        val j = runCatching { JSONObject(Prefs.string(JOBS_KEY) ?: "{}") }.getOrDefault(JSONObject())
+        if (!j.has(gameID)) return
+        j.remove(gameID); Prefs.set(JOBS_KEY, j.toString())
+    }
+
+    /** At launch (and on the return to an app left mid-download on 31-33): every download that
+     *  hadn't ended goes on by its own route, which finds what was kept. Not a copy being replaced
+     *  (an upgrade, another language): that waits for the player's tap (iOS's carryOn). */
+    fun carryOn(library: Library) {
+        for ((id, job) in jobs()) {
+            // A game gone from the list (withdrawn, or held back as coming) can't be installed: its
+            // job is forgotten, and what it kept goes with the 14-day sweep (Downloader.sweepAbandoned).
+            val game = Catalog.game(id) ?: run { forgetJob(id); null } ?: continue
+            if (Installs.stage[id] != null) continue
+            if (library.isOnDevice(game)) { forgetJob(id); continue }
+            Log.i("PointyClicky", "install: carrying on $id (${job.route.code})")
+            AppWork.launch("carry on $id") {
+                when (job.route) {
+                    Job.Route.Free -> download(game, library)
+                    Job.Route.PrivateCollection -> downloadPrivate(game, library)
+                    Job.Route.Gog -> {
+                        GameLanguage.of(job.language)?.let { GOGAccount.choose(it, game) }
+                        GOGAccount.install(game, library)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Whether an install's end leaves what came down for the next try: only where that try can
+     *  carry on from it (no room, GOG refusing, the connection). A stop, a damaged file, and a
+     *  whole file that didn't make the game take it all. */
+    fun keepsDownload(end: End): Boolean {
+        val e = (end as? End.Failed)?.error ?: return false
+        return when (e) {
+            is InstallError.NoSpace, is InstallError.NoRoom, is InstallError.NotHandedOver -> true
+            is Downloader.StatusError -> e.code != 404
+            else -> Downloader.passing(e)
+        }
+    }
+
+    /** How much room unpacking a file of each kind takes beyond the file, as a share of its size:
+     *  the one rule, for an import (`shortfall`) and a download's room (Downloader). */
+    fun unpackFactor(ext: String): Double = when (ext) { "pkg" -> 3.0; "zip" -> 2.2; "exe", "sh" -> 1.6; else -> 1.1 }
 
     /** The Longest Journey draws its text with fonts from its own Fonts folder; some installs
      *  leave it out. Said once, after the import (10 Nov 2026). */
@@ -650,7 +755,7 @@ object Installer {
      *  unpacks through a temporary file (about three times its size); a Windows or Linux one
      *  streams straight out (about half again). */
     private fun shortfall(size: Long, ext: String, moving: Boolean): Long? {
-        val factor = if (moving) 0.05 else when (ext) { "pkg" -> 3.0; "zip" -> 2.2; "exe", "sh" -> 1.6; else -> 1.1 }
+        val factor = if (moving) 0.05 else unpackFactor(ext)
         return noRoom((size * factor).toLong())?.let { it.first - it.second }
     }
 
@@ -678,6 +783,7 @@ object Installer {
      *  From ScummVM's own detection tables. */
     val required: Map<String, List<String>> = mapOf(
         "sky" to listOf("sky.dsk", "sky.dnr"), "queen" to listOf("queen.1|queen.1c"), "drascula" to listOf("packet.001"),
+        "lure" to listOf("disk2.vga", "disk3.vga", "disk4.vga"),
         // (Discworld for the PlayStation: index.dat where the PC has index, or the one archive its German and Japanese discs keep everything in.)
         "dreamweb" to listOf("dreamweb.r00"), "dw" to listOf("dw.scn|dw.gra|index.dat|discwld.lfd"), "dw2" to listOf("dw2.scn"),
         "sword1" to listOf("swordres.rif", "scripts.clu|scripts.clm", "text.clu|text.clm"), "sword2" to listOf("general.clu"),

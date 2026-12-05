@@ -379,10 +379,6 @@ final class GOGAccount {
         canInstall(game) || (connected && held(game).map { $0.id != game.gogID } == true)
     }
 
-    /// The owned games that could come in from GOG now: not on the phone, and
-    /// `canInstall`. Setup's "Your GOG games (N)" and the GOG sheet's tickable rows.
-    func waiting(in library: Library) -> [Game] { ownedGames.filter { !library.isOnDevice($0) && canInstall($0) } }
-
     /// GOG's product with its downloads, as much of it as we read.
     struct Product: Decodable {
         struct File: Decodable { let downlink: URL; let size: Int64? }
@@ -462,6 +458,15 @@ final class GOGAccount {
     /// watching Downloads).
     @discardableResult
     func install(_ game: Game, into library: Library, quietIfNoFile: Bool = false) async -> Outcome {
+        guard Installs.shared.stage[game.id] == nil else { return .failed }   // already on its way
+        Installs.shared.stage[game.id] = .downloading(0)
+        Installer.begin(game.id)       // every way out below ends with Installer.finish (here, or in GOGContent / Installer.download)
+        // Every question to GOG on the way is asked until the connection lets it through, for as
+        // long as the player hasn't stopped it (Downloader.patiently): a blip is never "GOG has no download".
+        return await Downloader.$installing.withValue(game.id) { await installing(game, into: library, quietIfNoFile: quietIfNoFile) }
+    }
+
+    private func installing(_ game: Game, into library: Library, quietIfNoFile: Bool) async -> Outcome {
         // The language to ask GOG for: the one chosen for this game, or Setup's preferred one
         // where GOG has the game in it (GOG says which it has: measure). English otherwise.
         if offered[game.id] == nil { await measure(game) }
@@ -488,13 +493,12 @@ final class GOGAccount {
     /// importer finds them when the setup .exe lands (after a relaunch too, if
     /// only the .exe was still to come: nothing asks for a missing part again).
     private func fetch(_ game: Game, into library: Library, language: GameLanguage) async -> Outcome {
-        guard Installs.shared.stage[game.id] == nil else { return .failed }   // already on its way
-        Installs.shared.stage[game.id] = .downloading(0)
         Installer.expect(InstallOrigin(route: .gog, language: language.code), for: game.id)     // Your version: this copy came from GOG
         #if DEBUG
         if fake { return await fakeInstall(game) }
         #endif
-        Installer.begin(game.id)       // every way out below ends with Installer.finish (here, or in GOGContent / Installer.download)
+        // Carried on at the next launch if the app ends before this does (Installer.carryOn).
+        Installer.record(game.id, Installer.Job(route: .gog, language: language.code))
         // Only the files the game plays, fetched one by one from GOG's content
         // system (GOGContent), when the game list says which and GOG's build has
         // them; otherwise, and for games whose files are a goodie, the installer.
@@ -516,24 +520,31 @@ final class GOGAccount {
             Installer.expect(InstallOrigin(route: .gog, language: GameLanguage.english.code), for: game.id)   // GOG has no such installer: English
         }
         measured(game, bytes: pick.bytes)
-        struct Link: Decodable { let downlink: URL }
+        let bytes = pick.bytes          // the size, fixed for the closures below (pick is a var)
+        let factor = Installer.unpackFactor(pick.name == "Mac installer" ? "pkg" : "exe")
         var fetched: Int64 = 0
+        /// Room for a file with `before` bytes of the download already here: the rest still to
+        /// come, and the unpack's share of the whole.
+        func room(after before: Int64) -> @Sendable (Int64) -> Int64 {
+            { size in max(0, bytes - before - size) + Int64(Double(bytes) * factor) }
+        }
         for (n, part) in pick.parts.enumerated() {
-            guard let link: Link = try? await get(part), Self.opensHere(link.downlink) else {
-                Installer.finish(game.id, .failed(Installer.Said("GOG didn't hand over \(game.shortTitle). Try again."))); return .failed
+            guard let link = await link(part), Self.opensHere(link.downlink) else {
+                Installer.finish(game.id, .failed(Installer.InstallError.notHandedOver(game.shortTitle))); return .failed
             }
             let id = game.id, total = max(pick.bytes, 1), before = fetched
             do {
-                let file = try await Downloader.shared.download(link.downlink, gameID: Downloader.partID(game.id, n + 1)) { written, _ in
-                    Task { @MainActor in Installs.shared.stage[id] = .downloading(Double(before + written) / Double(total)) }
+                // Each part carries on from what was kept of it, and a part that came whole before is handed straight back.
+                let file = try await Downloader.shared.download(fetch(Downloader.partID(game.id, n + 1), part, link, room: room(after: before))) { written, _ in
+                    Task { @MainActor in Installs.shared.downloading(id, Double(before + written) / Double(total)) }
                 }
-                fetched += (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+                fetched += Downloader.size(file)
             } catch {
-                Installer.finish(game.id, .failed(error)); return .failed       // the parts that came down go with it (Downloader.clear)
+                Installer.finish(game.id, .failed(error)); return .failed       // Installer.finish decides whether the parts are kept
             }
         }
-        guard let link: Link = try? await get(pick.downlink) else {
-            Installer.finish(game.id, .failed(Installer.Said("GOG didn't hand over \(game.shortTitle). Try again."))); return .failed
+        guard let link = await link(pick.downlink) else {
+            Installer.finish(game.id, .failed(Installer.InstallError.notHandedOver(game.shortTitle))); return .failed
         }
         guard Self.opensHere(link.downlink) else {
             files[from.id] = .some(nil)
@@ -541,24 +552,37 @@ final class GOGAccount {
         }
         // The setup file's bar carries on from the parts (it doesn't start again at nothing);
         // Installer.download ends the install, as every download does.
-        await Installer.download(game, from: link.downlink, expected: pick.bytes, already: fetched, into: library)
+        await Installer.download(game, fetch: fetch(game.id, pick.downlink, link, room: room(after: fetched)),
+                                 expected: pick.bytes, already: fetched, into: library)
         return library.isOnDevice(game) ? .installed : .failed
     }
 
-    /// Installing the ticked games one after another (the GOG sheet's Install).
-    private(set) var installingAll = false
+    /// GOG's answer to a file's authorised link: the real link (signed, good for a day) and
+    /// where its checksum file is (an installer's; a goodie's has none).
+    struct Link: Decodable { let downlink: URL; let checksum: String? }
 
-    /// The games the player ticked, one after another. A pack's installer (the
-    /// fallback when its game's own files can't be fetched) brings every game in
-    /// it, so each is checked again just before its turn (the `where`).
-    func install(_ games: [Game], into library: Library) async {
-        guard !installingAll else { return }
-        installingAll = true
-        defer { installingAll = false }
-        for game in games where !library.isOnDevice(game) {
-            if await pick(for: game) == nil { continue }
-            await install(game, into: library)
+    /// The link for one of GOG's files, asked (patiently, during an install) until GOG answers.
+    private func link(_ downlink: URL) async -> Link? { try? await get(downlink) }
+
+    /// One of GOG's files as the Downloader fetches it: a fresh link whenever the old one is
+    /// refused, and the whole file's md5 from GOG's checksum file where it has one.
+    private func fetch(_ id: String, _ downlink: URL, _ link: Link, room: @escaping @Sendable (Int64) -> Int64) async -> Downloader.Fetch {
+        var md5: String?
+        if let c = link.checksum.flatMap(URL.init(string:)), let xml = try? await Downloader.shared.patiently(Downloader.game(of: id), {
+            let (data, response) = try await URLSession.shared.data(from: c)
+            return (response as? HTTPURLResponse)?.statusCode == 200 ? String(decoding: data, as: UTF8.self) : ""
+        }) {
+            md5 = Self.md5(fromChecksum: xml)
         }
+        return Downloader.Fetch(id: id, url: link.downlink, renew: { [weak self] in await self?.link(downlink)?.downlink },
+                                md5: md5, room: room)
+    }
+
+    /// The whole file's md5 in GOG's checksum file (`<file name=… md5="…" chunks=…>`).
+    nonisolated static func md5(fromChecksum xml: String) -> String? {
+        guard let file = xml.range(of: "<file[^>]*>", options: .regularExpression),
+              let attr = xml[file].range(of: "md5=\"[0-9a-fA-F]{32}\"", options: .regularExpression) else { return nil }
+        return String(xml[file][attr].dropFirst(5).dropLast()).lowercased()
     }
 
     #if DEBUG
@@ -577,7 +601,12 @@ final class GOGAccount {
 
     /// A content-system secure link (GOGContent): signed, as it is, refreshed once if stale.
     func secureLink(_ url: URL) async throws -> Data {
-        guard !fake, let t = try await freshTokens() else { throw URLError(.userAuthenticationRequired) }
+        if let game = Downloader.installing { return try await Downloader.shared.patiently(game) { try await secureLinkOnce(url) } }
+        return try await secureLinkOnce(url)
+    }
+
+    private func secureLinkOnce(_ url: URL) async throws -> Data {
+        guard !fake, let t = try await freshTokens() else { throw signedOut }
         var req = URLRequest(url: url)
         req.timeoutInterval = 30
         req.setValue("Bearer \(t.access)", forHTTPHeaderField: "Authorization")
@@ -586,17 +615,24 @@ final class GOGAccount {
             req.setValue("Bearer \(t.access)", forHTTPHeaderField: "Authorization")
             (data, response) = try await URLSession.shared.data(for: req)
         }
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw Downloader.DownloadError.status(code) }
         return data
     }
 
     /// A GET, signed with the access token (refreshed when it's due, and once
     /// more if GOG says it's stale), decoded.
     private func get<T: Decodable>(_ url: URL, auth: Bool = true) async throws -> T {
+        // During an install, asked until the connection lets it through (Downloader.patiently).
+        if let game = Downloader.installing { return try await Downloader.shared.patiently(game) { try await once(url, auth: auth) } }
+        return try await once(url, auth: auth)
+    }
+
+    private func once<T: Decodable>(_ url: URL, auth: Bool) async throws -> T {
         var req = URLRequest(url: url)
         req.timeoutInterval = 30
         if auth {
-            guard let t = try await freshTokens() else { throw URLError(.userAuthenticationRequired) }
+            guard let t = try await freshTokens() else { throw signedOut }
             req.setValue("Bearer \(t.access)", forHTTPHeaderField: "Authorization")
         }
         var (data, response) = try await URLSession.shared.data(for: req)
@@ -604,9 +640,14 @@ final class GOGAccount {
             req.setValue("Bearer \(t.access)", forHTTPHeaderField: "Authorization")
             (data, response) = try await URLSession.shared.data(for: req)
         }
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw Downloader.DownloadError.status(code) }
         return try JSONDecoder().decode(T.self, from: data)
     }
+
+    /// No tokens to sign with: signed out (or a borrowed reply that's run out), which waiting
+    /// won't change; or still signed in with a refresh that didn't get through, which it may.
+    private var signedOut: URLError { URLError(tokens == nil || borrowed ? .userAuthenticationRequired : .cannotConnectToHost) }
 
     private var refreshing: Task<Tokens?, Never>?
 

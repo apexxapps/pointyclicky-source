@@ -1,0 +1,10 @@
+--- a/engines/lure/lure.h
++++ b/engines/lure/lure.h
+@@ -89,6 +89,7 @@
+ struct LureGameDescription;
+ 
+ class LureEngine : public Engine {
++	friend struct PtRoomProbe; // PointyClicky: read-only room probe (pt_room.cpp)
+ private:
+ 	bool _initialized;
+ 	int _gameToLoad;

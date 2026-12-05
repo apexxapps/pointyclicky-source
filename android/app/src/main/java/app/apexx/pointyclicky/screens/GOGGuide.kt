@@ -151,7 +151,7 @@ fun GOGGuide(game: Game, store: String, url: String, price: String?, playNow: ()
             }
         }
     }
-    if (signingIn) GOGFlow(GOGStep.SignIn, backAfterSignIn = true) { signingIn = false }
+    if (signingIn) GOGFlow { signingIn = false }
 }
 
 /** Android's twin of DownloadsFolderPanel: no folder to watch, so the file is picked once it's

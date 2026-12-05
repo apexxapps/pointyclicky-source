@@ -2,20 +2,16 @@
 import SwiftUI
 import WebKit
 
-/// The GOG account, everywhere it appears: Setup's panel, the Add tab's
-/// My GOG library, GOG's own sign-in page (full screen, a plain iOS screen), and the list of games the
-/// account owns. A screen shows `GOGFlow` over itself when one of these asks.
-enum GOGStep: Equatable {
-    case signIn
-    /// The owned games. Nothing downloads until a tap (10 Nov 2026).
-    case library
-}
+/// The GOG account, everywhere it appears (5 Dec 2026: "All Games is game-led, Got the
+/// files? is file-led"): Setup's panel (who is signed in, connect, disconnect) and GOG's own
+/// sign-in page (full screen, a plain iOS screen). The games the account owns are listed in one
+/// place only, Add › Games › Your GOG; each installs from its own page. A screen shows
+/// `GOGFlow` over itself to sign in.
 
 /// Setup's GOG panel, at the top of Setup.
 struct GOGPanel: View {
     @Environment(\.theme) private var theme
-    @Environment(Library.self) private var library
-    let open: (GOGStep) -> Void
+    let connect: () -> Void
     private var gog: GOGAccount { GOGAccount.shared }
 
     var body: some View {
@@ -26,12 +22,8 @@ struct GOGPanel: View {
                     PixelIcon("check", color: theme.cyan)
                     PixelText(gog.username.map { "Connected as \($0)" } ?? "Connected", color: theme.cream)
                 }
-                PixelText("Games you own on GOG install from here, and a game you buy while the GOG screen is open installs on its own.", face: .small, color: theme.muted)
+                PixelText("The games you own on GOG that PointyClicky plays are in Add, under Games › Your GOG. Each one installs from its own page. A game you buy while the GOG screen is open installs by itself.", face: .small, color: theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                let waiting = gog.waiting(in: library).count
-                if waiting > 0 {
-                    PixelButton("Your GOG games (\(waiting))", icon: "download", style: .secondary, fullWidth: true) { open(.library) }
-                }
                 PixelButton("Disconnect", icon: "close", style: .ghost) { gog.disconnect() }
             } else {
                 if gog.lost {
@@ -40,38 +32,27 @@ struct GOGPanel: View {
                 }
                 PixelText("Connect your GOG account and the games you own install with a tap, no downloading by hand. You sign in on GOG's own page; PointyClicky never sees your password.", color: theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                PixelButton("Connect your GOG account", icon: "external", style: .secondary, fullWidth: true) { open(.signIn) }
+                PixelButton("Connect your GOG account", icon: "external", style: .secondary, fullWidth: true) { connect() }
             }
         }
     }
 }
 
-/// GOG's sign-in, then the games the account owns. One overlay, started at either step.
+/// GOG's sign-in, over the screen that asked: Connecting…, or that it didn't work. Once
+/// connected it closes, and the screen shows what it shows connected (Your GOG: the games).
 struct GOGFlow: View {
     @Environment(\.theme) private var theme
-    @Environment(Library.self) private var library
-    @State var step: GOGStep
-    /// Signing in from the GOG purchase screen: back to it once connected, no library list.
-    var backAfterSignIn = false
     let close: () -> Void
     @State private var failed = false
     @State private var swapping = false
     /// GOG's page is up, full screen; it opens as the sign-in step starts.
     @State private var pageOpen = true
-    @State private var checked = false
-    /// Ticked to install. Nothing is ticked to start with (10 Nov 2026).
-    @State private var ticked: Set<String> = []
-    /// The language choice over the list: one game's own, or the preferred language's.
-    @State private var languageOf: Game?
-    @State private var preferring = false
     private var gog: GOGAccount { GOGAccount.shared }
 
-    var body: some View {
-        switch step {
-        case .signIn: signIn
-        case .library: owned
-        }
-    }
+    /// The button that starts it, wherever it's offered (Games' Your GOG).
+    static let connectWord = "Connect GOG"
+
+    var body: some View { signIn }
 
     // MARK: Sign in
 
@@ -112,95 +93,8 @@ struct GOGFlow: View {
     private func swap(_ code: String) async {
         swapping = true
         let ok = await gog.connect(code: code)
-        if ok { Sfx.play(.confirm); if backAfterSignIn { close() } else { step = .library } } else { Sfx.play(.error); failed = true }
+        if ok { Sfx.play(.confirm); close() } else { Sfx.play(.error); failed = true }
         swapping = false
-    }
-
-    // MARK: The owned games
-
-    /// The catalogue's games this account owns, here or not.
-    private var games: [Game] { gog.ownedGames }
-    private var waiting: [Game] { gog.waiting(in: library) }
-
-    private var owned: some View {
-        ZStack {
-            ownedList
-            if let game = languageOf {
-                LanguageDialog(game: game, current: gog.language(for: game), here: [], onGOG: gog.languages(game), installed: false,
-                               pick: { gog.choose($0, for: game); languageOf = nil }, download: { _ in }, close: { languageOf = nil })
-            } else if preferring {
-                PreferredLanguageDialog(explain: true) { preferring = false }
-            }
-        }
-    }
-
-    private var ownedList: some View {
-        Overlay(dismiss: close) {
-            PixelDialog(title: "Your GOG games", footer: AnyView(TickFooter(choice: checked && !games.isEmpty ? choice : nil, close: close))) {
-                PixelVStack(alignment: .leading, spacing: Space.header) {
-                    if !checked {
-                        PixelHStack(spacing: Space.gap) { BlinkCursor(); PixelText("Looking at your GOG library…", color: theme.muted) }
-                    } else if games.isEmpty {
-                        PixelText("None of the games PointyClicky plays are in your GOG library yet.", color: theme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        // The language the games come in, where a waiting game says its own below.
-                        TickList(choice: choice, lead: { if !waiting.isEmpty { PreferredLanguageButton { preferring = true } } }, extra: { EmptyView() })
-                    }
-                }
-            }
-        }
-        .task {
-            await gog.refresh()
-            for g in games { _ = await gog.pick(for: g) }
-            checked = true
-            #if DEBUG
-            if DevArgs.has("-gog-tick-all") { ticked = Set(waiting.map(\.id)) }   // the store shot: the waiting games ticked
-            #endif
-            // Then what each waiting game downloads, as GOG answers (no size until it has).
-            for g in waiting { await gog.measure(g) }
-            #if DEBUG
-            // The language choice over the list: one game's (`-gog-language <game>`), or the preferred language's.
-            if let g = DevArgs.value("-gog-language").flatMap(Catalog.game) { languageOf = g }   // its dialog, open
-            if DevArgs.has("-preferred-language") { preferring = true }
-            Shot.reach(.gogSizes)
-            #endif
-        }
-    }
-
-    /// The list and its Install, as one choice (TickList in the content, TickFooter below).
-    private var choice: TickChoice {
-        TickChoice(rows: games.map(row), ticked: $ticked, busy: gog.installingAll, install: installTicked)
-    }
-
-    /// Not tied to the dialog: closing it never stops a download. Only games
-    /// still waiting go (one installed meanwhile drops out).
-    private func installTicked(_ ids: [String]) {
-        let games = waiting.filter { ids.contains($0.id) }
-        ticked = []
-        Task { await gog.install(games, into: library) }
-    }
-
-    /// One game in the tick-list: tickable while it's waiting to come in, and then with
-    /// the language it comes in once GOG has said what it has (GOGAccount.coming): a
-    /// control where GOG has the game as a copy a language, plain words where it hasn't.
-    private func row(_ game: Game) -> TickRow {
-        let colour: Color = library.isOnDevice(game) ? theme.amber : gog.installable(game) == false ? theme.dim : theme.muted
-        let tickable = waiting.contains { $0.id == game.id }
-        let coming = tickable ? gog.coming(game) : nil
-        return .init(id: game.id, game: game, title: game.shortTitle, status: status(game), ink: colour,
-                     tickable: tickable, bytes: game.downloadBytes(route: .gog),
-                     note: coming.map(LanguageWords.coming), noteAction: coming?.choice == true ? { languageOf = game } : nil)
-    }
-
-    private func status(_ game: Game) -> String {
-        if library.isOnDevice(game) { return "Installed" }   // "library" is GOG's word on this sheet (12 Nov 2026)
-        if let s = Installs.shared.stage[game.id] { return s.caption() }
-        switch gog.installable(game) {
-        case .some(false): return "No download we can open on GOG: bring the files"
-        case .some(true): return "Ready to install" + (game.downloadBytes(route: .gog).map { " · \(Format.bytes($0))" } ?? "")
-        case nil: return "Checking…"
-        }
     }
 }
 

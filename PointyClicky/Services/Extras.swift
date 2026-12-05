@@ -117,7 +117,7 @@ extension Game {
     /// (Downloads.Candidate); a game on the phone by its folder
     /// (Library.sizeOnDevice). The game list's `size` is an estimate and is
     /// never shown. The size line under a button (SizeLine), the caption
-    /// under an install's bar (InstallBar), the GOG sheet and the tick-lists'
+    /// under an install's bar (InstallBar) and the tick-list's
     /// total and space check all read it.
     @MainActor func downloadBytes(route: InstallOrigin.Route) -> Int64? {
         switch route {

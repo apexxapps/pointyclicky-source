@@ -29,6 +29,7 @@ import app.apexx.pointyclicky.app.MainActivity
 import app.apexx.pointyclicky.app.PlatformWords
 import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.Installs
+import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,34 +64,39 @@ object DownloadKeeper {
 
     // MARK: 31-33, only while open
 
-    /** Games stopped because the player left the app: Installer.finish says nothing of its own for
-     *  them (`leftBehind`), and the return says it once (`untold`). */
-    private val left = HashSet<String>()
-    private val untold = ArrayList<String>()
+    /** Games paused because the player left the app, until the return carries them on. */
+    private val paused: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+    /** Ended by `pauseAll` (Installer.finish keeps their bytes and their job, and says nothing). */
+    private val pausedEnded: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+    fun isPaused(gameID: String): Boolean = gameID in paused
+    /** The app is on screen (31-33's observer; on 34+ always true, as nothing pauses there). */
+    @Volatile var inFront = true; private set
 
-    /** Leaving the app (every screen of it gone, the process's ON_STOP) stops each download under
-     *  way by the player's own stop path, nothing kept; coming back says so, plainly. */
+    /** Leaving the app (every screen of it gone, the process's ON_STOP) pauses each download under
+     *  way: its transfers end, nothing is deleted, its job stays. Coming back carries each on by
+     *  itself (Installer.carryOn), from what was kept: no word needed (5 Dec 2026). */
     private val whileOpen = object : DefaultLifecycleObserver {
         override fun onStop(owner: LifecycleOwner) {
-            for (id in Installs.downloading) {
-                Log.w("downloads", "$id: the app was left mid-download (API ${Build.VERSION.SDK_INT}, no job to keep it): stopped")
-                left += id
-                untold += id
-                Installs.stop(id)
+            inFront = false
+            val ids = Installs.downloading
+            if (ids.isEmpty()) return
+            for (id in ids) {
+                Log.w("downloads", "$id: the app was left mid-download (API ${Build.VERSION.SDK_INT}, no job to keep it): paused")
+                paused += id; pausedEnded += id
             }
+            Downloader.pauseAll()
         }
         override fun onStart(owner: LifecycleOwner) {
-            if (untold.isEmpty()) return
-            val games = untold.distinct()
-            untold.clear()
-            Toast.say(if (games.size > 1) PlatformWords.LEFT_MID_DOWNLOADS
-                      else PlatformWords.leftMidDownload(Catalog.game(games[0])?.shortTitle ?: "The game"), good = false)
+            inFront = true
+            if (paused.isEmpty()) return
+            paused.clear()
+            Installer.carryOn(Library.shared)
         }
     }
 
-    /** Installer.finish: this game was stopped by the player leaving the app (its own line is said
-     *  on the return, never "Stopped" as well). */
-    fun leftBehind(gameID: String): Boolean = left.remove(gameID)
+    /** Installer.finish: this game's install ended because the player left the app (31-33): kept,
+     *  its job kept, nothing said. */
+    fun pausedBehind(gameID: String): Boolean = pausedEnded.remove(gameID)
 
     /** An install or one of its transfers began or ended (Installer.begin and finish, Downloader):
      *  the process is kept while any install is downloading (Installs.downloading) and let go when

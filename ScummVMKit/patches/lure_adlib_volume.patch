@@ -1,0 +1,143 @@
+--- a/engines/lure/sound.cpp
++++ b/engines/lure/sound.cpp
+@@ -743,6 +743,8 @@
+ 	assert(_driver);
+ 	_mt32Driver = dynamic_cast<MidiDriver_MT32GM *>(_driver);
+ 	assert(!Sound.isRoland() || _mt32Driver);
++	_adLibDriver = dynamic_cast<MidiDriver_ADLIB_Lure *>(_driver);
++	assert(Sound.isRoland() || _adLibDriver);
+ 	_source = source;
+ 	_soundNumber = soundNum;
+ 	_isMusic = isMus;
+@@ -799,6 +801,11 @@
+ 	volume = CLIP(volume, 0, 255);
+ 
+ 	_volume = volume;
++
++	// MT-32 applies the sound resource volume to note velocity (see send).
++	// The original AdLib driver applies it to the operator output levels.
++	if (_adLibDriver && _source >= 0)
++		_adLibDriver->setSoundVolume(_source, _volume);
+ }
+ 
+ void MidiMusic::playMusic() {
+@@ -810,6 +817,8 @@
+ 			return;
+ 		}
+ 	}
++	if (_adLibDriver && _source >= 0)
++		_adLibDriver->setSoundVolume(_source, _volume);
+ 	_parser->loadMusic(_soundData, _soundSize);
+ 	_parser->setTrack(0);
+ 	_isPlaying = true;
+@@ -910,6 +919,7 @@
+ 			memset(_instrumentDefs, 0, sizeof(_instrumentDefs));
+ 		}
+ 	}
++	memset(_soundVolume, 0x80, sizeof(_soundVolume));
+ 
+ 	// The MIDI data uses monophonic channels and the original interpreter
+ 	// allocates a fixed OPL channel to each MIDI channel of each source. This
+@@ -922,6 +932,11 @@
+ 	_vibratoDepth = VIBRATO_DEPTH_LOW;
+ }
+ 
++void MidiDriver_ADLIB_Lure::setSoundVolume(uint8 source, uint8 volume) {
++	if (source < LURE_MAX_SOURCES)
++		_soundVolume[source] = volume;
++}
++
+ void MidiDriver_ADLIB_Lure::channelAftertouch(uint8 channel, uint8 pressure, uint8 source) {
+ 	_activeNotesMutex.lock();
+ 
+@@ -1049,6 +1064,19 @@
+ 	return newPitchBend;
+ }
+ 
++uint8 MidiDriver_ADLIB_Lure::calculateVolume(uint8 channel, uint8 source, uint8 velocity, const OplInstrumentDefinition &instrumentDef, uint8 operatorNum) {
++	if (isVolumeApplicableToOperator(instrumentDef, operatorNum))
++		// Velocity, sound resource volume (calculateUnscaledVolume), then
++		// source and user volume (base class).
++		return MidiDriver_ADLIB_Multisource::calculateVolume(channel, source, velocity, instrumentDef, operatorNum);
++
++	// Velocity does not apply to this operator (a modulator), but the
++	// original driver scales the output level of every operator with the
++	// sound resource volume, modulators included.
++	uint8 operatorVolume = instrumentDef.getOperatorDefinition(operatorNum).level & OPL_MASK_LEVEL;
++	return 0x3F - applySoundVolume(source, 0x3F - operatorVolume);
++}
++
+ uint8 MidiDriver_ADLIB_Lure::calculateUnscaledVolume(uint8 channel, uint8 source, uint8 velocity, const OplInstrumentDefinition &instrumentDef, uint8 operatorNum) {
+ 	uint8 operatorVolume = instrumentDef.getOperatorDefinition(operatorNum).level & OPL_MASK_LEVEL;
+ 
+@@ -1056,8 +1084,21 @@
+ 	// Invert it, multiply by velocity, add 0x40 for rounding and divide by 7F.
+ 	uint8 invertedVolume = (((0x3F - operatorVolume) * velocity) + 0x40) >> 7;
+ 
++	// Then by the sound resource volume.
++	invertedVolume = applySoundVolume(source, invertedVolume);
++
+ 	// Invert the volume again before returning it.
+ 	return 0x3F - invertedVolume;
+ }
+ 
++uint8 MidiDriver_ADLIB_Lure::applySoundVolume(uint8 source, uint8 operatorVolume) const {
++	if (source >= LURE_MAX_SOURCES)
++		return operatorVolume;
++
++	// Multiply by the sound resource volume and divide by 80h (no rounding),
++	// clipping to the maximum, as the original driver does. Volumes above 80h
++	// make a sound louder.
++	return MIN((operatorVolume * _soundVolume[source]) >> 7, 0x3F);
++}
++
+ } // End of namespace Lure
+--- a/engines/lure/sound.h
++++ b/engines/lure/sound.h
+@@ -39,6 +39,8 @@
+ 
+ namespace Lure {
+ 
++class MidiDriver_ADLIB_Lure;
++
+ #define NUM_CHANNELS 16
+ #define LURE_MAX_SOURCES 10
+ 
+@@ -52,6 +54,7 @@
+ 	uint8 _soundSize;
+ 	MidiDriver_Multisource *_driver;
+ 	MidiDriver_MT32GM *_mt32Driver;
++	MidiDriver_ADLIB_Lure *_adLibDriver;
+ 	int8 _source;
+ 	MidiParser *_parser;
+ 	bool _isMusic;
+@@ -171,6 +174,12 @@
+ public:
+ 	MidiDriver_ADLIB_Lure();
+ 
++	// Sets the sound resource volume for a source (80h is neutral). The
++	// original driver keeps this per OPL channel and scales the output level
++	// of every operator with it; the new value takes effect when the operator
++	// volume is next written (note on, aftertouch), as in the original.
++	void setSoundVolume(uint8 source, uint8 volume);
++
+ 	// Channel aftertouch is used to adjust a note's volume. This is done by
+ 	// overriding the velocity of the active note and recalculating the volume.
+ 	void channelAftertouch(uint8 channel, uint8 pressure, uint8 source) override;
+@@ -184,10 +193,16 @@
+ 	// Returns the number of semitones in bits 8+ and an 8 bit fraction of a
+ 	// semitone.
+ 	int32 calculatePitchBend(uint8 channel, uint8 source, uint16 oplFrequency) override;
++	uint8 calculateVolume(uint8 channel, uint8 source, uint8 velocity, const OplInstrumentDefinition &instrumentDef, uint8 operatorNum) override;
+ 	uint8 calculateUnscaledVolume(uint8 channel, uint8 source, uint8 velocity, const OplInstrumentDefinition &instrumentDef, uint8 operatorNum) override;
++	// Scales an operator volume (0 = silent, 3Fh = loudest) with the sound
++	// resource volume of the source.
++	uint8 applySoundVolume(uint8 source, uint8 operatorVolume) const;
+ 
+ 	// Stores the instrument definitions set by sequencer meta events.
+ 	OplInstrumentDefinition _instrumentDefs[LURE_MAX_SOURCES][MIDI_CHANNEL_COUNT];
++	// Sound resource volume per source (80h is neutral).
++	uint8 _soundVolume[LURE_MAX_SOURCES];
+ 	// Pitch bend sensitivity in semi-tones. This is a global setting;
+ 	// it cannot be specified for a specific MIDI channel.
+ 	uint8 _pitchBendSensitivity;

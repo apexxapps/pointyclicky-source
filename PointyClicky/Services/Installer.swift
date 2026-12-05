@@ -14,6 +14,10 @@ enum Installer {
         case notRecognised(String), missingFiles(String), notTheCopy(String), missingPart(String), partOnly(String), notInstaller(String)
         case incomplete(String), noSpace(Int64), noRoom(need: Int64, free: Int64), cantOpen(String), tooBig(String), failed(String), diskImage
         case discPart(String), unreadImage(String), damagedImage(String)
+        /// GOG kept refusing the download (fresh links and all), or the account has gone: what came down is kept.
+        case notHandedOver(String)
+        /// The finished download failed its check twice (Downloader): thrown away, never installed.
+        case damagedDownload(String)
         /// A game on several discs, with only some of them (Installer.onDiscs): the title and how many it comes on.
         case otherDiscs(String, Int)
         /// In place, but ScummVM's own detection doesn't recognise the copy, so it could never start (verified).
@@ -40,6 +44,8 @@ enum Installer {
             case .damagedImage(let n): return "\(n) is damaged or cut short, so nothing was added. Copy the disc again."
             case .otherDiscs(let g, let n): return "\(g) comes on \(n) discs, and PointyClicky needs them all. Nothing was added. Try again and pick the files from every disc in one go. Each .cue goes with its .bin."
             case .notPlayable(let g): return "PointyClicky found \(g), but not every file it needs to play it. It wasn't added. Try again with the game's complete files."
+            case .notHandedOver(let g): return "GOG didn't hand over \(g). Try again."
+            case .damagedDownload(let g): return "\(g) arrived damaged twice, so it wasn't installed. Try again."
             }
         }
     }
@@ -49,9 +55,12 @@ enum Installer {
     /// The free games: Beneath a Steel Sky (Revolution's freeware release) and
     /// Flight of the Amazon Queen (John Passfield and Steve Stamatiadis's
     /// freeware talkie), readmes intact. Never downloaded without a tap (    /// 8 Nov 2026): a new player's Home offers a pick of one, and getting it
-    /// shows the steps any game you bring goes through. Both stay free on the
-    /// Hall of Fame wall. Not in the app bundle, so the app stays small and a
-    /// game can be updated or withdrawn from the server.
+    /// shows the steps any game you bring goes through. Each stays free on
+    /// All games and on the Hall of Fame wall. Not in the app bundle, so the app stays small and a
+    /// game can be updated or withdrawn from the server. Lure of the Temptress
+    /// (Revolution's freeware release) is held back until its walkthrough is done
+    /// (5 Dec 2026: no new game without one): its details wait in
+    /// content/details-coming.json, its required files and readme in the app, ready for its release.
     static let freeOffer = ["sky", "queen"]
     private static let welcomeKey = "freePickDone"
 
@@ -82,23 +91,38 @@ enum Installer {
 
     /// "Free download" on a game's page.
     static func download(_ game: Game, into library: Library) async {
-        guard case .freeware(let url, let expected) = game.source else { return }
+        guard case .freeware(let url, let expected) = game.source else {
+            // No longer free (withdrawn or held back) after a launch's carry-on: its job is
+            // forgotten, so what it kept goes with the 14-day sweep instead of being carried on for ever.
+            if jobs[game.id]?.route == .free { forgetJob(game.id) }
+            return
+        }
+        guard Installs.shared.stage[game.id] == nil else { return }      // already on its way (a tap and a launch's carry-on)
         expect(InstallOrigin(route: .free), for: game.id)
-        await download(game, from: url, expected: expected, into: library)
+        record(game.id, Job(route: .free))
+        await download(game, fetch: hosted(game, url), expected: expected, into: library)
+    }
+
+    /// A game from our own server (a free one, the private collection's): its
+    /// ETag is the file's md5 (R2's, for a file uploaded whole), checked before it's unpacked.
+    static func hosted(_ game: Game, _ url: URL, headers: [String: String] = [:]) -> Downloader.Fetch {
+        let ext = url.pathExtension.isEmpty ? "zip" : url.pathExtension.lowercased()
+        return Downloader.Fetch(id: game.id, url: url, headers: headers, md5InETag: true,
+                                room: { Int64(Double($0) * unpackFactor(ext)) })
     }
 
     /// The same path for any archive of a known game: the free ones from our
-    /// storage, a granted extra with its password in a header. `already`: bytes
-    /// of the same download fetched before this file (a split installer's
-    /// parts), with `expected` the whole: the bar goes on from there.
-    static func download(_ game: Game, from url: URL, expected: Int64 = 0, already: Int64 = 0, headers: [String: String] = [:], into library: Library) async {
+    /// storage, a granted extra with its password in a header, GOG's installer.
+    /// `already`: bytes of the same download fetched before this file (a split
+    /// installer's parts), with `expected` the whole: the bar goes on from there.
+    static func download(_ game: Game, fetch: Downloader.Fetch, expected: Int64 = 0, already: Int64 = 0, into library: Library) async {
         begin(game.id)
         let start = expected > 0 ? Double(already) / Double(expected) : 0
         Installs.shared.stage[game.id] = .downloading(start)
         do {
-            let file = try await Downloader.shared.download(url, gameID: game.id, headers: headers) { written, total in
+            let file = try await Downloader.shared.download(fetch) { written, total in
                 let size = already + (total > 0 ? total : max(expected - already, 1))
-                Task { @MainActor in Installs.shared.stage[game.id] = .downloading(Double(already + written) / Double(size)) }
+                Task { @MainActor in Installs.shared.downloading(game.id, Double(already + written) / Double(size)) }
             }
             try await fileDownload(file, as: game.id, into: library)
             finish(game.id, .installed)
@@ -158,13 +182,17 @@ enum Installer {
     @discardableResult static func finish(_ gameID: String, _ end: End) -> Bool {
         let game = Catalog.game(gameID)
         let stopped = Installs.shared.end(gameID)
+        forgetJob(gameID)               // ended, however: nothing carries it on at the next launch
         if case .installed = end {
             Sfx.play(.download)
             Toast.ready(gameID, title: game?.title ?? "Your game")
             return false
         }
         forgetExpected(gameID)          // the next copy of the game is from files again
-        Downloader.clear(gameID)        // nothing of a download that didn't become the game is kept (a split installer's parts too)
+        // What came down is kept for the next tap where that tap can carry on from it (no room,
+        // GOG refusing, the connection); a stop, a damaged file, or a file that came whole and
+        // didn't make the game (whose next try needs it fetched again) take it all (docs/DOWNLOADS.md).
+        if stopped || !keepsDownload(end) { Downloader.clear(gameID) }
         if stopped {
             Toast.say("Stopped. \(game?.shortTitle ?? "The game") wasn't installed.")
             return true
@@ -189,9 +217,11 @@ enum Installer {
         // A split Windows installer's .bin parts came down first, each in its own folder (GOGAccount).
         let partFolders = Downloader.partFolders(for: gameID)
         let parts = partFolders.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
+        var placed = false
         defer {
             filing.remove(gameID)
-            Downloader.clear(gameID)        // the file's own folder (Arrived/<game>) and the parts
+            // In: the file's own folder (Arrived/<game>), the parts and what's in Partial go. Not in: `finish` decides.
+            if placed { Downloader.clear(gameID) }
         }
         Installs.shared.stage[gameID] = .unpacking(0)
         // The one import path, as a zip from the Files app: off the screen's
@@ -203,6 +233,7 @@ enum Installer {
             if Installs.shared.stage[gameID] != nil { Installs.shared.stage[gameID] = s }
         }
         if let absent = absent(gameID, from: found, error: error) { throw absent }
+        placed = true
     }
 
     // MARK: Files the player picked
@@ -367,9 +398,84 @@ enum Installer {
     /// The private collection's copy of a game, recorded as such with the
     /// master the server names now (Extras), through the one download path.
     static func downloadPrivate(_ game: Game, into library: Library) async {
+        guard Installs.shared.stage[game.id] == nil else { return }      // already on its way
         let extras = Extras.shared
         expect(InstallOrigin(route: .privateCollection, master: extras.master(for: game)?.version), for: game.id)
-        await download(game, from: extras.url(for: game), headers: extras.headers, into: library)
+        record(game.id, Job(route: .privateCollection))
+        await download(game, fetch: hosted(game, extras.url(for: game), headers: extras.headers), into: library)
+    }
+
+    // MARK: Downloads carried on after the app ends (docs/DOWNLOADS.md)
+
+    /// An install under way, from its route's start to its one end (`finish`):
+    /// the route it came by and, from GOG, the language asked for. A launch
+    /// carries on every one still here (`carryOn`), from what was kept.
+    struct Job: Codable, Equatable {
+        enum Route: String, Codable { case free, privateCollection, gog }
+        let route: Route
+        var language: String? = nil
+    }
+    private static let jobsKey = "downloadJobs"
+
+    static var jobs: [String: Job] {
+        (UserDefaults.standard.data(forKey: jobsKey)).flatMap { try? JSONDecoder().decode([String: Job].self, from: $0) } ?? [:]
+    }
+    static func record(_ gameID: String, _ job: Job) {
+        var all = jobs
+        all[gameID] = job
+        UserDefaults.standard.set(try? JSONEncoder().encode(all), forKey: jobsKey)
+    }
+    static func forgetJob(_ gameID: String) {
+        var all = jobs
+        guard all.removeValue(forKey: gameID) != nil else { return }
+        UserDefaults.standard.set(try? JSONEncoder().encode(all), forKey: jobsKey)
+    }
+
+    /// At launch, once the game list is here: every download the app ended
+    /// in the middle of goes on by its own route, which finds what was kept.
+    /// Not a copy being replaced (an upgrade, another language): that waits
+    /// for the player's tap, which carries on from the same bytes (Upgrades
+    /// deals with the saves around the install, which a launch can't).
+    static func carryOn(into library: Library) {
+        for (id, job) in jobs {
+            // A game gone from the list (withdrawn, or held back as coming) can't be installed: its
+            // job is forgotten, and what it kept goes with the 14-day sweep (Downloader.sweepAbandoned).
+            guard let game = Catalog.game(id) else { forgetJob(id); continue }
+            guard Installs.shared.stage[id] == nil else { continue }
+            guard !library.isOnDevice(game) else { forgetJob(id); continue }
+            NSLog("install: carrying on %@ (%@)", id, job.route.rawValue)
+            switch job.route {
+            case .free: Task { await download(game, into: library) }
+            case .privateCollection: Task { await downloadPrivate(game, into: library) }
+            case .gog:
+                Task {
+                    let gog = GOGAccount.shared
+                    if let l = GameLanguage.of(job.language) { gog.choose(l, for: game) }
+                    await gog.install(game, into: library)
+                }
+            }
+        }
+    }
+
+    /// Whether an install's end leaves what came down for the next try: only
+    /// where that try can carry on from it (no room, GOG refusing, the
+    /// connection, a link that's gone). A stop, a damaged file, and a whole
+    /// file that didn't make the game take it all.
+    static func keepsDownload(_ end: End) -> Bool {
+        guard case .failed(let error) = end else { return false }
+        switch error {
+        case InstallError.noSpace, InstallError.noRoom, InstallError.notHandedOver: return true
+        case let s as Downloader.DownloadError: if case .status(let c) = s { return c != 404 }; return false
+        default: return Downloader.passing(error)
+        }
+    }
+
+    /// How much room unpacking a file of each kind takes, beyond the file, as a
+    /// share of its size: a Mac installer unpacks through a temporary file (about
+    /// three times its size); a Windows or Linux one streams straight out (about
+    /// half again). The one rule, for an import (`shortfall`) and a download's room (Downloader).
+    nonisolated static func unpackFactor(_ ext: String) -> Double {
+        ext == "pkg" ? 3 : ext == "zip" ? 2.2 : ext == "exe" || ext == "sh" ? 1.6 : 1.1
     }
 
     /// The Longest Journey draws its text with fonts from its own Fonts folder;
@@ -661,12 +767,10 @@ enum Installer {
         }
     }
 
-    /// How many more bytes an import needs than the device has free, if any.
-    /// A Mac installer unpacks through a temporary file (about three times its
-    /// size); a Windows or Linux one streams straight out (about half again).
+    /// How many more bytes an import needs than the device has free, if any (`unpackFactor`).
     nonisolated private static func shortfall(for item: URL, ext: String, parts: [URL], moving: Bool) -> Int64? {
         let size = byteSize(of: item) + parts.reduce(Int64(0)) { $0 + byteSize(of: $1) }
-        let factor: Double = moving ? 0.05 : ext == "pkg" ? 3 : ext == "zip" ? 2.2 : ext == "exe" || ext == "sh" ? 1.6 : 1.1
+        let factor: Double = moving ? 0.05 : unpackFactor(ext)
         return noRoom(for: Int64(Double(size) * factor)).map { $0.need - $0.free }
     }
 
@@ -704,6 +808,7 @@ enum Installer {
     /// `a|b` means either. From ScummVM's own detection tables.
     nonisolated static let required: [String: [String]] = [
         "sky": ["sky.dsk", "sky.dnr"], "queen": ["queen.1|queen.1c"], "drascula": ["packet.001"],
+        "lure": ["disk2.vga", "disk3.vga", "disk4.vga"],
         // (Discworld for the PlayStation: index.dat where the PC has index, or the one archive its German and Japanese discs keep everything in.)
         "dreamweb": ["dreamweb.r00"], "dw": ["dw.scn|dw.gra|index.dat|discwld.lfd"], "dw2": ["dw2.scn"],
         "sword1": ["swordres.rif", "scripts.clu|scripts.clm", "text.clu|text.clm"], "sword2": ["general.clu"],
@@ -925,9 +1030,10 @@ enum Installer {
 /// When it runs out the time is handed back, as iOS requires (keeping it ends
 /// the app): the app is suspended with the work frozen where it was, and it
 /// carries on from there when the app comes back (14 Nov 2026). If iOS
-/// ends the app meanwhile, a download is still in Arrived and goes in again
-/// from the start at the next launch (Downloader.start); half-unpacked files
-/// (Installer.sweepStaging) and a half-done GOG fetch (Downloader.start) are swept.
+/// ends the app meanwhile, a finished download is still in Arrived and is
+/// unpacked again from the start at the next launch, and one still coming
+/// (a GOG fetch's files too) is carried on from what was kept
+/// (Installer.carryOn); half-unpacked files are swept (Installer.sweepStaging).
 @MainActor
 final class Grace {
     private var id = UIBackgroundTaskIdentifier.invalid

@@ -18,7 +18,7 @@ struct SettingsView: View {
     @State private var codeReply: String?
     @State private var confirmWipe = false
     @State private var resetCloud = false
-    @State private var gogStep: GOGStep?
+    @State private var signingIn = false
     @State private var removingROM: MT32.Slot?
     @State private var choosingLanguage = false
     @Environment(\.dismiss) private var dismiss
@@ -29,7 +29,7 @@ struct SettingsView: View {
             ScrollView {
                 PixelVStack(alignment: .leading, spacing: Space.screen) {
                     ScreenTitle("Setup")
-                    GOGPanel { gogStep = $0 }
+                    GOGPanel { signingIn = true }
                         .pixelCard()
                     language
                     // Always there outside Xcode: App Review's builds count as beta (sandbox
@@ -65,14 +65,13 @@ struct SettingsView: View {
             if askingCode { codePrompt }
             if let removingROM { removeROMPrompt(removingROM) }
             if confirmWipe { wipePrompt }
-            if let gogStep { GOGFlow(step: gogStep) { self.gogStep = nil } }
+            if signingIn { GOGFlow { signingIn = false } }
             if choosingLanguage { PreferredLanguageDialog { choosingLanguage = false } }
         }
         #if DEBUG
-        .onAppear {                                       // dev: GOG's sign-in, the owned list, or the preferred language's choice
-            if DevArgs.has("-gog-signin") { gogStep = .signIn }
-            if DevArgs.has("-gog-library") { gogStep = .library }
-            else if DevArgs.has("-preferred-language") { choosingLanguage = true }
+        .onAppear {                                       // dev: GOG's sign-in, or the preferred language's choice
+            if DevArgs.has("-gog-signin") { signingIn = true }
+            if DevArgs.has("-preferred-language") { choosingLanguage = true }
         }
         #endif
     }

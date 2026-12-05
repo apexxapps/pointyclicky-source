@@ -21,7 +21,6 @@ import app.apexx.pointyclicky.components.ConfirmDialog
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelCheckbox
 import app.apexx.pointyclicky.components.PixelDialog
-import app.apexx.pointyclicky.components.SizeWords
 import app.apexx.pointyclicky.components.TickChoice
 import app.apexx.pointyclicky.components.TickFooter
 import app.apexx.pointyclicky.components.TickList
@@ -96,7 +95,7 @@ fun FoundList(picked: List<Uri>, folder: Boolean, close: () -> Unit) {
             bytes = c.bytes.takeIf { it > 0 }, delete = { deleting = c }, deleteLabel = "Delete ${c.name}")
     }
     val choice = TickChoice(items.map(::row), ticked, { ticked = it }, busy = importing,
-        busyLabel = stage?.caption() ?: "Installing…", sizeWords = SizeWords.Install) { ids ->
+        busyLabel = stage?.caption() ?: "Installing…") { ids ->
         if (!importing) {
             importing = true; stage = null
             val chosen = items.filter { it.id in ids }

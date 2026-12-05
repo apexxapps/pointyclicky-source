@@ -186,67 +186,55 @@ private fun PerfectionRow(perfection: Perfection, game: Game, best: Boolean, ope
     }
 }
 
-/** Add: the Hall of Fame wall, All games (every game we play, A to Z, with a search:
- *  AllGamesView; 28 Nov 2026), then Got the files? (My GOG library, Check a folder: *  10 Nov 2026). The wall of box art is the pitch. Each card says where to get the game. */
+/** Add: Games (every game we play behind one filter, All · Hall of Fame · Free · Your GOG, the Hall
+ *  of Fame's wall first: AllGamesView; Simon, 28 Nov and 5 Dec 2026), then Got the files? (Check a
+ *  folder: files of any kind, from anywhere). "All Games is game-led, Got the files? is file-led"
+ *  (5 Dec 2026): the player's GOG games are listed only under Your GOG. The wall of box art
+ *  is the pitch. Each card says where to get the game. */
 @Composable
 fun AddGamesView(open: (Game) -> Unit) {
     val theme = LocalTheme.current
     // Dev: `-files` opens on Got the files? (and `-import` lands here).
     // `-check-folder <path>` is Check a folder with that folder picked (a relative path is inside
     // the app's own folder, Paths.appSupport, where Twin's fixtures land).
-    // `-all-games` opens on All games (`-find <words>` types a search there, `-typing` raises its
-    // keyboard, `-ask` presses its first Ask).
     val checkFolder = DevArgs.value("-check-folder")
     var pane by rememberSaveable { mutableStateOf(
-        if (DevArgs.has("-files") || DevArgs.has("-import") || DevArgs.has("-gog-check") || checkFolder != null) "files"
-        else if (DevArgs.has("-all-games")) "all" else "wall") }
+        if (DevArgs.has("-files") || DevArgs.has("-import") || checkFolder != null) "files" else "games") }
     val scope = rememberCoroutineScope()
     var showing by remember { mutableStateOf<List<Uri>?>(checkFolder?.let { p ->
         listOf(Uri.fromFile(if (p.startsWith("/")) java.io.File(p) else java.io.File(app.apexx.pointyclicky.models.Paths.appSupport, p)))
     }) }
     var pickedFolder by remember { mutableStateOf(checkFolder != null) }
-    // Dev: `-gog-check` presses My GOG library.
-    var gogStep by remember { mutableStateOf(if (DevArgs.has("-gog-check")) GOGStep.Library else null) }
+    var signingIn by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) { pickedFolder = false; showing = uris } }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) { pickedFolder = true; showing = listOf(uri) } }
-    // The pane's scroll is this screen's: All games scrolls back to its search.
+    // The pane's scroll is this screen's: Games scrolls back to its search.
     val scroll = rememberScrollState()
-    // Dev: `-foot` shows the pane's foot (All games' last boxes and its way to ask).
+    // Dev: `-foot` shows the pane's foot (the wall's last boxes and its way to ask).
     LaunchedEffect(Unit) { if (DevArgs.has("-foot")) { delay(1000); scroll.scrollTo(scroll.maxValue) } }
     Box(Modifier.fillMaxSize()) {
-    // All games' search: dragging the list puts the keyboard away.
+    // Games' search: dragging the list puts the keyboard away.
     Pane(scroll, Modifier.dragDropsKeyboard()) {
         ScreenTitle("Add a game")
         PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
-            PixelTabs(listOf("wall" to "Hall of Fame", "all" to "All games", "files" to "Got the files?"), pane, { pane = it })
-            if (pane == "wall") {
-                PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
-                    if (Catalog.hallOfFame.isEmpty()) Fetching("the Hall of Fame") else PixelText(WALL_LINE, color = theme.muted)
-                    // Three covers across, the Hall of Fame's own order.
-                    GameWall(Catalog.hallOfFame, open = open)
-                }
-            } else if (pane == "all") {
+            PixelTabs(listOf("games" to "Games", "files" to "Got the files?"), pane, { pane = it })
+            if (pane == "games") {
                 // Every game we play, once the list is in.
-                if (Catalog.isEmpty) Fetching("the games") else AllGamesView(open) { scope.launch { scroll.scrollTo(0) } }   // view-only: this pane's own scroll
+                if (Catalog.isEmpty) Fetching("the games")
+                else AllGamesView(open, toTop = { scope.launch { scroll.scrollTo(0) } }, connectGOG = { signingIn = true })   // view-only: this pane's own scroll
             } else {
-                // Two ways in for games the player owns: GOG, and a folder or files picked.
+                // Files of a game the player owns, of any kind and from anywhere: a folder, a zip, an
+                // offline installer (GOG's too), a disc image, a Steam folder, a whole ScummVM
+                // collection. Nothing is looked at until the button is pressed. GOG's own library is
+                // under Games › Your GOG (5 Dec 2026).
                 PixelVStack(alignment = Alignment.Start, spacing = Space.screen) {
-                    PixelText("Already own the game? Two ways in.", color = theme.muted)
-                    PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
-                        if (GOGAccount.connected) {
-                            PixelButton("My GOG library", icon = "download", style = PixelButtonStyle.Primary, fullWidth = true, big = true) { gogStep = GOGStep.Library }
-                            PixelText("The games you own on GOG${GOGAccount.username?.let { " ($it)" } ?: ""}. Tick the ones you want and they install.", face = PixelFace.Small, color = theme.muted)
-                        } else {
-                            PixelButton("Connect to GOG", icon = "external", style = PixelButtonStyle.Primary, fullWidth = true, big = true) { gogStep = GOGStep.SignIn }
-                            PixelText("Then the games you own on GOG install from here, no downloading by hand. You sign in on GOG's own page.", face = PixelFace.Small, color = theme.muted)
-                        }
-                    }
+                    PixelText(FILES_LINE, color = theme.muted)
                     PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
                         // Twin's mapping (fileImporter takes a folder or files at once): Android's
                         // pickers take one or the other, so a folder from Check a folder, and files
                         // (a zip, an installer, a CD's loose files) from "I have the files" under it,
                         // both iOS's own words (android/DECISIONS.md, 27 Nov 2026).
-                        PixelButton("Check a folder", icon = "folder", style = PixelButtonStyle.Secondary, fullWidth = true, big = true) { folderPicker.launch(null) }
+                        PixelButton("Check a folder", icon = "folder", style = PixelButtonStyle.Primary, fullWidth = true, big = true) { folderPicker.launch(null) }
                         PixelButton("I have the files", icon = "folder", style = PixelButtonStyle.Ghost, fullWidth = true) { picker.launch(FolderCheck.pickable) }
                         PixelText(PlatformWords.CHECK_A_FOLDER_NOTE, face = PixelFace.Small, color = theme.muted)
                     }
@@ -255,9 +243,12 @@ fun AddGamesView(open: (Game) -> Unit) {
         }
     }
     showing?.let { picked -> FoundList(picked, folder = pickedFolder) { showing = null } }
-    gogStep?.let { GOGFlow(it) { gogStep = null } }
+    if (signingIn) GOGFlow { signingIn = false }
     }
 }
+
+/** Got the files?'s line (through the copy editor on iOS, 5 Dec 2026: AddGamesView.swift's `filesLine`). */
+private const val FILES_LINE = "Pick a game's files, on a disc, in a folder or in an installer. PointyClicky works out which one it is."
 
 /** Before the game list has arrived (seconds after a first launch), or when it can't be reached. */
 @Composable
@@ -271,5 +262,3 @@ private fun Fetching(what: String) {
     }
 }
 
-/** The line under the tab (13 Nov 2026). */
-private const val WALL_LINE = "The classics PointyClicky was built for. Pick one to start."

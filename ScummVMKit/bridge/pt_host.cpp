@@ -50,10 +50,11 @@
 #include <OpenGLES/ES2/gl.h>
 #endif
 
-// The room adapters (ScummVMKit/rooms/<engine>/pt_room.cpp): the same list as PTScummVM.mm.
+// The room adapters (ScummVMKit/rooms/<engine>/pt_room.cpp): the one list, for both platforms.
 #define PT_ROOM_ADAPTERS(X) \
     X(sci) X(gob) X(agos) X(kyra) X(tinsel) X(sky) X(sword1) X(sword2) X(queen) X(drascula) \
-    X(dreamweb) X(mohawk) X(cruise) X(tucker) X(saga) X(tony) X(groovie) X(bladerunner) X(grim)
+    X(dreamweb) X(mohawk) X(cruise) X(tucker) X(saga) X(tony) X(groovie) X(bladerunner) X(grim) \
+    X(lure)
 
 extern "C" {
 #define PT_ROOM_DECLARE(e) int pt_room_##e(void);

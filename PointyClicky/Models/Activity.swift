@@ -1,7 +1,6 @@
 // Android: models/Activity.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import Foundation
 import Synchronization
-import Network
 import Observation
 
 /// What's happening right now, for the screens to show: downloads in
@@ -59,6 +58,13 @@ final class Installs {
         return stage.values.reduce(0) { $0 + $1.bar } / Double(stage.count)
     }
 
+    /// A download's progress, `fraction` of the whole: the bar moves only while the install is
+    /// still downloading (or waiting for its connection), so a late callback never overwrites
+    /// Unpacking or brings back a bar that has ended. Every download's progress comes through here.
+    func downloading(_ id: String, _ fraction: Double) {
+        if stage[id]?.isDownloading == true { stage[id] = .downloading(fraction) }
+    }
+
     /// The games arriving for the first time, which the Library shows before
     /// they're in (14 Nov 2026): no copy here, or the copy here was put
     /// in by this very install (it's being recognised). An upgrade over a copy
@@ -78,16 +84,7 @@ final class Installs {
     @ObservationIgnored private var began: [String: Date] = [:]
     /// The download's fraction as last seen, and since when, for `watch`.
     @ObservationIgnored private var heard: [String: (fraction: Double, at: Date)] = [:]
-    /// The phone has no way out to the internet (NWPathMonitor).
-    @ObservationIgnored private var offline = false
-    @ObservationIgnored private let path = NWPathMonitor()
-
     private init() {
-        path.pathUpdateHandler = { p in
-            let off = p.status != .satisfied
-            Task { @MainActor in Installs.shared.offline = off }
-        }
-        path.start(queue: DispatchQueue(label: "installs.path", qos: .utility))
         Task { await watch() }
     }
 
@@ -109,7 +106,8 @@ final class Installs {
                 switch s {
                 case .downloading(let f):
                     if heard[id]?.fraction != f { heard[id] = (f, now) }
-                    if offline || now.timeIntervalSince(heard[id]?.at ?? now) >= quiet { stage[id] = .waiting(f) }
+                    // No way out: the downloads' own reading of it (Downloader.online), which their retries wait on too.
+                    if !Downloader.shared.online || now.timeIntervalSince(heard[id]?.at ?? now) >= quiet { stage[id] = .waiting(f) }
                 case .waiting: continue
                 case .unpacking, .recognising: heard[id] = nil
                 }
@@ -166,7 +164,7 @@ final class Installs {
             return "\(percent ?? 100)%"
         }
         /// The one line for an install under way, wherever it shows (InstallBar,
-        /// the GOG sheet's rows, the GOG guide's panel, Check a folder's button):
+        /// the GOG guide's panel, Check a folder's button):
         /// "Downloading 5.47 GB… 42%", "Unpacking… 42%", "Recognising…",
         /// "Waiting for a connection…" (its bar shows how far it got).
         /// `size` is the download's (Game.downloadBytes), only where it's

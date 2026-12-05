@@ -250,11 +250,11 @@ struct EmptyCard: View {
     }
 }
 
-/// A brand-new player's first choice: pick one of the two free classics to
+/// A brand-new player's first choice: pick one of the free classics to
 /// get started, or say no thanks. Getting it shows each step a game goes
 /// through (download, unpack, recognise), the same as a game bought on GOG,
-/// so the first minute is a demo of the app. Then it says the other one is
-/// free any time on the Hall of Fame wall, and how to bring more.
+/// so the first minute is a demo of the app. Then it says the others are
+/// free any time in All games, and how to bring more.
 struct FreeGamesCard: View {
     @Environment(\.theme) private var theme
     @Environment(Library.self) private var library
@@ -276,9 +276,8 @@ struct FreeGamesCard: View {
                             InstallBar(game: game)
                             PixelText("This is how every game you bring arrives.", face: .small, color: theme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
-                        } else if ready, let other = games.first(where: { $0.id != game.id }) {
-                            PixelText("\(other.title) is free too, whenever you want it: it's in the Hall of Fame, under Add.",
-                                      face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
+                        } else if ready, let others = Self.othersLine(games.filter { $0.id != game.id }) {
+                            PixelText(others, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -288,7 +287,7 @@ struct FreeGamesCard: View {
                 }
             } else {
                 PixelText("PICK ONE TO GET STARTED", face: .display, color: theme.cream)
-                PixelText("Two classics, free from their makers. Tap one and it's yours.", color: theme.muted)
+                PixelText(Self.pickLine(games.count), color: theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 // The same tiles as the Library and the Hall of Fame, side by side in the middle.
                 PixelHStack(alignment: .top, spacing: Space.screen) {
@@ -311,5 +310,21 @@ struct FreeGamesCard: View {
             }
         }
         .pixelCard(raised: true)
+    }
+
+    // The words (through the copy editor, 4 Dec 2026).
+    private static let counted = ["No classics", "One classic", "Two classics", "Three classics", "Four classics", "Five classics"]
+    static func pickLine(_ count: Int) -> String {
+        "\(counted[min(count, counted.count - 1)]), free from their makers. Tap one and it's yours."
+    }
+    /// The free games not picked, said once the picked one is ready.
+    static func othersLine(_ others: [Game]) -> String? {
+        switch others.count {
+        case 0: return nil
+        case 1: return "\(others[0].title) is free too. It's in All games, under Add, whenever you want it."
+        default:
+            let names = others.dropLast().map(\.title).joined(separator: ", ") + " and " + others.last!.title
+            return "\(names) are free too. They're in All games, under Add, whenever you want them."
+        }
     }
 }

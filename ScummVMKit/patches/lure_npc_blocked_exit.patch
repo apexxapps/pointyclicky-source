@@ -1,0 +1,24 @@
+Backport of ScummVM d7fbcab406 (11 Oct 2026, after v2026.4.0): LURE: Fix NPC action stack overflow
+at blocked exit. Fixes bugs.scummvm.org #17095: loading a save (the autosave too) where an NPC is
+blocked at an exit stopped the game with "NPC character got an excessive number of pending actions".
+
+diff --git a/engines/lure/hotspots.cpp b/engines/lure/hotspots.cpp
+index 93b2706dea85..989d9a5af0d8 100644
+--- a/engines/lure/hotspots.cpp
++++ b/engines/lure/hotspots.cpp
+@@ -4770,10 +4770,13 @@ void Support::characterChangeRoom(Hotspot &h, uint16 roomNumber,
+ 		newY = (newY - h.heightCopy()) & 0xfff8;
+ 
+ 		if (checkForIntersectingCharacter(h, newX, newY, roomNumber)) {
+-			// Character is blocked, so add a handler for handling it
++			// Character is blocked, so add a handler for handling it, unless one is already active
+ 			uint16 dataId = res.getCharOffset(0);
+ 			CharacterScheduleEntry *entry = res.charSchedules().getEntry(dataId);
+-			h.currentActions().addFront(DISPATCH_ACTION, entry, h.roomNumber());
++			CurrentActionStack &actions = h.currentActions();
++			if (actions.isEmpty() || !actions.top().hasSupportData() ||
++				(actions.top().supportData().parent() != entry->parent()))
++				actions.addFront(DISPATCH_ACTION, entry, h.roomNumber());
+ 		} else {
+ 			// Handle character room change
+ 			h.setRoomNumber(roomNumber);

@@ -17,6 +17,13 @@ enum GOGAccountTest {
             check(GOGAccount.code(from: good) == "abc123", "code taken from GOG's redirect")
             check(GOGAccount.code(from: URL(string: "https://auth.gog.com/login?code=nope")!) == nil, "no code taken from any other page")
             check(GOGAccount.code(from: URL(string: "https://embed.gog.com/on_login_success?origin=client")!) == nil, "no code when GOG gives none")
+            // Downloads carried on (docs/DOWNLOADS.md): GOG's checksum file, a .part's whole pieces, the piece spans.
+            let xml = "<file name=\"setup.exe\" available=\"1\" md5=\"AE76899289FF9FD2A1ED439434389464\" chunks=\"2\">\n<chunk id=\"0\" from=\"0\" to=\"9\" method=\"md5\">1b8ef8bf99c35c449dd3b9d05c6083a7</chunk></file>"
+            check(GOGAccount.md5(fromChecksum: xml) == "ae76899289ff9fd2a1ed439434389464", "the whole file's md5 from GOG's checksum file")
+            check(GOGAccount.md5(fromChecksum: "<html>not found</html>") == nil, "no md5 from a page that isn't one")
+            check(GOGContent.whole(35, raw: [10, 20, 30]) == (2, 30) && GOGContent.whole(9, raw: [10, 20]) == (0, 0), "a half-written .part counts only whole pieces")
+            let total: Int64 = 3 * Downloader.pieceSize + 5
+            check(Downloader.pieceCount(total) == 4 && Downloader.span(3, total: total) == (3 * Downloader.pieceSize, 5), "a file's pieces cover it once, the last one short")
             let login = GOGAccount.loginURL.absoluteString
             check(login.hasPrefix("https://auth.gog.com/auth?client_id=46899977096215655&redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient&response_type=code&layout=client2"), "login URL")
             let token = GOGAccount.tokenURL(code: "abc123").absoluteString
@@ -149,7 +156,7 @@ enum GOGAccountTest {
         }
         for game in others {
             guard let from = gog.held(game) else { continue }
-            check(gog.owns(game) && gog.ownedGames.contains { $0.id == game.id }, "editions: \(game.id) is owned, by \(from.id) alone, and is in Your GOG games")
+            check(gog.owns(game) && gog.ownedGames.contains { $0.id == game.id }, "editions: \(game.id) is owned, by \(from.id) alone, and is in Your GOG")
             check(gog.canInstall(game) && gog.offersInstall(game), "editions: \(game.id): the page offers Install from GOG, not the shop")
             _ = await gog.pick(for: game)
             await gog.measure(game)

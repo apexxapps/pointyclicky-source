@@ -11,7 +11,7 @@ ScummVMKit/
   include/    the ScummVM headers the bridge and its hint readers include, plus config.h from the build
   bridge/     PTScummVM.h / PTScummVM.mm — the whole engine behind one object (Swift sees only the .h)
   data/       engine data ScummVM looks for in the app bundle root: sky.cpt, kyra.dat,
-              tony.dat, drascula.dat, queen.tbl, grim-patch.lab (ScummVM's fixes to Grim's
+              tony.dat, drascula.dat, queen.tbl, lure.dat, grim-patch.lab (ScummVM's fixes to Grim's
               scripts, dists/engine-data; Grim won't start without it); the GLSL shaders of the 3D engines
               (grim_*, stark_* .vertex/.fragment from engines/<engine>/shaders: on iOS
               ScummVM reads them from the bundle root, and without them Grim and The
@@ -612,6 +612,21 @@ If you re-run the header dependency check after touching the bridge:
   listing then needs no refusal in the JNI shell (which calls it first; its
   refusal is gone, Twin, 29 Nov). Written on top of
   `android_android.cpp/.h.patch`.
+- `lure_adlib_volume.patch` (4 Dec 2026), Lure of the Temptress on AdLib: each
+  sound resource's volume (80h neutral; the game's sound list has quiet and loud
+  versions of some sounds, e.g. 2, 4, 8 and C8h) was applied only on the MT-32
+  (to note velocity) and ignored on AdLib, so every sound played at one level.
+  The original driver (Disk1.vga resource 0Ah, its AdLib part) keeps the volume
+  per OPL channel and scales the output level of every operator with it after
+  velocity, modulators included: `(level * volume) >> 7`, clipped to 3Fh, taking
+  effect at the next volume write. `MidiDriver_ADLIB_Lure` now does the same
+  (`setSoundVolume`, set by `MidiMusic` as a sound starts and when its volume
+  changes). For upstream (docs/upstream/prs/lure-adlib-sound-volume.md).
+- `lure_npc_blocked_exit.patch` (5 Dec 2026): ScummVM's own fix d7fbcab406 (11 Oct
+  2026, a day after v2026.4.0), backported as it is: an NPC blocked at an exit no
+  longer piles up dispatch actions until the engine stops with "NPC character got
+  an excessive number of pending actions" (bugs.scummvm.org #17095, met on loading
+  an autosave, which is what Continue loads). Drop it when we move past 2026.4.0.
 
 Every backend change is behind `bool iOS7_hosted` (declared in `ios7_common.h`,
 set to `true` by `PTScummVM`), so the stock standalone ScummVM app is unaffected.

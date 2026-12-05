@@ -41,6 +41,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.offset
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -138,10 +141,13 @@ fun PixelCheckbox(on: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = t
 private const val BOX = 16f
 
 /** The one text field in the app (the code in Setup, the review sheet's note, All games'
- *  search): the reading face on the grid, in a raised panel. A note (`lines`) grows over a few
- *  lines and keeps the keyboard's corrections. `prompt`: what the empty field says it's for (a
- *  search), in the dim ink. `focus`: the screen's hold on the keyboard, where it needs to raise it
- *  (`requestFocus`; dropping it is the focus manager's `clearFocus`).
+ *  search): the reading face on the grid, sitting into the screen (5 Dec 2026: the ink,
+ *  the bevel reversed). A note (`lines`) grows over a few lines and keeps the keyboard's
+ *  corrections. `prompt`: what the empty field says it's for (a search), in the dim ink. `focus`:
+ *  the screen's hold on the keyboard, where it needs to raise it (`requestFocus`; dropping it is
+ *  the focus manager's `clearFocus`). `search`: the magnifier at its start. A one-line field with
+ *  something in it can be emptied in one tap: a small X laid over the field's end, so the box
+ *  never grows, its touch wider than it (Twin's mapping: a touch area past its own frame).
  *
  *  Twin's mapping (a `TextField` bound to a `@State` string): Compose's state-based field, kept in
  *  step with the caller's String. A caller's value goes into the field only when the field didn't
@@ -152,6 +158,7 @@ private const val BOX = 16f
 fun PixelTextField(
     text: String, onChange: (String) -> Unit, caps: Boolean = false, onSubmit: () -> Unit = {},
     lines: IntRange? = null, email: Boolean = false, prompt: String? = null, focus: FocusRequester? = null,
+    search: Boolean = false,
 ) {
     val px = LocalPx.current; val theme = LocalTheme.current
     val state = rememberTextFieldState(text)
@@ -163,9 +170,11 @@ fun PixelTextField(
     LaunchedEffect(state) {
         snapshotFlow { state.text.toString() }.collect { t -> if (t != reported[0]) { reported[0] = t; onChange(t) } }
     }
+    val clearable = lines == null && state.text.isNotEmpty()
     BasicTextField(
         state,
-        Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).pixelPanel(fill = theme.raised).padding(ui(Space.row)),
+        Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+            .pixelPanel(fill = theme.ink, pressed = true).padding(ui(Space.row)),
         textStyle = pixelStyle(PixelFace.Ui, px, LocalDensity.current, theme.cream),
         cursorBrush = SolidColor(theme.amber),
         lineLimits = if (lines == null) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(lines.first, lines.last),
@@ -175,13 +184,33 @@ fun PixelTextField(
             imeAction = if (lines == null) ImeAction.Done else ImeAction.Default,
         ),
         onKeyboardAction = { onSubmit() },
-        decorator = if (prompt == null) null else TextFieldDecorator { field ->
-            Box {
-                if (state.text.isEmpty()) PixelText(prompt, color = theme.dim, maxLines = 1, softWrap = false)
-                field()
+        decorator = TextFieldDecorator { field ->
+            Box(contentAlignment = Alignment.CenterEnd) {
+                PixelHStack(Modifier.fillMaxWidth().padding(end = if (clearable) ui(Space.screen) else ui(0f)), spacing = Space.gap) {
+                    if (search) PixelIcon("search", color = theme.muted)
+                    Box(Modifier.weight(1f)) {
+                        if (prompt != null && state.text.isEmpty()) PixelText(prompt, color = theme.dim, maxLines = 1, softWrap = false)
+                        field()
+                    }
+                }
+                if (clearable) Box(
+                    Modifier.touchPast(ui(Space.row))
+                        .clickable(remember { MutableInteractionSource() }, null) { state.setTextAndPlaceCursorAtEnd("") }
+                        .padding(ui(Space.row))
+                        .clearAndSetSemantics { contentDescription = "Clear"; role = Role.Button },
+                ) { PixelIcon("clear", color = theme.muted) }
             }
         },
     )
+}
+
+/** A touch area `n` past what's drawn on every side that takes no room in the layout (iOS's
+ *  `.contentShape(Rectangle().inset(by: -n))`; Twin's mapping): reports its size less the margin
+ *  and places the content at (-n, -n). The `clickable` and a `padding(n)` follow it in the chain. */
+private fun Modifier.touchPast(n: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, constraints ->
+    val m = n.roundToPx()
+    val p = measurable.measure(constraints.offset(2 * m, 2 * m))
+    layout(maxOf(0, p.width - 2 * m), maxOf(0, p.height - 2 * m)) { p.place(-m, -m) }
 }
 
 /** A list under a text field: dragging it puts the keyboard away (iOS's

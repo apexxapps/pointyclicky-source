@@ -1,10 +1,9 @@
 // Android: components/TickList.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
-/// The one tick-list: your GOG games (GOGFlow) and Check a folder (FoundList).
+/// The one tick-list: Check a folder's (FoundList).
 /// Select all / Deselect all, a list of rows (tick, small cover, name, a
-/// coloured status line, and for a GOG game the language it comes in) and
-/// whatever the screen puts over and under it, as the
+/// coloured status line) and whatever the screen puts under it, as the
 /// dialog's content; the Install button, counted in one set of words, with
 /// its size line, in the dialog's footer (TickFooter), fixed below while the
 /// list scrolls with the dialog (15 Nov 2026: one set of rules for every
@@ -17,8 +16,6 @@ struct TickChoice {
     /// Installing, or whatever the screen says it's doing (`busyLabel`): no ticking, no second go.
     var busy = false
     var busyLabel = "Installing…"
-    /// How the total under Install reads: what GOG downloads, or files going in.
-    var sizeWords: SizeLine.Words = .download
     /// The ticked rows that can be ticked: what Install takes.
     let install: ([String]) -> Void
 
@@ -50,17 +47,14 @@ struct TickChoice {
 }
 
 /// The list itself, a plain list in the dialog's content (the dialog scrolls).
-struct TickList<Lead: View, Extra: View>: View {
+struct TickList<Extra: View>: View {
     @Environment(\.theme) private var theme
     let choice: TickChoice
-    /// What the screen puts over the rows (your GOG games' install language).
-    @ViewBuilder var lead: () -> Lead
     /// What the screen puts under the rows (Check a folder's "Delete the originals").
     @ViewBuilder var extra: () -> Extra
 
     var body: some View {
         PixelVStack(alignment: .leading, spacing: Space.header) {
-            lead()
             if !choice.tickable.isEmpty {
                 PixelButton(choice.allTicked ? "Deselect all" : "Select all", style: .ghost) {
                     choice.ticked = choice.allTicked ? [] : Set(choice.tickable)
@@ -86,7 +80,6 @@ struct TickList<Lead: View, Extra: View>: View {
                     InstallBar(game: g)
                 } else {
                     PixelText(r.status, face: .small, color: r.ink).fixedSize(horizontal: false, vertical: true)
-                    if let note = r.note { self.note(note, action: choice.busy ? nil : r.noteAction) }
                 }
             }
             PixelSpacer(Space.gap)
@@ -96,29 +89,10 @@ struct TickList<Lead: View, Extra: View>: View {
             }
         }
     }
-
-    /// A row's second line: plain words, or with an action a quiet control (its chevron says so).
-    @ViewBuilder private func note(_ words: String, action: (() -> Void)?) -> some View {
-        if let action {
-            Button { Sfx.play(.tap); action() } label: {
-                PixelHStack(spacing: Space.line) {
-                    PixelText(words, face: .small, color: theme.cream).fixedSize(horizontal: false, vertical: true)
-                    PixelIcon("chevron-right", color: theme.muted)
-                }
-                .touchable()
-            }
-            .buttonStyle(PixelKey())
-        } else {
-            PixelText(words, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
-        }
-    }
 }
 
-extension TickList where Lead == EmptyView {
-    init(choice: TickChoice, @ViewBuilder extra: @escaping () -> Extra) { self.init(choice: choice, lead: { EmptyView() }, extra: extra) }
-}
-extension TickList where Lead == EmptyView, Extra == EmptyView {
-    init(choice: TickChoice) { self.init(choice: choice, lead: { EmptyView() }, extra: { EmptyView() }) }
+extension TickList where Extra == EmptyView {
+    init(choice: TickChoice) { self.init(choice: choice, extra: { EmptyView() }) }
 }
 
 
@@ -136,7 +110,7 @@ struct TickFooter: View {
                                 style: choice.chosen.isEmpty ? .secondary : .primary, fullWidth: true) { choice.start() }
                         .disabled(choice.chosen.isEmpty || choice.busy)
                     // What the ticked games take, from the sizes we've measured (13 Nov 2026).
-                    SizeLine(bytes: choice.chosenBytes, words: choice.sizeWords)
+                    SizeLine(bytes: choice.chosenBytes, words: .install)
                 }
             }
             PixelButton("Close", style: .ghost, fullWidth: true, action: close)
@@ -156,10 +130,6 @@ struct TickRow: Identifiable {
     var tickable = true
     /// What it takes, when measured (Game.downloadBytes, a file's bytes): the total under Install, and the space check.
     var bytes: Int64? = nil
-    /// A second small line under the status (a GOG game's language to come); with
-    /// `noteAction` it is a control (the choice for that one game), else plain words.
-    var note: String? = nil
-    var noteAction: (() -> Void)? = nil
     /// A bin at the end of the row, and what it says to VoiceOver.
     var delete: (() -> Void)? = nil
     var deleteLabel = ""

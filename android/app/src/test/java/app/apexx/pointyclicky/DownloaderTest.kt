@@ -99,9 +99,11 @@ class DownloaderTest {
         Paths.appSupport = root
         Prefs.start(FakePrefs(), FakePrefs())
         try {
-            Downloader.transferring = { _, _, _, _ -> throw OutOfMemoryError("Failed to allocate a 67108880 byte allocation") }
+            val was = Downloader.resuming
+            Downloader.resuming = { _, _ -> throw OutOfMemoryError("Failed to allocate a 67108880 byte allocation") }
             Toast.clear()
-            Installer.download(Game(id = "larry6", title = "Leisure Suit Larry 6"), "u", library = Library())
+            try { Installer.download(Game(id = "larry6", title = "Leisure Suit Larry 6"), Downloader.Fetch("larry6", "u"), library = Library()) }
+            finally { Downloader.resuming = was }
             assertTrue("its bar is gone", Installs.stage.isEmpty())
             assertEquals("and it said so, in our words", PlatformWords.WENT_WRONG, Toast.message)
             assertFalse(Toast.good)

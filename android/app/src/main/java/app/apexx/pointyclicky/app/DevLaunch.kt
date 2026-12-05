@@ -39,11 +39,11 @@ import java.io.File
  *  does what can be done here and says which screen to open; RootView opens it.
  *
  *  Read so far: -setup -mt32 -licences -sync-test -matcher-test -unlock -reset -undo-reset
- *  -fresh-install -new-game -download -stop-after -tab -game -play -resume -plus-preview
+ *  -fresh-install -new-game -download -dl-test -dl-game -stop-after -tab -game -play -resume -plus-preview
  *  -home-upgrades -bring-back -upgrade -mt32-keep -mt32-notnow -mt32-use -mt32-remove -review
  *  -review-tell -mt32-plant -set-language -gog-install -prefer -gog-choose, and in the screens -perfection -files -import's tab -gog -readme -whats-best
- *  -ready -language -gog-ready -gog-signin -gog-library -gog-check -gog-tick-all -gog-language -preferred-language
- *  -all-games -find -typing -ask -foot -top-rated -rate, -buy-pass -buy-plus (the hint sheet's offer), and in play -typebox -type-steps -type-lower -type-hold -type-gap -type-log -vm-set -steps-live (and -mouse-steps' press). The rest of iOS's flags
+ *  -ready -language -gog-ready -gog-signin -preferred-language
+ *  -all-games -filter -find -typing -ask -foot -top-rated -rate, -buy-pass -buy-plus (the hint sheet's offer), and in play -typebox -type-steps -type-lower -type-hold -type-gap -type-log -vm-set -steps-live (and -mouse-steps' press). The rest of iOS's flags
  *  (-mt32-add/-fake/-download, -gog-test, -gog-token-file, -gog-own/-gog-owns, -hint-context, -detect, -import's work,
  *  -watch-downloads, -attest-check, -dump-themes) are read with the services they press. */
 object DevLaunch {
@@ -138,6 +138,8 @@ object DevLaunch {
             DevArgs.value("-new-game")?.let(Catalog::game)?.let { library.startNewGame(it); jump.play = it to false }
             // `-download <game>` presses a free game's Free download.
             DevArgs.value("-download")?.let(Catalog::game)?.let { g -> scope.launch { Installer.download(g, library) } }
+            // `-dl-test <url>`: the Downloader against the local test server (DownloadTest, docs/DOWNLOADS.md).
+            DevArgs.value("-dl-test")?.let { DownloadTest.run(it, scope) }
             // `-stop-after N`: press stop on every install under way after N seconds.
             DevArgs.value("-stop-after")?.toDoubleOrNull()?.let { secs ->
                 scope.launch { delay((secs * 1000).toLong()); Installs.stage.keys.toList().forEach(Installs::stop) }

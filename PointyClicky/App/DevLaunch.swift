@@ -173,6 +173,8 @@ enum DevLaunch {
         if let g = DevArgs.value("-new-game").flatMap(Catalog.game) { library.startNewGame(g); jump.play = (g, false) }
         // `-download <game>` presses a free game's Free download.
         if let g = DevArgs.value("-download").flatMap(Catalog.game) { Task { await Installer.download(g, into: library) } }
+        // `-dl-test <url>`: the Downloader against the local test server (DownloadTest, docs/DOWNLOADS.md).
+        if let u = DevArgs.value("-dl-test").flatMap(URL.init(string:)) { DownloadTest.run(u) }
         // `-stop-after N`: press stop on every install under way after N seconds (Installs.stop).
         if let secs = DevArgs.value("-stop-after").flatMap(Double.init) {
             Task { try? await Task.sleep(for: .seconds(secs)); for id in Installs.shared.stage.keys { Installs.shared.stop(id) } }

@@ -17,16 +17,16 @@ import java.io.File
  *    home     Home: a game playing, others in play
  *    bridge   Monkey Island 2's opening, the game's cursor in the sky
  *    wall     Add: the Hall of Fame wall
- *    gog      Add: My GOG library, the waiting games ticked, their sizes in
+ *    gog      Add › Games › Your GOG: the games a GOG account owns that we play
  *    upgrade  Home: the better-copy notice over the card
  *    nudge    Day of the Tentacle from its newest save, the hint sheet open
- *    free     Home on a first launch: the two free games
+ *    free     Home on a first launch: the free games
  *    perfection, perfection-todo  Library › PERFECTION, earned and short of it */
 object Shot {
     /** The launch flags each shot stands for. */
     fun flags(shot: String): List<String> = when (shot) {
         "wall" -> listOf("-tab", "add")
-        "gog" -> listOf("-tab", "add", "-gog-fake", "-gog-check", "-gog-tick-all")
+        "gog" -> listOf("-tab", "add", "-all-games", "-filter", "gog", "-gog-fake")
         "upgrade" -> listOf("-gog-fake", "-home-upgrades")
         "bridge" -> listOf("-play", "monkey2", "-clicks-after", "14", "-clicks", "60,60")
         "nudge" -> listOf("-play", "tentacle", "-resume")
@@ -54,7 +54,7 @@ object Shot {
     val inGame: Boolean get() = name == "bridge" || name == "nudge"
 
     /** What the screens report as they get there. */
-    enum class Mark { Launched, Server, Upgrade, Welcome, GogSizes, Hints, Cursor }
+    enum class Mark { Launched, Server, Upgrade, Welcome, Hints, Cursor }
 
     private val reached = HashSet<Mark>()
     private var written = false
@@ -76,7 +76,7 @@ object Shot {
 
     private fun needs(shot: String): Set<Mark> = when (shot) {
         "home", "wall", "perfection", "perfection-todo" -> setOf(Mark.Launched, Mark.Server)
-        "gog" -> setOf(Mark.Launched, Mark.GogSizes)
+        "gog" -> setOf(Mark.Launched)
         "upgrade" -> setOf(Mark.Launched, Mark.Server, Mark.Upgrade)
         "free" -> setOf(Mark.Launched, Mark.Welcome)
         "nudge" -> setOf(Mark.Hints)

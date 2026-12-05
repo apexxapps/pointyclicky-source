@@ -17,18 +17,18 @@ import CoreGraphics
 ///            first frame you play (Guybrush on the bridge out of Woodtick),
 ///            the game's cursor in the sky
 ///   wall     Add: the Hall of Fame wall
-///   gog      Add: My GOG library, the waiting games ticked, their sizes in
+///   gog      Add › Games › Your GOG: the games a GOG account owns that we play
 ///   upgrade  Home: the better-copy notice over the card
 ///   nudge    Day of the Tentacle from its newest save, the hint sheet open
 ///            on the journal's kept nudge and hint
-///   free     Home on a first launch: the two free games
+///   free     Home on a first launch: the free games
 ///   perfection, perfection-todo  Library › PERFECTION, earned and short of it
 enum Shot {
     /// The launch flags each shot stands for.
     nonisolated static func flags(_ shot: String) -> [String] {
         switch shot {
         case "wall": ["-tab", "add"]
-        case "gog": ["-tab", "add", "-gog-fake", "-gog-check", "-gog-tick-all"]
+        case "gog": ["-tab", "add", "-all-games", "-filter", "gog", "-gog-fake"]
         case "upgrade": ["-gog-fake", "-home-upgrades"]
         // A new game (the difficulty screen's Monkey Island 2 picked, as the sign-off does): its opening.
         case "bridge": ["-play", "monkey2", "-clicks-after", "14", "-clicks", "60,60"]
@@ -57,7 +57,7 @@ enum Shot {
     static let gameSettle: Duration = .seconds(8)
 
     /// What the screens report as they get there.
-    enum Mark: String { case launched, server, upgrade, welcome, gogSizes, hints, cursor }
+    enum Mark: String { case launched, server, upgrade, welcome, hints, cursor }
 
     @MainActor private static var reached: Set<Mark> = []
     @MainActor private static var written = false
@@ -80,7 +80,7 @@ enum Shot {
     private static func needs(_ shot: String) -> Set<Mark> {
         switch shot {
         case "home", "wall", "perfection", "perfection-todo": [.launched, .server]
-        case "gog": [.launched, .gogSizes]
+        case "gog": [.launched]
         case "upgrade": [.launched, .server, .upgrade]
         case "free": [.launched, .welcome]
         case "nudge": [.hints]

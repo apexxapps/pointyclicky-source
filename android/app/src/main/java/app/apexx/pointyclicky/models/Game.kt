@@ -111,7 +111,7 @@ data class Game(
      *  owns the game, and installs from the one it holds (GOGAccount.held; `gogProducts` is the
      *  list in order). An app from before it ignores the key. */
     val gogAlso: List<GOGProduct> = emptyList(),
-    /** `gog`: a free game that GOG also gives away, by its GOG product id. */
+    /** `gog`: a free game that GOG also gives away (Steel Sky, Amazon Queen, Lure), by its GOG product id. */
     val freeOnGOG: Int? = null,
     /** `you_get`: the line before `versions`, read only from a game list that predates it. */
     val youGet: String? = null,

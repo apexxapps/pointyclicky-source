@@ -7,8 +7,7 @@ import SwiftUI
 /// language, and under Your version when the copy here holds more than one,
 /// or GOG has another. A choice made there is that game's alone. The language
 /// games come in unless one is chosen is Setup's "Game language"
-/// (PreferredLanguageDialog; your GOG games' list says it per game, and opens
-/// both). Names are in their own language (GameLanguage).
+/// (PreferredLanguageDialog, from Setup). Names are in their own language (GameLanguage).
 
 /// "Language: Deutsch", with a chevron: opens the choice.
 struct LanguageButton: View {

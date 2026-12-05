@@ -26,9 +26,12 @@ import UIKit
 /// Files are written straight into the game's layout (relative to the keep
 /// list's root) in Application Support/Fetching/<game>, then the folder goes
 /// through the importer like any other (ScummVM's recognition, Trim).
-/// A fetch that stops for any reason takes the folder with it, and a launch
-/// sweeps away one a killed app left: an install works or it doesn't, never
-/// carried on from parts (27 Nov 2026). A pack's games come from the pack's game that is theirs (plan).
+/// What's fetched is kept and carried on from (5 Dec 2026, reversing
+/// 27 Nov's "works or it doesn't"; docs/DOWNLOADS.md): a file checked whole
+/// is never fetched again, a half-written one goes on from its last whole
+/// piece, each piece is asked for until it comes (a fresh secure link when the
+/// CDNs refuse), and the app ending is no end (Installer.carryOn). Another
+/// build throws what's kept away. A pack's games come from the pack's game that is theirs (plan).
 /// Any trouble before the first byte (no build, the build lacks the keep
 /// list's files, no secure link) and GOGAccount uses the installer as before.
 enum GOGContent {
@@ -223,12 +226,19 @@ enum GOGContent {
 
     // MARK: The plan (public: no sign-in needed)
 
+    /// One of GOG's public answers; during an install, asked until the connection lets it
+    /// through (Downloader.patiently), so a blip never sends the game to the installer route.
     private static func fetch(_ url: URL) async throws -> Data {
+        if let game = Downloader.installing { return try await Downloader.shared.patiently(game) { try await fetchOnce(url) } }
+        return try await fetchOnce(url)
+    }
+
+    private static func fetchOnce(_ url: URL) async throws -> Data {
         var req = URLRequest(url: url)
         req.timeoutInterval = 30
         let (data, response) = try await URLSession.shared.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200 else { throw Problem.http(code) }
+        guard code == 200 else { throw code >= 500 || code == 429 ? Downloader.DownloadError.status(code) : Problem.http(code) }
         return data
     }
 
@@ -351,15 +361,44 @@ enum GOGContent {
 
     // MARK: Fetching
 
-    /// Where a game's files gather before they're filed.
+    /// Where a game's files gather before they're filed: kept across a failure
+    /// and the app ending, until the game is in, the player stops it, or it has
+    /// been left for 14 days (Downloader.abandoned).
     static let fetching = Paths.appSupport.appendingPathComponent("Fetching")
     static func folder(for game: Game) -> URL { fetching.appendingPathComponent(game.id) }
+
+    /// A plan's fingerprint: the build's files as fetched (paths, sizes, md5s).
+    /// What's kept is carried on only for the same files.
+    static func fingerprint(_ plan: Plan) -> String {
+        let all = plan.files.map { "\($0.path)|\($0.size)|\($0.md5 ?? "")|\($0.chunks.map(\.compressedMd5).joined(separator: ","))" }
+        return md5(Data(([String(plan.productID), plan.os, String(plan.generation), plan.root] + all).joined(separator: "\n").utf8))
+    }
+
+    /// A file fetched before is whole: renamed from its `.part` only once its md5 matched.
+    static func kept(_ file: File, at target: URL) -> Bool { Downloader.size(target) == file.size }
+
+    /// The secure link's CDNs, asked again when every one of them refuses (an old link).
+    final class Links: @unchecked Sendable {
+        private let lock = NSLock()
+        private var endpoints: [Endpoint]
+        private let ask: @Sendable () async -> [Endpoint]
+        init(_ endpoints: [Endpoint], ask: @escaping @Sendable () async -> [Endpoint]) { self.endpoints = endpoints; self.ask = ask }
+        var current: [Endpoint] { lock.withLock { endpoints } }
+        /// A fresh secure link: whether GOG gave one.
+        func renew() async -> Bool {
+            let fresh = await ask()
+            guard !fresh.isEmpty else { return false }
+            lock.withLock { endpoints = fresh }
+            return true
+        }
+    }
 
     /// The whole thing, for GOGAccount.install. `.unavailable` means try the
     /// installer; every other outcome has been ended with Installer.finish.
     @MainActor static func install(_ game: Game, from: GOGProduct, into library: Library, account: GOGAccount, language: GameLanguage = .english) async -> Outcome {
         let plan: Plan
         do { plan = try await GOGContent.plan(for: game, from: from, language: language) } catch {
+            if Installs.isStopped(game.id) { Installer.finish(game.id, .failed(URLError(.cancelled))); return .failed }
             return .unavailable(error.localizedDescription)
         }
         // The build has the game, but not in the language asked for: GOG's installers may (GOGAccount's own route).
@@ -369,45 +408,66 @@ enum GOGContent {
         Installer.expect(InstallOrigin(route: .gog, language: plan.language.code), for: game.id)    // the language that is coming, said by the plan
         NSLog("GOGContent: \(game.id) from build gen\(plan.generation) (\(plan.os)) in \(plan.language.code): \(plan.files.count) files, \(plan.bytes / 1_000_000) MB, download \(plan.download / 1_000_000) MB")
         account.measured(game, bytes: plan.download)
-        // Room for the files; the importer's move after is on the same volume (no copy).
-        if let short = Installer.noRoom(for: plan.bytes) {
+        let dir = folder(for: game)
+        let fm = FileManager.default
+        // What's kept is carried on only for the same build's files; another build starts from nothing.
+        let print = fingerprint(plan), stamp = dir.appendingPathComponent(".plan")
+        if (try? String(contentsOf: stamp, encoding: .utf8)) != print {
+            if fm.fileExists(atPath: dir.path) { NSLog("GOGContent: \(game.id): another build than what's kept: starting again") }
+            try? fm.removeItem(at: dir)
+        }
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? print.write(to: stamp, atomically: true, encoding: .utf8)
+        // Room for the files still to come; the importer's move after is on the same volume (no copy).
+        let have = plan.files.reduce(Int64(0)) { sum, f in
+            let target = dir.appendingPathComponent(String(f.path.dropFirst(plan.root.count)))
+            return sum + (kept(f, at: target) ? f.size : max(0, Downloader.size(target.appendingPathExtension("part"))))
+        }
+        if let short = Installer.noRoom(for: plan.bytes - have) {
             Installer.finish(game.id, .failed(Installer.InstallError.noSpace(short.need - short.free)))
             return .failed
         }
-        guard let linkData = try? await account.secureLink(GOGContent.secureLinkURL(plan.productID, generation: plan.generation, os: plan.os, timestamp: plan.timestamp)) else {
+        let linkURL = GOGContent.secureLinkURL(plan.productID, generation: plan.generation, os: plan.os, timestamp: plan.timestamp)
+        let linkData: Data
+        do { linkData = try await account.secureLink(linkURL) } catch {
+            NSLog("GOGContent: \(game.id): no secure link: \(error)")
+            if Installs.isStopped(game.id) { Installer.finish(game.id, .failed(URLError(.cancelled))); return .failed }
+            // Files of this build are kept: never thrown over for the installer (another download
+            // altogether); the next try carries them on.
+            if have > 0 { Installer.finish(game.id, .failed(Installer.InstallError.notHandedOver(game.shortTitle))); return .failed }
             return .unavailable(Problem.noLink.localizedDescription)
         }
-        let endpoints = endpoints(from: linkData)
-        guard !endpoints.isEmpty else { return .unavailable(Problem.noLink.localizedDescription) }
+        let first = endpoints(from: linkData)
+        guard !first.isEmpty else { return .unavailable(Problem.noLink.localizedDescription) }
+        let links = Links(first) { await (try? account.secureLink(linkURL)).map(endpoints(from:)) ?? [] }
 
         let grace = Grace("gog-files")
         defer { grace.end() }
-        let dir = folder(for: game)
-        try? FileManager.default.removeItem(at: dir)         // always from nothing
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let total = max(plan.download, 1)
         var done: Int64 = 0
         let id = game.id
-        func show(_ extra: Int64) { Installs.shared.stage[id] = .downloading(Double(done + extra) / Double(total)) }
+        func show(_ extra: Int64) { Installs.shared.downloading(id, Double(done + extra) / Double(total)) }
         do {
             for file in plan.files {
-                if Installs.isStopped(id) { throw CancellationError() }     // stopped before or between files
+                try Downloader.checkStopped(id)     // stopped before or between files
                 let rel = String(file.path.dropFirst(plan.root.count))
                 let target = dir.appendingPathComponent(rel)
-                try await fetch(file, to: target, gameID: id, generation: plan.generation, endpoints: endpoints,
-                                progress: { show($0) })
+                if !kept(file, at: target) {
+                    try await fetch(file, to: target, gameID: id, generation: plan.generation, links: links,
+                                    progress: { show($0) })
+                }
                 done += file.download; show(0)
             }
         } catch {
             NSLog("GOGContent: \(game.id) stopped: \(error.localizedDescription)")
-            // Whatever came down goes: the next try starts from nothing.
-            try? FileManager.default.removeItem(at: dir)
-            Installer.finish(id, .failed(Installer.Said("The \(game.shortTitle) download stopped and none of it was kept. Tap \"Install from GOG\" to start it again from the beginning.")))
+            // What came down is kept for the next try where it can carry on from it (Installer.finish decides).
+            Installer.finish(id, .failed(Downloader.plain(error)))      // a full disk is said as such, and keeps what's here
             return .failed
         }
         Installs.shared.stage[id] = .recognising
+        try? fm.removeItem(at: stamp)
         let (found, error) = await Installer.takeIn(dir, consume: true, into: library)
-        try? FileManager.default.removeItem(at: dir)
+        try? fm.removeItem(at: dir)
         if let absent = Installer.absent(game.id, from: found, error: error) {
             Installer.finish(id, .failed(absent))
             return .failed
@@ -425,79 +485,142 @@ enum GOGContent {
         stride(from: Int64(0), to: size, by: Int64.Stride(pieceSize)).map { (offset + $0)...(offset + min($0 + pieceSize, size) - 1) }
     }
 
+    /// The pieces of a `.part` already written: how many whole pieces its length holds, given
+    /// each piece's raw size in order. A length between two pieces' ends (the app ended
+    /// mid-write) counts only the whole ones; the rest is cut off.
+    static func whole(_ length: Int64, raw: [Int64]) -> (count: Int, bytes: Int64) {
+        var n = 0, acc: Int64 = 0
+        while n < raw.count, acc + raw[n] <= length { acc += raw[n]; n += 1 }
+        return (n, acc)
+    }
+
+    /// A piece damaged this many times running is the end of the fetch (GOG's copy is bad).
+    static let damagedAllowed = 5
+
     /// One file: its chunks (gen 2) or its byte ranges (gen 1), in order,
-    /// to `<name>.part`, checked, then renamed. Four pieces in flight.
-    private static func fetch(_ file: File, to target: URL, gameID: String, generation: Int, endpoints: [Endpoint],
+    /// to `<name>.part`, checked, then renamed. Four pieces in flight. A
+    /// `.part` from before is carried on from its last whole piece (read once
+    /// to rebuild its md5). A file whose md5 fails is fetched once more from
+    /// nothing; twice is the honest end.
+    private static func fetch(_ file: File, to target: URL, gameID: String, generation: Int, links: Links,
                               progress: @escaping @MainActor (Int64) -> Void) async throws {
         let fm = FileManager.default
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         let part = target.appendingPathExtension("part")
-        try? fm.removeItem(at: part)
-        fm.createFile(atPath: part.path, contents: nil)
-        let out = try FileHandle(forWritingTo: part)
-        defer { try? out.close() }
-        var hasher = Insecure.MD5()
 
-        // The pieces: (what to ask for, how to check it, its download size).
-        struct Piece { let sub: String; let range: ClosedRange<Int64>?; let chunk: Chunk?; let bytes: Int64 }
+        // The pieces: (what to ask for, how to check it, its download size, its size once written).
+        struct Piece { let sub: String; let range: ClosedRange<Int64>?; let chunk: Chunk?; let bytes: Int64; let raw: Int64 }
         var pieces: [Piece] = []
         if generation == 2 {
-            pieces = file.chunks.map { Piece(sub: galaxyPath($0.compressedMd5), range: nil, chunk: $0, bytes: $0.compressedSize) }
+            pieces = file.chunks.map { Piece(sub: galaxyPath($0.compressedMd5), range: nil, chunk: $0, bytes: $0.compressedSize, raw: $0.size) }
         } else {
-            pieces = ranges(of: file.size, at: file.offset).map { Piece(sub: "main.bin", range: $0, chunk: nil, bytes: Int64($0.count)) }
+            pieces = ranges(of: file.size, at: file.offset).map { Piece(sub: "main.bin", range: $0, chunk: nil, bytes: Int64($0.count), raw: Int64($0.count)) }
         }
-        var written: Int64 = 0
-        var index = 0
-        let lanes = 4
-        while index < pieces.count {
-            let batch = Array(pieces[index..<min(index + lanes, pieces.count)])
-                // A batch at a time, each piece on its own lane; written in order.
-            let bodies: [Data] = try await withThrowingTaskGroup(of: (Int, Data).self) { group in
-                for (n, piece) in batch.enumerated() {
-                    group.addTask {
-                        let lane = Downloader.laneID(gameID, n + 1)   // "monkey~cs1": never filed as a game
-                        let data = try await get(piece.sub, range: piece.range, lane: lane, endpoints: endpoints)
-                        return (n, data)
-                    }
+        for attempt in 0..<2 {
+            // Carried on from what's written, whole pieces only, its md5 rebuilt from the bytes.
+            var hasher = Insecure.MD5()
+            let had = max(0, Downloader.size(part))
+            let (index0, keep) = whole(had, raw: pieces.map(\.raw))
+            if !fm.fileExists(atPath: part.path) { fm.createFile(atPath: part.path, contents: nil) }
+            let out = try FileHandle(forUpdating: part)
+            defer { try? out.close() }
+            try out.truncate(atOffset: UInt64(keep))
+            try out.seek(toOffset: 0)
+            var read: Int64 = 0
+            while read < keep {
+                let more: Bool = try autoreleasepool {
+                    guard let d = try out.read(upToCount: Int(min(8 << 20, keep - read))), !d.isEmpty else { return false }
+                    hasher.update(data: d); read += Int64(d.count)
+                    return true
                 }
-                var got = [Data](repeating: Data(), count: batch.count)
-                for try await (n, d) in group { got[n] = d }
-                return got
+                if !more { break }
             }
-            for (piece, body) in zip(batch, bodies) {
-                let raw = try piece.chunk.map { try open(body, $0) } ?? body
-                if piece.chunk == nil, raw.count != Int(piece.bytes) { throw Problem.badFile(file.path) }
-                try out.write(contentsOf: raw)
-                hasher.update(data: raw)
-                written += piece.bytes
+            try out.seek(toOffset: UInt64(keep))
+            if index0 > 0 { NSLog("GOGContent: \(file.path) carried on from piece \(index0) of \(pieces.count)") }
+
+            var written = pieces[..<index0].reduce(Int64(0)) { $0 + $1.bytes }
+            await progress(written)
+            var index = index0
+            let lanes = 4
+            while index < pieces.count {
+                let batch = Array(pieces[index..<min(index + lanes, pieces.count)])
+                // A batch at a time, each piece on its own lane; written in order.
+                let bodies: [Data] = try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+                    for (n, piece) in batch.enumerated() {
+                        group.addTask {
+                            let lane = Downloader.laneID(gameID, n + 1)   // "monkey~cs1": never filed as a game
+                            return (n, try await get(piece.sub, range: piece.range, chunk: piece.chunk, lane: lane, links: links, gameID: gameID))
+                        }
+                    }
+                    var got = [Data](repeating: Data(), count: batch.count)
+                    for try await (n, d) in group { got[n] = d }
+                    return got
+                }
+                for (piece, raw) in zip(batch, bodies) {
+                    if piece.chunk == nil, raw.count != Int(piece.raw) { throw Problem.badFile(file.path) }
+                    try out.write(contentsOf: raw)
+                    hasher.update(data: raw)
+                    written += piece.bytes
+                }
+                let w = written
+                await progress(w)
+                index += batch.count
             }
-            let w = written
-            await progress(w)
-            index += batch.count
+            try out.synchronize()
+            try out.close()
+            let sum = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+            if let want = file.md5, want.lowercased() != sum {
+                NSLog("GOGContent: \(file.path) didn't check out (try \(attempt + 1)): fetched again from nothing")
+                try? fm.removeItem(at: part)
+                continue
+            }
+            try? fm.removeItem(at: target)
+            try fm.moveItem(at: part, to: target)
+            return
         }
-        try out.close()
-        let sum = hasher.finalize().map { String(format: "%02x", $0) }.joined()
-        if let want = file.md5, want.lowercased() != sum { try? fm.removeItem(at: part); throw Problem.badFile(file.path) }
-        try? fm.removeItem(at: target)
-        try fm.moveItem(at: part, to: target)
+        throw Installer.InstallError.damagedDownload(Downloader.title(gameID))
     }
 
-    /// One piece through the background download session (Downloader), from
-    /// the best CDN, the next on failure (a link gone stale answers 401/403);
-    /// three tries all told.
-    private static func get(_ sub: String, range: ClosedRange<Int64>?, lane: String, endpoints: [Endpoint]) async throws -> Data {
-        var last: Error = Problem.noLink
-        for attempt in 0..<max(3, endpoints.count) {
+    /// One piece through the background download session (Downloader), asked
+    /// until it comes and checks out (inflated, for a chunk), for as long as the
+    /// player hasn't stopped the install: across the CDNs, a fresh secure link
+    /// when every one of them refuses, a pause when the connection is the trouble.
+    private static func get(_ sub: String, range: ClosedRange<Int64>?, chunk: Chunk?, lane: String, links: Links, gameID: String) async throws -> Data {
+        var wait = 1.0, attempt = 0, refused = 0, renewals = 0, damaged = 0
+        while true {
+            try Downloader.checkStopped(gameID)
+            let endpoints = links.current
             let e = endpoints[attempt % endpoints.count]
-            guard let url = e.url(appending: sub) else { continue }
+            attempt += 1
+            guard let url = e.url(appending: sub) else { try await Downloader.shared.pause(&wait, gameID); continue }
             var headers: [String: String] = [:]
             if let r = range { headers["Range"] = "bytes=\(r.lowerBound)-\(r.upperBound)" }
             do {
-                let file = try await Downloader.shared.download(url, gameID: lane, headers: headers) { _, _ in }
+                let file = try await Downloader.shared.piece(url, lane: lane, headers: headers)
                 defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-                return try Data(contentsOf: file)
-            } catch { last = error }
+                let body = try Data(contentsOf: file)
+                // A chunk checks out by its md5s (before and after inflating), a range by its length.
+                if let chunk, let raw = try? open(body, chunk) { return raw }
+                if chunk == nil, let r = range, body.count == r.count { return body }
+                damaged += 1
+                NSLog("GOGContent: a piece of \(gameID) arrived damaged (\(damaged))")
+                if damaged >= damagedAllowed { throw Installer.InstallError.damagedDownload(Downloader.title(gameID)) }
+            } catch Downloader.DownloadError.status(let code) where [401, 403, 404, 410].contains(code) {
+                // This CDN won't: the next. When none will, the link is old: a fresh one.
+                refused += 1
+                if refused >= endpoints.count {
+                    refused = 0
+                    renewals += 1
+                    NSLog("GOGContent: every CDN refused a piece of \(gameID) (\(code)): a fresh secure link (\(renewals))")
+                    if renewals > Downloader.refusalsAllowed { throw Installer.InstallError.notHandedOver(Downloader.title(gameID)) }
+                    if await !links.renew() { try await Downloader.shared.pause(&wait, gameID) }
+                }
+            } catch where Downloader.passing(error) {
+                try await Downloader.shared.pause(&wait, gameID)
+            } catch let e as URLError where e.code == .cancelled && !Installs.isStopped(gameID) {
+                // Taken back from iOS (Downloader's watchdog, a task made in the background): asked again.
+                try await Task.sleep(for: .seconds(1))
+            }
         }
-        throw last
     }
 }

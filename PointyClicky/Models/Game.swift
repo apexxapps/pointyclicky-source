@@ -217,7 +217,7 @@ struct Game: Identifiable, Codable, Hashable {
     /// any of a game's products owns the game, and installs from the one it holds
     /// (GOGAccount.held; `gogProducts` is the list in order). An app from before it ignores the key.
     var gogAlso: [GOGProduct] = []
-    /// `gog`: a free game that GOG also gives away (Steel Sky, Amazon Queen),
+    /// `gog`: a free game that GOG also gives away (Steel Sky, Amazon Queen, Lure),
     /// by its GOG product id, so it shows in the player's GOG library and
     /// installs from GOG's own download there, like any GOG game (10 Nov 2026).
     var freeOnGOG: Int? = nil

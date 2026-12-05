@@ -21,57 +21,41 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.viewinterop.AndroidView
-import app.apexx.pointyclicky.app.DevArgs
-import app.apexx.pointyclicky.app.Shot
 import app.apexx.pointyclicky.components.BlinkCursor
-import app.apexx.pointyclicky.components.LanguageDialog
-import app.apexx.pointyclicky.components.LanguageWords
-import app.apexx.pointyclicky.components.PreferredLanguageButton
-import app.apexx.pointyclicky.components.PreferredLanguageDialog
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelButton
 import app.apexx.pointyclicky.components.PixelButtonStyle
 import app.apexx.pointyclicky.components.PixelDialog
 import app.apexx.pointyclicky.components.SectionHeader
-import app.apexx.pointyclicky.components.TickChoice
-import app.apexx.pointyclicky.components.TickFooter
-import app.apexx.pointyclicky.components.TickList
-import app.apexx.pointyclicky.components.TickRow
 import app.apexx.pointyclicky.design.LocalTheme
 import app.apexx.pointyclicky.design.PixelHStack
 import app.apexx.pointyclicky.design.PixelIcon
 import app.apexx.pointyclicky.design.PixelText
 import app.apexx.pointyclicky.design.PixelVStack
 import app.apexx.pointyclicky.design.Space
-import app.apexx.pointyclicky.models.Catalog
-import app.apexx.pointyclicky.models.Format
-import app.apexx.pointyclicky.models.Game
-import app.apexx.pointyclicky.models.InstallOrigin
-import app.apexx.pointyclicky.models.Installs
-import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.design.PixelFace
 import app.apexx.pointyclicky.services.GOGAccount
 import app.apexx.pointyclicky.services.Sfx
-import app.apexx.pointyclicky.services.downloadBytes
 import kotlinx.coroutines.launch
 
-enum class GOGStep { SignIn, Library }
+/** The GOG account, everywhere it appears (5 Dec 2026: "All Games is game-led, Got the
+ *  files? is file-led"): Setup's panel (who is signed in, connect, disconnect) and GOG's own
+ *  sign-in page (full screen, a plain screen). The games the account owns are listed in one place
+ *  only, Add › Games › Your GOG; each installs from its own page. A screen shows `GOGFlow` over
+ *  itself to sign in. */
 
-/** Setup's GOG section: connected (as whom, the waiting games, Disconnect) or how to connect. */
+/** Setup's GOG section: connected (as whom, where its games are, Disconnect) or how to connect. */
 @Composable
-fun GOGPanel(open: (GOGStep) -> Unit) {
-    val theme = LocalTheme.current; val library = LocalLibrary.current
+fun GOGPanel(connect: () -> Unit) {
+    val theme = LocalTheme.current
     val gog = GOGAccount
     PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
         SectionHeader("GOG")
@@ -80,33 +64,21 @@ fun GOGPanel(open: (GOGStep) -> Unit) {
                 PixelIcon("check", color = theme.cyan)
                 PixelText(gog.username?.let { "Connected as $it" } ?: "Connected", color = theme.cream)
             }
-            PixelText("Games you own on GOG install from here, and a game you buy while the GOG screen is open installs on its own.", face = PixelFace.Small, color = theme.muted)
-            val waiting = gog.waiting(library).size
-            if (waiting > 0) PixelButton("Your GOG games ($waiting)", icon = "download", style = PixelButtonStyle.Secondary, fullWidth = true) { open(GOGStep.Library) }
+            PixelText("The games you own on GOG that PointyClicky plays are in Add, under Games › Your GOG. Each one installs from its own page. A game you buy while the GOG screen is open installs by itself.", face = PixelFace.Small, color = theme.muted)
             PixelButton("Disconnect", icon = "close", style = PixelButtonStyle.Ghost) { gog.disconnect() }
         } else {
             if (gog.lost) PixelText("GOG signed you out. Connect again to carry on.", color = theme.red)
             PixelText("Connect your GOG account and the games you own install with a tap, no downloading by hand. You sign in on GOG's own page; PointyClicky never sees your password.", color = theme.muted)
-            PixelButton("Connect your GOG account", icon = "external", style = PixelButtonStyle.Secondary, fullWidth = true) { open(GOGStep.SignIn) }
+            PixelButton("Connect your GOG account", icon = "external", style = PixelButtonStyle.Secondary, fullWidth = true, action = connect)
         }
     }
 }
 
-/** GOG's sign-in, then the games the account owns. One overlay, started at either step.
- *  `backAfterSignIn`: signing in from the GOG purchase screen goes back to it once connected. */
+/** GOG's sign-in, over the screen that asked: Connecting…, or that it didn't work. Once connected
+ *  it closes, and the screen shows what it shows connected (Your GOG: the games). */
 @Composable
-fun GOGFlow(start: GOGStep, backAfterSignIn: Boolean = false, close: () -> Unit) {
-    var step by remember { mutableStateOf(start) }
-    when (step) {
-        GOGStep.SignIn -> SignIn(backAfterSignIn, close) { step = GOGStep.Library }
-        GOGStep.Library -> Owned(close)
-    }
-}
-
-@Composable
-private fun SignIn(backAfterSignIn: Boolean, close: () -> Unit, toLibrary: () -> Unit) {
+fun GOGFlow(close: () -> Unit) {
     val theme = LocalTheme.current
-    val scope = rememberCoroutineScope()
     var failed by remember { mutableStateOf(false) }
     var swapping by remember { mutableStateOf(false) }
     var pageOpen by remember { mutableStateOf(true) }
@@ -118,7 +90,7 @@ private fun SignIn(backAfterSignIn: Boolean, close: () -> Unit, toLibrary: () ->
                     swapping = true
                     AppWork.launch("GOG connect") {
                         val ok = GOGAccount.connect(outcome.code)
-                        if (ok) { Sfx.play(Sfx.Confirm); if (backAfterSignIn) close() else toLibrary() } else { Sfx.play(Sfx.Error); failed = true }
+                        if (ok) { Sfx.play(Sfx.Confirm); close() } else { Sfx.play(Sfx.Error); failed = true }
                         swapping = false
                     }
                 }
@@ -143,78 +115,8 @@ private fun SignIn(backAfterSignIn: Boolean, close: () -> Unit, toLibrary: () ->
     }
 }
 
-/** The catalogue's games this account owns, here or not, as a tick-list. */
-@Composable
-private fun Owned(close: () -> Unit) {
-    val theme = LocalTheme.current; val library = LocalLibrary.current
-    val gog = GOGAccount
-    val scope = rememberCoroutineScope()
-    var checked by remember { mutableStateOf(false) }
-    // Ticked to install. Nothing is ticked to start with (10 Nov 2026).
-    var ticked by remember { mutableStateOf(setOf<String>()) }
-    // The language choice over the list: one game's own, or the preferred language's.
-    var languageOf by remember { mutableStateOf<Game?>(null) }
-    var preferring by remember { mutableStateOf(false) }
-    val games = gog.ownedGames
-    val waiting = gog.waiting(library)
-    LaunchedEffect(Unit) {
-        gog.refresh()
-        for (g in gog.ownedGames) gog.pick(g)
-        checked = true
-        if (DevArgs.has("-gog-tick-all")) ticked = gog.waiting(library).map { it.id }.toSet()   // the store shot
-        for (g in gog.waiting(library)) gog.measure(g)
-        // The language choice over the list: one game's (`-gog-language <game>`), or the preferred language's.
-        DevArgs.value("-gog-language")?.let(Catalog::game)?.let { languageOf = it }   // its dialog, open
-        if (DevArgs.has("-preferred-language")) preferring = true
-        Shot.reach(Shot.Mark.GogSizes)
-    }
-    fun status(game: Game): String = Installs.stage[game.id].let { stage ->
-        if (library.isOnDevice(game)) "Installed"   // "library" is GOG's word on this sheet (12 Nov 2026)
-        else stage?.caption() ?: when (gog.installable(game)) {
-            false -> "No download we can open on GOG: bring the files"
-            true -> "Ready to install" + (game.downloadBytes(InstallOrigin.Route.Gog)?.let { " · ${Format.bytes(it)}" } ?: "")
-            null -> "Checking…"
-        }
-    }
-    // One game in the tick-list: tickable while it's waiting to come in, and then with the language
-    // it comes in once GOG has said what it has (GOGAccount.coming): a control where GOG has the
-    // game as a copy a language, plain words where it hasn't.
-    val choice = TickChoice(
-        rows = games.map { g ->
-            val ink: Color = if (library.isOnDevice(g)) theme.amber else if (gog.installable(g) == false) theme.dim else theme.muted
-            val tickable = waiting.any { it.id == g.id }
-            val coming = if (tickable) gog.coming(g) else null
-            TickRow(g.id, g, g.shortTitle, status(g), ink, tickable = tickable, bytes = g.downloadBytes(InstallOrigin.Route.Gog),
-                note = coming?.let(LanguageWords::coming), noteAction = if (coming?.choice == true) ({ languageOf = g }) else null)
-        },
-        ticked = ticked, setTicked = { ticked = it }, busy = gog.installingAll,
-    ) { ids ->
-        // Not tied to the dialog: closing it never stops a download.
-        val chosen = waiting.filter { it.id in ids }
-        ticked = emptySet()
-        AppWork.launch("GOG install") { gog.install(chosen, library) }
-    }
-    val over = languageOf
-    // The list under a language choice is covered: nothing of it for TalkBack (Twin's mapping).
-    Box(if (over != null || preferring) Modifier.clearAndSetSemantics {} else Modifier) {
-        Overlay(dismiss = close) {
-            PixelDialog("Your GOG games", footer = { TickFooter(if (checked && games.isNotEmpty()) choice else null, close) }) {
-                PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
-                    when {
-                        !checked -> PixelHStack(spacing = Space.gap) { BlinkCursor(); PixelText("Looking at your GOG library…", color = theme.muted) }
-                        games.isEmpty() -> PixelText("None of the games PointyClicky plays are in your GOG library yet.", color = theme.muted)
-                        // The language the games come in, where a waiting game says its own below.
-                        else -> TickList(choice, lead = { if (waiting.isNotEmpty()) PreferredLanguageButton { preferring = true } })
-                    }
-                }
-            }
-        }
-    }
-    if (over != null) {
-        LanguageDialog(over, current = gog.language(over), here = emptyList(), onGOG = gog.languages(over), installed = false,
-            pick = { gog.choose(it, over); languageOf = null }, download = {}, close = { languageOf = null })
-    } else if (preferring) PreferredLanguageDialog(explain = true) { preferring = false }
-}
+/** The button that starts GOG's sign-in, wherever it's offered (Games' Your GOG). */
+const val GOG_CONNECT_WORD = "Connect GOG"
 
 sealed class SignInOutcome { data class Code(val code: String) : SignInOutcome(); data object Cancelled : SignInOutcome(); data object Failed : SignInOutcome() }
 
