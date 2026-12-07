@@ -388,6 +388,23 @@ If you re-run the header dependency check after touching the bridge:
   (`shouldInjectMISEAudio()`); every other game, and MI with its original
   audio, is unchanged. `actor.cpp`, `scumm.h`, `sound.cpp/.h`, `soundse.cpp/.h`;
   against the tree as the other patches leave it (after `soundse_wma.patch`).
+- `scumm_mise_subtitles.patch` (6 Dec 2026): Subtitles off works in Monkey
+  Island 1 and 2 played with the Special Edition voices. Three causes. MI1's
+  boot script sets `VAR_NOSUBTITLES = 0`, which `writeVar()` turns into
+  `subtitles=true`: ignored when the SE voices are in use. At start
+  the engine turned subtitles back on for any v5-7 game without a speech file
+  (`scumm.cpp`, "talkie edition without sfx file"), and the SE has none: that
+  now skips a game whose SE voices are in use. And the classic v5 game has no
+  speech of its own, so `CHARSET_1()` drew every line: its "subtitles
+  off and this line is spoken" test only knew a talkie's charset code 10
+  (`_haveActorSpeechMsg = false`), and the SE voice is only queued, not yet
+  playing, when the text is drawn. Now `Sound::startRemasteredSpeech()` says
+  whether the line is spoken (its SE clip started, or is still playing as a
+  repeat), and `CHARSET_1()` treats that as code 10 does: with `subtitles`
+  off the text isn't drawn; the line still plays and times out as before. A
+  line the SE has no voice for keeps its text. Only when
+  `shouldInjectMISEAudio()`; `scumm.cpp`, `script.cpp`, `string.cpp`, `sound.cpp/.h`; written on top of
+  `scumm_se_repeated_speech.patch` (listed after it in the build script).
 - `soundse_wma.patch` (11 Nov 2026): Monkey Island 1 played from GOG's
   Special Edition (`Monkey1.pak` + `audio/*.xwb`) gets all its music. ScummVM
   plays the original game with the SE's audio banks, and 19 of the 25 tracks in

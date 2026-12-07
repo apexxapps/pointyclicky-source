@@ -4,6 +4,7 @@ package app.apexx.pointyclicky.models
 import android.util.Log
 import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.services.Prefs
+import app.apexx.pointyclicky.services.Trim
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -162,14 +163,24 @@ object SaveFiles {
 }
 
 /** Which copy of a game the saves were made with: the names and sizes of its identifying files,
- *  kept as Saves/edition.txt beside the saves. */
+ *  kept as Saves/edition.txt beside the saves. A different edition (another language, floppy
+ *  instead of CD) may not read them, so the game page warns instead of letting a load fail
+ *  mysteriously. A pack Trim cuts (`Trim.Pack.files`) is its name alone: the cut changes its size,
+ *  not the game, so a stamp written before the cut still matches (`mismatch`). */
 object Edition {
     fun fingerprint(game: Game): String {
         val keys = (game.signatureFiles + (Installer.required[game.id] ?: emptyList()).flatMap { it.split("|") }).toSet()
         val out = Paths.game(game).walkTopDown().filter { it.isFile && it.name.lowercase() in keys }
             .map { "${it.name.lowercase()} ${it.length()}" }.toList()
-        return out.sorted().joinToString("\n")
+        return packsByName(out.joinToString("\n"))
     }
+
+    /** A stamp with every cut pack's size dropped, its lines sorted: how a stamp is compared. */
+    fun packsByName(stamp: String): String =
+        stamp.split("\n").filter { it.isNotEmpty() }.map { line ->
+            val space = line.lastIndexOf(' ')
+            if (space >= 0 && Trim.Pack.files[line.substring(0, space)] != null) line.substring(0, space) else line
+        }.sorted().joinToString("\n")
 
     /** The stamp's name, in Saves/. */
     const val FILE = "edition.txt"
@@ -187,7 +198,7 @@ object Edition {
     fun mismatch(game: Game): Boolean {
         val saved = runCatching { file(game).readText() }.getOrNull() ?: return false
         val now = fingerprint(game)
-        return now.isNotEmpty() && saved != now
+        return now.isNotEmpty() && packsByName(saved) != now
     }
 }
 

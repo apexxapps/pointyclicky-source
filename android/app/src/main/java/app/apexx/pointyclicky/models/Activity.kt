@@ -131,7 +131,7 @@ object Installs {
         data class Waiting(val fraction: Double) : Stage()
         /** The archive or installer opening: how much of it is written out. */
         data class Unpacking(val fraction: Double) : Stage()
-        /** ScummVM's own detection, making sure the game is what it says. Seconds, so words only. */
+        /** ScummVM's own detection, making sure the game is what it says: seconds, at the bar's 98%. */
         data object Recognising : Stage()
 
         /** The strip on a page or Home, filling once from empty to full across the stages. */
@@ -140,29 +140,25 @@ object Installs {
                 is Downloading -> 0.8 * clamp(fraction); is Waiting -> 0.8 * clamp(fraction)
                 is Unpacking -> 0.8 + 0.17 * clamp(fraction); Recognising -> 0.98
             }
-        /** How far this stage has got, as a whole percentage; null where it's words only. */
-        val percent: Int?
-            get() = when (this) {
-                is Downloading -> pct(fraction); is Waiting -> pct(fraction); is Unpacking -> pct(fraction); Recognising -> null
-            }
+        /** The bar as a whole percentage: the number always says what the bar shows (6 Dec         *  2026: a finished download said 100% with the bar four-fifths full). */
+        val percent: Int get() = floor(bar * 100).toInt()
         /** Still downloading, bytes coming or not. */
         val isDownloading: Boolean get() = this is Downloading || this is Waiting
         /** "Downloading", "Waiting for a connection", "Unpacking", "Recognising". */
         val label: String
             get() = when (this) { is Downloading -> "Downloading"; is Waiting -> "Waiting for a connection"; is Unpacking -> "Unpacking"; Recognising -> "Recognising" }
         /** The pill on a cover (GameCard): the caption's percentage, or "Waiting". */
-        val badge: String get() = if (this is Waiting) "Waiting" else "${percent ?: 100}%"
+        val badge: String get() = if (this is Waiting) "Waiting" else "$percent%"
         /** The one line for an install under way, wherever it shows: "Downloading 5.47 GB… 42%",
-         *  "Unpacking… 42%", "Recognising…", "Waiting for a connection…". */
+         *  "Unpacking… 89%", "Recognising… 98%", "Waiting for a connection…" (its bar shows how far it got). */
         fun caption(size: String? = null): String {
             if (this is Waiting) return "$label…"
             val sized = if (isDownloading && size != null) " $size" else ""
-            return "$label$sized…" + (percent?.let { " $it%" } ?: "")
+            return "$label$sized… $percent%"
         }
 
         companion object {
             private fun clamp(f: Double) = if (f.isFinite()) f.coerceIn(0.0, 1.0) else 0.0
-            private fun pct(f: Double) = floor(clamp(f) * 100).toInt()
         }
     }
 }

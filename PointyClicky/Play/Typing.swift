@@ -66,7 +66,7 @@ struct GameKey: Equatable {
         guard let a = c.asciiValue else { return nil }
         switch c {
         case "A"..."Z": self.init(code: Int(a) + 32, ascii: Self.lowerCase ? Int(a) + 32 : Int(a))
-        case "0"..."9", " ", "'", ".": self.init(code: Int(a), ascii: Int(a))
+        case "0"..."9", " ", "'", ".", "-": self.init(code: Int(a), ascii: Int(a))
         default: return nil
         }
     }

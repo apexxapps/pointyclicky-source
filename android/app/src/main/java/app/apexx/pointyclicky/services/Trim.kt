@@ -12,7 +12,8 @@ import java.util.concurrent.ConcurrentHashMap
  *  installed: 1. junk for every game (the table below); 2. the game's `keep` list (globs, any
  *  case, relative to the game's root; the FIRST pattern is the anchor that says which folder is
  *  the root). Never removed: the signature and required files, MT-32 ROMs, and files an engine
- *  reads that look like junk. 3. A Double Fine pack is cut after the last entry ScummVM reads. */
+ *  reads that look like junk. 3. A Double Fine pack (`Pack`: Day of the Tentacle's, Monkey Island 1 and 2's) is cut
+ *  after the last entry ScummVM reads. */
 object Trim {
     object Junk {
         val folders = setOf("__macosx", "__redist", "__support", "__installer", "dosbox", "commonappdata")
@@ -147,11 +148,17 @@ object Trim {
 
     // MARK: Packs
 
-    /** Day of the Tentacle Remastered's tenta.cle, cut after the last entry ScummVM reads
-     *  (12 Nov 2026). Never into the first megabyte (detection's md5). */
+    /** The Special Editions' packs, cut after the last entry ScummVM reads (12 Nov 2026:
+     *  only if every player's copy is cut the same way). A pack holds the classic game (and Day of
+     *  the Tentacle's remastered audio, which ScummVM plays) and the remaster's own art, which it
+     *  never reads; the cut point comes from the pack's own index, the same for every copy, and
+     *  never reaches into the first megabyte (detection's md5). Measured on GOG's packs (recce
+     *  6 Dec 2026): tenta.cle loses 328 MB of 2,729 MB, monkey2.pak 496 MB of 506 MB, Monkey1.pak
+     *  213 MB of 1,243 MB (the Monkey Islands' speech is in audio/, beside the pack). `Ft` (Full
+     *  Throttle's pack) is read but cut nowhere yet: the studio's call. */
     object Pack {
         enum class Layout { Dott, Ft }
-        val files = mapOf("tenta.cle" to Layout.Dott)
+        val files = mapOf("tenta.cle" to Layout.Dott, "monkey1.pak" to Layout.Dott, "monkey2.pak" to Layout.Dott)
         val read = listOf("classic/", "maniac/", "data/", "video/", "audio/", "en/data/", "en/video/")
 
         fun end(file: File, layout: Layout): Long? = runCatching {
@@ -187,8 +194,9 @@ object Trim {
         }
     }
 
-    /** The rules a game was last trimmed by: when they change, installed games are trimmed again, once. */
-    const val VERSION = 3
+    /** The rules a game was last trimmed by: when they change (a new keep list, more junk, a pack
+     *  cut), installed games are trimmed again, once. */
+    const val VERSION = 4
     fun stamp(game: Game) = "$VERSION\n" + game.keep.joinToString("\n")
     private fun key(game: Game) = "trimmed." + game.id
 

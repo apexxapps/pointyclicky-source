@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.apexx.pointyclicky.app.DevArgs
+import app.apexx.pointyclicky.models.SubtitlesSetting
 import app.apexx.pointyclicky.engine.Button
 import app.apexx.pointyclicky.engine.EngineState
 import app.apexx.pointyclicky.engine.Key
@@ -58,7 +59,7 @@ class ScummVMEngine(
      *  next screen started (1 Dec 2026). */
     private var startNumber = 0
     private val ownsSession: Boolean get() = started && startNumber == latestStart
-    /** Started a session another start has since replaced: it saves and loads nothing more. */
+    /** Started a session another start has since replaced: it saves, loads, lists and pictures nothing more. */
     private val retired: Boolean get() = started && !ownsSession
 
     /** The save this engine booted into, when the game's `continue` is at-boot; null otherwise. */
@@ -90,6 +91,8 @@ class ScummVMEngine(
             if (DevArgs.has("-grimmousedebug")) s["grim_mouse_debug"] = "true"
             vm.extraSettings = s
         }
+        // Setup's Subtitles off: speech alone, where the game has it (SubtitlesSetting).
+        if (!SubtitlesSetting.on) vm.extraSettings = (vm.extraSettings ?: emptyMap()) + ("subtitles" to "false")
         // `-vm-set key=value[,key=value]` (DEBUG: DevArgs is empty in a release): ScummVM settings of
         // this start alone. The type box's proof on a Sierra game is `originalsaveload=true`: Sierra's
         // own save screen, which ScummVM otherwise swaps for its own dialog (and the host shows none).
@@ -105,7 +108,7 @@ class ScummVMEngine(
         if (DevArgs.has("-steps-live")) scope.launch { LiveSteps.follow("live-mouse.txt") { runMouseSteps(it) } }
     }
 
-    /** `-mouse-steps "wait:30 key:27 press:286 move:320/300 click:320/300 dbl:320/300 right:320/300 save:20 load:20"`:
+    /** `-mouse-steps "wait:30 key:27 press:286 move:320/300 click:320/300 dbl:320/300 right:320/300 save:20 load:20 subs:0"`:
      *  the iOS rig's pointer script, for proving a pointer game without a finger. Keys are ScummVM's
      *  codes; `press` goes through ScummVM's key mapper, `key` past it. */
     private suspend fun runMouseSteps(steps: String) {
@@ -126,6 +129,8 @@ class ScummVMEngine(
                 "key" -> arg.toIntOrNull()?.let { c -> vm.key(c, typed(c), true); delay(80); vm.key(c, typed(c), false) }
                 "save" -> Log.i("mouse-steps", "save $arg ${if (vm.saveToSlot(arg.toIntOrNull() ?: 20, "mouse-steps")) "ok" else "refused"}")
                 "load" -> Log.i("mouse-steps", "load $arg ${if (vm.loadSlot(arg.toIntOrNull() ?: 20, true)) "ok" else "refused"}")
+                // subs:1 / subs:0, as the pause menu's Subtitles tickbox does
+                "subs" -> { SubtitlesSetting.on = arg == "1"; setSubtitles(arg == "1"); Log.i("mouse-steps", "subtitles $arg") }
                 else -> Log.i("mouse-steps", "unknown step $step")
             }
         }
@@ -159,8 +164,11 @@ class ScummVMEngine(
     override fun skip() { if (canSkip) vm.keyEscape() }
     override fun pause(paused: Boolean) { if (ownsSession) vm.pause(paused) }
 
-    /** The current frame (palette applied), e.g. for a save thumbnail. */
-    override suspend fun screenshot(): Bitmap? = vm.captureScreenshot()
+    override fun setSubtitles(on: Boolean) { if (ownsSession) vm.setSubtitles(on) }
+
+    /** The current frame (palette applied), e.g. for a save thumbnail. Nothing once retired: the
+     *  session may be another game's by now (as `listSaves`). */
+    override suspend fun screenshot(): Bitmap? = if (retired) null else vm.captureScreenshot()
 
     // MARK: Game state for hints
 
@@ -185,7 +193,8 @@ class ScummVMEngine(
         set(v) { vm.gameAskedHandler = v }
     override val maxSaveSlot: Int get() = vm.maximumSaveSlot
 
-    override suspend fun listSaves(): List<EngineSave> = vm.listSaves().map(::engineSave)
+    /** The running game's saves; none once retired (a different game's engine would answer). */
+    override suspend fun listSaves(): List<EngineSave> = if (retired) emptyList() else vm.listSaves().map(::engineSave)
     override suspend fun canSaveNow(): Boolean = !retired && vm.canSaveNow()
 
     override suspend fun save(slot: Int, name: String): Boolean {

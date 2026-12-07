@@ -1,0 +1,87 @@
+diff --git a/engines/scumm/scumm.cpp b/engines/scumm/scumm.cpp
+--- a/engines/scumm/scumm.cpp
++++ b/engines/scumm/scumm.cpp
+@@ -1580,7 +1580,8 @@
+ 	if (_game.version >= 5 && _game.version <= 7 && _game.id != GID_DIG) {
+ 		_sound->setupSound();
+ 		// In case of talkie edition without sfx file, enable subtitles
+-		if (!_sound->hasSfxFile() && !ConfMan.getBool("subtitles"))
++		// (MI1/MI2 SE: the SE's voices are the speech; they have no sfx file)
++		if (!_sound->hasSfxFile() && !_sound->shouldInjectMISEAudio() && !ConfMan.getBool("subtitles"))
+ 			ConfMan.setBool("subtitles", true);
+ 	}
+ 
+diff --git a/engines/scumm/script.cpp b/engines/scumm/script.cpp
+--- a/engines/scumm/script.cpp
++++ b/engines/scumm/script.cpp
+@@ -702,6 +702,10 @@
+ 		if (VAR_NOSUBTITLES != 0xFF && var == VAR_NOSUBTITLES) {
+ 			// Ignore default setting in HE60-71 games
+ 			if (_game.heversion >= 60 && currentScriptSlotIs(1))
++				return;
++			// MI1 SE: the classic CD game's boot script sets "subtitles on";
++			// with the SE's voices in use, the player's setting stands
++			if (_sound->shouldInjectMISEAudio())
+ 				return;
+ 			assert(value == 0 || value == 1);
+ 			ConfMan.setBool("subtitles", !value);
+diff --git a/engines/scumm/string.cpp b/engines/scumm/string.cpp
+--- a/engines/scumm/string.cpp
++++ b/engines/scumm/string.cpp
+@@ -1212,7 +1212,10 @@
+ 		int32 currentActor = VAR_TALK_ACTOR != 0xFF ? VAR(VAR_TALK_ACTOR) : 0;
+ 
+ 		// Explicitly truncate all relevant params to uint16! This is intentional!
+-		_sound->startRemasteredSpeech(
++		// A line the SE speaks counts as a talkie line (as charset code 10
++		// does): with subtitles off its text isn't drawn. A line the SE has
++		// no voice for keeps its text.
++		_haveActorSpeechMsg = !_sound->startRemasteredSpeech(
+ 			(const char *)&_charsetBuffer[_charsetBufPos],
+ 			(uint16)_currentRoom,
+ 			(uint16)currentActor,
+diff --git a/engines/scumm/sound.cpp b/engines/scumm/sound.cpp
+--- a/engines/scumm/sound.cpp
++++ b/engines/scumm/sound.cpp
+@@ -2239,7 +2239,7 @@
+ 	}
+ }
+ 
+-void Sound::startRemasteredSpeech(const char *msgString, uint16 roomNumber, uint16 actorTalking, uint16 numWaits) {
++bool Sound::startRemasteredSpeech(const char *msgString, uint16 roomNumber, uint16 actorTalking, uint16 numWaits) {
+ 	// Crudely adapted from the disasm of MI1SE...
+ 	// TODO: Apply the various speech-line substitutions performed per-game
+ 
+@@ -2251,7 +2251,7 @@
+ 	const uint32 hash = _soundSE->getSpeechHash(msgString);
+ 	if (hash && hash == _remasteredSpeechHash && actorTalking == _remasteredSpeechActor &&
+ 		_mixer->isSoundHandleActive(*_talkChannelHandle))
+-		return;
++		return true;
+ 
+ 	int32 soundIndex = _soundSE->handleMISESpeech(
+ 		msgString,
+@@ -2265,7 +2265,10 @@
+ 		talkSound(soundIndex, 0, DIGI_SND_MODE_TALKIE);
+ 		_remasteredSpeechHash = hash;
+ 		_remasteredSpeechActor = actorTalking;
++		return true;
+ 	}
++
++	return false;
+ }
+ 
+ bool Sound::keepRemasteredSpeechFor(const char *msgString, uint16 actorTalking) {
+diff --git a/engines/scumm/sound.h b/engines/scumm/sound.h
+--- a/engines/scumm/sound.h
++++ b/engines/scumm/sound.h
+@@ -154,7 +154,8 @@
+ 	void updateMusicTimer();
+ 
+ 	bool shouldInjectMISEAudio() const;
+-	void startRemasteredSpeech(const char *msgString, uint16 roomNumber, uint16 actorTalking, uint16 numWaits);
++	// True when the line is spoken: its SE voice started, or is still playing
++	bool startRemasteredSpeech(const char *msgString, uint16 roomNumber, uint16 actorTalking, uint16 numWaits);
+ 	bool keepRemasteredSpeechFor(const char *msgString, uint16 actorTalking);
+ 
+ private:

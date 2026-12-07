@@ -1,15 +1,18 @@
-// Twin: SaveSyncTest.swift's part 6 (`-sync-test`), "One folder is one game": case for case. The
+// Twin: SaveSyncTest.swift's parts 6 to 10 (`-sync-test`), "One folder is one game" and after: case for case. The
 // save sync's own parts have no Android twin (no saves between devices, DECISIONS.md Q2). The game
 // list is the checkout's (content/details.json, where the feed is built from), given to Catalog as
 // the feed it would have read.
 package app.apexx.pointyclicky
 
+import app.apexx.pointyclicky.components.typeBoxCharacters
 import app.apexx.pointyclicky.models.Catalog
+import app.apexx.pointyclicky.models.Edition
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.GameVersions
 import app.apexx.pointyclicky.models.GameLanguage
 import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.Paths
+import app.apexx.pointyclicky.play.GameKey
 import app.apexx.pointyclicky.services.Feed
 import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.services.Prefs
@@ -18,6 +21,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -177,5 +181,29 @@ class FoldersTest {
         assertEquals("", Game.decode(JSONObject("""{"id": "x", "title": "X"}""")).savesNote)
         assertEquals("This game saves by level, as its own codes do. Continue takes you to the start of the level you reached.", Catalog.game("gob1")!!.savesNote)
         assertEquals(listOf("gob1"), Catalog.all.filter { it.savesNote.isNotEmpty() }.map { it.id })
+    }
+
+    /** `-sync-test`'s part 8: every key the Type box draws types a character the game can be sent
+     *  (GameKey): a key added to the rows alone would be drawn, tapped and dropped. */
+    @Test fun everyTypeBoxKeyMakesAGameKey() {
+        assertTrue(typeBoxCharacters.isNotEmpty())
+        assertTrue(typeBoxCharacters.all { GameKey.of(it, lowerCase = false) != null })
+    }
+
+    /** `-sync-test`'s part 9: the edition stamp leaves out a cut pack's size (Trim cuts it; the game
+     *  is the same), in a stamp written before the cut too; any other file's size still counts. */
+    @Test fun aPacksCutIsNotAnotherCopy() {
+        assertEquals(Edition.packsByName("monkey2.pak 506123456\nmonkey2.000 11135"), Edition.packsByName("monkey2.000 11135\nmonkey2.pak 10512345"))
+        assertNotEquals(Edition.packsByName("monkey2.000 11135"), Edition.packsByName("monkey2.000 11136"))
+    }
+
+    /** `-sync-test`'s part 10: a file beside a game's folders goes; every folder (and what's in it) stays. */
+    @Test fun aFileBesideTheGamesFoldersGoes() {
+        val loose = File(base, "loose")
+        val folders = listOf("Game/MONKEY.000", "Saves/monkey.s01", "Journal/j01.json", "Game.old/MONKEY.000")
+        for (path in folders + listOf("Monkey.zip", ".DS_Store")) File(loose, path).apply { parentFile!!.mkdirs(); writeText(path) }
+        assertEquals(("Monkey.zip".length + ".DS_Store".length).toLong(), Paths.sweepLoose(loose))
+        assertFalse(File(loose, "Monkey.zip").exists())
+        for (path in folders) assertEquals(path, read(loose, path))
     }
 }

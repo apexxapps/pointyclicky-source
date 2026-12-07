@@ -173,6 +173,16 @@ class DownloaderResumeTest {
         assertEquals(setOf("monkey2", "sky", "dig"), swept)
     }
 
+    /** iOS's `sweepTemporary`'s twin: in a kept folder only `data` and `meta.json` can carry a
+     *  download on; anything else there goes at launch, and the kept bytes stay. */
+    @Test fun aLaunchSweepsWhatNoDownloadReads() {
+        val kept = Downloader.folder("monkey2").apply { mkdirs() }
+        for (n in listOf("data", "meta.json", "meta.json.tmp")) File(kept, n).writeBytes(ByteArray(10))
+        assertEquals(listOf("monkey2/meta.json.tmp"), Downloader.sweepTemporary())
+        assertTrue("the kept bytes stay", File(kept, "data").exists() && File(kept, "meta.json").exists())
+        assertFalse(File(kept, "meta.json.tmp").exists())
+    }
+
     /** A stop, a damaged file, a filed download: the game's own folders go, in Arrived, Partial and
      *  Fetching, and nobody else's. */
     @Test fun clearingAGameTakesItsOwnAndOnlyIts() {

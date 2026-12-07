@@ -46,10 +46,11 @@ import kotlin.math.floor
  *      Q W E R T Y U I O P
  *       A S D F G H J K L          half a key in
  *      < Z X C V B N M > ⌫         the cursor's arrows, backspace
- *      Close ' [  Space  ] . Clear
+ *      Close ' - [ Space ] . Clear
  *
- *  No shift, no accents, no symbols: capitals only, as the pixel face has them. `busy`: Send is on
- *  its way to the game, the keys wait. */
+ *  No shift, no accents: capitals only, as the pixel face has them. The symbols are the few a game
+ *  asks for: the apostrophe, the full stop, and the hyphen (Leisure Suit Larry 7's locker takes
+ *  XX-XX-XX; a player, 6 Dec 2026). `busy`: Send is on its way to the game, the keys wait. */
 @Composable
 fun TypeBox(title: String, field: TypeField, busy: Boolean = false, press: (TypeKey) -> Unit) {
     val px = LocalPx.current; val theme = LocalTheme.current
@@ -153,5 +154,8 @@ private val ROWS = listOf(
     KeyRow(0f, chars("QWERTYUIOP")),
     KeyRow(0.5f, chars("ASDFGHJKL")),
     KeyRow(0f, listOf(TypeKey.Left to 1f) + chars("ZXCVBNM") + listOf(TypeKey.Right to 1f, TypeKey.Backspace to 1f)),
-    KeyRow(0f, listOf(TypeKey.Close to 2f, TypeKey.Char('\'') to 1f, TypeKey.Char(' ') to 4f, TypeKey.Char('.') to 1f, TypeKey.Clear to 2f)),
+    KeyRow(0f, listOf(TypeKey.Close to 2f, TypeKey.Char('\'') to 1f, TypeKey.Char('-') to 1f, TypeKey.Char(' ') to 3f, TypeKey.Char('.') to 1f, TypeKey.Clear to 2f)),
 )
+/** Every character the keys type: each must make a GameKey (FoldersTest, `-sync-test`'s twin, holds
+ *  the two lists together). */
+val typeBoxCharacters: List<Char> get() = ROWS.flatMap { r -> r.keys.mapNotNull { (it.first as? TypeKey.Char)?.c } }

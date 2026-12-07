@@ -371,11 +371,7 @@ struct PixelFilter<T: Hashable>: View {
                 Button {
                     if !on { Sfx.play(.tap); selection = item.0 }
                 } label: {
-                    PixelText(item.1.uppercased(), face: .small, color: on ? theme.cream : theme.muted)
-                        .padding(.horizontal, px * Space.header)
-                        .padding(.vertical, px * Space.row)
-                        .background(NotchedRect(notch: px).fill(on ? theme.raised : theme.edgeDark))
-                        .overlay(NotchedRect(notch: px).stroke(on ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
+                    FilterBox(word: item.1, on: on)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
@@ -383,6 +379,73 @@ struct PixelFilter<T: Hashable>: View {
             Spacer(minLength: 0)
         }
         .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
+/// One word in a notched box: the filters' (PixelFilter) and the steps' two ends
+/// (PixelSteps). On: raised, with a light edge; off: muted on the dark edge colour.
+private struct FilterBox: View {
+    @Environment(\.px) private var px
+    @Environment(\.theme) private var theme
+    let word: String
+    let on: Bool
+
+    var body: some View {
+        PixelText(word.uppercased(), face: .small, color: on ? theme.cream : theme.muted)
+            .padding(.horizontal, px * Space.header)
+            .padding(.vertical, px * Space.row)
+            .background(NotchedRect(notch: px).fill(on ? theme.raised : theme.edgeDark))
+            .overlay(NotchedRect(notch: px).stroke(on ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
+    }
+}
+
+/// A setting in steps between two words (Behind the game: Black ▮▮▮ Glow; Simon,
+/// 6 Dec 2026): the words are the two ends, the cells between them the steps,
+/// lit up to the pick. A tap picks; the ends are the filters' boxes (FilterBox), no slider.
+struct PixelSteps: View {
+    @Environment(\.px) private var px
+    @Environment(\.theme) private var theme
+    let low: String
+    let high: String
+    let steps: Int                 // the top of the range: low is 0, high is `steps`
+    @Binding var level: Int
+
+    var body: some View {
+        HStack(spacing: px * Space.gap) {
+            end(low, at: 0)
+            ForEach(1..<steps, id: \.self) { i in
+                Button { pick(i) } label: {
+                    NotchedRect(notch: px).fill(i <= level ? theme.amber : theme.edgeDark)
+                        .overlay(NotchedRect(notch: px).stroke(i <= level ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
+                        .frame(width: px * Space.screen * 2)
+                        .frame(maxHeight: .infinity)
+                }
+                .buttonStyle(.plain)
+            }
+            end(high, at: steps)
+            Spacer(minLength: 0)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .sensoryFeedback(.selection, trigger: level)
+        .accessibilityElement(children: .ignore)
+        .accessibilityValue(level == 0 ? low : level == steps ? high : "\(level) of \(steps)")
+        .accessibilityAdjustableAction { d in
+            switch d {
+            case .increment: pick(min(steps, level + 1))
+            case .decrement: pick(max(0, level - 1))
+            @unknown default: break
+            }
+        }
+    }
+
+    private func end(_ word: String, at value: Int) -> some View {
+        Button { pick(value) } label: { FilterBox(word: word, on: level == value) }
+            .buttonStyle(.plain)
+    }
+
+    private func pick(_ value: Int) {
+        guard value != level else { return }
+        Sfx.play(.tap); level = value
     }
 }
 

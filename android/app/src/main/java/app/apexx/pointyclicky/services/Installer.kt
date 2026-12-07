@@ -947,7 +947,11 @@ object Installer {
         val names = allFiles(Paths.game(game)).map { it.lowercase() }.toSet()
         val out = ArrayList<Feature>()
         val voice = listOf("monster.sof", "monster.sou", "monster.so3", "monster.sog", "monster.soa", "simon2.fla", "simon.fla", "simon2.voc",
-            "simon.voc", "simon2.wav", "simon.wav", "english.smp", "english1.smp", "digvoice.bun")
+            "simon.voc", "simon2.wav", "simon.wav", "english.smp", "english1.smp", "digvoice.bun",
+            "speech.xwb",                            // the Monkey Island Special Editions' speech (audio/, beside the pack: the pack alone has none)
+            "tenta.cle",                             // Day of the Tentacle Remastered: the talkie inside
+            "voxdisk1.bun", "voxdisk2.bun",          // The Curse of Monkey Island
+            "speech.clu", "speech1.clu", "speech2.clu")   // Broken Sword 1 and 2
         if (voice.any { it in names } || names.any { it.endsWith(".smp") }) out += Feature.Voice
         // CD tracks, The Dig's music file, or the Monkey Island Special Editions' original score.
         if (names.any(DiscImage::isTrack) ||

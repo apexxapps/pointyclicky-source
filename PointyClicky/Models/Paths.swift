@@ -64,6 +64,27 @@ enum Paths {
     nonisolated static func saves(for game: Game) -> URL { root(for: game).appendingPathComponent(savesFolder) }
     nonisolated static func journal(for game: Game) -> URL { root(for: game).appendingPathComponent(journalFolder) }
 
+    /// A game's folder holds its three folders and, while a copy is replaced, Game.old
+    /// (Installer.place); a file beside them is left from an install before 1.4.7 moved the
+    /// folder out of Files (the zip a player put in with the game: Monkey.zip, 1.39 GiB on
+    /// the studio's phone, 6 Dec 2026), where no one can reach it. Such files go, logged; folders
+    /// are never touched (Game/, Saves/, Journal/ and whatever else, the player's things).
+    /// Only for a game whose files are in Game/ (Library.rescan).
+    @discardableResult
+    nonisolated static func sweepLoose(_ root: URL) -> Int64 {
+        let fm = FileManager.default, keys: Set<URLResourceKey> = [.isDirectoryKey, .fileSizeKey]
+        var bytes: Int64 = 0
+        for item in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: Array(keys))) ?? [] {
+            let v = try? item.resourceValues(forKeys: keys)
+            guard v?.isDirectory != true else { continue }
+            if (try? fm.removeItem(at: item)) != nil {
+                bytes += Int64(v?.fileSize ?? 0)
+                NSLog("Paths: %@/%@ beside the game's folders: deleted", root.lastPathComponent, item.lastPathComponent)
+            }
+        }
+        return bytes
+    }
+
     /// Every folder in Games that is a game: it has a Game/ inside.
     nonisolated static var gameRoots: [URL] {
         let all = (try? FileManager.default.contentsOfDirectory(at: games, includingPropertiesForKeys: [.isDirectoryKey])) ?? []

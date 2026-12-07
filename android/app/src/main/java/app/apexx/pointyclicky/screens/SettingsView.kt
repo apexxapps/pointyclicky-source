@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.app.PlatformWords
+import app.apexx.pointyclicky.components.WhileYouPlay
 import app.apexx.pointyclicky.components.ConfirmDialog
 import app.apexx.pointyclicky.components.LanguageWords
 import app.apexx.pointyclicky.components.PreferredLanguageButton
@@ -101,6 +102,8 @@ fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
                 ScreenTitle("Setup")
                 Box(Modifier.fillMaxWidth().pixelCard()) { GOGPanel { signingIn = true } }
                 Language { choosingLanguage = true }
+                // While you play: Behind the game (the glow around a game, in steps to black) and Subtitles.
+                WhileYouPlay(Modifier.pixelCard())
                 // Always there outside a debug build: Amya's 2.3 rejection was a subscription the reviewer couldn't find.
                 if (Plus.price != null || Plus.active || !Plus.isDebug || previewPrice != null) PlusCard(previewPrice)
                 Box(Modifier.fillMaxWidth().onGloballyPositioned { purchasesTop = it.positionInParent().y.toInt() }) { Purchases() }

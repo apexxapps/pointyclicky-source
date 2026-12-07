@@ -3,6 +3,7 @@ package app.apexx.pointyclicky.play
 
 import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -22,6 +24,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import app.apexx.pointyclicky.components.reduceMotion
 import app.apexx.pointyclicky.design.LocalTheme
+import app.apexx.pointyclicky.models.BackdropSetting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -29,21 +32,35 @@ import kotlin.math.roundToInt
 
 /** The scene, spilled out past its edges: the game's own frame scaled to fill the screen and
  *  blurred heavily. Nothing else; the blur is the look. Done on the bitmap in Kotlin (Twin's
- *  mapping: a Core Image filter on a small picture). */
+ *  mapping: a Core Image filter on a small picture). Behind the game (Setup and the pause menu)
+ *  lays a black shroud over it in steps, from Black to the full glow (two players asked for black;
+ *  6 Dec 2026): the full glow stays the default. */
 @Composable
 fun AmbientBackdrop(image: Bitmap?, modifier: Modifier = Modifier) {
     val theme = LocalTheme.current
     val still = reduceMotion()
-    BoxWithConstraints(modifier.fillMaxSize().background(theme.ink).clearAndSetSemantics {}) {
+    // How much of the glow shows (BackdropSetting): 0 is just black, `STEPS` the full glow.
+    val glow = BackdropSetting.glow
+    val black = BackdropSetting.isBlack(glow)
+    val shroud by animateFloatAsState((1 - glow.toDouble() / BackdropSetting.STEPS).toFloat(), tween(250), label = "shroud")
+    BoxWithConstraints(modifier.fillMaxSize().background(if (black) theme.black else theme.ink).clearAndSetSemantics {}) {
         val w = constraints.maxWidth; val h = constraints.maxHeight
         var shown by remember { mutableStateOf<Bitmap?>(null) }
-        LaunchedEffect(image, w, h) {
-            shown = if (image == null || h <= 0) null else withContext(Dispatchers.Default) { Backdrop.render(image, w, h) }
+        // Black when the backdrop last rendered: a step up from it shows as you tap, not over 5 s.
+        var wasBlack by remember { mutableStateOf(false) }
+        var fade by remember { mutableIntStateOf(5000) }
+        // Black is in the key: a step up from it renders the frame there is, at once.
+        LaunchedEffect(image, w, h, black) {
+            val stepUp = wasBlack && !black
+            wasBlack = black
+            fade = if (stepUp) 250 else 5000
+            shown = if (black || image == null || h <= 0) null else withContext(Dispatchers.Default) { Backdrop.render(image, w, h) }
         }
-        Crossfade(shown, animationSpec = tween(if (still) 0 else 5000), label = "backdrop") { b ->
+        if (!black) Crossfade(shown, animationSpec = tween(if (still) 0 else fade), label = "backdrop") { b ->
             if (b != null) {
                 // Stretched back to full screen, nearest neighbour: sharp cells.
                 Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.None)
+                Box(Modifier.fillMaxSize().background(theme.shroud(shroud.toDouble())))
             } else Box(Modifier.fillMaxSize())
         }
     }

@@ -35,13 +35,19 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.app.Shot
+import app.apexx.pointyclicky.components.BackdropSteps
+import app.apexx.pointyclicky.components.SubtitlesBox
+import app.apexx.pointyclicky.models.BackdropSetting
+import app.apexx.pointyclicky.models.SubtitlesSetting
 import app.apexx.pointyclicky.components.HUDButton
 import app.apexx.pointyclicky.components.GlassLabel
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelButton
 import app.apexx.pointyclicky.components.TypeBox
+import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.components.PixelButtonStyle
 import app.apexx.pointyclicky.components.PixelDialog
 import app.apexx.pointyclicky.components.PixelToast
@@ -95,6 +101,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val still = reduceMotion()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     var booted by remember { mutableStateOf(false) }            // card done and the engine drawing the game
     var continuing by remember { mutableStateOf(false) }        // Continue is still opening the save: the card stays up
@@ -154,8 +161,23 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         }
     }
 
-    suspend fun sampleAmbient() { if (!session.paused) engine.screenshot()?.let { ambient = it } }
-    /** After a load: clear to the game's theme background, then a fresh sample once settled. */
+    /** Keeps the backdrop in step with the scene: a sample every 10 seconds (AmbientBackdrop
+     *  crossfades it over 5). The player's Black stops the sampling and lets the last frame go, so
+     *  a step up never shows a scene from before it; the pause menu takes one frame as it opens
+     *  (`menuFrame`). */
+    suspend fun sampleAmbient() { if (!session.paused && !BackdropSetting.isBlack(BackdropSetting.glow)) engine.screenshot()?.let { ambient = it } }
+    /** Behind the pause menu, this scene's frame when the backdrop has none or is Black (its last
+     *  frame may be from long ago), so its steps change behind the menu as you tap: the engine
+     *  woken for it, as for the menu's listing. */
+    suspend fun menuFrame() {
+        if (!session.paused || !(ambient == null || BackdropSetting.isBlack(BackdropSetting.glow)) ||
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        val frame = session.running { engine.screenshot() } ?: return
+        if (session.paused) ambient = frame
+    }
+    /** After a load: clear to the game's theme background (its own darkest colour, never plain
+     *  black: the studio's rule; plain black only as the player's Black, BackdropSetting), then a fresh
+     *  sample once the scene has settled. */
     suspend fun resetAmbient() { ambient = null; delay(1000); sampleAmbient() }
 
     suspend fun quicksave() {
@@ -275,7 +297,10 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     LaunchedEffect(rewinding) { if (rewinding) session.pause() }
     // A paused game takes no keys: the type box shuts with it (the app left the front),
     // and what it was still sending stops there.
-    LaunchedEffect(session.paused) { if (session.paused) shutTypeBox() }
+    LaunchedEffect(session.paused) { if (session.paused) { shutTypeBox(); menuFrame() } }   // view-only: the menu's frame, for this screen's backdrop
+    // Black lets the frame go; a step up from it behind the pause menu takes a fresh one.
+    val glow = BackdropSetting.glow
+    LaunchedEffect(glow) { if (BackdropSetting.isBlack(glow)) ambient = null else if (ambient == null) menuFrame() }   // view-only: this screen's backdrop
     LaunchedEffect(showHints) {
         if (!showHints || hints == null) return@LaunchedEffect
         session.pause()
@@ -308,7 +333,8 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         if (DevArgs.has("-typebox")) scope.launch { delay(6000); openTypeBox() }   // view-only: opens this screen's own box
         DevArgs.value("-type-steps")?.let { steps -> AppWork.launch("dev -type-steps") { runTypeSteps(steps, { typist }, ::openTypeBox) } }
         // `-steps-live` (LiveSteps): the type box's steps as they are written to the dev mailbox's
-        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `pause`, `resume`, `tray`, `hints` or `quit` presses that button.
+        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `pause`, `resume`, `tray`, `hints` or `quit` presses that button,
+        // `glow:N` sets Behind the game's step as the pause menu's steps do.
         if (DevArgs.has("-steps-live")) AppWork.launch("dev -steps-live") {
             LiveSteps.follow("live-type.txt") { line ->
                 when (line) {
@@ -320,7 +346,8 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                     "resume" -> session.resume()
                     "tray" -> showActions = !showActions
                     "hints" -> showHints = true
-                    else -> runTypeSteps(line, { typist }, ::openTypeBox)
+                    else -> if (line.startsWith("glow:")) BackdropSetting.glow = line.drop(5).toIntOrNull() ?: BackdropSetting.glow
+                            else runTypeSteps(line, { typist }, ::openTypeBox)
                 }
             }
         }
@@ -532,8 +559,24 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                                         label = "Rewind, load a saved game") { rewinding = true }
                                 }
                             }
-                            PixelButton("Controls", icon = "pointer", style = PixelButtonStyle.Ghost, fullWidth = true) { showControls = true }
-                            PixelButton("Leave game", icon = "close", style = PixelButtonStyle.Ghost, fullWidth = true) { quit() }
+                            // Here as well as Setup: the surround changes behind the menu as you tap.
+                            // Subtitles on the same line, set well apart so it reads as its own control
+                            // (6 Dec 2026); only where this copy has speech and its engine
+                            // takes the change at once (SubtitlesSetting.inPauseMenu).
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                PixelHStack(spacing = Space.screen * 2) {
+                                    BackdropSteps()
+                                    if (SubtitlesSetting.inPauseMenu(game, voice = game.hasVoice || Installer.Feature.Voice in library.features(game))) {
+                                        SubtitlesBox { engine.setSubtitles(it) }
+                                    }
+                                }
+                            }
+                            // Controls and Leave game on one line, so the card is no taller than before
+                            // Behind the game came (6 Dec 2026).
+                            PixelHStack(Modifier.fillMaxWidth(), spacing = Space.row) {
+                                PixelButton("Controls", Modifier.weight(1f), icon = "pointer", style = PixelButtonStyle.Ghost, fullWidth = true) { showControls = true }
+                                PixelButton("Leave game", Modifier.weight(1f), icon = "close", style = PixelButtonStyle.Ghost, fullWidth = true) { quit() }
+                            }
                         }
                     }) {
                         PixelVStack(Modifier.fillMaxWidth(), spacing = Space.row) {

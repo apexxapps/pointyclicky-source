@@ -38,7 +38,8 @@ DEPS_ROOT=${DEPS_ROOT:-$BUILD_ROOT/mi1wma/deps}
 # list, one tree, for both (tools/build-scummvmkit-android.sh). Two more are written on top of
 # others (29 Nov 2026): android_host_savefile.patch on android_android.cpp/.h.patch, and
 # log_ceiling.patch on that and on ios7_osys_main.cpp/.h.patch and ios7_osys_video.mm.patch;
-# the alphabet already puts each after what it stands on. A patch in patches/ that is not
+# the alphabet already puts each after what it stands on. scumm_mise_subtitles.patch (6 Dec
+# 2026) is written on top of scumm_se_repeated_speech.patch, so it follows it. A patch in patches/ that is not
 # listed, or listed and missing, stops the build: add a new one where it belongs.
 PATCHES=(
   grim_mouse.patch
@@ -85,6 +86,7 @@ PATCHES=(
   scumm_cd_restore.patch
   scumm_cursor_empty.patch
   scumm_se_repeated_speech.patch
+  scumm_mise_subtitles.patch
   soundse_wma.patch
   stark_fixes.patch
   string.cpp.patch

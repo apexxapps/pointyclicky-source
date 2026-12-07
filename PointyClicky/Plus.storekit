@@ -110,6 +110,111 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750086797",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Gabriel Knight Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.gk1",
+      "referenceName" : "Hint Pass: gk1",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750028653",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Gabriel Knight 2 Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.gk2",
+      "referenceName" : "Hint Pass: gk2",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750082484",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Gobliiins Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.gob1",
+      "referenceName" : "Hint Pass: gob1",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750093237",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "The Last Crusade Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.indy3",
+      "referenceName" : "Hint Pass: indy3",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750039780",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "King's Quest V Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.kq5",
+      "referenceName" : "Hint Pass: kq5",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750012747",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "King's Quest VI Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.kq6",
+      "referenceName" : "Hint Pass: kq6",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750048692",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Legend of Kyrandia Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.kyra1",
+      "referenceName" : "Hint Pass: kyra1",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750084309",
       "localizations" : [
         {
@@ -260,6 +365,21 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750069641",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Space Quest IV Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.sq4",
+      "referenceName" : "Hint Pass: sq4",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750089646",
       "localizations" : [
         {
@@ -315,6 +435,21 @@
       ],
       "productID" : "app.apexx.pointyclicky.pass.tlj",
       "referenceName" : "Hint Pass: tlj",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750064945",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Zak McKracken Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.zak",
+      "referenceName" : "Hint Pass: zak",
       "type" : "NonConsumable"
     }
   ],

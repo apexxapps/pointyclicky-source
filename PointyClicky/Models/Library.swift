@@ -79,6 +79,10 @@ final class Library {
             if !game.layout.isEmpty { Installer.arrange(Paths.game(for: game), for: game) }
             // Games installed before the keep lists (or before a list changed): trimmed once.
             Trim.onceForInstalled(game)
+            // Its files in Game/: anything left beside the game's folders goes (Paths.sweepLoose).
+            let own = Paths.game(for: game)
+            if Installer.detect(in: own, among: [game]) != nil, Installer.missing(for: game, in: own) == nil,
+               Paths.sweepLoose(Paths.root(for: game)) > 0 { sizeCache[game.id] = nil }
             if !Addons.missing(for: game).isEmpty { Task { await Addons.fetch(for: game) } }
             let new = !isOnDevice(game)
             // (A folder that took its game's name is recorded under it: `filed` goes by the record.)

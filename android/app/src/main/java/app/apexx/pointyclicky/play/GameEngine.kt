@@ -50,6 +50,8 @@ interface GameEngine {
     val canSkip: Boolean
     fun skip()
     fun pause(paused: Boolean)
+    /** Subtitles on or off from the game's next line (Subtitles, Setup and the pause menu). */
+    fun setSubtitles(on: Boolean)
 
     /** The current frame (palette applied), for the ambient backdrop and save thumbnails. */
     suspend fun screenshot(): Bitmap?

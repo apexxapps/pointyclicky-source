@@ -66,7 +66,7 @@ data class GameKey(val code: Int, val ascii: Int) {
             val a = c.code
             return when (c) {
                 in 'A'..'Z' -> GameKey(a + LOWER, if (lowerCase) a + LOWER else a)
-                in '0'..'9', ' ', '\'', '.' -> GameKey(a, a)
+                in '0'..'9', ' ', '\'', '.', '-' -> GameKey(a, a)
                 else -> null
             }
         }

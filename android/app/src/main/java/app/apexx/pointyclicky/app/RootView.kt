@@ -90,6 +90,9 @@ private object Launch {
     var jump by mutableStateOf<DevLaunch.Jump?>(null)
 }
 
+/** `-again`'s once (DEBUG; RootView.swift's againDone). */
+private var againDone = false
+
 @Composable
 fun RootView(launchPending: Boolean, consumed: () -> Unit) {
     val library = Library.shared
@@ -132,6 +135,15 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
             setPlaying(false)
             AppWork.launch("saves after play") {
                 library.refreshSaves()
+                // DEBUG (DevArgs is empty in a release): `-again <seconds>`: Continue the same game once more, that
+                // long after leaving it (Leave then Continue at once, while the last session may still be winding down).
+                val again = DevArgs.value("-again")?.toDoubleOrNull()
+                if (again != null && !againDone) {
+                    againDone = true
+                    kotlinx.coroutines.delay((again * 1000).toLong())
+                    start(game, library.newestSlot(game))
+                    return@launch
+                }
                 // Real progress just made: the moment for the review ask, a beat later, if the shelf is quiet.
                 ReviewAsk.played(before, library.percent(game)) { !playing && Toast.message == null && MT32Harvest.offer == null }
             }

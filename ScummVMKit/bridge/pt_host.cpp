@@ -242,7 +242,8 @@ std::string iniText(const std::string &dataChroot, bool mt32, const std::map<std
                                         // suppresses (gui_dialog.cpp.patch). The grid chooser (the default on a
                                         // screen of 640x400 or more) then asks for a name for ever: the game froze
                                         // and the log grew by megabytes a second. The list chooser returns once.
-        "subtitles=true\n"               // speech plays where the CD has it; the text stays too
+        + std::string(extra.count("subtitles") ? "" : "subtitles=true\n") +   // speech plays where the CD has it; the text stays
+                                        // too, unless the player turned it off (`extra`, Setup's Subtitles)
         "talkspeed=60\n"
         "music_volume=192\n"
         "sfx_volume=192\n"
@@ -297,6 +298,13 @@ void Host::startGame(const std::string &gameIdIn, const std::string &dataPath, c
         // Play -> quit -> play again: the old session is still winding down. Run
         // this start as soon as it has ended (only the latest request is kept).
         _p.log("PTScummVM: startGame:" + gameId + " while a session runs - quitting it first (" + describe() + ")");
+        // A start already waiting is replaced: what was asked for it (its Continue's load) was
+        // that game's, never this one's, so it is answered as a session that ended.
+        if (_queuedStart && !_nextJobs.empty()) {
+            auto dropped = std::move(_nextJobs);
+            _nextJobs.clear();
+            for (Job &job : dropped) job(false);
+        }
         _queuedStart = [=]() { startGame(gameIdIn, dataPath, savePath, loadSlot, completion); };
         // Always sent again, woken first: a quit asked for before may never have
         // landed (the session suspended after it), and this start waits on it.
@@ -376,7 +384,10 @@ void Host::sessionEnded(int code) {
     if (_queuedStart) {
         auto next = std::move(_queuedStart);
         _queuedStart = nullptr;
+        auto held = std::move(_nextJobs);
+        _nextJobs.clear();
         next();
+        for (Job &job : held) runOnEngine(std::move(job));   // the new session's, or refused if it didn't start
     }
 }
 
@@ -388,6 +399,11 @@ void Host::fatal(const std::string &message) {
 
 void Host::runOnEngine(Job job) {
     if (!_running) { job(false); return; }
+    // Leave then play again at once: the last session still runs while the new
+    // start waits for it to end. What's asked for now is for the new game (its
+    // Continue's load above all): never the old one, which would take the load
+    // and quit, leaving the new game at its own opening (6 Dec 2026).
+    if (_queuedStart) { _nextJobs.push_back(std::move(job)); return; }
     { std::lock_guard<std::mutex> g(_jobsLock); _jobs.push_back(std::move(job)); }
     _p.wakeEngine();
 }
@@ -742,6 +758,12 @@ void Host::giveObject(int o, int r) { runOnEngine([=](bool alive) { if (!alive |
 namespace engine {
 
 bool inPlay() { return g_engine && pt_engineInRun; }
+
+void setSubtitles(bool on) {
+    ConfMan.setBool("subtitles", on);
+    ConfMan.setBool("speech_mute", false);   // never both off: no subtitles means the voices speak
+    if (g_engine) g_engine->syncSoundSettings();
+}
 
 bool supportsSavesNow() {
     return g_engine && g_engine->hasFeature(Engine::kSupportsSavingDuringRuntime);

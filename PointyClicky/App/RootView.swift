@@ -140,6 +140,10 @@ struct RootView: View {
     /// The play screen is presented as a landscape-only controller (see
     /// Orientation). `slot` is the save to load as the game boots (Continue,
     /// or a chosen save); nil plays from the top with the game's own intro.
+    #if DEBUG
+    @MainActor private static var againDone = false
+    #endif
+
     private func start(_ game: Game, slot: Int? = nil) {
         guard EngineFactory.canPlay(game) else { Toast.say("\(game.title) isn't on this device", good: false); return }
         // Never from files that are coming in: a first install, or an upgrade about
@@ -165,6 +169,16 @@ struct RootView: View {
                 playing = false
                 Task {
                     await library.refreshSaves()
+                    #if DEBUG
+                    // `-again <seconds>`: Continue the same game once more, that long after leaving it
+                    // (Leave then Continue at once, while the last session may still be winding down).
+                    if let secs = DevArgs.value("-again").flatMap(Double.init), !Self.againDone {
+                        Self.againDone = true
+                        try? await Task.sleep(for: .seconds(secs))
+                        start(game, slot: library.newestSlot(for: game))
+                        return
+                    }
+                    #endif
                     // Real progress just made: the moment for the review ask, a beat later, if the shelf is quiet.
                     ReviewAsk.shared.played(from: before, to: library.percent(for: game)) {
                         !playing && Toast.shared.message == nil && MT32Harvest.shared.offer == nil

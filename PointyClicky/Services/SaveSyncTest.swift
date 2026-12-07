@@ -141,6 +141,24 @@ enum SaveSyncTest {
         let plain = try? JSONDecoder().decode(Game.self, from: Data(#"{"id": "x", "title": "X"}"#.utf8))
         check("the list's savesNote is read, and empty without one", noted?.savesNote == "Saves by level." && plain?.savesNote == "")
 
+        // 8. Every key the Type box draws types a character the game can be sent (GameKey): a key
+        //    added to the rows alone would be drawn, tapped and dropped.
+        check("every Type box key makes a GameKey", !TypeBox.characters.isEmpty && TypeBox.characters.allSatisfy { GameKey($0) != nil })
+
+        // 9. The edition stamp leaves out a cut pack's size (Trim cuts it; the game is the same),
+        //    in a stamp written before the cut too; any other file's size still counts.
+        check("a pack's cut is not another copy", Edition.packsByName("monkey2.pak 506123456\nmonkey2.000 11135")
+              == Edition.packsByName("monkey2.000 11135\nmonkey2.pak 10512345")
+              && Edition.packsByName("monkey2.000 11135") != Edition.packsByName("monkey2.000 11136"))
+
+        // 10. A file beside a game's folders goes; every folder (and what's in it) stays.
+        let loose = base.appendingPathComponent("loose")
+        for path in ["Game/MONKEY.000", "Saves/monkey.s01", "Journal/j01.json", "Game.old/MONKEY.000", "Monkey.zip", ".DS_Store"] { write(loose, path, path, age: 5) }
+        let swept = Paths.sweepLoose(loose)
+        check("a file beside the game's folders goes, the folders stay", swept == Int64("Monkey.zip".utf8.count + ".DS_Store".utf8.count)
+              && !fm.fileExists(atPath: loose.appendingPathComponent("Monkey.zip").path)
+              && ["Game/MONKEY.000", "Saves/monkey.s01", "Journal/j01.json", "Game.old/MONKEY.000"].allSatisfy { read(loose, $0) == $0 })
+
         log.append(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         try? log.joined(separator: "\n").write(to: Paths.documents.appendingPathComponent("sync-test.txt"), atomically: true, encoding: .utf8)
         try? fm.removeItem(at: base)

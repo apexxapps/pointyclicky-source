@@ -326,7 +326,34 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
         for folder in (try? fm.contentsOfDirectory(at: Self.arrived, includingPropertiesForKeys: nil)) ?? []
         where Self.isLane(folder.lastPathComponent) { try? fm.removeItem(at: folder) }
         sweepAbandoned()
+        sweepTemporary()
         fileArrived()
+    }
+
+    /// iOS's own copies of a download's bytes (`tmp/CFNetworkDownload_*.tmp`), which it keeps
+    /// for a broken task's resume data and never removes when the resume data goes (a stop, a
+    /// changed link, a finished install): gone once nothing can carry on from them. Taken stock
+    /// of before any task of this run is made (`fileArrived` makes them): a file named inside a
+    /// kept `piece-N.resume` is kept (the name is plain bytes in iOS's blob); the rest go when
+    /// the session has no task at all, or only once untouched for `abandoned` when it has.
+    @MainActor private func sweepTemporary() {
+        let fm = FileManager.default, tmp = fm.temporaryDirectory
+        let names = ((try? fm.contentsOfDirectory(atPath: tmp.path)) ?? []).filter { $0.hasPrefix("CFNetworkDownload_") && $0.hasSuffix(".tmp") }
+        guard !names.isEmpty else { return }
+        var resumes: [Data] = []
+        if let e = fm.enumerator(at: Self.partial, includingPropertiesForKeys: nil) {
+            for case let f as URL in e where f.pathExtension == "resume" { if let d = try? Data(contentsOf: f) { resumes.append(d) } }
+        }
+        let loose = names.filter { name in !resumes.contains { $0.range(of: Data(name.utf8)) != nil } }
+        guard !loose.isEmpty else { return }
+        session.getAllTasks { tasks in
+            let old = Date().addingTimeInterval(-Self.abandoned)
+            for name in loose {
+                let url = tmp.appendingPathComponent(name)
+                guard tasks.isEmpty || Self.lastTouched(url) < old else { continue }
+                if (try? FileManager.default.removeItem(at: url)) != nil { NSLog("Downloader: %@ (no download needs it): deleted", name) }
+            }
+        }
     }
 
     /// Kept downloads untouched for `abandoned` with no job carrying them on: deleted.

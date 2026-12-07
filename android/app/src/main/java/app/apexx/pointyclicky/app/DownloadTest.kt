@@ -33,7 +33,7 @@ object DownloadTest {
             var last = ""
             while (isActive) {
                 Installs.stage[id]?.let { s ->
-                    val now = "${s.label} ${s.percent?.let { "${it / 10 * 10}%" } ?: ""}"
+                    val now = "${s.label} ${s.percent / 10 * 10}%"
                     if (now != last) { say("stage $now"); last = now }
                 }
                 delay(1000)

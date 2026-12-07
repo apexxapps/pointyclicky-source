@@ -17,9 +17,11 @@ import SwiftUI
 ///     Q W E R T Y U I O P
 ///      A S D F G H J K L          half a key in
 ///     < Z X C V B N M > ⌫         the cursor's arrows, backspace
-///     Close ' [  Space  ] . Clear
+///     Close ' - [ Space ] . Clear
 ///
-/// No shift, no accents, no symbols: capitals only, as the pixel face has them.
+/// No shift, no accents: capitals only, as the pixel face has them. The
+/// symbols are the few a game asks for: the apostrophe, the full stop, and the
+/// hyphen (Leisure Suit Larry 7's locker takes XX-XX-XX; a player, 6 Dec 2026).
 struct TypeBox: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
@@ -51,8 +53,10 @@ struct TypeBox: View {
         (0, chars("QWERTYUIOP")),
         (0.5, chars("ASDFGHJKL")),
         (0, [(.left, 1)] + chars("ZXCVBNM") + [(.right, 1), (.backspace, 1)]),
-        (0, [(.close, 2), (.char("'"), 1), (.char(" "), 4), (.char("."), 1), (.clear, 2)]),
+        (0, [(.close, 2), (.char("'"), 1), (.char("-"), 1), (.char(" "), 3), (.char("."), 1), (.clear, 2)]),
     ]
+    /// Every character the keys type: each must make a GameKey (`-sync-test` holds the two lists together).
+    static var characters: [Character] { rows.flatMap { $0.keys.compactMap { if case .char(let c) = $0.key { c } else { nil } } } }
 
     var body: some View {
         GeometryReader { geo in

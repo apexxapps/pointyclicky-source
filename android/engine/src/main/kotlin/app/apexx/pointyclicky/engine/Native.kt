@@ -54,6 +54,7 @@ internal object Native {
     @JvmStatic external fun sendKey(keycode: Int, ascii: Int)
     @JvmStatic external fun setGameAsked(on: Boolean)
     @JvmStatic external fun pause(paused: Boolean)
+    @JvmStatic external fun setSubtitles(on: Boolean)
     @JvmStatic external fun quit()
     @JvmStatic external fun listSaves(token: Long)
     @JvmStatic external fun listSavesForGame(gameId: String, savePath: String, token: Long)

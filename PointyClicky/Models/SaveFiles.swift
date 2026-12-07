@@ -204,7 +204,9 @@ enum SaveFiles {
 /// Which copy of a game the saves were made with: the names and sizes of its
 /// identifying files, kept as Saves/edition.txt beside the saves. A different
 /// edition (another language, floppy instead of CD) may not read them, so the
-/// game page warns instead of letting a load fail mysteriously.
+/// game page warns instead of letting a load fail mysteriously. A pack Trim
+/// cuts (`Trim.Pack.files`) is its name alone: the cut changes its size, not
+/// the game, so a stamp written before the cut still matches (`mismatch`).
 enum Edition {
     nonisolated static func fingerprint(_ game: Game) -> String {
         let keys = Set(game.signatureFiles + (Installer.required[game.id] ?? []).flatMap { $0.split(separator: "|").map(String.init) })
@@ -214,7 +216,15 @@ enum Edition {
                 out.append("\(url.lastPathComponent.lowercased()) \((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)")
             }
         }
-        return out.sorted().joined(separator: "\n")
+        return packsByName(out.joined(separator: "\n"))
+    }
+
+    /// A stamp with every cut pack's size dropped, its lines sorted: how a stamp is compared.
+    nonisolated static func packsByName(_ stamp: String) -> String {
+        stamp.split(separator: "\n").map { line in
+            guard let space = line.lastIndex(of: " "), Trim.Pack.files[String(line[..<space])] != nil else { return String(line) }
+            return String(line[..<space])
+        }.sorted().joined(separator: "\n")
     }
 
     /// The stamp's name, in Saves/.
@@ -233,7 +243,7 @@ enum Edition {
     static func mismatch(_ game: Game) -> Bool {
         guard let saved = try? String(contentsOf: url(game), encoding: .utf8) else { return false }
         let now = fingerprint(game)
-        return !now.isEmpty && saved != now
+        return !now.isEmpty && packsByName(saved) != now
     }
 }
 

@@ -21,7 +21,8 @@ import Foundation
 /// or any file MT32's fingerprints know, so MT32Harvest can offer them), and
 /// the files an engine reads that look like junk (`Junk.engineReads`).
 ///
-/// 3. A Double Fine pack (`Pack`) is cut after the last entry ScummVM reads.
+/// 3. A Double Fine pack (`Pack`: Day of the Tentacle's, Monkey Island 1 and
+///    2's) is cut after the last entry ScummVM reads.
 enum Trim {
     /// The junk rule, in one place. Names are matched in any case.
     enum Junk {
@@ -201,23 +202,27 @@ enum Trim {
 
     // MARK: Packs
 
-    /// Day of the Tentacle Remastered's tenta.cle (12 Nov 2026: cut
-    /// only if every player's copy is cut the same way, so it happens here,
-    /// on every import and once on copies already installed). The pack holds
-    /// the classic game and the remastered audio ScummVM plays, and the
-    /// remaster's own art, which it never reads. ScummVM indexes only some
+    /// The Special Editions' packs (12 Nov 2026: cut only if every
+    /// player's copy is cut the same way, so it happens here, on every import
+    /// and once on copies already installed). A pack holds the classic game
+    /// (and Day of the Tentacle's remastered audio, which ScummVM plays) and
+    /// the remaster's own art, which it never reads. ScummVM indexes only some
     /// folders (`read`, engines/scumm/file_engine.cpp ScummPAKFile::readIndex)
     /// and recognises the pack by the md5 of its first megabyte, not its size.
     /// So the pack is cut after the last entry ScummVM reads: the header,
-    /// index and every entry it reads stay byte for byte. Of the 833 MB it
-    /// never reads, the 328 MB at the end go; the rest sits between entries it
-    /// reads, and moving those would rewrite the index the md5 covers.
+    /// index and every entry it reads stay byte for byte, and the cut point
+    /// comes from the pack's own index, the same for every copy. What sits
+    /// between entries it reads stays: moving it would rewrite the index the
+    /// md5 covers. Measured on GOG's packs (recce 6 Dec 2026): tenta.cle loses
+    /// 328 MB of 2,729 MB (12 Nov), monkey2.pak 496 MB of 506 MB, Monkey1.pak
+    /// 213 MB of 1,243 MB (the Monkey Islands' speech is in audio/, beside the
+    /// pack, so ScummVM reads only the classic game from it).
     enum Pack {
         /// Packs cut, by file name: their layout. `ft` (Full Throttle's pack, 64-bit
         /// offsets) is read but cut nowhere yet: a pack is cut only when every copy
         /// of it can be cut the same way (12 Nov 2026), and that's his call.
         enum Layout { case dott, ft }
-        static let files: [String: Layout] = ["tenta.cle": .dott]
+        static let files: [String: Layout] = ["tenta.cle": .dott, "monkey1.pak": .dott, "monkey2.pak": .dott]
         /// The folders ScummVM indexes (ScummPAKFile::readIndex), in any case.
         static let read = ["classic/", "maniac/", "data/", "video/", "audio/", "en/data/", "en/video/"]
 
@@ -265,7 +270,7 @@ enum Trim {
 
     /// The rules a game was last trimmed by: when they change (a new keep
     /// list, more junk, a pack cut), installed games are trimmed again, once.
-    static let version = 3
+    static let version = 4
     static func stamp(for game: Game) -> String { "\(version)\n" + game.keep.joined(separator: "\n") }
     private static func key(_ game: Game) -> String { "trimmed." + game.id }
 

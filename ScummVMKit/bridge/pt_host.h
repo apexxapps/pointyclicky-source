@@ -209,6 +209,7 @@ private:
     std::map<int, int> _heldKeys;
     mutable std::mutex _jobsLock;
     std::vector<Job> _jobs;
+    std::vector<Job> _nextJobs;          // asked for while a start waits on the last session's end: the next game's (main thread)
 };
 
 // MARK: - The engine thread's reads and writes (engine thread only)
@@ -240,6 +241,10 @@ std::string takeEngineMessage();
 /// supports saves, max slot, supports state; false while no engine object exists.
 bool features(bool &saves, int &maxSlot, bool &state);
 bool supportsSavesNow();
+/// Subtitles on or off while a game runs (Setup's and the pause menu's
+/// Subtitles; 6 Dec 2026): ScummVM's own setting, then the engine told
+/// at once (syncSoundSettings), so the next line shows it. Speech stays on.
+void setSubtitles(bool on);
 std::vector<Save> listRunning(bool &supports);
 /// No session: loads the plugins, asks the game's MetaEngine, tears them down (as scummvm_main does).
 std::vector<Save> listOffline(const std::string &gameId, const std::string &savePath, bool &supports, std::string &log);

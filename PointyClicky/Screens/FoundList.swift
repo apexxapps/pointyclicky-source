@@ -16,7 +16,7 @@ struct FoundList: View {
     @State private var tidy = false
     @State private var importing = false
     @State private var fetchingName: String?
-    /// The import under way, for Install's label: "Unpacking… 42%".
+    /// The import under way, for Install's label: "Unpacking… 89%".
     @State private var stage: Installs.Stage?
     @State private var deleting: Downloads.Candidate?
     @State private var scoped: [URL] = []

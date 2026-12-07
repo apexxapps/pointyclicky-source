@@ -1006,7 +1006,11 @@ enum Installer {
     nonisolated static func fileFeatures(of game: Game) -> [Feature] {
         let names = Set(allFiles(in: Paths.game(for: game)).map { $0.lowercased() })
         var out: [Feature] = []
-        let voice = ["monster.sof", "monster.sou", "monster.so3", "monster.sog", "monster.soa", "simon2.fla", "simon.fla", "simon2.voc", "simon.voc", "simon2.wav", "simon.wav", "english.smp", "english1.smp", "digvoice.bun"]
+        let voice = ["monster.sof", "monster.sou", "monster.so3", "monster.sog", "monster.soa", "simon2.fla", "simon.fla", "simon2.voc", "simon.voc", "simon2.wav", "simon.wav", "english.smp", "english1.smp", "digvoice.bun",
+                     "speech.xwb",                            // the Monkey Island Special Editions' speech (audio/, beside the pack: the pack alone has none)
+                     "tenta.cle",                             // Day of the Tentacle Remastered: the talkie inside
+                     "voxdisk1.bun", "voxdisk2.bun",          // The Curse of Monkey Island
+                     "speech.clu", "speech1.clu", "speech2.clu"]   // Broken Sword 1 and 2
         if voice.contains(where: names.contains) || names.contains(where: { $0.hasSuffix(".smp") }) { out.append(.voice) }
         // CD tracks, The Dig's music file, or the Monkey Island Special Editions' original score.
         if names.contains(where: DiscImage.isTrack) || names.contains("digmusic.bun") || names.contains("musicoriginal.xwb") { out.append(.cdMusic) }

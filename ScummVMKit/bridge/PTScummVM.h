@@ -161,6 +161,8 @@ static const int PTScummVMNoGame = -3;
 
 /// Freezes the engine and its audio; NO resumes. Never once the session is quitting.
 - (void)pause:(BOOL)paused;
+/// Subtitles on or off in the running game, from its next line (pt::engine::setSubtitles).
+- (void)setSubtitles:(BOOL)on;
 /// Asks the engine to quit; `completion` from startGame: fires when it has.
 - (void)quit;
 /// The session's state in one line, for the log (a start that waits, a boot that never came up).

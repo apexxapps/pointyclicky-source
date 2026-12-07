@@ -30,7 +30,7 @@ enum DownloadTest {
             var last = ""
             while !Task.isCancelled {
                 if let s = Installs.shared.stage[id] {
-                    let now = "\(s.label) \(s.percent.map { "\($0 / 10 * 10)%" } ?? "")"
+                    let now = "\(s.label) \(s.percent / 10 * 10)%"
                     if now != last { say("stage \(now)"); last = now }
                 }
                 try? await Task.sleep(for: .seconds(1))

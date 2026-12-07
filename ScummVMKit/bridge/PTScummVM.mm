@@ -334,6 +334,7 @@ static NSArray<PTSaveInfo *> *savesFrom(const std::vector<pt::Save> &saves) {
     std::vector<char *> _argv;
     void (^_completion)(int);
     void (^_queuedStart)(void);          // a startGame: that arrived while the previous session was quitting
+    NSMutableArray<PTEngineJob> *_nextJobs;   // asked for while _queuedStart waits: the next game's (main thread)
     NSMutableArray<void (^)(UIImage *)> *_screenshotCompletions;
     NSMutableArray<PTEngineJob> *_jobs;  // guarded by @synchronized(_jobs); drained on the engine thread
     NSString *_gameId;                   // last target started, for listSaves: between sessions
@@ -367,6 +368,7 @@ static PTScummVM *s_shared;
         _engineQueue = dispatch_queue_create("app.apexx.pointyclicky.scummvm", DISPATCH_QUEUE_SERIAL);
         _screenshotCompletions = [[NSMutableArray alloc] init];
         _jobs = [[NSMutableArray alloc] init];
+        _nextJobs = [[NSMutableArray alloc] init];
         iOS7_hosted = true;
         iOS7_hostErrorHandler = &PTScummVMHostError;
         iOS7_hostScreenshotHandler = &PTScummVMHostScreenshot;
@@ -526,6 +528,13 @@ static NSString *chrootPath(NSString *absolute) {
         // Play -> quit -> play again: the old session is still winding down. Run
         // this start as soon as it has ended (only the latest request is kept).
         NSLog(@"PTScummVM: startGame:%@ while a session runs - quitting it first (%@)", gameId, self.sessionDescription);
+        // A start already waiting is replaced: what was asked for it (its Continue's load) was
+        // that game's, never this one's, so it is answered as a session that ended.
+        if (_queuedStart && _nextJobs.count) {
+            NSArray<PTEngineJob> *dropped = [[_nextJobs copy] autorelease];
+            [_nextJobs removeAllObjects];
+            for (PTEngineJob job in dropped) job(NO);
+        }
         [_queuedStart release];
         _queuedStart = [^{ [self startGame:gameId dataPath:dataPath savePath:savePath loadSlot:loadSlot completion:completion]; } copy];
         // Always sent again, woken first: a quit asked for before may never have
@@ -652,7 +661,10 @@ static NSString *chrootPath(NSString *absolute) {
     if (_queuedStart) {
         void (^next)(void) = [_queuedStart autorelease];
         _queuedStart = nil;
+        NSArray<PTEngineJob> *held = [[_nextJobs copy] autorelease];
+        [_nextJobs removeAllObjects];
         next();
+        for (PTEngineJob job in held) [self runOnEngine:job];   // the new session's, or refused if it didn't start
     }
 }
 
@@ -688,6 +700,11 @@ static void PTScummVMHostError(const char *message) {
 /// If the session ends first the job gets `alive == NO` on the main thread.
 - (void)runOnEngine:(PTEngineJob)job {
     if (!_isRunning) { job(NO); return; }
+    // Leave then play again at once: the last session still runs while the new
+    // start waits for it to end. What's asked for now is for the new game (its
+    // Continue's load above all): never the old one, which would take the load
+    // and quit, leaving the new game at its own opening (6 Dec 2026).
+    if (_queuedStart) { [_nextJobs addObject:[[job copy] autorelease]]; return; }
     @synchronized(_jobs) { [_jobs addObject:[[job copy] autorelease]]; }
     [self.engineView addEvent:InternalEvent(kInputHostRun, 0, 0)];
 }
@@ -863,6 +880,10 @@ static void PTScummVMHostRun() {
 - (NSString *)mixerStatus { return _isRunning ? @(pt::engine::mixerStatus().c_str()) : @"no mixer"; }
 
 // MARK: - Lifecycle
+
+- (void)setSubtitles:(BOOL)on {
+    [self runOnEngine:^(BOOL alive) { if (alive) pt::engine::setSubtitles(on); }];
+}
 
 - (void)pause:(BOOL)paused {
     // A session told to quit is never suspended again: a pause that arrives after

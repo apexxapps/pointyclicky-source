@@ -4,20 +4,29 @@ import UIKit
 
 /// The scene, spilled out past its edges: the game's own frame scaled to fill
 /// the screen and blurred heavily. Nothing else; the blur is the look.
+/// Behind the game (Setup and the pause menu) lays a black shroud over it in
+/// steps, from Black to the full glow (two players asked for black; Simon,
+/// 6 Dec 2026): the full glow stays the default.
 struct AmbientBackdrop: View {
+    /// How much of the glow shows (BackdropSetting): 0 is just black, `steps` the full glow.
+    @AppStorage(BackdropSetting.key) private var glow = BackdropSetting.steps
+    private var black: Bool { BackdropSetting.isBlack(glow) }
     @Environment(\.theme) private var theme
     let image: UIImage?            // the game's frame, refreshed every 10 seconds
     let tint: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown: UIImage?
+    /// Black when the backdrop last rendered: a step up from it shows as you tap, not over 5 s.
+    @State private var wasBlack = false
 
-    private struct Key: Equatable { let id: ObjectIdentifier?; let w: Int; let h: Int }
+    /// Black is in the key: a step up from it renders the frame there is, at once.
+    private struct Key: Equatable { let id: ObjectIdentifier?; let w: Int; let h: Int; let black: Bool }
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                theme.ink
-                if let shown {
+                black ? theme.black : theme.ink
+                if !black, let shown {
                     // Stretched back to full screen, nearest neighbour: sharp cells.
                     Image(uiImage: shown)
                         .resizable()
@@ -26,15 +35,19 @@ struct AmbientBackdrop: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
                         .transition(.opacity)
+                    theme.shroud(1 - Double(glow) / Double(BackdropSetting.steps))
                 }
             }
-            .task(id: Key(id: image.map(ObjectIdentifier.init), w: Int(geo.size.width), h: Int(geo.size.height))) {
-                guard let image, geo.size.height > 0 else { shown = nil; return }
+            .task(id: Key(id: image.map(ObjectIdentifier.init), w: Int(geo.size.width), h: Int(geo.size.height), black: black)) {
+                let stepUp = wasBlack && !black
+                wasBlack = black
+                guard !black, let image, geo.size.height > 0 else { shown = nil; return }
                 let size = geo.size
                 let g = await Task.detached { Self.render(image, screen: size) }.value
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 5)) { shown = g }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: stepUp ? 0.25 : 5)) { shown = g }
             }
         }
+        .animation(.easeInOut(duration: 0.25), value: glow)
         .ignoresSafeArea()
         .allowsHitTesting(false)
     }

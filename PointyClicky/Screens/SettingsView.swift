@@ -32,6 +32,7 @@ struct SettingsView: View {
                     GOGPanel { signingIn = true }
                         .pixelCard()
                     language
+                    backdrop
                     // Always there outside Xcode: App Review's builds count as beta (sandbox
                     // receipt), and Amya's 2.3 rejection was a subscription the reviewer couldn't find.
                     if Plus.shared.product != nil || Plus.shared.active || !Plus.isDebug || previewPrice != nil { plus }
@@ -86,6 +87,13 @@ struct SettingsView: View {
             PixelText(LanguageWords.preferredNote, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
         }
         .pixelCard()
+    }
+
+    // MARK: While you play
+
+    /// Behind the game (the glow around a game, in steps to black) and Subtitles.
+    private var backdrop: some View {
+        WhileYouPlay().pixelCard()
     }
 
     // MARK: PointyClicky+

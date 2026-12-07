@@ -209,7 +209,28 @@ object Downloader {
     fun start(library: Library) {
         this.library = library
         sweep()
+        sweepTemporary()
         fileArrived()
+    }
+
+    /** iOS sweeps the system's own copies of a download's bytes (`tmp/CFNetworkDownload_*.tmp`),
+     *  which nothing can carry on from once their resume data has gone. Android's transfer keeps
+     *  no copy of its own: what can carry on is a kept folder's `data` and `meta.json` (and an
+     *  Arrived file), swept by `sweep`'s 14 days. Its twin of iOS's leftovers is anything else in a
+     *  `Partial/<id>` folder (a `meta.json.tmp` from a write the app was killed in): no download
+     *  reads it. Taken stock of before any transfer of this run (`start`): it goes when no
+     *  transfer is going, or only once untouched for 14 days while one is. Returns the names gone. */
+    fun sweepTemporary(now: Long = System.currentTimeMillis()): List<String> {
+        val gone = ArrayList<String>()
+        val busy = jobs.isNotEmpty()
+        for (folder in partial.listFiles() ?: emptyArray()) {
+            for (f in folder.listFiles() ?: emptyArray()) {
+                if (f.name == "data" || f.name == "meta.json") continue
+                if (busy && now - lastTouched(f) <= ABANDONED_MS) continue
+                if (f.deleteRecursively()) { gone += "${folder.name}/${f.name}"; Log.i("downloader", "${folder.name}/${f.name} (no download needs it): deleted") }
+            }
+        }
+        return gone
     }
 
     /** A GOG lane's leftovers, a `.partial` of the old downloader, and what's been left untouched

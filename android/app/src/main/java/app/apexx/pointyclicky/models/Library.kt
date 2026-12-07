@@ -88,6 +88,10 @@ class Library {
             if (game.layout.isNotEmpty()) Installer.arrange(Paths.game(game), game)
             // Games installed before the keep lists (or before a list changed): trimmed once.
             Trim.onceForInstalled(game)
+            // Its files in Game/: anything left beside the game's folders goes (Paths.sweepLoose).
+            val own = Paths.game(game)
+            if (Installer.detect(own, listOf(game)) != null && Installer.missing(game, own) == null &&
+                Paths.sweepLoose(Paths.root(game)) > 0) sizeCache.remove(game.id)
             if (Addons.missing(game).isNotEmpty()) scope.launch(Dispatchers.IO) { Addons.fetch(game) }
             val new = !isOnDevice(game)
             // (A folder that took its game's name is recorded under it: `filed` goes by the record.)

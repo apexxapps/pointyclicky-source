@@ -311,6 +311,11 @@ FN(setGameAsked)(JNIEnv *, jclass, jboolean on) {
     });
 }
 FN(pause)(JNIEnv *, jclass, jboolean paused) { g_host->pause(paused); }
+/// Subtitles on or off in the running game, from its next line (pt::engine::setSubtitles; iOS: PTScummVM setSubtitles:).
+FN(setSubtitles)(JNIEnv *, jclass, jboolean on) {
+    bool o = on;
+    g_host->runOnEngine([o](bool alive) { if (alive) pt::engine::setSubtitles(o); });
+}
 FN(quit)(JNIEnv *, jclass) { g_host->quit(); }
 
 FN(listSaves)(JNIEnv *, jclass, jlong token) {

@@ -125,7 +125,7 @@ final class Installs {
         /// (Installer.unpack measures it). Shown as a percentage like a download
         /// (14 Nov 2026: "I like to see the numerical percentage so make that the standard").
         case unpacking(Double)
-        /// ScummVM's own detection, making sure the game is what it says. Seconds, so words only.
+        /// ScummVM's own detection, making sure the game is what it says: seconds, at the bar's 98%.
         case recognising
 
         /// The strip on a page or Home, filling once from empty to full across
@@ -138,13 +138,9 @@ final class Installs {
             case .recognising: 0.98
             }
         }
-        /// How far this stage has got, as a whole percentage; nil where it's words only.
-        var percent: Int? {
-            switch self {
-            case .downloading(let f), .waiting(let f), .unpacking(let f): Int(Self.clamp(f) * 100)
-            case .recognising: nil
-            }
-        }
+        /// The bar as a whole percentage: the number always says what the bar shows
+        /// (6 Dec 2026: a finished download said 100% with the bar four-fifths full).
+        var percent: Int { Int((bar * 100).rounded(.down)) }
         /// Still downloading, bytes coming or not.
         var isDownloading: Bool {
             switch self { case .downloading, .waiting: true; default: false }
@@ -157,22 +153,21 @@ final class Installs {
             }
         }
         /// The pill on a cover (GameCard): the caption's percentage, or
-        /// "Waiting" while a download waits for its connection. Recognising
-        /// (words only) holds at 100%.
+        /// "Waiting" while a download waits for its connection.
         var badge: String {
             if case .waiting = self { return "Waiting" }
-            return "\(percent ?? 100)%"
+            return "\(percent)%"
         }
         /// The one line for an install under way, wherever it shows (InstallBar,
         /// the GOG guide's panel, Check a folder's button):
-        /// "Downloading 5.47 GB… 42%", "Unpacking… 42%", "Recognising…",
+        /// "Downloading 5.47 GB… 42%", "Unpacking… 89%", "Recognising… 98%",
         /// "Waiting for a connection…" (its bar shows how far it got).
         /// `size` is the download's (Game.downloadBytes), only where it's
         /// measured and the line has room; never an estimate.
         func caption(size: String? = nil) -> String {
             if case .waiting = self { return "\(label)…" }
             let sized = isDownloading ? size.map { " \($0)" } ?? "" : ""
-            return "\(label)\(sized)…" + (percent.map { " \($0)%" } ?? "")
+            return "\(label)\(sized)… \(percent)%"
         }
         private static func clamp(_ f: Double) -> Double { f.isFinite ? min(1, max(0, f)) : 0 }
     }

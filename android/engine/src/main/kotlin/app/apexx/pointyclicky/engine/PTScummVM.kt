@@ -87,6 +87,8 @@ object PTScummVM {
 
     /** Freezes the engine; false resumes. Never once the session is quitting (pt_host). */
     fun pause(paused: Boolean) = Native.pause(paused)
+    /** Subtitles on or off in the running game, from its next line (pt::engine::setSubtitles). */
+    fun setSubtitles(on: Boolean) = Native.setSubtitles(on)
     fun quit() = Native.quit()
     /** The session's state in one line, for the log (a start that waits, a boot that never came up),
      *  with where the engine thread is (Android's own: its stack, which iOS has no twin of). */

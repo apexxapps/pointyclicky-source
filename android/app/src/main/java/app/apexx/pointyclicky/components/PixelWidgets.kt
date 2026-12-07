@@ -47,6 +47,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -298,24 +303,66 @@ fun <T> PixelTabs(items: List<Pair<T, String>>, selection: T, onSelect: (T) -> U
  *  others muted on the dark edge colour. */
 @Composable
 fun <T> PixelFilter(items: List<Pair<T, String>>, selection: T, onSelect: (T) -> Unit) {
-    val px = LocalPx.current; val theme = LocalTheme.current
     SelectionFeel(selection)
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(ui(Space.gap)), Alignment.CenterVertically) {
         for ((key, title) in items) {
             val on = key == selection
-            Box(
-                Modifier
-                    .drawBehind {
-                        pixelFill(NotchedRect.path(size, px), if (on) theme.raised else theme.edgeDark)
-                        pixelOutline(NotchedRect.path(Size(size.width - px, size.height - px), px, Offset(px / 2, px / 2)), if (on) theme.edgeLight else theme.raised, px) // iOS pads it
-                    }
-                    .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { if (!on) { Sfx.play(Sfx.Tap); onSelect(key) } }
-                    .semantics { selected = on }
-                    .padding(horizontal = ui(Space.header), vertical = ui(Space.row)),
-            ) {
-                PixelText(title.uppercase(), face = PixelFace.Small, color = if (on) theme.cream else theme.muted, maxLines = 1, softWrap = false)
-            }
+            FilterBox(title, on, Modifier
+                .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { if (!on) { Sfx.play(Sfx.Tap); onSelect(key) } }
+                .semantics { selected = on })
         }
+    }
+}
+
+/** A setting in steps between two words (Behind the game: Black ▮▮▮ Glow; 6 Dec 2026): the
+ *  words are the two ends, the cells between them the steps, lit up to the pick. A tap picks; the
+ *  ends are the filters' boxes (FilterBox), no slider. Spoken as one adjustable control (iOS's
+ *  `accessibilityAdjustableAction`): Compose's progress range with `setProgress`. */
+@Composable
+fun PixelSteps(low: String, high: String, steps: Int, level: Int, label: String, onPick: (Int) -> Unit) {
+    val px = LocalPx.current; val theme = LocalTheme.current
+    fun pick(v: Int) { if (v != level) { Sfx.play(Sfx.Tap); onPick(v) } }
+    SelectionFeel(level)
+    Row(
+        Modifier.height(IntrinsicSize.Min).clearAndSetSemantics {
+            contentDescription = label
+            stateDescription = if (level == 0) low else if (level == steps) high else "$level of $steps"
+            progressBarRangeInfo = ProgressBarRangeInfo(level.toFloat(), 0f..steps.toFloat(), steps - 1)
+            setProgress { v -> pick(v.roundToInt().coerceIn(0, steps)); true }
+        },
+        Arrangement.spacedBy(ui(Space.gap)), Alignment.CenterVertically,
+    ) {
+        FilterBox(low, level == 0, Modifier.clickable(remember { MutableInteractionSource() }, null) { pick(0) })
+        for (i in 1 until steps) {
+            val lit = i <= level
+            Box(
+                Modifier.width(ui(Space.screen * 2)).fillMaxHeight()
+                    .drawBehind {
+                        pixelFill(NotchedRect.path(size, px), if (lit) theme.amber else theme.edgeDark)
+                        pixelOutline(NotchedRect.path(Size(size.width - px, size.height - px), px, Offset(px / 2, px / 2)), if (lit) theme.edgeLight else theme.raised, px) // iOS pads it
+                    }
+                    .clickable(remember { MutableInteractionSource() }, null) { pick(i) },
+            )
+        }
+        FilterBox(high, level == steps, Modifier.clickable(remember { MutableInteractionSource() }, null) { pick(steps) })
+    }
+}
+
+/** One word in a notched box: the filters' (PixelFilter) and the steps' two ends (PixelSteps). On:
+ *  raised, with a light edge; off: muted on the dark edge colour. `modifier` carries the tap. */
+@Composable
+private fun FilterBox(word: String, on: Boolean, modifier: Modifier) {
+    val px = LocalPx.current; val theme = LocalTheme.current
+    Box(
+        Modifier
+            .drawBehind {
+                pixelFill(NotchedRect.path(size, px), if (on) theme.raised else theme.edgeDark)
+                pixelOutline(NotchedRect.path(Size(size.width - px, size.height - px), px, Offset(px / 2, px / 2)), if (on) theme.edgeLight else theme.raised, px) // iOS pads it
+            }
+            .then(modifier)
+            .padding(horizontal = ui(Space.header), vertical = ui(Space.row)),
+    ) {
+        PixelText(word.uppercase(), face = PixelFace.Small, color = if (on) theme.cream else theme.muted, maxLines = 1, softWrap = false)
     }
 }
 

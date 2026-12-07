@@ -95,6 +95,7 @@ class GameSearchTest {
         assertEquals(GameKey(32, 32), GameKey.of(' ', lowerCase = false))
         assertEquals(GameKey(39, 39), GameKey.of('\'', lowerCase = false))
         assertEquals(GameKey(46, 46), GameKey.of('.', lowerCase = false))
+        assertEquals(GameKey(45, 45), GameKey.of('-', lowerCase = false))
         assertNull(GameKey.of('a', lowerCase = false)); assertNull(GameKey.of('!', lowerCase = false)); assertNull(GameKey.of('É', lowerCase = false))
     }
 }

@@ -7,6 +7,11 @@ import SwiftUI
 /// in Resources/Themes/theme-<id>.json next to its book and its cover; a game
 /// without one gets a theme derived from its cover art.
 struct Theme: Equatable {
+    /// Pure black, whatever the game: the play screen's backdrop at the player's Black (BackdropSetting)
+    /// (an OLED screen's pixels off, so the picture sits in the phone's own edge).
+    var black: Color { .black }
+    /// Black laid over the play screen's glow, 0 (none) to 1 (just black).
+    func shroud(_ amount: Double) -> Color { .black.opacity(amount) }
     var ink: Color          // the background behind everything
     var panel: Color        // cards, bars
     var raised: Color       // buttons, raised panels

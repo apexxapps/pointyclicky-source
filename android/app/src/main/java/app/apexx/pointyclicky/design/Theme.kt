@@ -33,6 +33,11 @@ data class Theme(
     val magenta: Color,      // shop
     val white: Color,
 ) {
+    /** Pure black, whatever the game: the play screen's Black backdrop (an OLED screen's pixels
+     *  off, so the picture sits in the phone's own edge). */
+    val black: Color get() = Palette.black
+    /** Black laid over the play screen's glow, 0 (none) to 1 (just black). */
+    fun shroud(amount: Double): Color = Palette.black.copy(alpha = amount.toFloat())
     /** The gold standard: the star that means "the best there is". The same gold in every
      *  theme (12 Nov 2026). */
     val gold: Color get() = Palette.amber

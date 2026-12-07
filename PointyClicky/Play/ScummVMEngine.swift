@@ -23,7 +23,7 @@ final class ScummVMEngine: GameEngine {
     @ObservationIgnored nonisolated(unsafe) private var startNumber = 0
     nonisolated(unsafe) private static var latestStart = 0
     nonisolated private var ownsSession: Bool { started && startNumber == Self.latestStart }
-    /// Started a session another start has since replaced: it saves and loads nothing more.
+    /// Started a session another start has since replaced: it saves, loads, lists and pictures nothing more.
     private var retired: Bool { started && !ownsSession }
 
     /// The save this engine booted into, when the game's `continue` is at-boot
@@ -66,6 +66,8 @@ final class ScummVMEngine: GameEngine {
             if DevArgs.has("-grimmousedebug") { vm.extraSettings?["grim_mouse_debug"] = "true" }
             #endif
         }
+        // Setup's Subtitles off: speech alone, where the game has it (SubtitlesSetting).
+        if !SubtitlesSetting.on { vm.extraSettings = (vm.extraSettings ?? [:]).merging(["subtitles": "false"]) { $1 } }
         #if DEBUG
         // `-vm-set key=value[,key=value]`: ScummVM settings of this start alone. The type box's
         // proof on a Sierra game is `originalsaveload=true`: Sierra's own save screen, which
@@ -134,6 +136,10 @@ final class ScummVMEngine: GameEngine {
             case "load":
                 let ok = await withCheckedContinuation { c in vm.loadSlot(Int32(arg) ?? 20, force: true) { c.resume(returning: $0) } }
                 NSLog("mouse-steps: load %@ %@", arg, ok ? "ok" : "refused")
+            case "subs":    // subs:1 / subs:0, as the pause menu's Subtitles tickbox does
+                UserDefaults.standard.set(arg == "1", forKey: SubtitlesSetting.key)
+                setSubtitles(arg == "1")
+                NSLog("mouse-steps: subtitles %@", arg)
             case "shot":
                 if let img = await screenshot(), let png = img.pngData() {
                     try? png.write(to: Paths.documents.appendingPathComponent(String(format: "mouse-%02d-%@.png", n, arg)))
@@ -192,9 +198,13 @@ final class ScummVMEngine: GameEngine {
 
     func pause(_ paused: Bool) { if ownsSession { vm.pause(paused) } }
 
+    func setSubtitles(_ on: Bool) { if ownsSession { vm.setSubtitles(on) } }
+
     /// Asks the engine for the current frame (palette applied), e.g. for a save thumbnail.
+    /// Nothing once retired: the session may be another game's by now (as `listSaves`).
     func screenshot() async -> UIImage? {
-        await withCheckedContinuation { c in vm.captureScreenshot { c.resume(returning: $0) } }
+        if retired { return nil }
+        return await withCheckedContinuation { c in vm.captureScreenshot { c.resume(returning: $0) } }
     }
 
     // MARK: Game state for hints
@@ -251,8 +261,10 @@ final class ScummVMEngine: GameEngine {
         }
     }
 
+    /// The running game's saves; none once retired (a different game's engine would answer).
     func listSaves() async -> [EngineSave] {
-        await withCheckedContinuation { c in
+        if retired { return [] }
+        return await withCheckedContinuation { c in
             vm.listSaves { c.resume(returning: $0.map(EngineSave.init)) }
         }
     }

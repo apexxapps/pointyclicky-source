@@ -63,6 +63,25 @@ object Paths {
     fun saves(game: Game) = File(root(game), SAVES_FOLDER)
     fun journal(game: Game) = File(root(game), JOURNAL_FOLDER)
 
+    /** A game's folder holds its three folders and, while a copy is replaced, Game.old
+     *  (Installer.place); a file beside them is left from an install that put the player's own
+     *  files there (iOS before 1.4.7: the zip that came with the game, Monkey.zip, 1.39 GiB on
+     *  the studio's phone, 6 Dec 2026), where no one can reach it. Such files go, logged; folders are
+     *  never touched (Game/, Saves/, Journal/ and whatever else, the player's things). Only for a
+     *  game whose files are in Game/ (Library.rescan). Returns the bytes freed. */
+    fun sweepLoose(root: File): Long {
+        var bytes = 0L
+        for (item in root.listFiles() ?: emptyArray()) {
+            if (item.isDirectory) continue
+            val size = item.length()
+            if (item.delete()) {
+                bytes += size
+                Log.i("paths", "${root.name}/${item.name} beside the game's folders: deleted")
+            }
+        }
+        return bytes
+    }
+
     /** Every folder in Games that is a game: it has a Game/ inside. */
     val gameRoots: List<File> get() = games.listFiles()?.filter { File(it, GAME_FOLDER).exists() } ?: emptyList()
 

@@ -42,6 +42,7 @@ struct PlayView: View {
     /// Opened from the corner button (not the pause menu): closing it resumes the game.
     @State private var guideResumes = false
     @AppStorage(ControlsGuide.buttonKey) private var controlsButton = true
+    @AppStorage(BackdropSetting.key) private var glow = BackdropSetting.steps
     @State private var stuckFor = 0             // seconds of play with no new room or step
     @State private var progressMark = ""        // what "progress" looked like at the last reading
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -169,7 +170,11 @@ struct PlayView: View {
         .onChange(of: rewinding) { _, r in if r { session.pause() } else { session.resume() } }
         // A paused game takes no keys: the type box shuts with it (the app left the front),
         // and what it was still sending stops there.
-        .onChange(of: session.paused) { _, paused in if paused { shutTypeBox() } }
+        .onChange(of: session.paused) { _, paused in if paused { shutTypeBox(); Task { await menuFrame() } } }
+        // Black lets the frame go; a step up from it behind the pause menu takes a fresh one.
+        .onChange(of: glow) { _, level in
+            if BackdropSetting.isBlack(level) { ambient = nil } else if ambient == nil { Task { await menuFrame() } }
+        }
         // The own-menu rule changes on a game's first run, once its engine has said whether it
         // saves during play (library.remember): the game's own buttons follow it from then.
         .onChange(of: library.savesInOwnMenu(game)) { _, _ in answerGameAsked() }
@@ -210,7 +215,8 @@ struct PlayView: View {
             if DevArgs.has("-typebox") { Task { try? await Task.sleep(for: .seconds(6)); openTypeBox() } }
             if let steps = DevArgs.value("-type-steps") { Task { await runTypeSteps(steps) } }
             // `-steps-live` (LiveSteps): the type box's steps as they are written to
-            // Documents/live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `pause`, `resume`, `tray`, `hints` or `quit` presses that button.
+            // Documents/live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `pause`, `resume`, `tray`, `hints` or `quit` presses that button,
+            // `glow:N` sets Behind the game's step as the pause menu's steps do.
             if DevArgs.has("-steps-live") {
                 Task {
                     await LiveSteps.follow("live-type.txt") { line in
@@ -223,6 +229,7 @@ struct PlayView: View {
                         case "resume": session.resume()
                         case "tray": showActions.toggle()
                         case "hints": showHints = true
+                        case _ where line.hasPrefix("glow:"): glow = Int(line.dropFirst(5)) ?? glow
                         default: await runTypeSteps(line)
                         }
                     }
@@ -321,9 +328,20 @@ struct PlayView: View {
     /// Keeps the backdrop in step with the scene: a sample every 10 seconds
     /// (AmbientBackdrop crossfades it over 5). A load cuts it to black first, so
     /// the old scene's colours are never beside the new one; the next sample fills it in.
+    /// The player's Black stops the sampling and lets the last frame go, so a step up never
+    /// shows a scene from before it; the pause menu takes one frame as it opens (`menuFrame`).
     private func sampleAmbient() async {
-        guard !session.paused, let frame = await engine.screenshot() else { return }
+        guard !session.paused, !BackdropSetting.isBlack(glow), let frame = await engine.screenshot() else { return }
         ambient = frame
+    }
+
+    /// Behind the pause menu, this scene's frame when the backdrop has none or is Black (its
+    /// last frame may be from long ago), so its steps change behind the menu as you tap: the
+    /// engine woken for it, as for the menu's listing.
+    private func menuFrame() async {
+        guard session.paused, ambient == nil || BackdropSetting.isBlack(glow), UIApplication.shared.applicationState == .active,
+              let frame = await session.running({ await engine.screenshot() }) else { return }
+        if session.paused { ambient = frame }
     }
 
     private func refreshAmbient() async {
@@ -334,8 +352,8 @@ struct PlayView: View {
     }
 
     /// After a load: clear to the game's theme background (its own darkest
-    /// colour, never plain black: the studio's rule), then a fresh sample once the
-    /// scene has settled.
+    /// colour, never plain black: the studio's rule; plain black only as the player's
+    /// Black, BackdropSetting), then a fresh sample once the scene has settled.
     private func resetAmbient() async {
         withAnimation(.none) { ambient = nil }
         try? await Task.sleep(for: .seconds(1))
@@ -528,10 +546,25 @@ struct PlayView: View {
                         .disabled(library.moments(for: game).isEmpty)
                 }
             }
-            PixelButton("Controls", icon: "pointer", style: .ghost, fullWidth: true) {
-                showControls = true
+            // Here as well as Setup: the surround changes behind the menu as you tap.
+            // Subtitles on the same line, set well apart so it reads as its own control
+            // (6 Dec 2026); only where this copy has speech and its engine
+            // takes the change at once (SubtitlesSetting.inPauseMenu).
+            PixelHStack(spacing: Space.screen * 2) {
+                BackdropSteps()
+                if SubtitlesSetting.inPauseMenu(game, voice: game.hasVoice || library.features(of: game).contains(.voice)) {
+                    SubtitlesBox { engine.setSubtitles($0) }
+                }
             }
-            leaveButton
+            .frame(maxWidth: .infinity)
+            // Controls and Leave game on one line, so the card is no taller than before
+            // Behind the game came (6 Dec 2026).
+            PixelHStack(spacing: Space.row) {
+                PixelButton("Controls", icon: "pointer", style: .ghost, fullWidth: true) {
+                    showControls = true
+                }
+                leaveButton
+            }
         }
     }
 

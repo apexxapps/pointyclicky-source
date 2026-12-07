@@ -20,7 +20,7 @@ struct GOGGuide: View {
     var playNow: () -> Void = {}
     let close: () -> Void
     @State private var grabbing = false
-    /// The file going in, for the panel: "Unpacking… 42%", as any install says it.
+    /// The file going in, for the panel: "Unpacking… 89%", as any install says it.
     @State private var grabStage: Installs.Stage?
     @State private var ready = false        // added and checked: PLAY NOW
     @State private var opened = Date()
