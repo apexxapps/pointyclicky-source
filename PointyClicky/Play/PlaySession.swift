@@ -68,6 +68,17 @@ final class PlaySession {
         }
     }
 
+    /// Would the game take a load? At once, else asked again twice a second, up to `maxWait`
+    /// seconds (a passing cutscene switches loading off for a moment; a scene that holds, for good).
+    func waitForLoad(maxWait: TimeInterval) async -> Bool {
+        let start = Date.now
+        while true {
+            if await engine.canLoadNow() { return true }
+            if Date.now.timeIntervalSince(start) >= maxWait { return false }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
     // MARK: Pause
 
     /// The player's pause: a menu, a sheet or the hint screen is up, or the
@@ -104,7 +115,10 @@ final class PlaySession {
         case saved(slot: Int)
         /// Never calm within the wait: nothing written.
         case notCalm
-        /// Calm, but no slot or the engine refused.
+        /// A kept moment with nowhere to go: the player's own kept moments fill every kept
+        /// slot (seams make room for themselves: Library.makeKeptRoom).
+        case noRoom
+        /// Calm, but the engine refused (or the app saves only from the game's own menu).
         case failed
     }
 
@@ -112,10 +126,11 @@ final class PlaySession {
     /// the sign-off. The calm rule (see above): calm now, save; if not, wait
     /// up to `wait` seconds for calm (`settling` is told first, for a notice),
     /// then save; 0 means only if calm now. Then the slot: the next of the
-    /// kind's five (autosave, quicksave), or the lowest free kept slot; the
-    /// name (`name` overrides the kind's own); the save; and the tidy of
-    /// older saves of its kind. Callers only say what happened.
-    func save(_ kind: SaveFiles.Kind, wait: TimeInterval, library: Library, name: String? = nil,
+    /// kind's five (autosave, quicksave), or a kept slot (Library.makeKeptRoom;
+    /// a seam first lets the oldest of five go); the name (`name` overrides the
+    /// kind's own); the save; and the tidy of older saves of its kind. Callers
+    /// only say what happened.
+    func save(_ kind: SaveFiles.Kind, wait: TimeInterval, library: Library, name: String? = nil, seam: Bool = false,
               settling: () -> Void = {}) async -> SaveResult {
         // A game that saves from its own menu is never saved by the app, not
         // even an autosave (Sierra's engine would allow it; unproven there).
@@ -127,8 +142,9 @@ final class PlaySession {
             settling()
             guard await waitForCalm(maxWait: wait) else { return .notCalm }
         }
-        let slot = kind == .kept ? library.freeKeptSlot(for: game) : library.nextSlot(kind, for: game)
-        guard let slot else { return .failed }
+        if seam { library.makeSeamRoom(for: game) }
+        let slot = kind == .kept ? library.makeKeptRoom(for: game) : library.nextSlot(kind, for: game)
+        guard let slot else { return kind == .kept ? .noRoom : .failed }
         let name = name ?? {
             switch kind {
             case .quick: "\(SaveFiles.quickName) · \(UIDevice.current.model) · \(Date.now.formatted(date: .omitted, time: .shortened))"
@@ -136,15 +152,51 @@ final class PlaySession {
             case .auto: SaveFiles.autoName
             }
         }()
-        guard await write(slot: slot, name: name, library: library) else { return .failed }
+        guard await write(slot: slot, name: name, seam: seam, library: library) else { return .failed }
         library.tidy(kind, for: game)
         return .saved(slot: slot)
+    }
+
+    /// Before a rewind in play: where you are, saved as a kept moment marked as the seam
+    /// ("Before you went back"), so the rewind can be taken back. Anything but `.saved`
+    /// (a cutscene that won't settle, the player's own kept moments in every slot) means: don't rewind.
+    func keepPlace(library: Library) async -> SaveResult {
+        await save(.kept, wait: 10, library: library, name: SaveFiles.seamName, seam: true)
+    }
+
+    enum RewindResult: Equatable {
+        /// Back at the moment; where you were is the seam's slot.
+        case rewound(seam: Int)
+        /// Where you are couldn't be saved (a cutscene, the engine refused): nothing loaded.
+        case notCalm
+        /// No kept slot for where you are (the player's own moments fill them): nothing loaded.
+        case noRoom
+        /// The scene refuses every load while you're in it (Monkey Island 2's coffin): nothing
+        /// kept, nothing loaded; once you've moved on it works again.
+        case sceneHolds
+        /// Kept, but the moment wouldn't open.
+        case failed
+    }
+
+    /// Every rewind in play goes this way (RewindSheet, the rewind proof): first, would the game
+    /// take a load here at all (a scene that refuses every load keeps nothing: a seam made there
+    /// couldn't be gone back to from it either); then where you are kept (keepPlace); only then
+    /// the moment loaded.
+    func rewind(to slot: Int, library: Library) async -> RewindResult {
+        await running {
+            guard await waitForLoad(maxWait: 10) else { return .sceneHolds }
+            switch await keepPlace(library: library) {
+            case .saved(let seam): return await load(slot: slot, library: library) ? .rewound(seam: seam) : .failed
+            case .noRoom: return .noRoom
+            case .notCalm, .failed: return .notCalm
+            }
+        }
     }
 
     /// The write itself. The bridge answers once the file is on disk, so the
     /// rest follows at once: the picture, the journal copied beside the save
     /// (iCloud is told), then the library's list catches up.
-    private func write(slot: Int, name: String, library: Library) async -> Bool {
+    private func write(slot: Int, name: String, seam: Bool = false, library: Library) async -> Bool {
         writing = true
         defer { writing = false }
         guard await engine.save(slot: slot, name: name) else { return false }
@@ -154,7 +206,7 @@ final class PlaySession {
             try? FileManager.default.createDirectory(at: Paths.saves(for: game), withIntermediateDirectories: true)
             try? data.write(to: SaveFiles.picture(slot: slot, game: game), options: .atomic)
         }
-        library.journalSaved(game, slot: slot, run: recorder.runNow())
+        library.journalSaved(game, slot: slot, run: recorder.runNow(), seam: seam)
         if engine.supportsSaves { library.syncSaves(game, with: await engine.listSaves()) }
         return true
     }

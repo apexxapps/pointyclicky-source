@@ -27,27 +27,53 @@ struct SettingsView: View {
         ZStack {
             ScrollViewReader { proxy in
             ScrollView {
-                PixelVStack(alignment: .leading, spacing: Space.screen) {
-                    ScreenTitle("Setup")
-                    GOGPanel { signingIn = true }
-                        .pixelCard()
-                    language
-                    backdrop
-                    // Always there outside Xcode: App Review's builds count as beta (sandbox
-                    // receipt), and Amya's 2.3 rejection was a subscription the reviewer couldn't find.
-                    if Plus.shared.product != nil || Plus.shared.active || !Plus.isDebug || previewPrice != nil { plus }
-                    purchases
-                        .id(Focus.purchases)
-                    #if DEBUG
-                    devFree
-                    #endif
-                    MT32Panel { removingROM = $0 }
-                        .pixelCard()
-                        .id(Focus.mt32)
-                    about
-                    startOver
-                    apexx
-                    PixelSpacer(Space.screen)
+                Group {
+                if layout == .compact {
+                    PixelVStack(alignment: .leading, spacing: Space.screen) {
+                        ScreenTitle("Setup")
+                        gog
+                        language
+                        backdrop
+                        plusIfOffered
+                        purchases
+                            .id(Focus.purchases)
+                        #if DEBUG
+                        devFree
+                        #endif
+                        mt32
+                        about
+                        startOver
+                        apexx
+                        PixelSpacer(Space.screen)
+                    }
+                } else if let focus {
+                    // Opened at one card from elsewhere (a game's page: MT-32 sound): on a big
+                    // screen that card on its own, by the standalone pages rule, not Setup's
+                    // columns scrolled to it.
+                    PixelVStack(alignment: .leading, spacing: Space.screen) {
+                        SectionHeader(title: "Setup", accent: true)
+                        switch focus {
+                        case .mt32: mt32
+                        case .purchases: purchaseCards
+                        }
+                        PixelSpacer(Space.screen)
+                    }
+                    .standalonePage()
+                } else {
+                    // The iPad (docs/ipad/wireframes, frames 5 and 6): the same cards in three
+                    // groups, columns flowing on their own, never balanced or filled.
+                    PixelVStack(alignment: .leading, spacing: Space.screen) {
+                        SectionHeader(title: "Setup", accent: true)
+                        if layout == .wide {
+                            PixelHStack(alignment: .top, spacing: Wide.gutter) { groups }
+                        } else {
+                            // Upright, two columns: each group in turn goes to the shorter one
+                            // (Simon's review, 9 Dec 2026), so neither runs on alone.
+                            FlowColumns(spacing: Wide.gutter, rowSpacing: Space.screen) { groups }
+                        }
+                        PixelSpacer(Space.screen)
+                    }
+                }
                 }
                 .pad(.horizontal, Space.screen)
                 .pad(.top, Space.header)
@@ -58,7 +84,7 @@ struct SettingsView: View {
                 #if DEBUG
                 if DevArgs.has("-purchases") { focus = .purchases }   // dev: Setup, open at Your purchases
                 #endif
-                guard let focus else { return }
+                guard let focus, layout == .compact else { return }
                 try? await Task.sleep(for: .milliseconds(150))
                 withAnimation { proxy.scrollTo(focus, anchor: .top) }
             }
@@ -75,6 +101,45 @@ struct SettingsView: View {
             if DevArgs.has("-preferred-language") { choosingLanguage = true }
         }
         #endif
+    }
+
+    @Environment(\.layout) private var layout
+
+    private var gog: some View { GOGPanel { signingIn = true }.pixelCard() }
+    private var mt32: some View { MT32Panel { removingROM = $0 }.pixelCard().id(Focus.mt32) }
+    // Always there outside Xcode: App Review's builds count as beta (sandbox
+    // receipt), and Amya's 2.3 rejection was a subscription the reviewer couldn't find.
+    @ViewBuilder private var plusIfOffered: some View {
+        if Plus.shared.product != nil || Plus.shared.active || !Plus.isDebug || previewPrice != nil { plus }
+    }
+    @ViewBuilder private var appCards: some View {
+        backdrop
+        about
+        startOver
+        #if DEBUG
+        devFree
+        #endif
+        apexx
+    }
+    @ViewBuilder private var purchaseCards: some View {
+        plusIfOffered
+        purchases.id(Focus.purchases)
+    }
+
+    /// One of the iPad's Setup groups: its word, then its cards.
+    /// A big screen's three groups, in order, however the columns hold them.
+    @ViewBuilder private var groups: some View {
+        group("Your games") { gog; language; mt32 }
+        group("The app") { appCards }
+        group("Purchases") { purchaseCards }
+    }
+
+    private func group<C: View>(_ title: String, @ViewBuilder _ cards: () -> C) -> some View {
+        PixelVStack(alignment: .leading, spacing: Space.screen) {
+            PixelText(title.uppercased(), face: .small, color: theme.cream)
+            cards()
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
     }
 
     // MARK: The preferred game language (docs/LANGUAGES.md)
@@ -111,7 +176,7 @@ struct SettingsView: View {
         return PixelVStack(alignment: .leading, spacing: Space.header) {
             SectionHeader(title: "PointyClicky+")
             if p.active {
-                PixelText(p.renews.map { "Subscribed. Renews \($0.formatted(date: .abbreviated, time: .omitted))." } ?? "Subscribed.",
+                PixelText(p.renews.map { "Subscribed. Renews \(Format.day($0))." } ?? "Subscribed.",
                           color: theme.cream)
                 PixelButton("Manage subscription", icon: "external", style: .secondary, fullWidth: true) { Task { await p.manage() } }
             } else {
@@ -125,6 +190,8 @@ struct SettingsView: View {
             }
         }
         .pixelCard()
+        // The iPad's featured edge (the review, 7 Dec 2026; the iPhone's: a take-back).
+        .overlay(alignment: .top) { if layout != .compact { PixelRule(theme.amber).pad(.horizontal, Space.line) } }
     }
 
     // MARK: What's been bought
@@ -139,7 +206,7 @@ struct SettingsView: View {
         let p = Plus.shared
         let held = p.heldPasses.map { Catalog.game($0)?.title ?? $0 }.sorted()
         return PixelVStack(alignment: .leading, spacing: Space.header) {
-            SectionHeader(title: "Your purchases")
+            SectionHeader(title: layout == .compact ? "Your purchases" : PassWords.restore)
             if p.active { PixelText("PointyClicky+", color: theme.cream) }
             ForEach(held, id: \.self) { title in
                 PixelText(PassWords.held(title), color: theme.cream).fixedSize(horizontal: false, vertical: true)
@@ -246,7 +313,7 @@ struct SettingsView: View {
             SectionHeader(title: "Start over")
             PixelText("Back to a fresh install: every game, save, journal and setting on this \(UIDevice.current.model) goes. Your PointyClicky+ subscription stays. Saves in iCloud come back, unless you choose to reset iCloud too.",
                       color: theme.muted).fixedSize(horizontal: false, vertical: true)
-            PixelButton("Reset to a fresh install", icon: "trash", style: .ghost) { confirmWipe = true }
+            PixelButton("Reset to a fresh install", icon: "trash", style: .destructive) { confirmWipe = true }
         }
         .pixelCard()
     }

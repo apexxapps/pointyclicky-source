@@ -8,6 +8,7 @@ struct PixelTextField: View {
     @Environment(\.px) private var px
     @Environment(\.displayScale) private var displayScale
     @Environment(\.theme) private var theme
+    @Environment(\.layout) private var layout
     @Binding var text: String
     var caps = false
     var onSubmit: () -> Void = {}
@@ -49,7 +50,10 @@ struct PixelTextField: View {
             .keyboardType(email ? .emailAddress : .default)
             .textContentType(email ? .emailAddress : nil)
             .pad(Space.row)
-            .pixelPanel(fill: theme.ink, pressed: true)
+            // The iPad's search is substantial (docs/ipad/wireframes): taller, its words further in.
+            .padding(.horizontal, search && layout != .compact ? px * Space.tight : 0)
+            .frame(minHeight: search && layout != .compact ? px * Wide.search : nil)
+            .pixelPanel(fill: search && layout != .compact ? theme.edgeDark : theme.ink, pressed: true)
             .onSubmit(onSubmit)
     }
 

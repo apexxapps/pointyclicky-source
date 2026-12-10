@@ -2,7 +2,12 @@
 import SwiftUI
 
 /// Open the app: the game you're in the middle of, one button to carry on,
-/// and the others you've started, each with its own button. Nothing else.
+/// the others you've started, each with its own button, and your collection.
+/// One design on every screen (docs/ipad/PLAN.md, "Two siblings"): Playing now as the
+/// save's scene with the box over its foot (HeroCard), Also in play as slim cards
+/// (PlayingTile), Your collection as a shelf of boxes (CoverShelf); a first launch is
+/// FirstAdventure. The iPhone stacks them under its big logo (frame 23); the iPad arranges
+/// them as its dashboard under the header (frames 1 and 4).
 struct HomeView: View {
     @Environment(\.theme) private var theme
     @Environment(Library.self) private var library
@@ -11,8 +16,12 @@ struct HomeView: View {
     var openSettings: () -> Void = {}
     /// The free-game pick, held from the moment it's offered until the player is done with it.
     @State private var welcome: [Game] = []
+    /// The one picked from it, coming in (the iPhone's card and the iPad's FirstAdventure share it).
+    @State private var picked: Game?
     /// A game with a better copy on offer, shown here once (Upgrades.forHome).
     @State private var upgrade: Game?
+    /// Play again asked on the card (a playthrough that has reached its ending): its confirm.
+    @State private var startAgain: Game?
 
     /// What the empty card says: the one game there, or how to start.
     private var emptyMessage: String {
@@ -30,72 +39,49 @@ struct HomeView: View {
         return "\(masters)|\(GOGAccount.shared.connected):\(gog)|\(copies)"
     }
 
+    @Environment(\.layout) private var layout
+
     var body: some View {
         ScrollView {
-            PixelVStack(alignment: .leading, spacing: Space.screen) {
-                header
-                // A better copy of a game here (Upgrades): said once on Home, and on its page until taken.
-                if let up = upgrade, let offer = Upgrades.offer(for: up, in: library), Installs.shared.stage[up.id] == nil {
-                    UpgradeNotice(offer: offer, game: up, library: library, title: "A better copy of \(up.shortTitle)",
-                                  dismiss: { Upgrades.shownOnHome(up, in: library); upgrade = nil }) {
-                        Upgrades.shownOnHome(up, in: library)
-                        upgrade = nil
-                        Task { await Upgrades.start(offer, for: up, in: library) }
+            if layout == .compact {
+                PixelVStack(alignment: .leading, spacing: Space.screen) {
+                    header.pad(.horizontal, Space.screen)
+                    if !welcome.isEmpty {
+                        firstAdventure.pad(.horizontal, Space.screen)
+                    } else {
+                        phone
                     }
-                    // Seen once it has stayed on screen a moment: Home doesn't say it again.
-                    .task(id: up.id) {
-                        try? await Task.sleep(for: .seconds(4))
-                        if !Task.isCancelled { Upgrades.shownOnHome(up, in: library) }
-                    }
+                    PixelSpacer(Space.screen)
                 }
-                // A new player picks a free game (nothing downloads without a tap); getting it
-                // shows the steps every game goes through, so it doubles as the demo.
-                if !welcome.isEmpty {
-                    FreeGamesCard(games: welcome,
-                                  play: { game in welcome = []; play(game, nil) },
-                                  bringMore: { welcome = []; tab = .add })
-                }
-                if let game = library.nowPlaying {
-                    ContinueCard(game: game, play: play)
-                        .id(game.id)
-                } else if welcome.isEmpty {
-                    // Honest about what has been played: nothing yet.
-                    EmptyCard(title: "NOTHING ON THE GO",
-                              message: emptyMessage,
-                              button: library.games.isEmpty ? "Add a game" : "Open the library") {
-                        tab = library.games.isEmpty ? .add : .library
-                    }
-                }
-                // Each game coming in that Home doesn't already show, with its bar
-                // (14 Nov 2026): a first install, or an upgrade to a game not in play.
-                let shown = Set(([library.nowPlaying].compactMap { $0 } + library.inProgress + welcome).map(\.id))
-                let coming = Installs.shared.stage.keys.sorted().compactMap(Catalog.game).filter { !shown.contains($0.id) }
-                if !coming.isEmpty {
-                    PixelVStack(alignment: .leading, spacing: Space.header) {
-                        SectionHeader(title: coming.count == 1 ? "On its way" : "On their way")
-                        ForEach(coming) { ComingInRow(game: $0).id($0.id) }
-                    }
-                }
-                let more = library.inProgress
-                if !more.isEmpty {
-                    PixelVStack(alignment: .leading, spacing: Space.header) {
-                        SectionHeader(title: "Also in play")
-                        ForEach(more) { game in
-                            ContinueCard(game: game, compact: true, play: play)
-                                .id(game.id)
-                        }
-                    }
-                }
-                PixelSpacer(Space.screen)
+                .pad(.top, Space.screen)
+            } else if !welcome.isEmpty {
+                // A first launch: the welcome is the whole of Home (frames 14 to 16).
+                firstAdventure.pad(Space.screen)
+            } else {
+                iPad
             }
-            .pad(.horizontal, Space.screen)
-            .pad(.top, Space.screen)
         }
+        .overlay {
+            if let game = startAgain {
+                StartAgainDialog(game: game, close: { startAgain = nil }, play: play)
+            }
+        }
+        // Dev `-home-end`: Home opens scrolled to its foot (the iPad's shelf, the phone's first launch, for
+        // screenshots). Only the first offset: content shorter than the screen still starts at the top.
+        .defaultScrollAnchor(DevArgs.has("-home-end") ? .bottom : .top, for: .initialOffset)
         // A first launch reaches Home before the game list arrives: ask again each time the feed lands.
         .task(id: Feed.shared.revision) {
             if welcome.isEmpty, !Catalog.isEmpty { welcome = Installer.welcomeOffer(library) }
             #if DEBUG
             if !welcome.isEmpty { Shot.reach(.welcome) }
+            // Dev `-welcome-pick <game>`: that free game picked, as if tapped, once the launch has settled
+            // (a used library's game in play arriving after it would end the welcome).
+            // A new feed redraws Home, so once picked it is shown picked again.
+            if picked == nil, let id = DevArgs.value("-welcome-pick"), let game = welcome.first(where: { $0.id == id }) {
+                if Installs.shared.stage[id] != nil || library.isOnDevice(game) { picked = game; return }
+                try? await Task.sleep(for: .seconds(4))
+                if picked == nil, !welcome.isEmpty { pick(game) }
+            }
             #endif
         }
         // The private collection's grant, the GOG library and each copy's edition arrive after
@@ -106,130 +92,177 @@ struct HomeView: View {
             if upgrade != nil { Shot.reach(.upgrade) }
             #endif
         }
-        // Once a pick has been made and a game is being played, the welcome card has done its job:
+        // Once a pick has been made and a game is being played, the welcome has done its job:
         // the normal Continue card takes over (never the same game twice on Home).
         .onChange(of: library.nowPlaying?.id) { _, playing in
             if playing != nil, Installer.welcomeOver { welcome = [] }
         }
     }
 
-    /// The wordmark up top, then the title like the other screens.
+    // MARK: The iPad's Home (docs/ipad/wireframes, Home): the same sections, arranged
+
+    /// Playing now and Also in play (Dashboard), then Your collection, a shelf the
+    /// width of the screen. The wordmark and Setup are the header's (WideHeader).
+    private var iPad: some View {
+        PixelVStack(alignment: .leading, spacing: Wide.shelfGap) {
+            PixelVStack(alignment: .leading, spacing: Space.screen) {
+                Dashboard(items: library.inProgress) {
+                    playingNow
+                } hero: {
+                    PixelVStack(alignment: .leading, spacing: Space.screen) { notice; primary }
+                } sideHeading: {
+                    SectionHeader(title: "Also in play")
+                } card: { game in
+                    PlayingTile(game: game, play: play).id(game.id)
+                }
+                coming
+            }
+            .pad(.horizontal, Space.screen)
+            collection
+        }
+        .pad(.vertical, Space.screen)
+    }
+
+    // MARK: The iPhone's Home (frame 23): the same sections in one column
+
+    /// Under the big logo: Playing now, then what's coming in, Also in play and Your
+    /// collection, each under its heading; the shelf runs to the screen's edges.
+    private var phone: some View {
+        PixelVStack(alignment: .leading, spacing: Space.screen) {
+            PixelVStack(alignment: .leading, spacing: Space.screen) {
+                notice
+                PixelVStack(alignment: .leading, spacing: Space.header) { playingNow; primary }
+                coming
+                if !library.inProgress.isEmpty {
+                    PixelVStack(alignment: .leading, spacing: Space.header) {
+                        SectionHeader(title: "Also in play")
+                        PixelVStack(spacing: Wide.cardGap) {
+                            // As many as the iPad shows upright; the rest are in the Library.
+                            ForEach(library.inProgress.prefix(Wide.uprightCards)) { PlayingTile(game: $0, play: play).id($0.id) }
+                        }
+                    }
+                }
+            }
+            .pad(.horizontal, Space.screen)
+            collection
+        }
+    }
+
+    /// The first launch, on every screen (FirstAdventure).
+    private var firstAdventure: some View {
+        FirstAdventure(games: welcome, picked: picked, pick: pick,
+                       play: { game in welcome = []; play(game, nil) },
+                       bringMore: { welcome = []; tab = .add })
+    }
+
+    // MARK: The sections
+
+    /// Playing now's heading, with when it was last played.
+    private var playingNow: some View {
+        SectionHeader(title: "Playing now", accent: true,
+                      note: library.nowPlaying.flatMap(library.lastActive).map(Format.date))
+    }
+
+    /// Your collection: every box on a shelf that scrolls sideways, the Library at its end.
+    @ViewBuilder private var collection: some View {
+        if !library.games.isEmpty {
+            let n = library.games.count
+            PixelVStack(alignment: .leading, spacing: Space.screen) {
+                // The phone has room for the count alone.
+                SectionHeader(title: "Your collection", action: { tab = .library },
+                              actionTitle: layout == .compact ? "\(n) · Library ›" : "\(n) \(n == 1 ? "game" : "games") · Library ›",
+                              actionAccent: true)
+                    .pad(.horizontal, Space.screen)
+                CoverShelf(games: library.games)
+            }
+        }
+    }
+
+    /// A better copy of a game here (Upgrades): said once on Home, and on its page until taken.
+    @ViewBuilder private var notice: some View {
+        if let up = upgrade, let offer = Upgrades.offer(for: up, in: library), Installs.shared.stage[up.id] == nil {
+            UpgradeNotice(offer: offer, game: up, library: library, title: "A better copy of \(up.shortTitle)",
+                          dismiss: { Upgrades.shownOnHome(up, in: library); upgrade = nil }) {
+                Upgrades.shownOnHome(up, in: library)
+                upgrade = nil
+                Task { await Upgrades.start(offer, for: up, in: library) }
+            }
+            // Seen once it has stayed on screen a moment: Home doesn't say it again.
+            .task(id: up.id) {
+                try? await Task.sleep(for: .seconds(4))
+                if !Task.isCancelled { Upgrades.shownOnHome(up, in: library) }
+            }
+        }
+    }
+
+    /// The game in play, or the empty card. (A new player's free-game pick is FirstAdventure.)
+    @ViewBuilder private var primary: some View {
+        if let game = library.nowPlaying {
+            // The save's picture, else the game's own scene; with neither, the box beside the words.
+            let scene = library.scene(of: game)
+            HeroCard(game: game, picture: scene?.picture, fromSave: scene?.fromSave ?? false, play: play) { startAgain = game }
+                .id(game.id)
+        } else {
+            // Honest about what has been played: nothing yet.
+            EmptyCard(title: "NOTHING ON THE GO",
+                      message: emptyMessage,
+                      button: library.games.isEmpty ? "Add a game" : "Open the library") {
+                tab = library.games.isEmpty ? .add : .library
+            }
+        }
+    }
+
+    /// A free game picked from the welcome: the offer is used up, and it starts coming in.
+    private func pick(_ game: Game) {
+        Installer.endWelcome()
+        picked = game
+        Task { await Installer.download(game, into: library) }
+    }
+
+    /// Each game coming in that Home doesn't already show, with its bar
+    /// (14 Nov 2026): a first install, or an upgrade to a game not in play.
+    @ViewBuilder private var coming: some View {
+        let shown = Set(([library.nowPlaying].compactMap { $0 } + library.inProgress + welcome).map(\.id))
+        let coming = Installs.shared.stage.keys.sorted().compactMap(Catalog.game).filter { !shown.contains($0.id) }
+        if !coming.isEmpty {
+            PixelVStack(alignment: .leading, spacing: Space.header) {
+                SectionHeader(title: coming.count == 1 ? "On its way" : "On their way")
+                ForEach(coming) { ComingInRow(game: $0).id($0.id) }
+            }
+        }
+    }
+
+    /// The iPhone edition's own: the big stacked wordmark, one pixel per pixel like
+    /// everything else (the wide one is 220 pixels and a phone is ~200 across), with the
+    /// Settings tab poking out of the glass beside it.
     private var header: some View {
-        PixelVStack(alignment: .leading, spacing: Space.screen) {
-            // The stacked wordmark, one pixel per pixel like everything else
-            // (the wide one is 220 pixels and a phone is ~200 across), with
-            // the Settings tab poking out of the glass beside it.
-            ZStack(alignment: .trailing) {
-                Logo().frame(maxWidth: .infinity)
-                EdgeTab(icon: "gear") { openSettings() }
-            }
-            ScreenTitle("Playing now")
+        ZStack(alignment: .trailing) {
+            Logo().frame(maxWidth: .infinity)
+            EdgeTab(icon: "gear") { openSettings() }
         }
     }
 }
 
-/// The magic moment: the box, how far you are, how long you've been at it,
-/// CONTINUE. The compact one is the same card as a row for the games further
-/// down the list, with an amber chevron standing in for the button.
-struct ContinueCard: View {
-    @Environment(\.theme) private var theme
-    @Environment(Library.self) private var library
-    let game: Game
-    var compact = false
-    let play: (Game, Int?) -> Void
-
-    var body: some View {
-        if compact { row } else { card }
-    }
-
-    private var card: some View {
-        // The details and CONTINUE a step further apart than the card's inside (13 Nov 2026).
-        PixelVStack(alignment: .leading, spacing: Space.screen) {
-            PixelHStack(alignment: .top, spacing: Space.panel) {
-                NavigationLink(value: game) {
-                    PixelImage(game.cover, scale: 1).pixelShadow(depth: 2)
-                }
-                PixelVStack(alignment: .leading, spacing: Space.row) {
-                    PixelText(game.title.uppercased(), face: .display, color: theme.cream)
-                        .fixedSize(horizontal: false, vertical: true)
-                    ProgressLine(game: game, style: .big)
-                    // Where the save Continue loads left you, and what you'd done by then.
-                    SaveStoryLines(save: library.continueSave(for: game), showsLine: false)
-                    PlayStats(game: game)
-                    UntrackedNote(game: game)
-                }
-            }
-            ContinueButton(game: game, play: play)
-        }
-        .pixelCard()
-        .overlay(alignment: .top) { PixelRule(game.accentColor).pad(.horizontal, Space.line) }
-        .pixelShadow(depth: 2)
-    }
-
-    /// While the game is coming in (an upgrade), the install's bar under the
-    /// row stands in for the chevron, as it does for the card's CONTINUE.
-    private var row: some View {
-        let comingIn = Installs.shared.stage[game.id] != nil
-        return HomeRow(game: game) {
-            ProgressLine(game: game, style: .bar)
-            SaveStoryLines(save: library.continueSave(for: game), compact: true)
-            PlayStats(game: game)
-            UntrackedNote(game: game)
-        } trailing: {
-            PixelSpacer(Space.gap)
-            if !comingIn {
-                PixelButton("", icon: "chevron-right", style: .secondary) { play(game, library.newestSlot(for: game)) }
-                    .accessibilityLabel("Play \(game.title)")
-            }
-        } under: {
-            InstallBar(game: game)
-        }
-    }
-
-}
-
-/// One of Home's game rows, the frame both kinds share: the small cover
-/// (tapping it opens the game's page; `fill` while it comes in, CoverFill), the
-/// title in the small face on up to two lines with the row's `lines` under it,
-/// `trailing` at the right, and `under` beneath the whole row.
-struct HomeRow<Lines: View, Trailing: View, Under: View>: View {
-    @Environment(\.theme) private var theme
-    let game: Game
-    var fill: Double? = nil
-    @ViewBuilder var lines: Lines
-    @ViewBuilder var trailing: Trailing
-    @ViewBuilder var under: Under
-
-    var body: some View {
-        PixelVStack(alignment: .leading, spacing: Space.row) {
-            PixelHStack(spacing: Space.panel) {
-                NavigationLink(value: game) { CoverFill(name: game.smallCover, fill: fill).pixelShadow(depth: 1) }
-                PixelVStack(alignment: .leading, spacing: Space.tight) {
-                    PixelText(game.title, face: .small, color: theme.cream)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    lines
-                }
-                trailing
-            }
-            under
-        }
-        .pad(Space.panel)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .pixelPanel(fill: theme.panel)
-    }
-}
-
-/// A game coming in, on Home: Home's row, its cover filling as it comes
-/// (a first install only) and its InstallBar under the title, where the
-/// other rows' lines are.
+/// A game coming in, on Home: the small cover (it opens the game's page), filling as it comes
+/// (a first install only, CoverFill), the title in the small face on up to two lines and its
+/// InstallBar under it.
 struct ComingInRow: View {
+    @Environment(\.theme) private var theme
     @Environment(Library.self) private var library
     let game: Game
 
     var body: some View {
         let fill = Installs.shared.isArriving(game, library) ? Installs.shared.stage[game.id]?.bar : nil
-        HomeRow(game: game, fill: fill) { InstallBar(game: game) } trailing: { EmptyView() } under: { EmptyView() }
+        PixelHStack(spacing: Space.panel) {
+            NavigationLink(value: game) { CoverFill(name: game.smallCover, fill: fill).endStamp(game, small: true).pixelShadow(depth: 1) }
+            PixelVStack(alignment: .leading, spacing: Space.tight) {
+                PixelText(game.title, face: .small, color: theme.cream)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                InstallBar(game: game)
+            }
+        }
+        .pixelCard()
     }
 }
 
@@ -247,84 +280,5 @@ struct EmptyCard: View {
             PixelButton(button, style: .primary, fullWidth: true, action: action)
         }
         .pixelCard(raised: true)
-    }
-}
-
-/// A brand-new player's first choice: pick one of the free classics to
-/// get started, or say no thanks. Getting it shows each step a game goes
-/// through (download, unpack, recognise), the same as a game bought on GOG,
-/// so the first minute is a demo of the app. Then it says the others are
-/// free any time in All games, and how to bring more.
-struct FreeGamesCard: View {
-    @Environment(\.theme) private var theme
-    @Environment(Library.self) private var library
-    let games: [Game]
-    let play: (Game) -> Void
-    let bringMore: () -> Void
-    @State private var picked: Game?
-
-    var body: some View {
-        PixelVStack(alignment: .leading, spacing: Space.panel) {
-            if let game = picked {
-                let ready = library.isOnDevice(game) && Installs.shared.stage[game.id] == nil
-                PixelText(ready ? "READY TO PLAY" : "ON ITS WAY", face: .display, color: theme.cream)
-                PixelHStack(alignment: .top, spacing: Space.panel) {
-                    PixelImage(game.cover, scale: 1).pixelShadow(depth: 2)
-                    PixelVStack(alignment: .leading, spacing: Space.row) {
-                        PixelText(game.title, color: theme.cream).fixedSize(horizontal: false, vertical: true)
-                        if Installs.shared.stage[game.id] != nil {
-                            InstallBar(game: game)
-                            PixelText("This is how every game you bring arrives.", face: .small, color: theme.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } else if ready, let others = Self.othersLine(games.filter { $0.id != game.id }) {
-                            PixelText(others, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-                if ready {
-                    PixelButton("Play it", icon: "play", style: .primary, fullWidth: true) { play(game) }
-                    PixelButton("Got more games? Here's how", icon: "chevron-right", style: .ghost, fullWidth: true, action: bringMore)
-                }
-            } else {
-                PixelText("PICK ONE TO GET STARTED", face: .display, color: theme.cream)
-                PixelText(Self.pickLine(games.count), color: theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                // The same tiles as the Library and the Hall of Fame, side by side in the middle.
-                PixelHStack(alignment: .top, spacing: Space.screen) {
-                    ForEach(games) { game in
-                        Button {
-                            Installer.endWelcome()
-                            picked = game
-                            Task { await Installer.download(game, into: library) }
-                        } label: {
-                            GameCard(game: game, wall: true)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Get \(game.title), free")
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                PixelButton("No thanks, I've got my own games", style: .ghost, fullWidth: true) {
-                    Installer.endWelcome(); bringMore()
-                }
-            }
-        }
-        .pixelCard(raised: true)
-    }
-
-    // The words (through the copy editor, 4 Dec 2026).
-    private static let counted = ["No classics", "One classic", "Two classics", "Three classics", "Four classics", "Five classics"]
-    static func pickLine(_ count: Int) -> String {
-        "\(counted[min(count, counted.count - 1)]), free from their makers. Tap one and it's yours."
-    }
-    /// The free games not picked, said once the picked one is ready.
-    static func othersLine(_ others: [Game]) -> String? {
-        switch others.count {
-        case 0: return nil
-        case 1: return "\(others[0].title) is free too. It's in All games, under Add, whenever you want it."
-        default:
-            let names = others.dropLast().map(\.title).joined(separator: ", ") + " and " + others.last!.title
-            return "\(names) are free too. They're in All games, under Add, whenever you want them."
-        }
     }
 }

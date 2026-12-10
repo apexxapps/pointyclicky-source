@@ -19,28 +19,27 @@ import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.models.SaveSlot
 
-enum class ProgressStyle { Small, Big, Bar }
+/** `Slim`: the slim cards' and HeroCard's bar, thinner (PROGRESS_SLIM), with its percentage. */
+enum class ProgressStyle { Bar, Slim }
+const val PROGRESS_SLIM = 5f
 
-/** How far through a game the player is: the bar and "N% complete" from the first moment in a
- *  tracked game (Library.percent): Home's card (`Big`), the game's page, and Home's compact rows
- *  (`Bar`, the bar and its percentage). */
+/** Whether a game has a bar: from the first moment in a game we track, 0% included: no bar read
+ *  as no tracking (15 Nov 2026). */
+fun progressShows(game: Game, library: app.apexx.pointyclicky.models.Library): Boolean =
+    library.percent(game) > 0 || (Progress.tracked(game.id) && library.started(game))
+
+/** How far through a game the player is: the bar and its percentage from the first moment in a
+ *  tracked game (Library.percent): a game's page and the pause menu (`Bar`), and HeroCard and the
+ *  slim cards (`Slim`). */
 @Composable
-fun ProgressLine(game: Game, style: ProgressStyle = ProgressStyle.Small) {
+fun ProgressLine(game: Game, style: ProgressStyle) {
     val theme = LocalTheme.current; val library = LocalLibrary.current
     val pct = library.percent(game)
-    // From the first moment in a game we track, 0% included (15 Nov 2026).
-    if (!(pct > 0 || (Progress.tracked(game.id) && library.started(game)))) return
-    if (style == ProgressStyle.Bar) {
-        PixelHStack(spacing = Space.gap) {
-            PixelProgressBar(library.progress(game), Modifier.weight(1f))
-            PixelText("$pct%", face = PixelFace.Small, color = theme.muted, maxLines = 1, softWrap = false)
-        }
-    } else {
-        Column {
-            PixelProgressBar(library.progress(game), if (style == ProgressStyle.Small) Modifier.pad(Edges.Top, Space.tight) else Modifier)
-        }
-        PixelText("$pct% complete", face = if (style == ProgressStyle.Big) PixelFace.Ui else PixelFace.Small,
-            color = if (style == ProgressStyle.Big) theme.cream else theme.muted)
+    if (!progressShows(game, library)) return
+    // The percentage beside every bar (15 Nov 2026).
+    PixelHStack(spacing = Space.gap) {
+        PixelProgressBar(library.progress(game), Modifier.weight(1f), height = if (style == ProgressStyle.Slim) PROGRESS_SLIM else PROGRESS_STANDARD)
+        PixelText("$pct%", face = PixelFace.Small, color = theme.muted, maxLines = 1, softWrap = false)
     }
 }
 
@@ -50,26 +49,38 @@ fun UntrackedNote(game: Game) {
     if (!Progress.tracked(game.id)) PixelText("No progress tracking yet", face = PixelFace.Small, color = LocalTheme.current.dim)
 }
 
-/** How long you've played and when you last did, as two small stats (a label over its value)
- *  (13 Nov 2026). "Not started" for a game never played. */
-@Composable
-fun PlayStats(game: Game) {
-    val theme = LocalTheme.current; val library = LocalLibrary.current
-    val whenPlayed = library.lastActive(game)
-    if (whenPlayed == null) { PixelText("Not started", face = PixelFace.Small, color = theme.muted); return }
-    val played = library.playTime(game)
-    PixelHStack(alignment = Alignment.Top, spacing = Space.panel * 2) {
-        if (played > 0) Stat("Played", Format.duration(played))
-        Stat("Last played", Format.date(whenPlayed))
-    }
-}
+/** How long you've played and when you last did, on every screen's one line each: `Inline`, the
+ *  slim cards' "1h 2m · 13h ago" (played in amber); `Sentence`, a game's details, "4h 6m played ·
+ *  last 13h ago"; `Played`, the hero's "3h 42m played" (when it was last played is Playing now's
+ *  heading's note), nothing until there is a time. "Not started" for a game never played
+ *  (Library.started). A game with saves but no play record (back after Remove game) is dated by its
+ *  newest save, and the played time shows only once it is known (13 Nov 2026). */
+enum class PlayStatsForm { Inline, Sentence, Played }
 
 @Composable
-private fun Stat(label: String, value: String) {
-    val theme = LocalTheme.current
-    PixelVStack(alignment = Alignment.Start, spacing = Space.line) {
-        PixelText(label.uppercase(), face = PixelFace.Small, color = theme.muted)
-        PixelText(value, face = PixelFace.Ui, color = theme.amber)
+fun PlayStats(game: Game, form: PlayStatsForm) {
+    val theme = LocalTheme.current; val library = LocalLibrary.current
+    val played = library.playTime(game)
+    if (form == PlayStatsForm.Played) {
+        if (played > 0) PixelText("${Format.duration(played)} played", face = PixelFace.Small, color = theme.muted)
+        return
+    }
+    val whenPlayed = library.lastActive(game)
+    if (whenPlayed == null) { PixelText("Not started", face = PixelFace.Small, color = theme.muted); return }
+    if (form == PlayStatsForm.Sentence) {
+        PixelHStack(spacing = 0f) {
+            if (played > 0) {
+                PixelText(Format.duration(played), face = PixelFace.Small, color = theme.amber)
+                PixelText(" played · ", face = PixelFace.Small, color = theme.muted)
+            }
+            PixelText("last ", face = PixelFace.Small, color = theme.muted)
+            PixelText(Format.date(whenPlayed), face = PixelFace.Small, color = theme.amber)
+        }
+    } else {
+        PixelHStack(spacing = 0f) {
+            if (played > 0) PixelText(Format.duration(played) + " · ", face = PixelFace.Small, color = theme.amber)
+            PixelText(Format.date(whenPlayed), face = PixelFace.Small, color = theme.muted)
+        }
     }
 }
 

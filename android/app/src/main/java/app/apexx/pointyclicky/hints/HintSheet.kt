@@ -296,7 +296,12 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
 }
 
 /** What went wrong, in a line, and whether asking the store again (PlatformWords.CHECK_STORE) could fix it. */
-data class Trouble(val text: String, val restore: Boolean = false)
+data class Trouble(val text: String, val restore: Boolean = false) {
+    companion object {
+        /** The server's "empty" and the app's own empty answer say the same. */
+        const val NO_ANSWER = "No answer came back. Try again."
+    }
+}
 
 /** Why NudgeAI didn't answer, one cause per line. By now it has already tried once more by itself
  *  (NudgeAI.worthRetrying). "This iPhone" is "This phone" (DECISIONS.md); a line naming App Attest or iOS's Restore purchases is PlatformWords' Android twin. */
@@ -317,7 +322,7 @@ fun explain(error: Exception): Trouble {
                 code == 429 && reason == "rate" -> return Trouble("Slow down a moment, then try again.")
                 code == 429 || reason == "busy" -> return Trouble("NudgeAI is busy. Try again in a moment.")
                 reason == "drift" -> return Trouble("NudgeAI couldn't be sure of the answer. Try again.")
-                reason == "empty" -> return Trouble("No answer came back. Try again.")
+                reason == "empty" -> return Trouble(Trouble.NO_ANSWER)
                 reason?.startsWith("upstream") == true -> return Trouble("NudgeAI couldn't think just now. Try again in a moment.")
                 code in 500..599 && reason == null -> return Trouble("NudgeAI's server is down for a moment. Try again shortly.")
                 code == 400 -> { Log.i("nudgeai", "unexplained $error"); return Trouble("NudgeAI didn't understand the question. Try again, or update the app.") }
@@ -326,7 +331,7 @@ fun explain(error: Exception): Trouble {
             }
         }
         is NudgeAI.Failure.Refused -> return Trouble("NudgeAI wouldn't answer that one.")
-        is NudgeAI.Failure.Empty -> return Trouble("No answer came back. Try again.")
+        is NudgeAI.Failure.Empty -> return Trouble(Trouble.NO_ANSWER)
         is IOException -> return Trouble("Couldn't reach NudgeAI. Check your connection and try again.")
     }
     Log.i("nudgeai", "unexplained failure $error")

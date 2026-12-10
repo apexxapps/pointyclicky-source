@@ -43,6 +43,8 @@ import app.apexx.pointyclicky.components.SubtitlesBox
 import app.apexx.pointyclicky.models.BackdropSetting
 import app.apexx.pointyclicky.models.SubtitlesSetting
 import app.apexx.pointyclicky.components.HUDButton
+import app.apexx.pointyclicky.components.PlayButton
+import app.apexx.pointyclicky.components.PlayButtons
 import app.apexx.pointyclicky.components.GlassLabel
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelButton
@@ -68,11 +70,13 @@ import app.apexx.pointyclicky.design.Space
 import app.apexx.pointyclicky.design.Theme
 import app.apexx.pointyclicky.design.gutterInset
 import app.apexx.pointyclicky.design.pad
+import app.apexx.pointyclicky.components.RewindWords
 import app.apexx.pointyclicky.design.pixelGlow
 import app.apexx.pointyclicky.design.pixels
 import app.apexx.pointyclicky.engine.EngineSurface
 import app.apexx.pointyclicky.engine.PTScummVM
 import app.apexx.pointyclicky.hints.GameState
+import app.apexx.pointyclicky.hints.HintMatcher
 import app.apexx.pointyclicky.hints.HintSheet
 import app.apexx.pointyclicky.hints.Progress
 import app.apexx.pointyclicky.models.Format
@@ -157,7 +161,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         return when (val r = session.save(SaveFiles.Kind.Auto, wait, library)) {
             is PlaySession.SaveResult.Saved -> { Log.i("autosave", "slot ${r.slot}"); true }
             PlaySession.SaveResult.NotCalm -> { lastAutosave = before; Log.i("autosave", "skipped, not calm"); false }
-            PlaySession.SaveResult.Failed -> false
+            PlaySession.SaveResult.Failed, PlaySession.SaveResult.NoRoom -> false
         }
     }
 
@@ -183,13 +187,17 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     suspend fun quicksave() {
         when (session.save(SaveFiles.Kind.Quick, 10.0, library, settling = { say("Saving when the scene settles…", true) })) {
             is PlaySession.SaveResult.Saved -> say("Quicksaved", true)
-            PlaySession.SaveResult.NotCalm -> say("Can't save during this scene", false)
-            PlaySession.SaveResult.Failed -> say("Quicksave failed", false)
+            PlaySession.SaveResult.NotCalm -> say(RewindWords.CANT_SAVE, false)
+            PlaySession.SaveResult.Failed, PlaySession.SaveResult.NoRoom -> say("Quicksave failed", false)
         }
     }
+    /** "Save this moment": a kept save, never rotated over, in a kept slot (Library.makeKeptRoom). */
     suspend fun keepMoment() {
-        val r = session.running { session.save(SaveFiles.Kind.Kept, 10.0, library) }
-        if (r is PlaySession.SaveResult.Saved) say("Moment kept", true) else say("Can't save during this scene", false)
+        when (session.running { session.save(SaveFiles.Kind.Kept, 10.0, library) }) {
+            is PlaySession.SaveResult.Saved -> say("Moment kept", true)
+            PlaySession.SaveResult.NoRoom -> say("No room for another kept moment", false)
+            PlaySession.SaveResult.NotCalm, PlaySession.SaveResult.Failed -> say(RewindWords.CANT_SAVE, false)
+        }
     }
     suspend fun quickload() {
         val newest = library.newestQuicksave(game) ?: run { say("No quicksave yet", false); return }
@@ -333,7 +341,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         if (DevArgs.has("-typebox")) scope.launch { delay(6000); openTypeBox() }   // view-only: opens this screen's own box
         DevArgs.value("-type-steps")?.let { steps -> AppWork.launch("dev -type-steps") { runTypeSteps(steps, { typist }, ::openTypeBox) } }
         // `-steps-live` (LiveSteps): the type box's steps as they are written to the dev mailbox's
-        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `pause`, `resume`, `tray`, `hints` or `quit` presses that button,
+        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `skip`, `rewind`, `pause`, `resume`, `tray`, `hints`, `type` or `quit` presses that button,
         // `glow:N` sets Behind the game's step as the pause menu's steps do.
         if (DevArgs.has("-steps-live")) AppWork.launch("dev -steps-live") {
             LiveSteps.follow("live-type.txt") { line ->
@@ -342,6 +350,9 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                     "quickload" -> quickload()
                     "moment" -> keepMoment()
                     "quit" -> quit()
+                    "skip" -> engine.skip()
+                    "rewind" -> rewinding = true
+                    "type" -> openTypeBox()
                     "pause" -> session.pause()
                     "resume" -> session.resume()
                     "tray" -> showActions = !showActions
@@ -369,6 +380,11 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         secs("-hints-after")?.let { ms -> scope.launch { delay(ms); showHints = true } }   // view-only: this screen's own sheet
         // no twin: `-signoff` (PlayView+Signoff.swift: tools/signoff's iOS rig; the engine's sign-off on Android is android/engine's test screen)
         // no twin: `-signoff-continue`, the same rig's Continue half
+        // no twin: `-rewind-fill`, every kept slot filled and the seams rotating (PlayView+Signoff.swift), runs on the simulator only.
+        // `-rewind-proof`: save before rewind on a real save (PlayView+Signoff.swift's rewindProof).
+        if (DevArgs.has("-rewind-proof")) AppWork.launch("dev -rewind-proof") {
+            RewindProof.run(game, session, library, engine, booted = { booted }, resumeOK = { resumeOK }) { quit() }
+        }
         DevArgs.value("-load")?.toIntOrNull()?.let { slot -> AppWork.launch("dev -load") { delay(6000); engine.load(slot) } }
         // `-shot bridge` / `-shot nudge` (Shot): the store's play scenes, once the save is in.
         if (Shot.inGame) AppWork.launch("shot scene") {
@@ -446,7 +462,14 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         while (booted) {
             if (!session.paused) {
                 if (engine.supportsState) {
-                    engine.captureState()?.let { session.recorder.observe(it); hints?.update(it) }
+                    engine.captureState()?.let {
+                        session.recorder.observe(it)
+                        when (hints?.update(it)) {
+                            HintMatcher.EndEvent.Reached -> library.markEnding(game)             // THE END, reached live (Completion)
+                            HintMatcher.EndEvent.NewPlaythrough -> library.newPlaythrough(game)  // the game's own restart after it
+                            null -> {}
+                        }
+                    }
                 } else {
                     val room = engine.currentRoom()
                     // Engines without the full reader: just the room, which is all a room map needs.
@@ -489,27 +512,39 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
 
             // The HUD: corner buttons centred in the dead space either side of the game.
             val tint = theme.amber
+            // Play's buttons, once (iOS's PlayView.playButtons, a phone's form: each opens its own):
+            // which there are, their icons, words and spoken names, and what each does.
+            val tray = buildList {
+                // Not where the game saves only from its own menu (a Sierra game the list
+                // marks so has an engine that could, and the buttons could only say "failed").
+                if (engine.supportsSaves && !library.savesInOwnMenu(game)) {
+                    add(PlayButton("disk", "Quicksave") { AppWork.launch("quicksave") { quicksave() } })
+                    add(PlayButton("folder", "Quickload") { AppWork.launch("quickload") { quickload() } })
+                }
+                if (engine.canSkip) add(PlayButton("skip", "Skip") { engine.skip() })
+            }
+            val b = PlayButtons(
+                menu = PlayButton("pause", "Menu", spoken = "Pause") { session.pause() },
+                controls = if (!controlsButton) null else PlayButton("g-tap", "Controls") { openGuide() },
+                type = PlayButton("keys", "Type") { openTypeBox() },
+                actions = PlayButton(if (showActions) "close" else "bolt", "Actions", active = showActions,
+                    spoken = if (showActions) "Close quick actions" else "Quick actions") { showActions = !showActions },
+                hint = if (hints == null) null else PlayButton("bulb", "Hint", blink = stuck,
+                    spoken = if (stuck) "Hint. You might be stuck" else "Hint") { showActions = false; showHints = true; stuckFor = 0 },
+                tray = tray,
+            )
             PixelVStack(Modifier.fillMaxSize().pad(Edges.Vertical, Space.hud), spacing = 0f) {
                 PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Top, spacing = 0f) {
-                    HUDButton("pause", tint, Modifier.gutterInset(Edges.Leading, gutter)) { session.pause() }
+                    HUDButton(b.menu, tint, Modifier.gutterInset(Edges.Leading, gutter))
                     PixelSpacer()
                     // Everything the keyboard used to be for, as a few buttons that fold out, and for
                     // the odd thing a game wants typed, our own keyboard (Type).
                     PixelVStack(Modifier.gutterInset(Edges.Trailing, gutter), alignment = Alignment.End, spacing = Space.row) {
-                        HUDButton(if (showActions) "close" else "bolt", tint, active = showActions) { showActions = !showActions }
+                        HUDButton(b.actions, tint)
                         AnimatedVisibility(showActions, enter = slideInVertically() + fadeIn(), exit = slideOutVertically() + fadeOut()) {
                             PixelVStack(alignment = Alignment.End, spacing = Space.row) {
-                                @Composable fun tray(label: String, icon: String, action: () -> Unit) =
-                                    PixelHStack(spacing = Space.gap) { GlassLabel(label); HUDButton(icon, tint, action = action) }
-                                // Not where the game saves only from its own menu (a Sierra game the list
-                                // marks so has an engine that could, and the buttons could only say "failed").
-                                if (engine.supportsSaves && !library.savesInOwnMenu(game)) {
-                                    tray("Quicksave", "disk") { AppWork.launch("quicksave") { quicksave() } }
-                                    tray("Quickload", "folder") { AppWork.launch("quickload") { quickload() } }
-                                }
-                                if (engine.canSkip) tray("Skip", "skip") { engine.skip() }
-                                // Every game: one that asks for a name, a code or a save's title is never a dead end.
-                                tray("Type", "keys") { openTypeBox() }
+                                // Type last, in every game: one that asks for a name, a code or a save's title is never a dead end.
+                                for (t in b.tray + b.type) PixelHStack(spacing = Space.gap) { GlassLabel(t.label); HUDButton(t, tint) }
                             }
                         }
                     }
@@ -517,18 +552,17 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 PixelSpacer()
                 PixelHStack(Modifier.fillMaxWidth(), spacing = 0f) {
                     // How to play this game, bottom left, unless hidden in the guide.
-                    if (controlsButton) HUDButton("g-tap", tint, Modifier.gutterInset(Edges.Leading, gutter), spoken = "Controls") { openGuide() }
+                    b.controls?.let { HUDButton(it, tint, Modifier.gutterInset(Edges.Leading, gutter)) }
                     PixelSpacer()
                     // Hints get their own corner: it's where PointyClicky+ is offered. Lit,
                     // blinking slowly like a cursor, when the player seems stuck (steady with motion off).
-                    if (hints != null) {
+                    b.hint?.let { hint ->
                         var lit by remember { mutableStateOf(false) }
-                        LaunchedEffect(stuck, still) {
-                            lit = stuck
-                            while (stuck && !still) { delay(800); lit = !lit }
+                        LaunchedEffect(hint.blink, still) {
+                            lit = hint.blink
+                            while (hint.blink && !still) { delay(800); lit = !lit }
                         }
-                        HUDButton("bulb", tint, Modifier.gutterInset(Edges.Trailing, gutter), active = lit,
-                            spoken = if (stuck) "Hint. You might be stuck" else "Hint") { showActions = false; showHints = true; stuckFor = 0 }
+                        HUDButton(hint, tint, Modifier.gutterInset(Edges.Trailing, gutter), active = lit)
                     }
                 }
             }
@@ -547,12 +581,13 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 Overlay {
                     PixelDialog("Paused", width = Space.wideDialog, footer = {
                         PixelVStack(Modifier.fillMaxWidth(), spacing = Space.row) {
-                            PixelButton("Resume", icon = "play", style = PixelButtonStyle.Primary, fullWidth = true) { session.resume() }
+                            // Resume the big button (the review, 9 Dec 2026; the iPhone's take-back).
+                            PixelButton("Resume", icon = "play", style = PixelButtonStyle.Primary, fullWidth = true, big = true) { session.resume() }
                             if (library.savesInOwnMenu(game)) {
                                 PixelText("This game saves from its own menu. When it asks for a name or a code, tap Type.", face = PixelFace.Small, color = theme.muted, align = TextAlign.Center)
                             } else if (engine.supportsSaves) {
                                 PixelHStack(Modifier.fillMaxWidth(), spacing = Space.row) {
-                                    PixelButton("Save this moment", Modifier.weight(1f), icon = "star", fullWidth = true, label = "Save this moment, save game") {
+                                    PixelButton(RewindWords.SAVE_MOMENT, Modifier.weight(1f), icon = "star", fullWidth = true, label = RewindWords.SAVE_MOMENT_SPOKEN) {
                                         AppWork.launch("keep a moment") { keepMoment() }
                                     }
                                     PixelButton("Rewind", Modifier.weight(1f), icon = "clock", fullWidth = true, enabled = library.moments(game).isNotEmpty(),
@@ -579,12 +614,13 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                             }
                         }
                     }) {
-                        PixelVStack(Modifier.fillMaxWidth(), spacing = Space.row) {
+                        // A title and its caption, tight (STYLE.md: the grid), so the big Resume fits a phone whole.
+                        PixelVStack(Modifier.fillMaxWidth(), spacing = Space.tight) {
                             PixelText(game.title.uppercase(), face = PixelFace.Display, color = theme.cream, align = TextAlign.Center)
                             // The pause card's line: what the latest save is and when.
                             val s = if (library.savesInOwnMenu(game)) null else library.latestSave(game)
                             PixelText(s?.let { "${SaveFiles.label(it.kind)} · ${Format.date(it.date)}" } ?: "In progress", face = PixelFace.Small, color = theme.muted)
-                            if (library.percent(game) > 0) Box(Modifier.pad(Edges.Vertical, Space.tight)) { ProgressLine(game, ProgressStyle.Bar) }
+                            if (library.percent(game) > 0) ProgressLine(game, ProgressStyle.Bar)
                         }
                     }
                 }
@@ -635,7 +671,11 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 endDialog("The game got stuck",
                     "It never finished starting. Close PointyClicky completely and open it again. Your saves are kept.")
             }
-            if (rewinding) RewindSheet(game, session, library, onLoaded = { loadedSave(); AppWork.launch("backdrop after a rewind") { resetAmbient() } }) { rewinding = false; session.resume() }
+            // Close goes back to the pause menu, the game still paused; a rewind closes it and plays on.
+            if (rewinding) RewindSheet(game, session, library, onLoaded = { loadedSave(); AppWork.launch("backdrop after a rewind") { resetAmbient() } },
+                now = ambient,
+                saveMoment = if (library.savesInOwnMenu(game) || !engine.supportsSaves) null else suspend { keepMoment() },
+                back = { rewinding = false }) { rewinding = false; session.resume() }
             if (showHints && hints != null) HintSheet(hints, session.nudgeAI, game) { showHints = false; session.resume() }
             // Leaving: the start card again, its bar emptying while the game saves and shuts down.
             if (quitting) Box(Modifier.fillMaxSize().background(theme.ink).clearAndSetSemantics {}, contentAlignment = Alignment.Center) { TitleCard(game, unloading) }

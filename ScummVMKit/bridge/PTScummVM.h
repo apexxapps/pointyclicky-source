@@ -66,10 +66,11 @@ typedef NS_ENUM(NSInteger, PTScummVMKey) {
 @property (readonly, copy, nullable) NSData *stringBytes;             // the string resource asked for
 @end
 
-/// Grim Fandango's state at one look (grimControlState:).
-typedef NS_OPTIONS(NSInteger, PTGrimState) {
-    PTGrimStateCoat = 1 << 0,
-    PTGrimStateHolding = 1 << 1,
+/// What the touch layer looks at as a finger lifts (touchState:; pt::engine::TouchBits).
+typedef NS_OPTIONS(NSInteger, PTTouchState) {
+    PTTouchStateCoat = 1 << 0,      // Grim: Manny's coat (his inventory) is open
+    PTTouchStateHolding = 1 << 1,   // Grim: Manny holds something (a flick up puts it away)
+    PTTouchStateTalking = 1 << 2,   // a line is being said and the player can't act (skipLine skips it)
 };
 
 /// startGame:'s exit code when ScummVM recognised no `gameId` in `dataPath` (pt::Host::kNoGame).
@@ -154,10 +155,15 @@ static const int PTScummVMNoGame = -3;
 /// when the session ends, so a held key never outlives the touch that held it.
 - (void)releaseAllKeys;
 
-/// Grim Fandango, from the game's own Lua (GameEngine.grimState, for TouchLayer):
-/// Manny's coat (his inventory) is open; Manny holds something (a flick up puts
-/// it away). Empty when Grim isn't running.
-- (void)grimControlState:(void (^)(PTGrimState state))completion;
+/// One look as a finger lifts (GameEngine.touchState, for TouchLayer): Grim's
+/// coat and hand, from the game's own Lua, and whether a line is being said
+/// that a tap should skip (pt::engine::touchState). Empty when nothing runs.
+- (void)touchState:(void (^)(PTTouchState state))completion;
+/// The running engine's own skip-line input (pt::engine::lineSkip: SCUMM '.',
+/// Queen Space, Blade Runner Return, TLJ Escape, AGOS the right button, Lure a
+/// click in the talk bubble, Grim the line's shut-up), asked again as it is
+/// sent: nothing happens when no line is up by then (docs/SKIPLINE.md).
+- (void)skipLine;
 
 /// Freezes the engine and its audio; NO resumes. Never once the session is quitting.
 - (void)pause:(BOOL)paused;
@@ -212,6 +218,9 @@ static const int PTScummVMNoGame = -3;
 /// Whether the running game would accept a save right now (not during intros,
 /// cutscenes or the game's own menus, depending on the engine).
 - (void)canSaveNow:(void (^)(BOOL can))completion;
+/// Whether the running game would accept a load right now (some scenes refuse every load
+/// while you're in them: Monkey Island 2's coffin), as a load asks it (pt::engine::loadAllowed).
+- (void)canLoadNow:(void (^)(BOOL can))completion;
 /// Saves. `ok` means the save has been WRITTEN: SCUMM performs a requested save
 /// on its next frame, and the completion waits for that frame (listSaves: too),
 /// so a listing right after sees the new slot. Refused (NO) when the engine

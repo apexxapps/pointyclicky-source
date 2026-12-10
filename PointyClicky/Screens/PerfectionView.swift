@@ -25,7 +25,7 @@ struct PerfectionView: View {
                 section("To do") { ForEach(perfection.toDo) { toDo($0) } }
             }
             if !perfection.best.isEmpty {
-                section("The best there is") { ForEach(perfection.best) { best($0) } }
+                section(GoldStar.meaning) { ForEach(perfection.best) { best($0) } }
             }
             if !perfection.notChecked.isEmpty {
                 section("Not checked") {
@@ -83,9 +83,9 @@ struct PerfectionView: View {
 
     /// A game we can't judge: its name, quietly.
     private func notChecked(_ game: Game) -> some View {
-        NavigationLink(value: game) {
+        CoverLink(game: game) {
             PixelHStack(spacing: Space.gap) {
-                PixelImage(game.smallCover)
+                PixelImage(game.smallCover).endStamp(game, small: true)
                 PixelText(game.shortTitle, face: .small, color: theme.muted)
                 Spacer()
             }
@@ -97,11 +97,13 @@ struct PerfectionView: View {
     /// Small cover on the left; beside it the name, the checklist under it,
     /// and the mark. The cover and the name open the game's page.
     private func row(_ game: Game, mark best: Bool) -> some View {
+        // On an iPad on its side the cover and the name choose the game for the panel beside
+        // (CoverLink); otherwise they open its page.
         PixelHStack(alignment: .top, spacing: Space.gap) {
-            NavigationLink(value: game) { PixelImage(game.smallCover).pixelShadow(depth: 1).touchable() }
+            CoverLink(game: game) { PixelImage(game.smallCover).endStamp(game, small: true).pixelShadow(depth: 1).touchable() }
                 .buttonStyle(.plain)
             PixelVStack(alignment: .leading, spacing: Space.row) {
-                NavigationLink(value: game) {
+                CoverLink(game: game) {
                     PixelHStack(alignment: .top, spacing: Space.gap) {
                         PixelText(game.shortTitle, face: .small, color: theme.cream).lineLimit(2)
                         Spacer()

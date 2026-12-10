@@ -23,6 +23,15 @@ enum Format {
         return "\(s / 86400)d ago"
     }
 
+    /// "9 Dec 2026": a day to keep (a game's completion, a subscription's renewal), always in British order.
+    static func day(_ d: Date) -> String { dayFormat.string(from: d) }
+    private static let dayFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "d MMM yyyy"
+        return f
+    }()
+
     /// "1.2 GB", the way Files writes sizes.
     nonisolated static func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 }

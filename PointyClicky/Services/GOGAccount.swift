@@ -404,7 +404,7 @@ final class GOGAccount {
                 let all = usable(d?.installers ?? [], os: want)
                 if let i = all.first(where: { language.among([$0.language]) }) ?? all.first(where: { GameLanguage.english.among([$0.language]) }) ?? all.first {
                     let bytes = i.files.reduce(Int64(0)) { $0 + ($1.size ?? 0) }
-                    let name = want == "mac" ? "Mac installer" : want == "linux" ? "Linux installer" : "Windows installer"
+                    let name = (want == "mac" ? Downloads.Kind.pkg : want == "linux" ? .linux : .windows).label
                     return Pick(downlink: i.files[0].downlink, bytes: bytes > 0 ? bytes : i.total_size ?? 0, name: name,
                                 parts: i.files.dropFirst().map(\.downlink))
                 }

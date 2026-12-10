@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -38,6 +40,14 @@ import java.time.Instant
 class Library {
     var owned by mutableStateOf<Map<String, InstalledGame>>(emptyMap()); private set
     var saves by mutableStateOf<List<SaveSlot>>(emptyList()); private set
+    /** Games completed, by `Game.id` (every edition shares it): the player's own records (Completion), kept apart from the
+     *  library so a game leaving the device keeps its stamp. */
+    var completions by mutableStateOf(Completion.Store.load()); private set
+    /** A finish waiting for its celebration (TheEndCard, over the shelf once the play screen has
+     *  gone); null once it has been seen. */
+    var celebration by mutableStateOf<Completion.Finish?>(null); private set
+    /** The playthrough that last reached a game's ending, and when (playthroughFinished). */
+    var finished by mutableStateOf<Map<String, Instant>>(emptyMap()); private set
 
     private val store = LibraryStore()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -125,8 +135,9 @@ class Library {
 
     /** The game on the Continue card: the one you touched last. */
     val nowPlaying: Game? get() = startedGames.firstOrNull()
-    /** Every other game you've started, most recent first. */
-    val inProgress: List<Game> get() = startedGames.drop(1)
+    /** Every other game you've started, most recent first; not one whose playthrough has reached
+     *  its ending (THE END: it's done, not in play; its page says Play again). */
+    val inProgress: List<Game> get() = startedGames.drop(1).filter { !playthroughFinished(it) }
 
     fun saves(game: Game): List<SaveSlot> = saves.filter { it.gameID == game.id }.sortedByDescending { it.date }
     fun latestSave(game: Game): SaveSlot? = saves(game).firstOrNull()
@@ -134,6 +145,14 @@ class Library {
      *  can't open a save (canContinue) or there is none yet: PLAY instead. */
     fun continueSave(game: Game): SaveSlot? = if (canContinue(game)) latestSave(game) else null
     fun newestSlot(game: Game): Int? = continueSave(game)?.slot
+
+    /** The picture of where a game is: the save Continue loads (`fromSave`: its verb bar is left
+     *  off, Game.room), else the game's own scene (Game.scene); null with neither. Home's hero and a
+     *  game's details show it. */
+    fun scene(game: Game): Pair<ImageBitmap, Boolean>? {
+        continueSave(game)?.let(::picture)?.let { return it.asImageBitmap() to true }
+        return Feed.image(game.scene)?.let { it to false }
+    }
 
     /** A save's picture, if it has one. */
     fun picture(save: SaveSlot): Bitmap? {
@@ -183,13 +202,37 @@ class Library {
     /** The lowest kept-moment slot that is free both on disk and in the list. */
     fun freeKeptSlot(game: Game): Int? = SaveFiles.freeSlot(SaveFiles.files(game).keys + saves(game).map { it.slot }, game.id)
 
+    /** A kept slot for a new kept moment (Save this moment, a seam, a kept copy): the lowest free
+     *  one; with none free, the oldest seam goes (copied to SaveHistory first: never lost) and its
+     *  slot is the one. Null only when the player's own kept moments fill every slot: those are
+     *  never touched. */
+    fun makeKeptRoom(game: Game): Int? {
+        freeKeptSlot(game)?.let { return it }
+        retireSeams(game, leaving = seams(game).size - 1)
+        return freeKeptSlot(game)
+    }
+
+    /** Before a new seam: the newest `SaveFiles.SEAMS_KEPT - 1` stay, so with it there are five. */
+    fun makeSeamRoom(game: Game) = retireSeams(game, leaving = SaveFiles.SEAMS_KEPT - 1)
+
+    /** A game's seams, newest first. */
+    private fun seams(game: Game): List<SaveSlot> = saves(game).filter { it.isSeam }
+
+    /** All but the newest `leaving` seams go, each copied to SaveHistory first (`remove`). */
+    private fun retireSeams(game: Game, leaving: Int) {
+        for (old in seams(game).drop(maxOf(0, leaving))) {
+            Log.i("saves", "${game.id} seam in slot ${old.slot} retired to History (the newest ${SaveFiles.SEAMS_KEPT} stay)")
+            remove(old, game)
+        }
+    }
+
     /** The picture's file name under Saves/, if the slot has one. */
     private fun pictureName(slot: Int, game: Game): String? =
         if (SaveFiles.picture(slot, game).exists()) SaveFiles.pictureName(slot, game.id) else null
 
     /** A save, its journal and its picture, moved to the lowest free kept slot. */
     private fun moveToKept(save: SaveSlot, game: Game): Boolean {
-        val to = freeKeptSlot(game) ?: return false
+        val to = makeKeptRoom(game) ?: return false
         if (!SaveFiles.carry(save.slot, to, game, copy = false)) return false
         saves = saves.map { if (it.gameID == game.id && it.slot == save.slot) it.copy(slot = to, thumbnail = pictureName(to, game)) else it }
         persist()
@@ -200,13 +243,16 @@ class Library {
     private fun remove(save: SaveSlot, game: Game) {
         SaveHistory.keep(save.slot, game)     // never just gone
         SaveFiles.remove(save.slot, game)
+        givenNames[game.id]?.remove(save.slot)    // a name given to what was here isn't the next save's
         saves = saves.filterNot { it.gameID == game.id && it.slot == save.slot }
         persist()
     }
 
     /** Where you are in the game: the save Continue would load (the newest), else the live
-     *  journal's last reading. Not the furthest save: loading an older one takes you back. */
-    fun progress(game: Game): Double = latestSave(game)?.progress ?: owned[game.id]?.hintProgress ?: 0.0
+     *  journal's last reading. Not the furthest save: loading an older one takes you back. 100% only
+     *  while this playthrough has reached the ending, 99% at most before (Completion.shown). */
+    fun progress(game: Game): Double =
+        Completion.shown(latestSave(game)?.progress ?: owned[game.id]?.hintProgress ?: 0.0, playthroughFinished(game))
     /** `progress` as the whole percentage every screen shows (Format.percent). */
     fun percent(game: Game): Int = Format.percent(progress(game))
 
@@ -217,6 +263,97 @@ class Library {
     }
 
     fun playTime(game: Game): Double = owned[game.id]?.totalPlayTime ?: 0.0
+
+    // MARK: Completion
+
+    /** When the game was first completed (Completion); null if it never has been here. */
+    fun completedOn(game: Game): Instant? = completions[game.id]?.first
+    fun isCompleted(game: Game): Boolean = completions[game.id] != null
+
+    /** The current playthrough has reached the ending: 100% and a full bar, and the page's way on
+     *  is to play again. It stops being so once the player starts again, rewinds or plays on from a
+     *  save: any save newer than the ending whose journal isn't past it (an autosave as the finale
+     *  plays on is) is a playthrough going on. */
+    fun playthroughFinished(game: Game): Boolean {
+        val at = finished[game.id] ?: return false
+        return saves(game).none { it.date > at && it.story?.ended != true }
+    }
+
+    /** The player reached THE END live (Completion: the book's end flag held in play): completed
+     *  from now on (the first date stays), and this playthrough is finished. */
+    fun markEnding(game: Game, at: Instant = Instant.now()) {
+        val old = completions[game.id]
+        val record = (old ?: Completion.Record(at, emptyList())).let { it.copy(finishes = it.finishes + at) }
+        celebration = Completion.Finish(game.id, at, again = old != null)
+        completions = completions + (game.id to record)
+        Completion.Store.save(completions)
+        finished = finished + (game.id to at)
+        persist()
+        Log.i("completion", "${game.id} completed (first ${record.first}, finish ${record.finishes.size}), this playthrough finished")
+    }
+
+    /** Completed in hindsight (Completion): a save whose own journal is at or past THE END
+     *  (`SaveStory.ended`) stamps its game with that save's date, the earliest such save's if
+     *  several, shown with that save's own run time (0, no time on the card, when it has none); no
+     *  celebration. Each launch and each book that arrives runs it (rescore), so it changes nothing
+     *  the second time: a game already completed only has its first date moved back. The playthrough
+     *  is finished whenever the live journal, the current playthrough's, is past THE END and nothing
+     *  says so yet (a first stamp here, or a reset taken back): as of its latest such save
+     *  (playthroughFinished). After Start again the live journal is a new one, so never then. */
+    private fun endingsInHindsight() {
+        for ((id, list) in saves.filter { it.story?.ended == true }.groupBy { it.gameID }) {
+            val game = Catalog.game(id) ?: continue
+            val first = list.minBy { it.date }; val earliest = first.date; val latest = list.maxOf { it.date }
+            val record = completions[game.id]
+            if (record != null) {
+                if (earliest < record.first) {
+                    val finishes = if (earliest in record.finishes) record.finishes else (record.finishes + earliest).sorted()
+                    completions = completions + (game.id to record.copy(first = earliest, finishes = finishes))
+                    Completion.Store.save(completions)
+                    Log.i("completion", "${game.id} first completed earlier, by a save of $earliest")
+                }
+            } else {
+                completions = completions + (game.id to Completion.Record(earliest, listOf(earliest), first.playTime))
+                Completion.Store.save(completions)
+                Log.i("completion", "${game.id} completed in hindsight (a save of $earliest is past THE END)")
+            }
+            if (game.id !in finished && Journal.load(id).ended == true) {
+                finished = finished + (game.id to latest)
+                persist()
+            }
+        }
+    }
+
+    /** The celebration has been seen: the play time it showed is kept with the first finish. */
+    fun celebrated() {
+        val c = celebration ?: return
+        celebration = null
+        val r = completions[c.gameID] ?: return
+        if (r.played == null) {
+            completions = completions + (c.gameID to r.copy(played = owned[c.gameID]?.totalPlayTime))
+            Completion.Store.save(completions)
+        }
+    }
+
+    /** The finishes so far (the first and every one), for the card the stamp opens. */
+    fun completion(game: Game): Completion.Record? = completions[game.id]
+
+    /** Debug only (`-completed`/`-uncompleted`, read only by DevLaunch, whose DevArgs are empty in a release): the stamp set or taken away, for screenshots. */
+    fun setCompleted(game: Game, on: Boolean, celebrate: Boolean = true) {
+        if (on) { markEnding(game); if (!celebrate) celebrated(); return }
+        completions = completions - game.id; Completion.Store.save(completions)
+        finished = finished - game.id; persist()
+    }
+
+    /** The game began a new playthrough by itself after THE END (HintMatcher.EndEvent.NewPlaythrough). */
+    fun newPlaythrough(game: Game) = playthroughGoesOn(game)
+
+    /** A new playthrough (a new game, a rewind, a reset): the old one's ending is behind it. */
+    private fun playthroughGoesOn(game: Game) {
+        if (game.id !in finished) return
+        finished = finished - game.id
+        persist()
+    }
 
     // MARK: Storage
 
@@ -363,8 +500,8 @@ class Library {
     // MARK: Journals follow saves
 
     /** A save was written to `slot`: the live journal is copied beside it, with its run clock. */
-    fun journalSaved(game: Game, slot: Int, run: Double?) {
-        Journal.snapshot(game.id, slot, run)
+    fun journalSaved(game: Game, slot: Int, run: Double?, seam: Boolean = false) {
+        Journal.snapshot(game.id, slot, run, seam)
         Edition.stamp(game)
         // (iOS syncs the save to iCloud here; Android has no saves between devices: DECISIONS.md, Q2.)
     }
@@ -387,30 +524,62 @@ class Library {
         }
         sizeCache.remove(game.id); featureCache.remove(game.id)
         saves = saves.filterNot { it.gameID == game.id }
+        finished = finished - game.id                 // the player's completion (Completion) stays
         owned[game.id]?.let { owned = owned + (game.id to it.copy(lastPlayed = null, totalPlayTime = 0.0, hintProgress = 0.0)) }
         persist()
     }
 
-    /** Copies a save (with its journal and picture) into the lowest free kept-moment slot. */
+    /** Copies a save (with its journal and picture) into a kept-moment slot (makeKeptRoom), so it
+     *  can't be written over. Returns the slot, or null if there's no room. */
     fun keepCopy(slot: Int, game: Game): Int? {
-        val free = freeKeptSlot(game) ?: return null
+        val free = makeKeptRoom(game) ?: return null
         if (!SaveFiles.carry(slot, free, game, copy = true)) return null
         scope.launch { refreshSaves() }
         return free
     }
 
-    /** "Start a new game" (the game page, confirmed): nothing of the old run is lost. The place
-     *  you were, the save Continue would load, is copied into a kept moment. Returns the kept
-     *  slot, or null when nothing needed keeping. */
-    fun startNewGame(game: Game): Int? {
-        if (savesInOwnMenu(game)) return null
-        val newest = latestSave(game) ?: return null
-        if (newest.kind == SaveFiles.Kind.Kept) return null
-        // Pressed twice without playing: the place is already kept.
-        if (saves(game).any { it.kind == SaveFiles.Kind.Kept && it.date == newest.date }) return null
-        val slot = keepCopy(newest.slot, game)
-        Log.i("saves", "${game.id} new game; the place you were (slot ${newest.slot}) kept in slot ${slot ?: -1}")
-        return slot
+    /** What keeping the place Continue would load came to. */
+    sealed interface Kept {
+        /** Copied into this kept slot. */
+        data class Done(val slot: Int) : Kept
+        /** Nothing to keep: no save, the newest is a kept moment, or it is kept already. */
+        data object Nothing : Kept
+        /** The player's own kept moments fill every kept slot. */
+        data object NoRoom : Kept
+        /** There was room, but the copy failed. */
+        data object Failed : Kept
+    }
+
+    /** "Start a new game" and a rewind from a game's page share this: the save Continue would load,
+     *  copied into a kept slot (marked as the seam for a rewind), unless it is a kept moment already
+     *  or this very save was kept as one before (pressed twice without playing). */
+    private fun keepNewest(game: Game, seam: Boolean): Kept {
+        if (savesInOwnMenu(game)) return Kept.Nothing
+        val newest = latestSave(game) ?: return Kept.Nothing
+        if (newest.kind == SaveFiles.Kind.Kept) return Kept.Nothing
+        if (saves(game).any { it.kind == SaveFiles.Kind.Kept && (!seam || it.isSeam) && it.date == newest.date }) return Kept.Nothing
+        if (seam) makeSeamRoom(game)
+        if (makeKeptRoom(game) == null) return Kept.NoRoom
+        val slot = keepCopy(newest.slot, game) ?: return Kept.Failed
+        if (seam) Journal.markSeam(game.id, slot)
+        Log.i("saves", "${game.id} ${if (seam) "rewind" else "new game"}; the place you were (slot ${newest.slot}) kept in slot $slot")
+        return Kept.Done(slot)
+    }
+
+    /** "Start a new game" (the game page, confirmed): nothing of the old run is lost. The place you
+     *  were, the save Continue would load, is copied into a kept moment, so it stays on the page and
+     *  in Rewind however many new saves follow; each one written over is copied to SaveHistory
+     *  first; so is the live journal, before the new game's blank one replaces it (Recorder). Kept
+     *  moments are never touched. */
+    fun startNewGame(game: Game): Kept { playthroughGoesOn(game); return keepNewest(game, seam = false) }
+
+    /** Before a rewind from a game's page (the game not running): the place Continue would load is
+     *  copied into a kept slot as the seam ("Before you went back"), so the rewind can be taken back.
+     *  Rewind only on `Done` or `Nothing`. In play the place is saved instead (PlaySession.keepPlace). */
+    fun keepPlace(game: Game): Kept {
+        val kept = keepNewest(game, seam = true)
+        if (kept is Kept.Done || kept is Kept.Nothing) playthroughGoesOn(game)    // the rewind goes ahead
+        return kept
     }
 
     /** A reset can be taken back within the week, as long as no new save has been made since. */
@@ -510,6 +679,7 @@ class Library {
             n
         }
         if (changed) persist()
+        endingsInHindsight()
     }
 
     /** Mirrors the engine's own save slots so the library can show them with the engine off.
@@ -546,6 +716,7 @@ class Library {
      *  walkthroughs and maps (a reinstall fetches the same). */
     fun resetToFreshInstall() {
         owned = emptyMap(); saves = emptyList()
+        completions = emptyMap(); finished = emptyMap()     // completions.json goes with the rest of appSupport
         sizeCache.clear(); featureCache.clear()
         Paths.documents.listFiles()?.forEach { it.deleteRecursively() }
         val keep = setOf(Feed.folder, Shelves.booksFolder, Shelves.mapsFolder).map { it.name }.toSet()
@@ -567,7 +738,7 @@ class Library {
 
     // MARK: Persistence
 
-    private fun persist() = store.save(owned, saves)
+    private fun persist() = store.save(owned, saves, finished)
 
     // Last in the class: Kotlin gives properties their values in the order written, and the scan
     // below marks games installed, which reaches the caches above (written under this block, they
@@ -579,6 +750,7 @@ class Library {
             // A game is in the library only while its files are here.
             owned = state.installed.filterValues { it.onDevice }
             saves = state.saves
+            finished = state.finished
         }
         rescan()
     }
@@ -599,7 +771,7 @@ val LocalLibrary = staticCompositionLocalOf<Library> { error("no library") }
  *  at all is set aside (library.bad.json) rather than written over, and the backup is read
  *  instead. Entry by entry: one entry that won't read is dropped, not the whole play record. */
 class LibraryStore {
-    class State(val installed: Map<String, InstalledGame>, val saves: List<SaveSlot>)
+    class State(val installed: Map<String, InstalledGame>, val saves: List<SaveSlot>, val finished: Map<String, Instant>)
 
     private val file get() = File(Paths.appSupport, "library.json")
     private val backup get() = File(Paths.appSupport, "library.json.bak")
@@ -609,7 +781,9 @@ class LibraryStore {
         val installed = HashMap<String, InstalledGame>()
         o.optJSONObject("installed")?.let { i -> i.keys().forEach { k -> runCatching { installed[k] = InstalledGame.decode(i.getJSONObject(k)) } } }
         val saves = o.optJSONArray("saves")?.let { a -> (0 until a.length()).mapNotNull { runCatching { SaveSlot.decode(a.getJSONObject(it)) }.getOrNull() } } ?: emptyList()
-        return State(installed, saves)
+        // Library.finished: the playthrough that reached each game's ending, and when.
+        val finished = o.obj("finished")?.let { f -> f.keys().asSequence().mapNotNull { k -> f.dbl(k)?.let { k to Json.date(it) } }.toMap() } ?: emptyMap()
+        return State(installed, saves, finished)
     }
 
     fun load(): State? {
@@ -622,10 +796,11 @@ class LibraryStore {
         return runCatching { decode(backup.readText()) }.getOrNull()
     }
 
-    fun save(installed: Map<String, InstalledGame>, saves: List<SaveSlot>) {
+    fun save(installed: Map<String, InstalledGame>, saves: List<SaveSlot>, finished: Map<String, Instant>) {
         Paths.appSupport.mkdirs()
         val o = JSONObject().put("installed", JSONObject().apply { installed.forEach { (k, v) -> put(k, v.encode()) } })
             .put("saves", JSONArray().apply { saves.forEach { put(it.encode()) } })
+            .put("finished", JSONObject().apply { finished.forEach { (k, v) -> put(k, Json.seconds(v)) } })
         if (file.exists()) { backup.delete(); file.copyTo(backup) }
         Paths.writeAtomically(file, o.toString().toByteArray())
     }

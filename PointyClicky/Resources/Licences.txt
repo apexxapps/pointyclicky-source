@@ -6,7 +6,7 @@ PointyClicky is free software: you can redistribute it and/or modify it under th
 
 Source code. The complete source code of every version of PointyClicky is public at https://github.com/apexxapps/pointyclicky-source (each version is a tag), and pointyclicky.app/source/ links to it.
 
-PointyClicky is built on ScummVM and the software listed below. The games themselves are not part of PointyClicky and belong to their makers; Beneath a Steel Sky is included under Revolution Software's freeware licence and Flight of the Amazon Queen under its authors' freeware licence (each readme is on the game's page).
+PointyClicky is built on ScummVM and the software listed below. The games themselves are not part of PointyClicky and belong to their makers; Beneath a Steel Sky and Lure of the Temptress are included under Revolution Software's freeware licences and Flight of the Amazon Queen under its authors' freeware licence (each readme is on the game's page).
 
 ------------------------------------------------------------------------------
 

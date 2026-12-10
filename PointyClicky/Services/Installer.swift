@@ -52,16 +52,15 @@ enum Installer {
 
     // MARK: Free games, installed for you
 
-    /// The free games: Beneath a Steel Sky (Revolution's freeware release) and
+    /// The free games: Beneath a Steel Sky (Revolution's freeware release),
     /// Flight of the Amazon Queen (John Passfield and Steve Stamatiadis's
-    /// freeware talkie), readmes intact. Never downloaded without a tap (    /// 8 Nov 2026): a new player's Home offers a pick of one, and getting it
+    /// freeware talkie) and Lure of the Temptress (Revolution's freeware
+    /// release; held back 5 Dec 2026 until its walkthrough was done, back in
+    /// 1.6.0), readmes intact. Never downloaded without a tap (    /// 8 Nov 2026): a new player's Home offers a pick of one, and getting it
     /// shows the steps any game you bring goes through. Each stays free on
-    /// All games and on the Hall of Fame wall. Not in the app bundle, so the app stays small and a
-    /// game can be updated or withdrawn from the server. Lure of the Temptress
-    /// (Revolution's freeware release) is held back until its walkthrough is done
-    /// (5 Dec 2026: no new game without one): its details wait in
-    /// content/details-coming.json, its required files and readme in the app, ready for its release.
-    static let freeOffer = ["sky", "queen"]
+    /// All games (Steel Sky and Amazon Queen on the Hall of Fame wall too). Not in the app bundle, so the app stays small and a
+    /// game can be updated or withdrawn from the server.
+    static let freeOffer = ["sky", "queen", "lure"]
     private static let welcomeKey = "freePickDone"
 
     /// What a brand-new player's Home offers: the free games, until they've
@@ -69,7 +68,8 @@ enum Installer {
     @MainActor static func welcomeOffer(_ library: Library) -> [Game] {
         // Dev: `-welcome` shows the pick once per launch even with games in the library
         // (to try it on a used phone); after a pick or a no-thanks it behaves like the real thing.
-        let forced = DevArgs.has("-welcome") && !welcomeUsed
+        // `-welcome-pick <game>` keeps it, to show the pick coming in.
+        let forced = DevArgs.has("-welcome") && (!welcomeUsed || DevArgs.has("-welcome-pick"))
         guard forced || (!UserDefaults.standard.bool(forKey: welcomeKey) && library.games.isEmpty) else { return [] }
         return freeOffer.compactMap(Catalog.game)
     }
@@ -157,12 +157,6 @@ enum Installer {
         case failed(Error)
         /// It isn't, and the caller has its own word for why (GOG had no file we can open).
         case quiet
-    }
-
-    /// Words of a route's own, as an error for `finish`.
-    struct Said: LocalizedError {
-        let errorDescription: String?
-        init(_ text: String) { errorDescription = text }
     }
 
     /// A route has taken a game's install in hand (a download, a file that

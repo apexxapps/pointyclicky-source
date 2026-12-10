@@ -4,19 +4,23 @@ import SwiftUI
 
 /// One game: what it is, what to do next, and your saves.
 struct GameDetailView: View {
+    /// The way in for a player's own copy, wherever the page offers it.
+    private static let haveFiles = "I have the files"
     @Environment(\.theme) private var theme
     @Environment(Library.self) private var library
     let game: Game
     var play: (Game, Int?) -> Void      // the game and the save to load, nil for a fresh start
+    /// The iPad's panel beside the catalogue (BrowseSplit), rather than a screen of its own.
+    var panel = false
+    @Environment(\.layout) private var layout
+    @Environment(\.pushRoute) private var pushRoute
     /// The one dialog open over the page, if any: two can never be open at once.
-    private enum Dialog { case remove, reset, startAgain, bringBack, readme, gogGuide, whyBest, language }
+    private enum Dialog { case remove, reset, startAgain, bringBack, readme, gogGuide, whyBest, language, theEnd }
     @State private var dialog: Dialog?
     /// Where the player is with this game, worked out once per draw: not here
     /// (how to get it), here and not started, or in play (Library.started).
     /// A game coming in (Installs.stage) is any of them, with the bar for a button.
     private enum Phase { case notHere, here, inPlay }
-    @State private var showAllSaves = false
-    @State private var showEarlier = false
     @State private var picking = false
     /// The "Ready to play!" moment, shown once as an install lands while the page is open.
     @State private var ready = false
@@ -33,78 +37,20 @@ struct GameDetailView: View {
         let onDevice = phase != .notHere
         let comingIn = Installs.shared.stage[game.id] != nil
         ZStack {
-        ScrollView {
-            PixelVStack(alignment: .leading, spacing: Space.screen) {
-                PixelHStack(alignment: .top, spacing: Space.panel) {
-                    PixelImage(game.cover, scale: 1).pixelShadow(depth: 2).passTicket(game.id)
-                    PixelVStack(alignment: .leading, spacing: Space.tight) {
-                        PixelText(game.title.uppercased(), face: .display, color: theme.cream)
-                            .fixedSize(horizontal: false, vertical: true)
-                        PixelText("\(game.developer), \(String(game.year))", face: .small, color: theme.muted)
-                        PixelHStack(spacing: Space.tight) {
-                            if game.experimental { ExperimentalBadge() }
-                            if !game.hours.isEmpty { PixelBadge(text: game.hours, color: theme.raised, ink: theme.cream) }
-                            if onDevice {
-                                ForEach(library.features(of: game), id: \.self) { f in
-                                    PixelBadge(text: f.rawValue, color: theme.cyanDark, ink: theme.cream)
-                                }
-                            } else if game.hasVoice { PixelBadge(text: "Voice", color: theme.raised, ink: theme.cream) }
-                            // What PointyClicky brings: a Master Walkthrough behind the hint button
-                            // (with the game's Hint Pass held, the line under the box says so).
-                            if HintBook.exists(for: game.id) { PixelBadge(text: "Hints", color: theme.cyan) }
-                        }
-                        if onDevice {
-                            ProgressLine(game: game)
-                            PlayStats(game: game)
-                            UntrackedNote(game: game)
-                        }
-                    }
-                }
-                // The game's Hint Pass, held: the gold ticket (on the box too) and what it means.
-                if Plus.shared.holdsPass(game.id) { passHeld }
-                // The box's story until you start; then your own (Your last moment) takes
-                // its place (13 Nov 2026). Under the box, before the ways to get or play it.
-                if phase != .inPlay { story }
-                if comingIn {
-                    InstallBar(game: game)
-                } else if onDevice {
-                    playActions
-                } else {
-                    getActions
-                }
-                // A better copy than this one, by a route the player has (Upgrades): quiet, under the button.
-                if let offer = upgrade, !comingIn {
-                    UpgradeNotice(offer: offer, game: game, library: library, title: "A better copy is ready") {
-                        Task { await Upgrades.start(offer, for: game, in: library) }
-                    }
-                }
-                // What it's rated, and the player's own stars: any game, here or not (GameRatings).
-                GameRatings(game: game)
-                // Installed, a returning player wants to play (the earlier moments sit
-                // under Continue); the version notes are occasional reading, so they follow.
-                // Not installed, they follow the readme.
-                if onDevice { version(onDevice: true) }
-                // A freeware game's licence travels with it: its readme, readable here.
-                if readme != nil {
-                    PixelButton("Readme and licence", icon: "external", style: .ghost) { dialog = .readme }
-                }
-                if !onDevice { version(onDevice: false) }
-                if onDevice {
-                    // Two ways out, side by side: back to the start, or off the device.
-                    PixelHStack(spacing: Space.gap) {
-                        if phase == .inPlay {
-                            PixelButton("Reset progress", icon: "clock", style: .ghost, fullWidth: true) { dialog = .reset }
-                        }
-                        PixelButton("Remove game", icon: "trash", style: .ghost, fullWidth: true) { dialog = .remove }
-                    }
-                    if library.canUndoReset(game) {
-                        PixelButton("Bring back the saves you reset", icon: "clock", style: .ghost, fullWidth: true) { library.undoReset(game) }
-                    }
-                }
-                PixelSpacer(Space.screen)
+        scroller {
+            if layout != .compact {
+                // A big screen (docs/ipad/wireframes, frame 17): in the panel the ways to get the
+                // game sit one over the other; as their own screen (upright), side by side.
+                sections(phase: phase, onDevice: onDevice, comingIn: comingIn, wide: true)
+                    .pad(.horizontal, panel ? 0 : Space.screen)
+                    .pad(.vertical, panel ? 0 : Space.header)
+                    .pixels(maxWidth: panel ? nil : Wide.page)
+                    .frame(maxWidth: .infinity)
+            } else {
+                sections(phase: phase, onDevice: onDevice, comingIn: comingIn, wide: false)
+                    .pad(.horizontal, Space.screen)
+                    .pad(.top, Space.header)
             }
-            .pad(.horizontal, Space.screen)
-            .pad(.top, Space.header)
         }
         .task {
             await library.refreshSaves(only: game)       // a save copied in from Files or a computer shows up here, unplayed
@@ -141,7 +87,152 @@ struct GameDetailView: View {
                 Task { await Installer.importPicked(urls, into: library) }
             }
         }
-        if let dialog { overlay(dialog) }
+        // A big screen's readme opens over the game's page (the panel, or the page), never leaving it.
+        if readmeOver { readmePage }
+        // In the panel a dialog goes over the whole split, not squeezed into the panel (BrowseSplit).
+        else if let dialog, !panel { overlay(dialog) }
+        }
+        .preference(key: PanelDialogKey.self, value: panel && !readmeOver ? dialog.map { PanelDialog(view: AnyView(overlay($0))) } : nil)
+    }
+
+    /// The readme on a big screen, as a page over the game's (docs/STYLE.md, "Big screens"): in
+    /// the panel, the panel's own scroll; as a page, at a reading width from the left margin.
+    private var readmeOver: Bool { dialog == .readme && layout != .compact && readme != nil }
+
+    private var readmePage: some View {
+        let words = PixelVStack(alignment: .leading, spacing: Space.screen) {
+            BackLink(title: game.title) { dialog = nil }
+                .accessibilityLabel("Back to \(game.title)")
+            SectionHeader(title: "Readme")
+            PixelText(readme ?? "", face: .small, color: theme.cream)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        return Group {
+            if panel {
+                PanelScroll { words.frame(maxWidth: .infinity, alignment: .leading) }
+            } else {
+                ScrollView { words.standalonePage().pad(.horizontal, Space.screen).pad(.vertical, Space.header) }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(theme.ink)
+    }
+
+    /// The page's scroll: the iPhone's and the iPad's own screen scroll as a page; the iPad's
+    /// panel is as tall as what it holds (PanelScroll).
+    @ViewBuilder private func scroller<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        if panel {
+            // The main action never lost: scrolled out of sight, a copy waits at the panel's
+            // foot (the review, 7 Dec 2026): CONTINUE for a game here, the ways to get it else.
+            PanelScroll(footer: mainShown ? nil : AnyView(pinnedAction)) { content() }
+        } else {
+            // Dev `-panel-end`: the page opens scrolled to its foot too (for screenshots).
+            let page = content()
+            ScrollViewReader { proxy in
+                ScrollView { page.id(Self.page) }
+                    .task {
+                        guard DevArgs.has("-panel-end") else { return }
+                        try? await Task.sleep(for: .seconds(2))     // the page's saves and prices in
+                        proxy.scrollTo(Self.page, anchor: .bottom)
+                    }
+            }
+        }
+    }
+
+    private static let page = "page"
+
+    /// Whether the panel's main action (CONTINUE, or the ways to get the game) is in sight.
+    @State private var mainShown = true
+
+    @ViewBuilder private var pinnedAction: some View {
+        let onDevice = library.isOnDevice(game)
+        if Installs.shared.stage[game.id] == nil {
+            Group {
+                if onDevice { mainButton }
+                else { getActions(wide: true, sideBySide: true) }
+            }
+            .pad(.top, Wide.panelPad)
+            .background(theme.panel)
+            .background(alignment: .top) { PixelRule() }
+            .transition(.opacity)
+        }
+    }
+
+    /// A game's page, every screen: its sections, once, in one order (frames 17 and 21). The
+    /// top is the scene with the box over its foot, the title apart from its subtitle, the maker,
+    /// year and badges beside the box; then how far. `wide` (a big screen) is how they dress:
+    /// the spacing, the story's, What we add's and the buttons' (docs/STYLE.md, the named exceptions).
+    private func sections(phase: Phase, onDevice: Bool, comingIn: Bool, wide: Bool) -> some View {
+        PixelVStack(alignment: .leading, spacing: wide ? Wide.section : Space.screen) {
+            header(phase: phase, onDevice: onDevice)
+            // The game's Hint Pass, held: the gold ticket (on the box too) and what it means.
+            if Plus.shared.holdsPass(game.id) { passHeld }
+            // The box's story until you start; then your own (Your last moment) takes
+            // its place (13 Nov 2026). Under the box, before the ways to get or play it.
+            if phase != .inPlay { story(wide: wide) }
+            if comingIn {
+                InstallBar(game: game)
+            } else if onDevice {
+                playActions(wide: wide)
+            } else {
+                getActions(wide: wide, sideBySide: wide && !panel)
+                    .onScrollVisibilityChange(threshold: 0.3) { mainShown = $0 }
+            }
+            // A better copy than this one, by a route the player has (Upgrades): quiet, under the button.
+            if let offer = upgrade, !comingIn {
+                UpgradeNotice(offer: offer, game: game, library: library, title: "A better copy is ready") {
+                    Task { await Upgrades.start(offer, for: game, in: library) }
+                }
+            }
+            // What it's rated, and the player's own stars: any game, here or not (GameRatings).
+            GameRatings(game: game)
+            // Installed, a returning player wants to play (the earlier moments sit
+            // under Continue); the version notes are occasional reading, so they follow.
+            // Not installed, they follow the readme.
+            if onDevice { version(onDevice: true, wide: wide) }
+            // A freeware game's licence travels with it: its readme, readable here.
+            if readme != nil {
+                PixelButton("Readme and licence", icon: "external", style: .ghost) { dialog = .readme }
+            }
+            if !onDevice { version(onDevice: false, wide: wide) }
+            if onDevice { waysOut(phase) }
+            if !wide { PixelSpacer(Space.screen) }
+        }
+    }
+
+    /// The top of the page, the iPhone's and the iPad's alike (frames 17 and 21): DetailsHeader,
+    /// then, here, the progress bar and the play time.
+    private func header(phase: Phase, onDevice: Bool) -> some View {
+        PixelVStack(alignment: .leading, spacing: Space.header) {
+            DetailsHeader(game: game, inPlay: phase == .inPlay, page: !panel, openEnd: { dialog = .theEnd })
+            // Completed, and when first (THE END): over the progress, here or not.
+            if library.isCompleted(game) {
+                CompletedLine(game: game).pad(.top, Space.header)
+                    // Dev: `-end-card` opens the card the stamp opens (screenshots; DevArgs is empty in release).
+                    .onAppear { if DevArgs.has("-end-card") { dialog = .theEnd } }
+            }
+            if onDevice {
+                PixelVStack(alignment: .leading, spacing: Space.row) {
+                    ProgressLine(game: game, style: .bar)
+                    if phase == .inPlay { PlayStats(game: game, form: .sentence) }
+                    UntrackedNote(game: game)
+                }
+                .pad(.top, Space.header)
+            }
+        }
+    }
+
+    /// Two ways out, side by side, in the muted red of a door to something that can't be undone
+    /// (Setup's Start over's): back to the start, or off the device. Bringing the saves back is a ghost.
+    @ViewBuilder private func waysOut(_ phase: Phase) -> some View {
+        PixelHStack(spacing: Space.gap) {
+            if phase == .inPlay {
+                PixelButton("Reset progress", icon: "clock", style: .destructive, fullWidth: true) { dialog = .reset }
+            }
+            PixelButton("Remove game", icon: "trash", style: .destructive, fullWidth: true) { dialog = .remove }
+        }
+        if library.canUndoReset(game) {
+            PixelButton("Bring back the saves you reset", icon: "clock", style: .ghost, fullWidth: true) { library.undoReset(game) }
         }
     }
 
@@ -180,14 +271,10 @@ struct GameDetailView: View {
                     }
                 }
             }
+        case .theEnd:
+            TheEndCard(game: game, mode: .look, done: close)
         case .startAgain:
-            ConfirmDialog(title: "Start again?",
-                          message: library.savesInOwnMenu(game)
-                            ? "\(game.shortTitle) starts from the top. Every save you have is kept, in the game's own menu."
-                            : "\(game.shortTitle) starts from the top. Every save you have is kept, and where you are now stays here as a kept moment to come back to.",
-                          keep: "Not now", deed: "Start again", icon: "play",
-                          cancel: close,
-                          confirm: { close(); library.startNewGame(game); play(game, nil) })
+            StartAgainDialog(game: game, close: close, play: play)
         case .reset:
             ConfirmDialog(title: "Reset \(game.shortTitle)?",
                           message: "Every save goes and the game starts from the top next time. Changed your mind? You can bring them back for a week, until you save again.",
@@ -232,12 +319,13 @@ struct GameDetailView: View {
 
     /// Your version: which copy this is and what it lacks, the best version
     /// and where to get it, and what we add on top. Facts about versions, never a pitch.
-    @ViewBuilder private func version(onDevice: Bool) -> some View {
+    /// On an iPad (`wide`) what we add is a section of its own after it (the wireframe's).
+    @ViewBuilder private func version(onDevice: Bool, wide: Bool = false) -> some View {
         let copy = onDevice ? library.copy(of: game) : nil
         let edition = onDevice ? library.edition(of: game) : nil
         let showBest = !(edition?.best ?? false)
         let adds = game.adds(for: edition, onDevice: onDevice)
-        if copy != nil || (showBest && game.bestNote != nil) || !adds.isEmpty || oldSaves != nil || (onDevice && languageChoice) {
+        if copy != nil || (showBest && game.bestNote != nil) || (!wide && !adds.isEmpty) || oldSaves != nil || (onDevice && languageChoice) {
             PixelVStack(alignment: .leading, spacing: Space.header) {
                 SectionHeader(title: onDevice ? "Your version" : "Which version is best?")
                 PixelVStack(alignment: .leading, spacing: Space.row) {
@@ -246,7 +334,7 @@ struct GameDetailView: View {
                                         onWhy: game.why == nil ? nil : { dialog = .whyBest })
                     }
                     if showBest, let note = game.bestNote { BestVersionNote(text: note, lead: onDevice) }
-                    if !adds.isEmpty { WeAddNote(lines: adds) }
+                    if !wide, !adds.isEmpty { WeAddNote(lines: adds) }
                     if onDevice, languageChoice { LanguageButton(language: library.language(of: game)) { dialog = .language } }
                     if onDevice, let old = oldSaves {
                         PixelButton("Bring back your \(old.note.edition) saves", icon: "clock", style: .ghost, fullWidth: true) { dialog = .bringBack }
@@ -254,6 +342,7 @@ struct GameDetailView: View {
                 }
             }
         }
+        if wide, !adds.isEmpty { WeAddNote(lines: adds, section: true) }
     }
 
     /// Saves an upgrade moved aside, if any (OldSaves).
@@ -262,12 +351,14 @@ struct GameDetailView: View {
         return OldSaves.newestMoved(game)
     }
 
-    /// Here: Continue or Play, your last moment, the earlier ones, a new game.
-    private var playActions: some View {
-        PixelVStack(spacing: Space.row) {
+    /// Here: Continue or Play, your last moment, the earlier ones, a new game. On an iPad (`wide`)
+    /// the last moment shows its picture and when, Rewind its count, and Start a new game is raised.
+    private func playActions(wide: Bool = false) -> some View {
+        PixelVStack(spacing: wide ? Wide.cardGap : Space.row) {
             if ready { ReadyToPlay { ready = false } }
             let current = library.continueSave(for: game)
-            ContinueButton(game: game, play: play)
+            mainButton
+                .onScrollVisibilityChange(threshold: 0.3) { mainShown = $0 }
             // Where Continue picks up, joined to the button: the same moment, not
             // another save to choose (12 Nov 2026).
             // Only with something to say: a game we can't read yet has no story, and an empty card looks broken.
@@ -275,19 +366,25 @@ struct GameDetailView: View {
                 // Your last moment: where you are and what you'd done, for a player
                 // coming back after months (13 Nov 2026). The page's progress
                 // line above already says how far, so the card doesn't repeat it.
-                SaveCard(save: current, heading: "YOUR LAST MOMENT", showsPercent: false, showsWhen: false)
+                SaveCard(save: current, heading: "YOUR LAST MOMENT", picture: library.picture(of: current),
+                         showsPicture: true, showsPercent: false, showsWhen: true)
                     .pad(Space.row)
                     .pixelPanel(fill: theme.raised)
             }
             saves
-            if current != nil {
-                PixelButton("Start a new game", style: .ghost, fullWidth: true) { dialog = .startAgain }
+            if current != nil, !library.playthroughFinished(game) {
+                PixelButton("Start a new game", style: wide ? .secondary : .ghost, fullWidth: true) { dialog = .startAgain }
             }
         }
     }
 
+    /// Continue, or once this playthrough has reached its ending, Play again (THE END).
+    private var mainButton: some View { ContinueButton(game: game, play: play) { dialog = .startAgain } }
+
     /// Not here: the ways to get it (free, from a shop or GOG, the private collection, your own files).
-    @ViewBuilder private var getActions: some View {
+    /// On an iPad (`wide`) the two big buttons are the wireframe's plain words, Buy and I have
+    /// the files alike, side by side as their own screen; only a game's own buy note follows.
+    @ViewBuilder private func getActions(wide: Bool = false, sideBySide: Bool = false) -> some View {
         if game.isFree {
             PixelVStack(spacing: Space.tight) {
                 PixelButton("Free download", icon: "download", style: .download, fullWidth: true, big: true) {
@@ -296,10 +393,13 @@ struct GameDetailView: View {
                 SizeLine(bytes: game.downloadBytes(route: .free))
             }
         } else if case .shop(let store, _, _) = game.source {
-            PixelVStack(spacing: Space.row) {
+            let pair = wide && sideBySide && !gog.offersInstall(game)
+            PixelVStack(spacing: wide ? Wide.cardGap : Space.row) {
                 // Owned on a connected GOG account, with a file we can open: straight from the library
                 // (and never the shop's button for a game owned as another edition: GOGAccount.offersInstall).
-                if gog.offersInstall(game) {
+                if pair {
+                    PixelHStack(alignment: .top, spacing: Wide.cardGap) { buyButton(store, wide: true); filesButton(wide: true, big: true) }
+                } else if gog.offersInstall(game) {
                     PixelButton("Install from GOG", icon: "download", trailing: gogIsBest ? "star" : nil, style: .primary, fullWidth: true, big: true) {
                         Task { await gog.install(game, into: library) }
                     }
@@ -307,18 +407,20 @@ struct GameDetailView: View {
                     SizeLine(bytes: game.downloadBytes(route: .gog), words: .from("From your GOG library"))
                     if gog.languages(game).count > 1 { LanguageButton(language: gog.language(for: game)) { dialog = .language } }
                 } else {
-                    PixelButton("Buy from \(store)", icon: "external", trailing: store == "GOG" && gogIsBest ? "star" : nil, detail: prices.price(for: game), style: .primary, fullWidth: true, big: true) { dialog = .gogGuide }
+                    buyButton(store, wide: wide)
                 }
                 privateDownload
-                PixelButton("I have the files", icon: "folder", style: .secondary, fullWidth: true) { addFiles() }
-                PixelText(game.buyNote.isEmpty ? "Already own it? Bring \(store)'s installer for Mac, Windows or Linux, a zip, a disc image or your CD's files, and PointyClicky sets it up." : game.buyNote,
-                          face: .small, color: theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !pair { filesButton(wide: wide) }
+                if !wide || !game.buyNote.isEmpty {
+                    PixelText(game.buyNote.isEmpty ? "Already own it? Bring \(store)'s installer for Mac, Windows or Linux, a zip, a disc image or your CD's files, and PointyClicky sets it up." : game.buyNote,
+                              face: .small, color: theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         } else if case .unavailable = game.source {
             PixelVStack(spacing: Space.row) {
                 privateDownload
-                PixelButton("I have the files", icon: "folder", style: .primary, fullWidth: true, big: true) { addFiles() }
+                PixelButton(Self.haveFiles, icon: "folder", style: .primary, fullWidth: true, big: true) { addFiles() }
                 // The game list's buyNote says why, where the usual line would be wrong (Grim: only the Remastered is sold).
                 PixelText(!game.buyNote.isEmpty ? game.buyNote : "Not on sale anywhere at the moment, because the rights are in limbo. If you have the CD, bring its files and PointyClicky sets it up.",
                           face: .small, color: theme.muted)
@@ -330,24 +432,41 @@ struct GameDetailView: View {
     /// "I have the files": pick the zip or folder.
     private func addFiles() { picking = true }
 
+    /// Buy from the shop: on an iPad without the price (it's in the guide it opens), but with the
+    /// iPhone's external-link icon, so the action reads as leaving for the shop (the review, 7 Dec 2026).
+    private func buyButton(_ store: String, wide: Bool) -> some View {
+        PixelButton("Buy from \(store)", icon: "external", trailing: store == "GOG" && gogIsBest ? "star" : nil,
+                    detail: wide ? nil : prices.price(for: game), style: .primary, fullWidth: true, big: true) { dialog = .gogGuide }
+    }
+
+    /// Big beside Buy as its pair (the iPad's own screen); under it, the everyday size.
+    private func filesButton(wide: Bool, big: Bool = false) -> some View {
+        PixelButton(Self.haveFiles, icon: wide ? nil : "folder", style: .secondary, fullWidth: true, big: big) { addFiles() }
+    }
+
     /// What GOG sells is the best version: its button wears the star, so one tap
     /// is the way to the best (13 Nov 2026). In the language that would come
     /// (GOGAccount.language): GOG's German Fate of Atlantis has no voices, and no star.
     private var gogIsBest: Bool { game.versions?.gogBest(in: gog.language(for: game)) != nil }
 
     /// The blurb as the back of the box (13 Nov 2026): its own section,
-    /// a panel with the game's colour along the top, not a loose paragraph.
-    /// Under the box until you start playing; gone once you have (Your last moment
-    /// tells your story then).
-    private var story: some View {
-        PixelVStack(alignment: .leading, spacing: Space.header) {
+    /// a panel with the game's colour along the top, not a loose paragraph; on a big screen
+    /// (`wide`) the box's words under their heading, plainly. Under the box until you start
+    /// playing; gone once you have (Your last moment tells your story then).
+    private func story(wide: Bool) -> some View {
+        PixelVStack(alignment: .leading, spacing: wide ? Space.screen : Space.header) {
             SectionHeader(title: "The story")
-            PixelText(game.synopsis, color: theme.cream)
-                .fixedSize(horizontal: false, vertical: true)
-                .pad(Space.panel)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .pixelPanel(fill: theme.panel)
-                .overlay(alignment: .top) { PixelRule(game.accentColor).pad(.horizontal, Space.line) }
+            if wide {
+                PixelText(game.synopsis, color: theme.cream)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                PixelText(game.synopsis, color: theme.cream)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .pad(Space.panel)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .pixelPanel(fill: theme.panel)
+                    .overlay(alignment: .top) { PixelRule(game.accentColor).pad(.horizontal, Space.line) }
+            }
         }
     }
 
@@ -367,9 +486,9 @@ struct GameDetailView: View {
         }
     }
 
-    /// Earlier moments: one quiet Rewind link under your last moment; the save
-    /// cards only once it's opened, so the page reads as your story, not a
-    /// list of slots (13 Nov 2026). Loading one starts the game there.
+    /// Earlier moments: one Rewind link under your last moment, saying how many, that opens
+    /// them as their own page (RewindPage; docs/ipad/wireframes, frames 11, 12 and 21), so the
+    /// page reads as your story, not a list of slots (13 Nov 2026).
     private var saves: some View {
         let here = library.newestSlot(for: game)
         let slots = library.savesInOwnMenu(game) ? [] : library.moments(for: game).filter { $0.slot != here }
@@ -386,25 +505,8 @@ struct GameDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !library.savesInOwnMenu(game), !slots.isEmpty {
-                PixelButton(showEarlier ? "Hide" : "Rewind",
-                            icon: "clock", trailing: showEarlier ? nil : "chevron-right", style: .ghost, fullWidth: true) { showEarlier.toggle() }
-                if showEarlier {
-                    if Edition.mismatch(game) {
-                        PixelText("These saves were made with a different copy of the game, so some may not load.", face: .small, color: theme.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    // Each save as its moment in the story (SaveCard): how far, where, what you'd done.
-                    ForEach(showAllSaves ? slots : Array(slots.prefix(5))) { save in
-                        SaveCard(save: save, heading: SaveFiles.label(save.kind).uppercased(),
-                                 picture: library.picture(of: save),
-                                 showsPicture: true) { play(game, save.slot) }
-                        .pad(Space.row)
-                        .pixelPanel(fill: theme.panel)
-                    }
-                    if slots.count > 5 {
-                        PixelButton(showAllSaves ? "Show fewer" : "Show all \(slots.count) moments", style: .ghost, fullWidth: true) { showAllSaves.toggle() }
-                    }
-                }
+                PixelButton("Rewind · " + RewindPage.count(slots.count), icon: "clock", trailing: "chevron-right",
+                            style: .secondary, fullWidth: true) { pushRoute(.rewind(game.id)) }
             }
         }
     }

@@ -14,8 +14,17 @@ struct HUDButton: View {
     var label: String? = nil
     let tint: Color
     var active = false
+    /// Said out loud for an icon-only button.
+    var spoken: String? = nil
     let action: () -> Void
     @State private var pressed = false
+
+    /// A play button (PlayView.playButtons) worn as the phone's: its icon alone, lit as it says
+    /// (or `active`: the blinking bulb's beat), spoken as it says.
+    init(_ button: PlayButton, tint: Color, active: Bool? = nil) {
+        icon = button.icon; self.tint = tint; self.active = active ?? button.active
+        spoken = button.spoken ?? button.label; action = button.action
+    }
 
     var body: some View {
         Button(action: { Sfx.play(.tap); action() }) {
@@ -31,12 +40,8 @@ struct HUDButton: View {
             .contentShape(Rectangle().inset(by: -7))
         }
         .buttonStyle(PressTracking(pressed: $pressed))
-        .accessibilityLabel(label ?? Self.spoken[icon] ?? icon)
+        .accessibilityLabel(label ?? spoken ?? icon)
     }
-
-    /// What an icon-only HUD button is called out loud.
-    static let spoken = ["pause": "Pause", "bolt": "Quick actions", "close": "Close",
-                         "disk": "Quicksave", "folder": "Quickload", "skip": "Skip", "keys": "Type", "bulb": "Hint"]
 }
 
 /// A save's picture, 32×20 real pixels, or a glyph where there is none yet.
@@ -63,6 +68,6 @@ struct SaveThumb: View {
             }
         }
         .frame(width: size.width * px, height: size.height * px)
-        .overlay(Rectangle().stroke(theme.edgeDark, lineWidth: px))
+        .sceneEdge()
     }
 }

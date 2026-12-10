@@ -29,6 +29,10 @@ bool capture(PTScummProbe::State &out);
 /// and the game flags (b<n>, `GameFlags::query`, 1 or 0).
 bool rawFlags(std::vector<int> &vars, std::vector<unsigned char> &bits);
 
+/// A line is being said in Actor_Says, which takes McCoy away: exactly when the
+/// game's own Return skips it (docs/SKIPLINE.md).
+bool lineUp();
+
 }
 
 #endif

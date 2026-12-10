@@ -17,6 +17,8 @@ struct SaveStory: Codable, Hashable {
     var place: String? = nil         // where the player was, as the book (or the game) names it
     var line: String? = nil          // the latest done step's done_line, or "Latest: <its title>"
     var run: TimeInterval? = nil     // its playthrough's clock when it was made (Journal.run); nil: not known
+    var seam: Bool? = nil            // the place kept before a rewind (Journal.seam): Rewind's "Before you went back"
+    var ended: Bool? = nil           // its own journal is at or past THE END (Completion.reached): the game completed in hindsight
     // (Older caches carry `played`, the game's total: ignored.)
 
     /// "Part I: The Largo Embargo · Woodtick", whichever there is.
@@ -63,7 +65,13 @@ extension SaveStory {
     /// autosave, told from the live journal (the autosave is where play stopped).
     @MainActor
     static func of(_ gameID: String, slot: Int, isAutosave: Bool) -> SaveStory? {
-        if let j = Journal.load(game: gameID, slot: slot) { return of(gameID, journal: j) }
+        if let j = Journal.load(game: gameID, slot: slot) {
+            var story = of(gameID, journal: j)
+            story.seam = j.seam
+            // Only a save's own journal judges THE END (never the live one an autosave is told from).
+            if let book = HintBook.load(for: gameID), Completion.reached(j, book: book) { story.ended = true }
+            return story
+        }
         return isAutosave ? of(gameID, journal: Journal.load(game: gameID)) : nil
     }
 

@@ -4,10 +4,12 @@ import SwiftUI
 /// A save as a moment in the story (12 Nov 2026): every save, rewind
 /// point and Continue shows one.
 ///
-///     MONKEY ISLAND 2                        34% COMPLETE
+///     QUICKSAVE                              34% COMPLETE
 ///     Part I: The Largo Embargo · Woodtick
 ///     You've met Largo LaGrande and begun gathering what you need ...
-///     Saved 1d ago · 2h 14m into the game        REWIND TO HERE
+///     Saved 1d ago · 2h 14m into the game
+///
+/// Rewind to here is the board's, under the card (RewindBoard).
 ///
 /// The % is the walkthrough's steps done over the path's; the line is the
 /// latest done step's `done_line` (or "Latest: <its title>" from a book
@@ -17,10 +19,10 @@ import SwiftUI
 struct SaveCard: View {
     @Environment(\.theme) private var theme
     let save: SaveSlot
-    /// What heads it: the game's name where it is the subject (Rewind), or the
-    /// save's kind among a game's saves (its page).
+    /// What heads it: the save's kind (Rewind's card) or "YOUR LAST MOMENT" (a game's page).
     let heading: String
-    var headingIsGame = false
+    /// The kind in amber: the big screen's Rewind heads its card so (RewindBoard).
+    var headingAccent = false
     /// The scene, on the game's page (Rewind shows its strip of scenes above).
     var picture: UIImage? = nil
     var showsPicture = false
@@ -28,7 +30,6 @@ struct SaveCard: View {
     var showsPercent = true
     /// "Saved 1d ago · …" (off on the game page's last moment: LAST PLAYED is just above).
     var showsWhen = true
-    var action: (() -> Void)? = nil
 
     private var story: SaveStory? { save.story }
 
@@ -38,9 +39,7 @@ struct SaveCard: View {
                 if showsPicture { SaveThumb(image: picture, icon: SaveFiles.icon(save.kind)) }
                 PixelVStack(alignment: .leading, spacing: Space.tight) {
                     PixelHStack(alignment: .top, spacing: Space.gap) {
-                        PixelText(headingIsGame ? heading.uppercased() : heading,
-                                  face: headingIsGame ? .display : .small,
-                                  color: headingIsGame ? theme.cream : theme.muted)
+                        PixelText(heading, face: .small, color: headingAccent ? theme.amber : theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         // One measure everywhere (Format.percent): the save's own (weighted)
@@ -57,14 +56,9 @@ struct SaveCard: View {
             if let line = story?.line {
                 PixelText(line, color: theme.cream).fixedSize(horizontal: false, vertical: true)
             }
-            if showsWhen || action != nil { PixelHStack(spacing: Space.gap) {
-                if showsWhen { PixelText(SaveCard.when(save), face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true) }
-                Spacer()
-                if let action {
-                    PixelButton("Rewind to here", style: .secondary, action: action)
-                        .accessibilityLabel("Rewind to here, load this save")
-                }
-            } }
+            if showsWhen {
+                PixelText(SaveCard.when(save), face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

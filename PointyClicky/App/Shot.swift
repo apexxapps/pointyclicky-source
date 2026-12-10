@@ -21,8 +21,16 @@ import CoreGraphics
 ///   upgrade  Home: the better-copy notice over the card
 ///   nudge    Day of the Tentacle from its newest save, the hint sheet open
 ///            on the journal's kept nudge and hint
-///   free     Home on a first launch: the free games
+///   free     Home on a first launch: the free games, from the top
 ///   perfection, perfection-todo  Library › PERFECTION, earned and short of it
+///   library  Library with a game chosen: on a big screen on its side, its page
+///            in the panel beside the shelf (the iPad set)
+///   play     A game from its newest save, nothing open (the rig names it:
+///            `-play <id> -resume`): on a big screen the framed game, or upright
+///            the Adventure Deck under it
+///   rewind   Monkey Island 2's Rewind page from Library (its moments, the timeline)
+///   theend   Library's shelf with THE END stamped on finished games' boxes (the rig's
+///            `-choose <game>`: a finished game's page beside, on a big screen)
 enum Shot {
     /// The launch flags each shot stands for.
     nonisolated static func flags(_ shot: String) -> [String] {
@@ -35,7 +43,12 @@ enum Shot {
         case "nudge": ["-play", "tentacle", "-resume"]
         // Library › PERFECTION: earned (Monkey Island, Sam & Max, The Dig), and a to-do (Atlantis short of MT-32).
         case "perfection", "perfection-todo": ["-tab", "library", "-perfection"]
-        default: []                      // home, free: the app as it opens
+        // The big screens' sets (tools/appstore/shoot.py --device): the scenes' games.
+        case "library": ["-tab", "library", "-choose", "samnmax"]
+        case "rewind": ["-tab", "library", "-game", "monkey2", "-rewind-page"]
+        case "theend": ["-tab", "library"]
+        case "free": []                  // from the top: the foot left a cut-off card under the status bar
+        default: []                      // home, play: the app as it opens (play: the rig's -play)
         }
     }
 
@@ -46,8 +59,8 @@ enum Shot {
         return args[i + 1]
     }()
 
-    /// A shot taken in a game (PlayView+Shot): bridge and nudge.
-    nonisolated static var inGame: Bool { name == "bridge" || name == "nudge" }
+    /// A shot taken in a game (PlayView+Shot): bridge, nudge and play.
+    nonisolated static var inGame: Bool { name == "bridge" || name == "nudge" || name == "play" }
 
     /// Where a game's cursor rests in the bridge shot: the night sky by the lantern (game pixels).
     static let skyPoint = CGPoint(x: 112, y: 30)
@@ -57,7 +70,7 @@ enum Shot {
     static let gameSettle: Duration = .seconds(8)
 
     /// What the screens report as they get there.
-    enum Mark: String { case launched, server, upgrade, welcome, hints, cursor }
+    enum Mark: String { case launched, server, upgrade, welcome, hints, cursor, game }
 
     @MainActor private static var reached: Set<Mark> = []
     @MainActor private static var written = false
@@ -79,12 +92,13 @@ enum Shot {
 
     private static func needs(_ shot: String) -> Set<Mark> {
         switch shot {
-        case "home", "wall", "perfection", "perfection-todo": [.launched, .server]
+        case "home", "wall", "perfection", "perfection-todo", "library", "rewind", "theend": [.launched, .server]
         case "gog": [.launched]
         case "upgrade": [.launched, .server, .upgrade]
         case "free": [.launched, .welcome]
         case "nudge": [.hints]
         case "bridge": [.cursor]
+        case "play": [.game]
         default: [.launched]
         }
     }

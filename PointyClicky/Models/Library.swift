@@ -10,6 +10,14 @@ import UIKit
 final class Library {
     private(set) var owned: [String: InstalledGame] = [:]
     private(set) var saves: [SaveSlot] = []
+    /// Games completed, by `Game.id` (every edition shares it): the player's own records (Completion), kept apart
+    /// from the library so a game leaving the device keeps its stamp.
+    private(set) var completions: [String: Completion.Record] = Completion.Store.load()
+    /// A finish waiting for its celebration (TheEndCard, over the shelf once the play screen
+    /// has gone); nil once it has been seen.
+    private(set) var celebration: Completion.Finish?
+    /// The playthrough that last reached a game's ending, and when (playthroughFinished).
+    private(set) var finished: [String: Date] = [:]
 
     private let store = LibraryStore()
 
@@ -41,6 +49,7 @@ final class Library {
             // remembered from the old remove-and-keep days is let go.
             owned = state.installed.filter { $0.value.onDevice }
             saves = state.saves
+            finished = state.finished
         }
         rescan()
     }
@@ -124,8 +133,9 @@ final class Library {
     /// The game on the Continue card: the one you touched last.
     var nowPlaying: Game? { startedGames.first }
 
-    /// Every other game you've started, most recent first.
-    var inProgress: [Game] { Array(startedGames.dropFirst()) }
+    /// Every other game you've started, most recent first; not one whose playthrough has
+    /// reached its ending (THE END: it's done, not in play; its page says Play again).
+    var inProgress: [Game] { startedGames.dropFirst().filter { !playthroughFinished($0) } }
 
     func saves(for game: Game) -> [SaveSlot] {
         saves.filter { $0.gameID == game.id }.sorted { $0.date > $1.date }
@@ -139,6 +149,14 @@ final class Library {
     func continueSave(for game: Game) -> SaveSlot? { canContinue(game) ? latestSave(for: game) : nil }
     /// The slot of `continueSave`, for loading it.
     func newestSlot(for game: Game) -> Int? { continueSave(for: game)?.slot }
+
+    /// The picture of where a game is: the save Continue loads (`fromSave`: its verb bar is
+    /// left off, Game.room), else the game's own scene (Game.scene); nil with neither. Home's
+    /// hero and a game's details show it.
+    func scene(of game: Game) -> (picture: UIImage, fromSave: Bool)? {
+        if let saved = continueSave(for: game).flatMap(picture) { return (saved, true) }
+        return Feed.image(named: game.scene).map { ($0, false) }
+    }
 
     /// A save's picture, if it has one (SaveFiles.picture names the file).
     func picture(of save: SaveSlot) -> UIImage? {
@@ -195,6 +213,30 @@ final class Library {
         SaveFiles.freeSlot(notIn: Set(SaveFiles.files(for: game).keys).union(saves(for: game).map(\.slot)), gameID: game.id)
     }
 
+    /// A kept slot for a new kept moment (Save this moment, a seam, a kept copy): the lowest
+    /// free one; with none free, the oldest seam goes (copied to SaveHistory first: never
+    /// lost) and its slot is the one. Nil only when the player's own kept moments fill every
+    /// slot: those are never touched.
+    func makeKeptRoom(for game: Game) -> Int? {
+        if let free = freeKeptSlot(for: game) { return free }
+        retireSeams(of: game, leaving: seams(of: game).count - 1)
+        return freeKeptSlot(for: game)
+    }
+
+    /// Before a new seam: the newest `SaveFiles.seamsKept - 1` stay, so with it there are five.
+    func makeSeamRoom(for game: Game) { retireSeams(of: game, leaving: SaveFiles.seamsKept - 1) }
+
+    /// A game's seams, newest first.
+    private func seams(of game: Game) -> [SaveSlot] { saves(for: game).filter(\.isSeam) }
+
+    /// All but the newest `leaving` seams go, each copied to SaveHistory first (`remove`).
+    private func retireSeams(of game: Game, leaving: Int) {
+        for old in seams(of: game).dropFirst(max(0, leaving)) {
+            NSLog("saves: %@ seam in slot %d retired to History (the newest %d stay)", game.id, old.slot, SaveFiles.seamsKept)
+            remove(old, of: game)
+        }
+    }
+
     /// The picture's file name under Saves/, if the slot has one.
     private func pictureName(_ slot: Int, of game: Game) -> String? {
         FileManager.default.fileExists(atPath: SaveFiles.picture(slot: slot, game: game).path) ? SaveFiles.pictureName(slot: slot, gameID: game.id) : nil
@@ -202,7 +244,7 @@ final class Library {
 
     /// A save, its journal and its picture, moved to the lowest free kept slot.
     private func moveToKept(_ save: SaveSlot, of game: Game) -> Bool {
-        guard let to = freeKeptSlot(for: game), SaveFiles.carry(save.slot, to: to, of: game, copy: false) else { return false }
+        guard let to = makeKeptRoom(for: game), SaveFiles.carry(save.slot, to: to, of: game, copy: false) else { return false }
         if let i = saves.firstIndex(where: { $0.gameID == game.id && $0.slot == save.slot }) {
             let s = saves[i]
             saves[i] = SaveSlot(slot: to, gameID: s.gameID, description: s.description, date: s.date, playTime: s.playTime,
@@ -216,15 +258,111 @@ final class Library {
     private func remove(_ save: SaveSlot, of game: Game) {
         SaveHistory.keep(slot: save.slot, of: game)     // never just gone
         SaveFiles.remove(save.slot, of: game)
+        givenNames[game.id]?[save.slot] = nil           // a name given to what was here isn't the next save's
         saves.removeAll { $0.gameID == game.id && $0.slot == save.slot }
         persist()
     }
 
     /// Where you are in the game: the save Continue would load (the newest),
     /// else the live journal's last reading. Not the furthest save: loading
-    /// an older one takes you back.
+    /// an older one takes you back. 100% only while this playthrough has reached the
+    /// ending, 99% at most before (Completion.shown).
     func progress(for game: Game) -> Double {
-        latestSave(for: game)?.progress ?? owned[game.id]?.hintProgress ?? 0
+        Completion.shown(latestSave(for: game)?.progress ?? owned[game.id]?.hintProgress ?? 0, finished: playthroughFinished(game))
+    }
+
+    // MARK: Completion
+
+    /// When the game was first completed (Completion); nil if it never has been here.
+    func completedOn(_ game: Game) -> Date? { completions[game.id]?.first }
+    func isCompleted(_ game: Game) -> Bool { completions[game.id] != nil }
+
+    /// The current playthrough has reached the ending: 100% and a full bar, and the page's
+    /// way on is to play again. It stops being so once the player starts again, rewinds or
+    /// plays on from a save: any save newer than the ending whose journal isn't past it (an
+    /// autosave as the finale plays on is) is a playthrough going on.
+    func playthroughFinished(_ game: Game) -> Bool {
+        guard let at = finished[game.id] else { return false }
+        return !saves(for: game).contains { $0.date > at && $0.story?.ended != true }
+    }
+
+    /// The player reached THE END live (Completion: the book's end flag held in play):
+    /// completed from now on (the first date stays), and this playthrough is finished.
+    func markEnding(_ game: Game, at date: Date = .now) {
+        let again = completions[game.id] != nil
+        var record = completions[game.id] ?? Completion.Record(first: date, finishes: [])
+        record.finishes.append(date)
+        celebration = Completion.Finish(gameID: game.id, at: date, again: again)
+        completions[game.id] = record
+        Completion.Store.save(completions)
+        finished[game.id] = date
+        persist()
+        NSLog("completion: %@ completed (first %@, finish %d), this playthrough finished", game.id, "\(record.first)", record.finishes.count)
+    }
+
+    /// Completed in hindsight (Completion): a save whose own journal is at or past THE END
+    /// (`SaveStory.ended`) stamps its game with that save's date, the earliest such save's if
+    /// several, shown with that save's own run time (0, no time on the card, when it has none); no celebration. Each
+    /// launch and each book that arrives runs it (rescore), so it changes nothing the second time:
+    /// a game already completed only has its first date moved back. The playthrough is finished
+    /// whenever the live journal, the current playthrough's, is past THE END and nothing says so
+    /// yet (a first stamp here, or a reset taken back): as of its latest such save
+    /// (playthroughFinished). After Start again the live journal is a new one, so never then.
+    private func endingsInHindsight() {
+        for (id, list) in Dictionary(grouping: saves.filter { $0.story?.ended == true }, by: \.gameID) {
+            guard let game = Catalog.game(id), let first = list.min(by: { $0.date < $1.date }), let latest = list.map(\.date).max() else { continue }
+            let earliest = first.date
+            if var record = completions[game.id] {
+                if earliest < record.first {
+                    record.first = earliest
+                    if !record.finishes.contains(earliest) { record.finishes.append(earliest); record.finishes.sort() }
+                    completions[game.id] = record
+                    Completion.Store.save(completions)
+                    NSLog("completion: %@ first completed earlier, by a save of %@", game.id, "\(earliest)")
+                }
+            } else {
+                completions[game.id] = Completion.Record(first: earliest, finishes: [earliest], played: first.playTime)
+                Completion.Store.save(completions)
+                NSLog("completion: %@ completed in hindsight (a save of %@ is past THE END)", game.id, "\(earliest)")
+            }
+            if finished[game.id] == nil, Journal.load(game: id).ended == true {
+                finished[game.id] = latest
+                persist()
+            }
+        }
+    }
+
+    /// The celebration has been seen: the play time it showed is kept with the first finish.
+    func celebrated() {
+        guard let c = celebration else { return }
+        celebration = nil
+        if var r = completions[c.gameID], r.played == nil {
+            r.played = owned[c.gameID]?.totalPlayTime
+            completions[c.gameID] = r
+            Completion.Store.save(completions)
+        }
+    }
+
+    /// The finishes so far (the first and every one), for the card the stamp opens.
+    func completion(of game: Game) -> Completion.Record? { completions[game.id] }
+
+    #if DEBUG
+    /// Debug only (`-completed`/`-uncompleted`): the stamp set or taken away, for screenshots.
+    func setCompleted(_ game: Game, _ on: Bool, celebrate: Bool = true) {
+        if on { markEnding(game); if !celebrate { celebrated() }; return }
+        completions[game.id] = nil; Completion.Store.save(completions)
+        finished[game.id] = nil; persist()
+    }
+    #endif
+
+    /// The game began a new playthrough by itself after THE END (HintMatcher.EndEvent.newPlaythrough).
+    func newPlaythrough(_ game: Game) { playthroughGoesOn(game) }
+
+    /// A new playthrough (a new game, a rewind, a reset): the old one's ending is behind it.
+    private func playthroughGoesOn(_ game: Game) {
+        guard finished[game.id] != nil else { return }
+        finished[game.id] = nil
+        persist()
     }
 
     /// `progress(for:)` as the whole percentage every screen shows (Format.percent).
@@ -400,8 +538,8 @@ final class Library {
 
     /// A save was written to `slot`: the live journal is copied beside it,
     /// with its run clock at that moment (`run`).
-    func journalSaved(_ game: Game, slot: Int, run: TimeInterval?) {
-        Journal.snapshot(game: game.id, slot: slot, run: run)
+    func journalSaved(_ game: Game, slot: Int, run: TimeInterval?, seam: Bool = false) {
+        Journal.snapshot(game: game.id, slot: slot, run: run, seam: seam)
         Edition.stamp(game)
         Task { @MainActor in CloudSaves.shared.sync(self, only: game) }
     }
@@ -430,6 +568,7 @@ final class Library {
         }
         sizeCache[game.id] = nil; featureCache[game.id] = nil
         saves.removeAll { $0.gameID == game.id }
+        finished[game.id] = nil                 // the player's completion (Completion) stays
         if var entry = owned[game.id] {
             entry.lastPlayed = nil; entry.totalPlayTime = 0; entry.hintProgress = 0
             owned[game.id] = entry
@@ -437,13 +576,39 @@ final class Library {
         persist()
     }
 
-    /// Copies a save (with its journal and picture) into the lowest free
-    /// kept-moment slot, so it can't be written over. Returns the slot, or nil if there's no room.
+    /// Copies a save (with its journal and picture) into a kept-moment slot (makeKeptRoom),
+    /// so it can't be written over. Returns the slot, or nil if there's no room.
     @discardableResult
     func keepCopy(of slot: Int, for game: Game) -> Int? {
-        guard let free = freeKeptSlot(for: game), SaveFiles.carry(slot, to: free, of: game, copy: true) else { return nil }
+        guard let free = makeKeptRoom(for: game), SaveFiles.carry(slot, to: free, of: game, copy: true) else { return nil }
         Task { await refreshSaves() }
         return free
+    }
+
+    /// What keeping the place Continue would load came to.
+    enum Kept: Equatable {
+        /// Copied into this kept slot.
+        case kept(slot: Int)
+        /// Nothing to keep: no save, the newest is a kept moment, or it is kept already.
+        case nothing
+        /// The player's own kept moments fill every kept slot.
+        case noRoom
+        /// There was room, but the copy failed.
+        case failed
+    }
+
+    /// "Start a new game" and a rewind from a game's page share this: the save Continue would
+    /// load, copied into a kept slot (marked as the seam for a rewind), unless it is a kept
+    /// moment already or this very save was kept as one before (pressed twice without playing).
+    private func keepNewest(_ game: Game, seam: Bool) -> Kept {
+        guard !savesInOwnMenu(game), let newest = latestSave(for: game), newest.kind != .kept else { return .nothing }
+        if saves(for: game).contains(where: { $0.kind == .kept && (!seam || $0.isSeam) && $0.date == newest.date }) { return .nothing }
+        if seam { makeSeamRoom(for: game) }
+        guard makeKeptRoom(for: game) != nil else { return .noRoom }
+        guard let slot = keepCopy(of: newest.slot, for: game) else { return .failed }
+        if seam { Journal.markSeam(game: game.id, slot: slot) }
+        NSLog("saves: %@ %@; the place you were (slot %d) kept in slot %d", game.id, seam ? "rewind" : "new game", newest.slot, slot)
+        return .kept(slot: slot)
     }
 
     /// "Start a new game" (the game page, confirmed): nothing of the old run
@@ -453,15 +618,17 @@ final class Library {
     /// rotation one slot at a time, and each one written over is copied to
     /// SaveHistory first; so is the live journal, before the new game's blank
     /// one replaces it (Recorder). Kept moments are never touched.
-    /// Returns the kept slot, or nil when nothing needed keeping.
     @discardableResult
-    func startNewGame(_ game: Game) -> Int? {
-        guard !savesInOwnMenu(game), let newest = latestSave(for: game), newest.kind != .kept else { return nil }
-        // Pressed twice without playing: the place is already kept.
-        if saves(for: game).contains(where: { $0.kind == .kept && $0.date == newest.date }) { return nil }
-        let slot = keepCopy(of: newest.slot, for: game)
-        NSLog("saves: %@ new game; the place you were (slot %d) kept in slot %d", game.id, newest.slot, slot ?? -1)
-        return slot
+    func startNewGame(_ game: Game) -> Kept { playthroughGoesOn(game); return keepNewest(game, seam: false) }
+
+    /// Before a rewind from a game's page (the game not running): the place Continue would
+    /// load is copied into a kept slot as the seam ("Before you went back"), so the rewind can
+    /// be taken back. Rewind only on `.kept` or `.nothing`.
+    /// In play the place is saved instead (PlaySession.keepPlace).
+    func keepPlace(_ game: Game) -> Kept {
+        let kept = keepNewest(game, seam: true)
+        switch kept { case .kept, .nothing: playthroughGoesOn(game); default: break }    // the rewind goes ahead
+        return kept
     }
 
     /// A reset can be taken back within the week, as long as no new save has been made since.
@@ -580,6 +747,7 @@ final class Library {
             saves[i].progress = p; changed = true
         }
         if changed { persist() }
+        endingsInHindsight()
     }
 
     /// Mirrors the engine's own save slots so the library can show them with
@@ -636,6 +804,7 @@ final class Library {
     @MainActor private func wipeEverything() {
         owned = [:]
         saves = []
+        completions = [:]; finished = [:]     // completions.json goes with the rest of appSupport
         sizeCache = [:]; featureCache = [:]
         let fm = FileManager.default
         // Documents too, as a fresh install has it (empty: a release build keeps nothing there).
@@ -670,16 +839,17 @@ final class Library {
     // MARK: Persistence
 
     private func persist() {
-        store.save(.init(installed: owned, saves: saves))
+        store.save(.init(installed: owned, saves: saves, finished: finished))
     }
 }
 
 struct LibraryState: Codable {
     var installed: [String: InstalledGame]
     var saves: [SaveSlot]
+    var finished: [String: Date] = [:]      // Library.finished
 
-    init(installed: [String: InstalledGame], saves: [SaveSlot]) {
-        self.installed = installed; self.saves = saves
+    init(installed: [String: InstalledGame], saves: [SaveSlot], finished: [String: Date] = [:]) {
+        self.installed = installed; self.saves = saves; self.finished = finished
     }
 
     /// Entry by entry: one entry that won't read (a field from a newer
@@ -688,6 +858,7 @@ struct LibraryState: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         installed = (try? c.decode([String: Lenient<InstalledGame>].self, forKey: .installed))?.compactMapValues(\.value) ?? [:]
         saves = (try? c.decode([Lenient<SaveSlot>].self, forKey: .saves))?.compactMap(\.value) ?? []
+        finished = (try? c.decode([String: Date].self, forKey: .finished)) ?? [:]
     }
 
     private struct Lenient<T: Decodable>: Decodable {

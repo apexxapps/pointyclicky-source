@@ -36,9 +36,15 @@ data class Journal(
     val lost: Set<String> = emptySet(),                 // steps no longer possible in this playthrough
     val passed: Set<String> = emptySet(),               // steps of chapters that are over, not seen done
     val latest: String? = null,                         // the step the Book saw finished last
+    val ended: Boolean? = null,                         // this playthrough reached THE END: the book's end flag held (Completion); travels with each save
     /** This playthrough's clock: time played since the journal started fresh. Nil when it isn't
      *  known. Never the game's total. */
     val run: Double? = null,
+    /** A save's copy only: this save is the place the player was when they rewound ("Before you
+     *  went back", Rewind's seam). Set by `snapshot` and `markSeam`, never read from the live
+     *  journal (a load copies a save's journal in; the next snapshot says again whether its save
+     *  is a seam). */
+    val seam: Boolean? = null,
 ) {
     data class Tried(val room: Int, val sentence: String)
 
@@ -97,7 +103,9 @@ data class Journal(
         put("forks", JSONObject().apply { forks.forEach { (k, f) -> put(k, JSONObject().apply { f.branch?.let { b -> put("branch", b) }; put("locked", f.locked) }) } })
         put("facts", Json.obj(facts)); put("lost", Json.array(lost)); put("passed", Json.array(passed))
         latest?.let { put("latest", it) }
+        ended?.let { put("ended", it) }
         run?.let { put("run", it) }
+        seam?.let { put("seam", it) }
     }
 
     /** Written atomically; a game the catalogue doesn't know keeps nothing. */
@@ -141,7 +149,7 @@ data class Journal(
                 tried = Json.objects(o.arr("tried")).map { Tried(it.optInt("room"), it.optString("sentence")) },
                 lines = Json.strings(o.arr("lines")), told = told, path = o.str("path"), forks = forks, facts = facts,
                 lost = Json.strings(o.arr("lost")).toSet(), passed = Json.strings(o.arr("passed")).toSet(),
-                latest = o.str("latest"), run = o.dbl("run"),
+                latest = o.str("latest"), ended = o.bool("ended"), run = o.dbl("run"), seam = o.bool("seam"),
             )
         }
 
@@ -160,9 +168,16 @@ data class Journal(
         /** Journals follow saves (decided 4 Nov 2026): saving to a slot copies the live journal
          *  beside it, stamped with its run clock at that moment; loading a slot brings that copy
          *  back. The one writer of a save's journal; SaveStory is its one reader. */
-        fun snapshot(game: String, slot: Int, run: Double?) {
+        fun snapshot(game: String, slot: Int, run: Double?, seam: Boolean = false) {
             val to = file(game, slot) ?: return
-            Paths.writeAtomically(to, load(game).copy(run = run).encode().toString().toByteArray())
+            Paths.writeAtomically(to, load(game).copy(run = run, seam = if (seam) true else null).encode().toString().toByteArray())
+        }
+
+        /** A save copied into a kept slot as Rewind's seam (Library.keepPlace): its journal says so
+         *  (one made if the save came without one). */
+        fun markSeam(game: String, slot: Int) {
+            val to = file(game, slot) ?: return
+            Paths.writeAtomically(to, (load(game, slot) ?: Journal()).copy(seam = true).encode().toString().toByteArray())
         }
 
         fun restore(game: String, slot: Int): Boolean {

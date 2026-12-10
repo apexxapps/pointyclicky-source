@@ -147,12 +147,29 @@ struct GOGSignInPage: UIViewControllerRepresentable {
                 // The app is dark by its Info.plist, so no trait says what the system
                 // is set to. GOG's page is always light: the bar matches the page.
                 nav.overrideUserInterfaceStyle = .light
+                // A big screen: the bar round GOG's page is ours, so it is the app's dark (the studio's                // review, 9 Dec 2026); GOG's page itself stays as GOG draws it. The phone's as ever.
+                if PixelScale.isBig(view.window?.bounds.size ?? .zero) { Self.darken(nav) }
                 present(nav, animated: true)
                 shown = nav
             } else if !wanted, let page = shown {
                 page.dismiss(animated: true)
                 shown = nil
             }
+        }
+
+        /// The bar in the app's dark, its words and Cancel cream, the status bar light on it.
+        private static func darken(_ nav: UINavigationController) {
+            let bar = UINavigationBarAppearance()
+            bar.configureWithOpaqueBackground()
+            bar.backgroundColor = UIColor(Palette.ink)
+            bar.shadowColor = UIColor(Palette.edgeLight)
+            bar.titleTextAttributes = [.foregroundColor: UIColor(Palette.cream)]
+            nav.navigationBar.standardAppearance = bar
+            nav.navigationBar.scrollEdgeAppearance = bar
+            nav.navigationBar.compactAppearance = bar
+            nav.navigationBar.tintColor = UIColor(Palette.amber)
+            nav.navigationBar.overrideUserInterfaceStyle = .dark
+            nav.navigationBar.barStyle = .black
         }
 
         /// The page has closed itself (see GOGSignInController.finish).

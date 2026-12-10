@@ -34,10 +34,15 @@ class HintBook(
      *  told, in every language (HintMatcher.carries; docs/HINTS.md). A book without it reads
      *  names only. */
     val items: Map<String, List<Int>>,
+    /** (v2, read from 1.6.0) THE END (Completion): the state that exists only once the game's
+     *  finale has played, on the walkthrough's last moment. Shipped only once a runthrough has
+     *  played through it from a new game (books.py); null before, and the game is never stamped. */
+    val end: End? = null,
     val chapters: List<Chapter>,
     val steps: List<Step>,
 ) {
     data class Chapter(val id: String, val title: String, val weight: Double)
+    data class End(val `when`: Condition)
 
     data class Fork(
         val id: String, val title: String, val decidedBy: String?, val lockedWhen: Condition?,
@@ -162,6 +167,7 @@ class HintBook(
                 forks = forks,
                 facts = Json.objects(o.arr("facts")).map { Fact(req(it, "id"), it.str("title"), Condition.of(it.obj("when"))) },
                 items = HashMap<String, List<Int>>().also { m -> o.obj("items")?.let { i -> i.keys().forEach { k -> m.putIfAbsent(k.lowercase(), numbers(i.opt(k))) } } },
+                end = o.obj("end")?.let { Condition.of(it.obj("when")) }?.takeIf { !it.isEmpty }?.let(::End),
                 chapters = chapters, steps = steps,
             )
         }

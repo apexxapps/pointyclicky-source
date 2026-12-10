@@ -47,10 +47,28 @@ struct PixelTabBar: View {
         .overlay(alignment: .top) { Rectangle().fill(theme.edgeLight).frame(height: px) }
     }
 
-    /// The glass corner radius, looked up by screen size (Apple publishes no
-    /// API for it). Square screens (home-button phones) get none.
-    private var screenRadius: CGFloat { Self.glassRadius(for: UIScreen.main.bounds.size) }
+    /// The glass's corner radius at the bottom-left or bottom-right: on iOS 26 and later UIKit's
+    /// own, through its public container-concentric corners (ScreenCorner), which answers for the
+    /// window; before that, or until it is known, looked up by the window's size, and square for a
+    /// window that isn't the whole screen (Slide Over, a third of Split View on iPadOS 18 to 25).
+    /// A square screen (home-button phones), or a square side, gets none: the small stepped corner.
+    private func screenRadius(right: Bool) -> CGFloat {
+        let corner = ScreenCorner.shared, size = corner.window ?? UIScreen.main.bounds.size
+        let r = Self.overridden(size, right: right) ?? corner.radius ?? (corner.wholeScreen ? Self.glassRadius(for: size) : 0)
+        return r < ScreenCorner.square ? 0 : r
+    }
 
+    /// Screens whose corners aren't all alike: the closed iPhone Duo's cover, square on its hinge
+    /// side and round on its outer side (`PixelScale.duoCoverCorner`, beside its size; Simon
+    /// spotted the right side should curve, 9 Dec 2026).
+    static func overridden(_ size: CGSize, right: Bool) -> CGFloat? {
+        let cover = PixelScale.duoCover
+        let isCover = (Int(min(size.width, size.height)), Int(max(size.width, size.height))) == (Int(cover.width), Int(cover.height))
+        guard isCover else { return nil }
+        return right ? PixelScale.duoCoverCorner.outer : PixelScale.duoCoverCorner.hinge
+    }
+
+    /// The fallback (iOS 18 to 25): Apple's corner by screen size, in points.
     static func glassRadius(for size: CGSize) -> CGFloat {
         let w = Int(min(size.width, size.height)), h = Int(max(size.width, size.height))
         switch (w, h) {
@@ -69,14 +87,15 @@ struct PixelTabBar: View {
     private var inset: CGFloat { px * Space.header }
     /// The glass's corner moved in by the margin; a home-button phone's square
     /// screen gets the small stepped corner it always had.
-    private var glass: GlassCorner {
-        screenRadius > 0 ? .traced(radius: screenRadius, margin: inset) : .circle(radius: px * Space.header)
+    private func glass(right: Bool) -> GlassCorner {
+        let r = screenRadius(right: right)
+        return r > 0 ? .traced(radius: r, margin: inset) : .circle(radius: px * Space.header)
     }
 
     private func verb(_ tab: AppTab) -> some View {
         let active = tab == selection
         let corner: VerbShape.Corner = tab == .home ? .bottomLeft : tab == .add ? .bottomRight : .none
-        let shape = VerbShape(corner: corner, glass: glass, step: px * Space.tight, notch: px)
+        let shape = VerbShape(corner: corner, glass: glass(right: corner == .bottomRight), step: px * Space.tight, notch: px)
         return Button {
             if !active { Sfx.play(.tap); selection = tab }
         } label: {
@@ -84,12 +103,7 @@ struct PixelTabBar: View {
                 // While games come in, the Library's shelf is a download arrow filling
                 // with all of them together (Installs.total; 14 Nov 2026). Never
                 // a pulse, and the tab is never switched for you when one lands.
-                if tab == .library, let total = Installs.shared.total {
-                    FillingIcon(fill: total)
-                        .accessibilityLabel("Library, games coming in, \(Int(total * 100))%")
-                } else {
-                    PixelIcon(tab.icon, color: active ? theme.amber : theme.dim)
-                }
+                TabIcon(tab: tab, active: active)
                 PixelText(tab.title.uppercased(), face: .small, color: active ? theme.amber : theme.muted)
             }
             .frame(maxWidth: .infinity)
@@ -97,12 +111,45 @@ struct PixelTabBar: View {
             // sits the same distance from the bottom as from the side; the
             // label sits in the middle of the whole box.
             .padding(.vertical, px * Space.header + max(0, bottomInset - inset) / 2)
-            .background(shape.fill(active ? theme.raised : theme.panel))
-            // The bevel: a light line along the top, the dark outline round the shape.
-            .overlay(alignment: .top) { Rectangle().fill(active ? theme.edgeLight : theme.raised).frame(height: px).padding(.horizontal, px) }
-            .overlay(shape.stroke(theme.edgeDark, lineWidth: px))
+            .tabBox(shape, active: active)
         }
         .sensoryFeedback(.selection, trigger: selection)
+    }
+}
+
+/// A tab's box: raised when it's the one showing, a light line along its top
+/// (the bevel), the dark outline round its shape. The iPhone's tab bar and the
+/// wide layout's header (WideHeader, square: no curves) both wear it.
+private struct TabBox<S: Shape>: ViewModifier {
+    @Environment(\.px) private var px
+    @Environment(\.theme) private var theme
+    let shape: S
+    let active: Bool
+    func body(content: Content) -> some View {
+        content
+            .background(shape.fill(active ? theme.raised : theme.panel))
+            .overlay(alignment: .top) { Rectangle().fill(active ? theme.edgeLight : theme.raised).frame(height: px).padding(.horizontal, px) }
+            .overlay(shape.stroke(theme.edgeDark, lineWidth: px))
+    }
+}
+
+extension View {
+    func tabBox<S: Shape>(_ shape: S, active: Bool) -> some View { modifier(TabBox(shape: shape, active: active)) }
+}
+
+/// The tab's icon: the Library's fills with games coming in (FillingIcon), the
+/// others are their own, amber when showing. Shared by the tab bar and WideHeader.
+struct TabIcon: View {
+    @Environment(\.theme) private var theme
+    let tab: AppTab
+    let active: Bool
+    var body: some View {
+        if tab == .library, let total = Installs.shared.total {
+            FillingIcon(fill: total)
+                .accessibilityLabel("Library, games coming in, \(Int(total * 100))%")
+        } else {
+            PixelIcon(tab.icon, color: active ? theme.amber : theme.dim)
+        }
     }
 }
 
@@ -193,6 +240,50 @@ struct GlassCorner {
             let a = local[i], b = local[(i + 1) % n]
             return near(a) && near(b) ? Segment(a: a, b: b) : nil
         })
+    }
+}
+
+/// The screen's corner radius, from UIKit's public API (iOS 26: `UICornerConfiguration`'s
+/// container-concentric radius, resolved by `effectiveRadius(corner:)` for a view filling the
+/// window, which is the display's own corner). Never the private `_displayCornerRadius` (taken
+/// out 4 Nov 2026: an App Review risk). Nil before iOS 26 or before the probe has a window: the
+/// tab bar then uses its size table (PixelTabBar.glassRadius).
+@MainActor @Observable final class ScreenCorner {
+    static let shared = ScreenCorner()
+    var radius: CGFloat?
+    /// The window's size, and whether it fills its screen (on any iOS: the fallback's question).
+    var window: CGSize?
+    var wholeScreen = true
+    /// Under this many points a corner counts as square (the closed Duo's ~5 pt): the small stepped corner.
+    static let square: CGFloat = 12
+}
+
+/// Fills the window (RootView's background, outside the safe area) and tells ScreenCorner the
+/// window's size, whether it fills the screen, and the radius UIKit resolves for a view
+/// concentric with the screen.
+struct ScreenCornerProbe: UIViewRepresentable {
+    func makeUIView(context: Context) -> ProbeView { ProbeView() }
+    func updateUIView(_ view: ProbeView, context: Context) {}
+
+    final class ProbeView: UIView {
+        override func didMoveToWindow() { super.didMoveToWindow(); setNeedsLayout() }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if let window, window.bounds.width > 0 {
+                let w = window.bounds.size, s = window.windowScene?.screen.bounds.size ?? w
+                let whole = Set([w.width, w.height]) == Set([s.width, s.height])
+                if ScreenCorner.shared.window != w { ScreenCorner.shared.window = w }
+                if ScreenCorner.shared.wholeScreen != whole { ScreenCorner.shared.wholeScreen = whole }
+            }
+            guard #available(iOS 26.0, *), window != nil, bounds.width > 0 else { return }
+            cornerConfiguration = .uniformCorners(radius: .containerConcentric())
+            let r = effectiveRadius(corner: .bottomLeft)
+            if ScreenCorner.shared.radius != r {
+                ScreenCorner.shared.radius = r
+                NSLog("glass: the screen's corner %.2f pt (UIKit, concentric); the table's %.2f", r,
+                      PixelTabBar.glassRadius(for: UIScreen.main.bounds.size))
+            }
+        }
     }
 }
 

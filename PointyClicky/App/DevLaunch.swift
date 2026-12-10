@@ -169,10 +169,25 @@ enum DevLaunch {
         if let g = DevArgs.value("-undo-reset").flatMap(Catalog.game) { library.undoReset(g) }
         // `-fresh-install` presses Setup's Reset to a fresh install.
         if DevArgs.has("-fresh-install") { Task { await library.resetToFreshInstall() } }
+        // `-completed <game>` / `-uncompleted <game>`: the completed stamp (Completion) set, with this
+        // playthrough finished and its celebration (TheEndCard) up, or taken away, for screenshots;
+        // `-completed-still <game>`: set without the celebration. Each a finish: twice is "Finished again".
+        if let g = DevArgs.value("-completed").flatMap(Catalog.game) { library.setCompleted(g, true) }
+        if let g = DevArgs.value("-completed-still").flatMap(Catalog.game) { library.setCompleted(g, true, celebrate: false) }
+        if let g = DevArgs.value("-uncompleted").flatMap(Catalog.game) { library.setCompleted(g, false) }
         // `-new-game <game>` presses the page's Start a new game and its confirm.
         if let g = DevArgs.value("-new-game").flatMap(Catalog.game) { library.startNewGame(g); jump.play = (g, false) }
+        // `-page-keep <game>`: what a rewind from the game's page does first (Library.keepPlace: the
+        // seam kept as a copy), without the rewind; the answer in Documents/page-keep.txt.
+        if let g = DevArgs.value("-page-keep").flatMap(Catalog.game) {
+            let kept = library.keepPlace(g)
+            try? "\(kept)".write(to: Paths.documents.appendingPathComponent("page-keep.txt"), atomically: true, encoding: .utf8)
+        }
         // `-download <game>` presses a free game's Free download.
         if let g = DevArgs.value("-download").flatMap(Catalog.game) { Task { await Installer.download(g, into: library) } }
+        // `-coming <game>`: that game shown coming in, its bar held at 42% (nothing downloads), for a game
+        // its page can't show coming in otherwise (one already here, or not free).
+        if let g = DevArgs.value("-coming").flatMap(Catalog.game) { Installs.shared.stage[g.id] = .downloading(0.42) }
         // `-dl-test <url>`: the Downloader against the local test server (DownloadTest, docs/DOWNLOADS.md).
         if let u = DevArgs.value("-dl-test").flatMap(URL.init(string:)) { DownloadTest.run(u) }
         // `-stop-after N`: press stop on every install under way after N seconds (Installs.stop).

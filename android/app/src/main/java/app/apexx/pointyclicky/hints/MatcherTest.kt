@@ -1,6 +1,7 @@
 // Twin: MatcherTest.swift
 package app.apexx.pointyclicky.hints
 
+import app.apexx.pointyclicky.models.Completion
 import app.apexx.pointyclicky.models.Json
 import org.json.JSONObject
 import kotlin.math.abs
@@ -36,8 +37,14 @@ object MatcherTest {
                 c.optJSONArray("readings")?.let(Json::objects)?.forEachIndexed { i, r ->
                     val s = state(r)
                     recorder.observe(s)           // the Recorder folds each reading in first, as in a game
-                    m.update(s)
-                    problems += compare(m, r.optJSONObject("expect") ?: JSONObject(), "reading ${i + 1}")
+                    val event = m.update(s)
+                    val expect = JSONObject((r.optJSONObject("expect") ?: JSONObject()).toString())
+                    if (expect.has("event")) {      // what this reading did to THE END (HintMatcher.EndEvent)
+                        val want = if (expect.isNull("event")) null else expect.optString("event")
+                        expect.remove("event")
+                        if (event?.raw != want) problems += "reading ${i + 1}: event is ${event?.raw ?: "null"}, expected ${want ?: "null"}"
+                    }
+                    problems += compare(m, expect, "reading ${i + 1}")
                 }
                 problems += compare(m, c.optJSONObject("expect") ?: JSONObject(), "at the end")
             }
@@ -88,6 +95,11 @@ object MatcherTest {
                         val f = o.getJSONObject(id); Journal.Fork(if (f.isNull("branch")) null else f.getString("branch"), f.optBoolean("locked", false))
                     } } ?: emptyMap()
                     if (w != m.journal.forks) note(k, m.journal.forks, w)
+                }
+                "ended" -> if (m.ended != (want as? Boolean)) note(k, m.ended, want)
+                "endProved" -> {
+                    val got = m.book.end?.let { Completion.proved(it.`when`, m.journal) } ?: false
+                    if (got != (want as? Boolean)) note(k, got, want)
                 }
                 else -> out += "$`when`: unknown expectation $k"
             }

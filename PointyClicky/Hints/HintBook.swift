@@ -222,6 +222,11 @@ struct HintBook: Codable, ShelfItem {
             all = try (try? c.decode([Int].self)) ?? [c.decode(Int.self)]
         }
     }
+    /// (v2, read from 1.6.0) THE END (Completion): the state that exists only once the game's
+    /// finale has played, on the walkthrough's last moment. Shipped only once a runthrough has
+    /// played through it from a new game (books.py); nil before, and the game is never stamped.
+    struct End: Codable { var when: Condition }
+    var end: End?
     let chapters: [Chapter]
     let steps: [Step]
 
@@ -237,6 +242,7 @@ struct HintBook: Codable, ShelfItem {
         forks = try c.decodeIfPresent([Fork].self, forKey: .forks) ?? []
         facts = try c.decodeIfPresent([Fact].self, forKey: .facts) ?? []
         items = Dictionary((try c.decodeIfPresent([String: Numbers].self, forKey: .items) ?? [:]).map { ($0.key.lowercased(), $0.value.all) }) { a, _ in a }
+        end = try c.decodeIfPresent(End.self, forKey: .end).flatMap { $0.when.isEmpty ? nil : $0 }
         chapters = try c.decode([Chapter].self, forKey: .chapters)
         steps = try c.decode([Step].self, forKey: .steps)
         // A v1 book's paths: the fork `path`, decided the old way (unless the book declares one).

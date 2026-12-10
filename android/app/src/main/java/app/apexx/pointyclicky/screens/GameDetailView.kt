@@ -1,6 +1,18 @@
 // Twin: GameDetailView.swift
 package app.apexx.pointyclicky.screens
 
+import app.apexx.pointyclicky.components.CompletedLine
+import app.apexx.pointyclicky.components.StartAgainDialog
+import app.apexx.pointyclicky.components.TheEndCard
+import app.apexx.pointyclicky.components.TheEndMode
+import app.apexx.pointyclicky.components.ProgressStyle
+
+import app.apexx.pointyclicky.components.LocalOpenRoute
+
+import app.apexx.pointyclicky.components.RewindWords
+
+import app.apexx.pointyclicky.components.DetailsHeader
+
 import app.apexx.pointyclicky.app.AppWork
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,6 +50,7 @@ import app.apexx.pointyclicky.components.PixelButton
 import app.apexx.pointyclicky.components.PixelButtonStyle
 import app.apexx.pointyclicky.components.PixelDialog
 import app.apexx.pointyclicky.components.PlayStats
+import app.apexx.pointyclicky.components.PlayStatsForm
 import app.apexx.pointyclicky.components.ProgressLine
 import app.apexx.pointyclicky.components.ReadyToPlay
 import app.apexx.pointyclicky.components.SaveCard
@@ -85,7 +98,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The one dialog open over the page, if any: two can never be open at once. */
-private enum class Dialog { Remove, Reset, StartAgain, BringBack, Readme, GogGuide, WhyBest, Language }
+private enum class Dialog { Remove, Reset, StartAgain, BringBack, Readme, GogGuide, WhyBest, Language, TheEnd }
 
 /** Where the player is with this game: not here (how to get it), here and not started, in play. */
 private enum class Phase { NotHere, Here, InPlay }
@@ -96,8 +109,6 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
     val theme = LocalTheme.current; val library = LocalLibrary.current
     val scope = rememberCoroutineScope()
     var dialog by rememberSaveable { mutableStateOf<Dialog?>(null) }
-    var showAllSaves by rememberSaveable { mutableStateOf(false) }
-    var showEarlier by rememberSaveable { mutableStateOf(false) }
     /** The "Ready to play!" moment, shown once as an install lands while the page is open. */
     var ready by remember { mutableStateOf(false) }
 
@@ -148,23 +159,16 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
         Box(Modifier.then(if (dialog != null) Modifier.clearAndSetSemantics {} else Modifier)) {
             PixelVStack(Modifier.fillMaxWidth().verticalScroll(scroll).pad(Edges.Horizontal, Space.screen).pad(Edges.Top, Space.header),
                 alignment = Alignment.Start, spacing = Space.screen) {
-                PixelHStack(alignment = Alignment.Top, spacing = Space.panel) {
-                    PassTicketCorner(game.id) { PixelImage(game.cover, Modifier.pixelShadow(depth = 2f)) }
-                    PixelVStack(Modifier.weight(1f), alignment = Alignment.Start, spacing = Space.tight) {
-                        PixelText(game.title.uppercase(), face = PixelFace.Display, color = theme.cream)
-                        PixelText("${game.developer}, ${game.year}", face = PixelFace.Small, color = theme.muted)
-                        Badges(game, onDevice)
-                        if (onDevice) { ProgressLine(game); PlayStats(game); UntrackedNote(game) }
-                    }
-                }
+                // The top (frame 21): the scene with the box over its foot, the title apart from its
+                // subtitle, the maker, year and badges beside the box; then how far.
+                Header(game, phase, onDevice) { dialog = Dialog.TheEnd }
                 // The game's Hint Pass, held: the gold ticket (on the box too) and what it means.
                 if (Plus.holdsPass(game.id)) PassHeld()
                 // The box's story until you start; then your own (Your last moment) takes its place.
                 if (phase != Phase.InPlay) Story(game)
                 when {
                     comingIn -> InstallBar(game)
-                    onDevice -> PlayActions(game, play, ready, { ready = false }, showEarlier, { showEarlier = !showEarlier },
-                        showAllSaves, { showAllSaves = !showAllSaves }) { dialog = Dialog.StartAgain }
+                    onDevice -> PlayActions(game, play, ready, { ready = false }) { dialog = Dialog.StartAgain }
                     else -> GetActions(game, addFiles, { dialog = Dialog.Language }) { dialog = Dialog.GogGuide }
                 }
                 // A better copy than this one, by a route the player has: quiet, under the button.
@@ -178,10 +182,11 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
                 if (game.readme != null) PixelButton("Readme and licence", icon = "external", style = PixelButtonStyle.Ghost) { dialog = Dialog.Readme }
                 if (!onDevice) Version(game, false, null, { dialog = Dialog.WhyBest }, {}) {}
                 if (onDevice) {
-                    // Two ways out, side by side: back to the start, or off the device.
+                    // Two ways out, side by side, in the muted red of a door to something that can't be
+                    // undone (Setup's Start over's): back to the start, or off the device. Bringing the saves back is a ghost.
                     PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
-                        if (phase == Phase.InPlay) PixelButton("Reset progress", Modifier.weight(1f), icon = "clock", style = PixelButtonStyle.Ghost, fullWidth = true) { dialog = Dialog.Reset }
-                        PixelButton("Remove game", Modifier.weight(1f), icon = "trash", style = PixelButtonStyle.Ghost, fullWidth = true) { dialog = Dialog.Remove }
+                        if (phase == Phase.InPlay) PixelButton("Reset progress", Modifier.weight(1f), icon = "clock", style = PixelButtonStyle.Destructive, fullWidth = true) { dialog = Dialog.Reset }
+                        PixelButton("Remove game", Modifier.weight(1f), icon = "trash", style = PixelButtonStyle.Destructive, fullWidth = true) { dialog = Dialog.Remove }
                     }
                     if (library.canUndoReset(game))
                         PixelButton("Bring back the saves you reset", icon = "clock", style = PixelButtonStyle.Ghost, fullWidth = true) { library.undoReset(game) }
@@ -190,6 +195,28 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
             }
         }
         dialog?.let { which -> DialogOver(game, which, oldSaves?.second?.edition, play) { dialog = null } }
+    }
+}
+
+/** The top of the page: DetailsHeader, then, here, the progress bar and the play time. */
+@Composable
+private fun Header(game: Game, phase: Phase, onDevice: Boolean, openEnd: () -> Unit) {
+    val library = LocalLibrary.current
+    PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
+        DetailsHeader(game, inPlay = phase == Phase.InPlay, openEnd = openEnd) { Badges(game, onDevice) }
+        // Completed, and when first (THE END): over the progress, here or not.
+        if (library.isCompleted(game)) {
+            CompletedLine(game, Modifier.pad(Edges.Top, Space.header))
+            // Dev: `-end-card` opens the card the stamp opens (screenshots; DevArgs is empty in release).
+            LaunchedEffect(Unit) { if (DevArgs.has("-end-card")) openEnd() }
+        }
+        if (onDevice) {
+            PixelVStack(Modifier.fillMaxWidth().pad(Edges.Top, Space.header), alignment = Alignment.Start, spacing = Space.row) {
+                ProgressLine(game, ProgressStyle.Bar)
+                if (phase == Phase.InPlay) PlayStats(game, PlayStatsForm.Sentence)
+                UntrackedNote(game)
+            }
+        }
     }
 }
 
@@ -229,21 +256,21 @@ private fun Story(game: Game) {
 
 /** Here: Continue or Play, your last moment, the earlier ones, a new game. */
 @Composable
-private fun PlayActions(
-    game: Game, play: (Game, Int?) -> Unit, ready: Boolean, readyDone: () -> Unit, showEarlier: Boolean, toggleEarlier: () -> Unit,
-    showAll: Boolean, toggleAll: () -> Unit, startAgain: () -> Unit,
-) {
+private fun PlayActions(game: Game, play: (Game, Int?) -> Unit, ready: Boolean, readyDone: () -> Unit, startAgain: () -> Unit) {
     val theme = LocalTheme.current; val library = LocalLibrary.current
+    val openRoute = LocalOpenRoute.current
     PixelVStack(Modifier.fillMaxWidth(), spacing = Space.row) {
         if (ready) ReadyToPlay(readyDone)
         val current = library.continueSave(game)
-        ContinueButton(game, play)
+        ContinueButton(game, play, startAgain)     // Play again, once this playthrough has reached its ending (THE END)
         // Where Continue picks up, joined to the button: the same moment, not another save to choose.
         if (!library.savesInOwnMenu(game) && current != null && (current.story?.placeLine != null || current.story?.line != null)) {
+            // Your last moment: where you are and what you'd done, with its picture and when.
             SaveCard(current, "YOUR LAST MOMENT", Modifier.fillMaxWidth().pixelPanel(fill = theme.raised).pad(Space.row),
-                showsPercent = false, showsWhen = false)
+                picture = library.picture(current), showsPicture = true, showsPercent = false, showsWhen = true)
         }
-        // Earlier moments: one quiet Rewind link; the save cards only once it's opened.
+        // Earlier moments: one Rewind link, saying how many, that opens them as their own page
+        // (RewindPage; frame 21), so the page reads as your story, not a list of slots.
         val here = library.newestSlot(game)
         val slots = if (library.savesInOwnMenu(game)) emptyList() else library.moments(game).filter { it.slot != here }
         PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
@@ -255,21 +282,11 @@ private fun PlayActions(
                 PixelText(game.savesNote, face = PixelFace.Small, color = theme.muted)
             }
             if (!library.savesInOwnMenu(game) && slots.isNotEmpty()) {
-                PixelButton(if (showEarlier) "Hide" else "Rewind", icon = "clock", trailing = if (showEarlier) null else "chevron-right",
-                    style = PixelButtonStyle.Ghost, fullWidth = true, action = toggleEarlier)
-                if (showEarlier) {
-                    if (Edition.mismatch(game))
-                        PixelText("These saves were made with a different copy of the game, so some may not load.", face = PixelFace.Small, color = theme.red)
-                    (if (showAll) slots else slots.take(5)).forEach { save ->
-                        SaveCard(save, SaveFiles.label(save.kind).uppercase(), Modifier.fillMaxWidth().pixelPanel(fill = theme.panel).pad(Space.row),
-                            picture = library.picture(save), showsPicture = true) { play(game, save.slot) }
-                    }
-                    if (slots.size > 5)
-                        PixelButton(if (showAll) "Show fewer" else "Show all ${slots.size} moments", style = PixelButtonStyle.Ghost, fullWidth = true, action = toggleAll)
-                }
+                PixelButton("Rewind · " + RewindWords.count(slots.size), icon = "clock", trailing = "chevron-right",
+                    style = PixelButtonStyle.Secondary, fullWidth = true) { openRoute("rewind:${game.id}") }
             }
         }
-        if (current != null) PixelButton("Start a new game", style = PixelButtonStyle.Ghost, fullWidth = true, action = startAgain)
+        if (current != null && !library.playthroughFinished(game)) PixelButton("Start a new game", style = PixelButtonStyle.Ghost, fullWidth = true, action = startAgain)
     }
 }
 
@@ -311,13 +328,13 @@ private fun GetActions(game: Game, addFiles: () -> Unit, language: () -> Unit, b
                     detail = StorePrices.price(game), style = PixelButtonStyle.Primary, fullWidth = true, big = true, action = buy)
             }
             privateDownload()
-            PixelButton("I have the files", icon = "folder", style = PixelButtonStyle.Secondary, fullWidth = true, action = addFiles)
+            PixelButton(HAVE_FILES, icon = "folder", style = PixelButtonStyle.Secondary, fullWidth = true, action = addFiles)
             PixelText(game.buyNote.ifEmpty { "Already own it? Bring ${source.store}'s installer for Mac, Windows or Linux, a zip, a disc image or your CD's files, and PointyClicky sets it up." },
                 face = PixelFace.Small, color = theme.muted)
         }
         source is GameSource.Unavailable -> PixelVStack(Modifier.fillMaxWidth(), spacing = Space.row) {
             privateDownload()
-            PixelButton("I have the files", icon = "folder", style = PixelButtonStyle.Primary, fullWidth = true, big = true, action = addFiles)
+            PixelButton(HAVE_FILES, icon = "folder", style = PixelButtonStyle.Primary, fullWidth = true, big = true, action = addFiles)
             PixelText(game.buyNote.ifEmpty { "Not on sale anywhere at the moment, because the rights are in limbo. If you have the CD, bring its files and PointyClicky sets it up." },
                 face = PixelFace.Small, color = theme.muted)
         }
@@ -389,12 +406,8 @@ private fun DialogOver(game: Game, which: Dialog, oldEdition: String?, play: (Ga
                 }
             }
         }
-        Dialog.StartAgain -> ConfirmDialog(
-            "Start again?",
-            if (library.savesInOwnMenu(game)) "${game.shortTitle} starts from the top. Every save you have is kept, in the game's own menu."
-            else "${game.shortTitle} starts from the top. Every save you have is kept, and where you are now stays here as a kept moment to come back to.",
-            keep = "Not now", deed = "Start again", icon = "play", cancel = close,
-        ) { close(); library.startNewGame(game); play(game, null) }
+        Dialog.TheEnd -> TheEndCard(game, TheEndMode.Look, close)
+        Dialog.StartAgain -> StartAgainDialog(game, close, play)
         Dialog.Reset -> ConfirmDialog(
             "Reset ${game.shortTitle}?",
             "Every save goes and the game starts from the top next time. Changed your mind? You can bring them back for a week, until you save again.",
@@ -416,3 +429,6 @@ private fun DialogOver(game: Game, which: Dialog, oldEdition: String?, play: (Ga
         ) { library.removeFromDevice(game); close() }
     }
 }
+
+/** The way in for a player's own copy, wherever the page offers it. */
+private const val HAVE_FILES = "I have the files"

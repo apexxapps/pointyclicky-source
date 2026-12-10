@@ -73,6 +73,9 @@ data class Game(
     val year: Int = 0,
     val developer: String = "",
     val synopsis: String = "",
+    /** One line on what the game is, for a card with room for no more (the first launch's free
+     *  games; the game list's `hook`, through the copy editor). null where none is written. */
+    val hook: String? = null,
     val cover: String = "cover-$id",   // image name
     val source: GameSource = GameSource.Imported,
     /** Files whose presence identifies this game in a folder (lowercased). Any one is enough. */
@@ -137,6 +140,10 @@ data class Game(
      *  average, the number the list's 70% rule is checked against). Null from a game list
      *  without it: the page then shows no critics' score. */
     val critic: Int? = null,
+    /** The share of a save's picture that is the room, the verbs and inventory under it left off
+     *  where a scene is shown (HeroCard, DetailsHeader): `room` in the game list (SCUMM's 0.72,
+     *  Amazon Queen's 0.75, Simon 2's 0.66); 1, the whole picture. */
+    val room: Float = 1f,
 ) {
     /** The 28×39 cover for rows: pixelated from the raw art at that size. */
     val smallCover: String get() = if (Feed.image("$cover-half") != null) "$cover-half" else "cover-generic-half"
@@ -187,6 +194,19 @@ data class Game(
             return t
         }
 
+    /** The title as a main title and its subtitle, apart (a game's page): split at ": "
+     *  ("Monkey Island 2" / "LeChuck's Revenge") or before " and the " ("Indiana Jones" /
+     *  "and the Fate of Atlantis"); a title with neither stays whole. */
+    val titleParts: Pair<String, String?>
+        get() {
+            title.indexOf(": ").takeIf { it >= 0 }?.let { return title.substring(0, it) to title.substring(it + 2) }
+            title.indexOf(" and the ").takeIf { it >= 0 }?.let { return title.substring(0, it) to title.substring(it + 1) }
+            return title to null
+        }
+
+    /** The game's own scene (the site's header scenes, in the feed): its name for Feed.image and SceneCrop. */
+    val scene: String get() = "scene-$id"
+
     val isFree: Boolean get() = source is GameSource.Freeware
 
     /** The readme a freeware game ships with (Resources/Games/<id>-readme.txt), its paragraphs
@@ -219,7 +239,7 @@ data class Game(
             val mt32Raw = o.opt("mt32")
             return Game(
                 id = id, title = o.getString("title"), year = o.int("year") ?: 0, developer = o.str("developer") ?: "",
-                synopsis = o.str("synopsis") ?: "", cover = o.str("cover") ?: "cover-$id",
+                synopsis = o.str("synopsis") ?: "", hook = o.str("hook"), cover = o.str("cover") ?: "cover-$id",
                 source = GameSource.decode(o.obj("source")), signatureFiles = Json.strings(o.arr("signatureFiles")),
                 engineID = engine, hasVoice = o.bool("hasVoice") ?: false, hours = o.str("hours") ?: "",
                 buyNote = o.str("buyNote") ?: "", savesNote = o.str("savesNote") ?: "", storeHow = o.str("store_how"),
@@ -242,6 +262,7 @@ data class Game(
                 keep = Json.strings(o.arr("keep")),
                 addons = Json.objects(o.arr("addons")).map(Addons.Addon::decode),
                 critic = o.int("critic"),
+                room = o.dbl("room")?.toFloat() ?: 1f,
             )
         }
     }
@@ -262,7 +283,10 @@ data class SaveSlot(
 ) {
     /** Quicksave, kept moment or autosave (SaveFiles has the rules). */
     val kind: SaveFiles.Kind get() = SaveFiles.kind(slot, description)
-    val progressPercent: Int get() = Format.percent(progress)
+    val progressPercent: Int get() = Format.percent(Completion.shown(progress, finished = story?.ended == true))   // 100% only past THE END
+    /** The place kept before a rewind: Rewind's seam. Its journal says so; a seam saved in play
+     *  also carries the name, which holds when its journal never arrived. */
+    val isSeam: Boolean get() = kind == SaveFiles.Kind.Kept && (story?.seam == true || description == SaveFiles.SEAM_NAME)
 
     fun encode(): JSONObject = JSONObject().apply {
         put("slot", slot); put("gameID", gameID); put("description", description); put("date", Json.seconds(date))

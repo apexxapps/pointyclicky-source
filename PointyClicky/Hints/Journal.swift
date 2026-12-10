@@ -39,12 +39,18 @@ struct Journal: Codable, Equatable {
     var lost: Set<String> = []                 // steps no longer possible in this playthrough (never done by implication)
     var passed: Set<String> = []               // steps of chapters that are over, not seen done (never told as finished)
     var latest: String?                        // the step the Book saw finished last (the save card's story line)
+    var ended: Bool?                           // this playthrough reached THE END: the book's end flag held (Completion); travels with each save
     /// This playthrough's clock: time played since the journal started fresh
     /// (a new game), carried into each save's copy and back on a load (so a
     /// save's card says how far into its own run it was made: "2h 14m into
     /// the game"). Nil when it isn't known: a journal from before the clock, or
     /// one restarted by a save that came without its own. Never the game's total.
     var run: TimeInterval?
+    /// A save's copy only: this save is the place the player was when they rewound
+    /// ("Before you went back", Rewind's seam). Set by `snapshot` and `markSeam`, never
+    /// read from the live journal (a load copies a save's journal in; the next snapshot
+    /// says again whether its save is a seam).
+    var seam: Bool?
 
     init() {}
 
@@ -57,7 +63,7 @@ struct Journal: Codable, Equatable {
         done = get(.done, []); rungs = get(.rungs, [:]); visitedRooms = get(.visitedRooms, [])
         roomNames = get(.roomNames, [:]); lastRoom = get(.lastRoom, -1); inventory = get(.inventory, [])
         everHeld = get(.everHeld, []); tried = get(.tried, []); lines = get(.lines, []); told = get(.told, [:])
-        path = get(.path, nil); latest = get(.latest, nil); run = get(.run, nil)
+        path = get(.path, nil); latest = get(.latest, nil); run = get(.run, nil); seam = get(.seam, nil); ended = get(.ended, nil)
         forks = get(.forks, [:]); facts = get(.facts, [:]); lost = get(.lost, []); passed = get(.passed, [])
         // (Older copies also carry `played`, the game's total at the save: not
         // this run's, so never read.)
@@ -142,10 +148,22 @@ struct Journal: Codable, Equatable {
     /// save card's "2h 14m into the game"); loading a slot brings that copy back.
     /// The one writer of a save's journal; SaveStory is its one reader.
     /// Written whole and atomically: a killed app leaves the old copy or the new.
-    static func snapshot(game: String, slot: Int, run: TimeInterval?) {
+    static func snapshot(game: String, slot: Int, run: TimeInterval?, seam: Bool = false) {
         guard let to = url(game: game, slot: slot) else { return }
         var copy = load(game: game)
         copy.run = run
+        copy.seam = seam ? true : nil
+        guard let data = try? JSONEncoder().encode(copy) else { return }
+        try? FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: to, options: .atomic)
+    }
+
+    /// A save copied into a kept slot as Rewind's seam (Library.keepPlace): its journal
+    /// says so (one made if the save came without one).
+    static func markSeam(game: String, slot: Int) {
+        guard let to = url(game: game, slot: slot) else { return }
+        var copy = load(game: game, slot: slot) ?? Journal()
+        copy.seam = true
         guard let data = try? JSONEncoder().encode(copy) else { return }
         try? FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: to, options: .atomic)

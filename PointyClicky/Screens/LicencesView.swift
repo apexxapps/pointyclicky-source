@@ -41,6 +41,7 @@ struct LicencesView: View {
                     }
                 }
             }
+            .standalonePage()       // a big screen: a reading width at the left margin
             .pad(.horizontal, Space.screen)
             .pad(.top, Space.header)
         }

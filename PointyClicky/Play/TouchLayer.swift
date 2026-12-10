@@ -12,12 +12,19 @@ import SwiftUI
 ///
 /// Nothing else: no gestures of ours inside the picture; the rest is the
 /// corner buttons (pause, the actions tray with Skip, the controls guide,
-/// hints). One exception: Grim's coat, while open, goes by where the finger
-/// lands, not where the pointer is (GameEngine.grimState).
+/// hints). Two exceptions: Grim's coat, while open, goes by where the finger
+/// lands, not where the pointer is; and while a line is being said and the
+/// player can't act, a one-finger tap skips the line, with the game's own
+/// skip-line input (GameEngine.touchState, docs/SKIPLINE.md).
 struct TouchLayer: View {
     let engine: any GameEngine
-    let scale: CGFloat             // points per game pixel
+    let scale: CGFloat             // points per game pixel the pointer moves (TouchLayer.speed)
     var onTouch: () -> Void = {}   // first contact: the HUD folds its tray away
+    /// Where the fingers are and what they did, for a surface that draws them (the Adventure
+    /// Deck, an iPad upright: DeckFeel). In this layer's own space, which is the window's.
+    var contact: (TouchLayer.TouchContact) -> Void = { _ in }
+    /// The deck's haptics: a right click feels a little different from a left (the phone's are one).
+    var twoClicks = false
 
     @State private var cursor = CGPoint(x: 160, y: 100)   // in game pixels
     @State private var tracking = false
@@ -32,6 +39,9 @@ struct TouchLayer: View {
     // Haptics: a click is a light tap, a held button a firmer one, and while
     // pointing a tick each time the cursor crosses onto something the game names.
     @State private var clickTick = 0
+    @State private var lastClick = PointerButton.left
+    /// Where the fingers were when most were down (a two-finger tap's two places).
+    @State private var spread: [CGPoint] = []
     @State private var holdTick = 0
     @State private var hoverTick = 0
     @State private var hoverTask: Task<Void, Never>?
@@ -59,10 +69,25 @@ struct TouchLayer: View {
             // the glow beside the picture moves the pointer too (14 Nov 2026).
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-            .sensoryFeedback(.impact(weight: .light), trigger: clickTick)
+            .sensoryFeedback(trigger: clickTick) { _, _ in
+                guard twoClicks else { return .impact(weight: .light) }
+                return lastClick == .right ? .impact(flexibility: .rigid, intensity: 0.55) : .impact(flexibility: .soft, intensity: 0.75)
+            }
             .sensoryFeedback(.impact(weight: .medium), trigger: holdTick)
             .sensoryFeedback(.selection, trigger: hoverTick)
     }
+
+    /// How far the pointer goes for a finger's travel, in points per game pixel. On a phone the
+    /// picture's own scale (the game fills the screen's height, so a swipe as tall as the screen
+    /// crosses it). On a big screen (an iPad framed on its side, or upright over the Adventure Deck)
+    /// the picture is taller, so the speed is the phone's instead (23 Nov 2026): a swipe of
+    /// `phoneReach` crosses the game top to bottom, the same share of the game for the same swipe
+    /// as on a phone, however big the picture.
+    static func speed(picture scale: CGFloat, native: CGSize, bigScreen: Bool) -> CGFloat {
+        bigScreen ? min(scale, phoneReach / native.height) : scale
+    }
+    /// An iPhone 17's screen height in landscape, in points: the phone the trackpad's feel was set on.
+    static let phoneReach: CGFloat = 402
 
     // MARK: The trackpad
 
@@ -75,7 +100,8 @@ struct TouchLayer: View {
                     tracking = true; onTouch()
                     primary = first.id; last = first.location; start = first.location
                     startedAt = .now; cursorAtStart = cursor
-                    Task { coatOpen = await engine.grimState().contains(.coat) }     // only to keep the pointer still while it's open
+                    // Grim's coat only (to keep the pointer still while it's open): no other game is asked as a finger lands.
+                    if engine.hasCoat { Task { coatOpen = await engine.touchState().contains(.coat) } } else { coatOpen = false }
                     fingers = 0; travelled = 0; moved = false; down = nil
                     holdTask = Task {
                         try? await Task.sleep(for: .milliseconds(400))
@@ -84,7 +110,9 @@ struct TouchLayer: View {
                         down = b; engine.press(b, down: true, at: cursor); holdTick += 1
                     }
                 }
+                if active.count >= fingers { spread = active.map(\.location) }
                 fingers = max(fingers, active.count)
+                contact(.fingers(active.map(\.location)))
                 // The first finger steers; if it lifts, whichever is left takes over.
                 guard let finger = active.first(where: { $0.id == primary }) ?? active.first else { return }
                 if finger.id != primary { primary = finger.id; last = finger.location; return }
@@ -106,26 +134,40 @@ struct TouchLayer: View {
             }
             .onEnded { _ in
                 holdTask?.cancel(); hoverTask?.cancel()
+                contact(.lifted)
                 defer { tracking = false; primary = nil; last = nil; down = nil; moved = false; fingers = 0; start = nil }
                 if let b = down { engine.press(b, down: false, at: cursor); return }   // the end of a hold or a drag
                 // Asked as the finger lifts, so the answer is about now (the coat may just have shut).
                 let gesture = Lift(moved: moved, fingers: fingers, start: start, end: last)
                 let at = cursor
+                let places = fingers >= 2 ? spread : last.map { [$0] } ?? []
                 let quick = Date.now.timeIntervalSince(startedAt) < 0.3
                 let before = cursorAtStart
                 Task {
-                    let grim = await engine.grimState()                                // one look, as the finger lifts
-                    if grim.contains(.coat) { coatTap(gesture); return }
-                    if gesture.moved, quick, gesture.fingers == 1, isFlickUp(gesture), grim.contains(.holding) {
+                    let look = await engine.touchState()                               // one look, as the finger lifts
+                    if look.contains(.coat) { coatTap(gesture); return }
+                    if gesture.moved, quick, gesture.fingers == 1, isFlickUp(gesture), look.contains(.holding) {
                         cursor = before; engine.hover(at: before)                      // the flick wasn't pointing
                         engine.grimPutAway()
                         return
                     }
                     if gesture.moved { return }                                        // just pointing
-                    engine.click(gesture.fingers >= 2 ? .right : .left, at: at)       // a second tap soon after is the game's double-click
-                    clickTick += 1
+                    let b: PointerButton = gesture.fingers >= 2 ? .right : .left
+                    if b == .right { engine.click(.right, at: at) }
+                    else { engine.tap(at: at, look) }                                  // a second tap soon after is the game's double-click; a tap mid-line skips it
+                    lastClick = b; clickTick += 1
+                    contact(.click(b, places))
                 }
             }
+    }
+
+    /// What the fingers did, told to a surface that draws them (TouchLayer.contact).
+    enum TouchContact {
+        /// Every finger down, where it is now.
+        case fingers([CGPoint])
+        case lifted
+        /// A click as the fingers lift: which button, and where its fingers were.
+        case click(PointerButton, [CGPoint])
     }
 
     /// A finger's touch as it lifts: did it move, with how many fingers, from where to where.

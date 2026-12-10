@@ -230,6 +230,21 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750072459",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Lure of Temptress Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.lure",
+      "referenceName" : "Hint Pass: lure",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750060087",
       "localizations" : [
         {

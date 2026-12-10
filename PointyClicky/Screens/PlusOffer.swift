@@ -58,6 +58,8 @@ struct HintOffer: View {
     /// A card's button: buy PointyClicky+ or this game's pass. The sheet does it (HintSheet.get), so it
     /// holds the offer up from the tap through the moment.
     var get: (Plus.Buying) -> Void = { _ in }
+    /// One card under the other: the hint panel beside the game (an iPad on its side), too narrow for two abreast.
+    var stacked = false
     /// How long a purchase's moment lasts before the hint asked for.
     static let fanfare = Duration.milliseconds(2200)
     /// Two seconds since the offer came up: draw the cards even if the store hasn't answered for the pass.
@@ -77,20 +79,14 @@ struct HintOffer: View {
             // The cards are drawn once the store has answered for the pass (two seconds at most), so
             // they appear together rather than PointyClicky+ alone then two (1 Dec 2026).
             if p.passAnswered(game.id) || waited {
-            PixelHStack(alignment: .top, spacing: Space.header) {
-                // The pass, once the App Store has given it (its price is the store's).
-                if let price = p.passPrice(game.id) {
-                    OfferCard(label: PassWords.passLabel(price), what: PassWords.passWhat(game.shortTitle), how: PassWords.passHow, button: PassWords.getPass,
-                              yours: moment(.pass(game.id))) { get(.pass(game.id)) }
+                Group {
+                    if stacked {
+                        PixelVStack(alignment: .leading, spacing: Space.header) { cards(plusPrice) }
+                    } else {
+                        PixelHStack(alignment: .top, spacing: Space.header) { cards(plusPrice) }
+                    }
                 }
-                if let plusPrice {
-                    OfferCard(label: PassWords.plusLabel(plusPrice), what: PassWords.plusWhat, how: PassWords.plusHow, button: PassWords.getPlus,
-                              yours: moment(.plus)) { get(.plus) }
-                } else {
-                    OfferCard(label: PassWords.plusName, what: PassWords.plusNotLoaded, how: nil, button: "Try again", icon: "clock") { Task { await p.refresh() } }
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
+                .fixedSize(horizontal: false, vertical: true)
             }
             if plusPrice != nil {
                 PixelText(PassWords.renewal, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
@@ -114,6 +110,22 @@ struct HintOffer: View {
     private static var pressed = false
     #endif
 
+    /// The two ways: this game's pass and PointyClicky+.
+    @ViewBuilder private func cards(_ plusPrice: String?) -> some View {
+        let p = Plus.shared
+        // The pass, once the App Store has given it (its price is the store's).
+        if let price = p.passPrice(game.id) {
+            OfferCard(label: PassWords.passLabel(price), what: PassWords.passWhat(game.shortTitle), how: PassWords.passHow, button: PassWords.getPass,
+                      yours: moment(.pass(game.id))) { get(.pass(game.id)) }
+        }
+        if let plusPrice {
+            OfferCard(label: PassWords.plusLabel(plusPrice), what: PassWords.plusWhat, how: PassWords.plusHow, button: PassWords.getPlus,
+                      yours: moment(.plus)) { get(.plus) }
+        } else {
+            OfferCard(label: PassWords.plusName, what: PassWords.plusNotLoaded, how: nil, button: "Try again", icon: "clock") { Task { await p.refresh() } }
+        }
+    }
+
     /// A card's words while its purchase has its moment (the gold ticket for a pass), else nil.
     private func moment(_ what: Plus.Buying) -> (words: String, ticket: Bool)? {
         guard yours == what else { return nil }
@@ -128,13 +140,23 @@ struct HintOfferLinks: View {
     @Environment(\.openURL) private var openURL
     let game: Game
     var unlocked: () -> Void = {}
+    /// Restore purchases under Terms and Privacy: the hint panel beside the game, too narrow for three abreast.
+    var stacked = false
     var body: some View {
-        PixelHStack(spacing: Space.gap) {
-            PixelButton("Terms", style: .ghost) { openURL(AppLinks.page("terms")) }
-            PixelButton("Privacy", style: .ghost) { openURL(AppLinks.page("privacy")) }
-            PixelButton(PassWords.restore, style: .ghost) {
-                Task { await Plus.shared.restore(); if Plus.shared.unlimited(in: game.id) { unlocked() } }
+        if stacked {
+            PixelVStack(alignment: .leading, spacing: Space.tight) {
+                PixelHStack(spacing: Space.gap) { terms; privacy }
+                restore
             }
+        } else {
+            PixelHStack(spacing: Space.gap) { terms; privacy; restore }
+        }
+    }
+    private var terms: some View { PixelButton("Terms", style: .ghost) { openURL(AppLinks.page("terms")) } }
+    private var privacy: some View { PixelButton("Privacy", style: .ghost) { openURL(AppLinks.page("privacy")) } }
+    private var restore: some View {
+        PixelButton(PassWords.restore, style: .ghost) {
+            Task { await Plus.shared.restore(); if Plus.shared.unlimited(in: game.id) { unlocked() } }
         }
     }
 }

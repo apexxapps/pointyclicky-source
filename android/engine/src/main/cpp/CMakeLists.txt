@@ -16,6 +16,7 @@ add_library(scummvm SHARED
     ${KIT}/bridge/PTGobProbe.cpp
     ${KIT}/bridge/PTGrimProbe.cpp
     ${KIT}/bridge/PTKyraProbe.cpp
+    ${KIT}/bridge/PTLureProbe.cpp
     ${KIT}/bridge/PTMystProbe.cpp
     ${KIT}/bridge/PTQueenProbe.cpp
     ${KIT}/bridge/PTSciProbe.cpp

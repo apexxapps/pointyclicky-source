@@ -17,10 +17,11 @@ object Key {
     const val ASCII_F1 = 315    // Common::ASCII_F1; F5 = 319
 }
 
-/** grimControlState()'s bits (PTGrimState). */
-object GrimState {
-    const val COAT = 1
-    const val HOLDING = 2
+/** touchState()'s bits (PTTouchState; pt::engine::TouchBits). */
+object TouchState {
+    const val COAT = 1          // Grim: Manny's coat (his inventory) is open
+    const val HOLDING = 2       // Grim: Manny holds something (a flick up puts it away)
+    const val TALKING = 4       // a line is being said and the player can't act (skipLine skips it)
 }
 
 /** One saved game as the engine's MetaEngine describes it (PTSaveInfo). */

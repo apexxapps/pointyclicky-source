@@ -1,14 +1,45 @@
 // Android: app/RootView.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
-/// The pages pushed onto the shelf's stack besides a game's own page.
-enum Route: Hashable { case setup, licences, mt32 }
+/// The pages pushed onto the shelf's stack besides a game's own page; `rewind`, a game's
+/// moments as their own page (RewindPage).
+enum Route: Hashable { case setup, licences, mt32, rewind(String) }
+
+/// Pushes a page onto the shelf's stack, for a button that opens one (Rewind on a game's page).
+/// A struct, not a bare closure, so the environment doesn't treat every update as a change.
+struct PushRoute {
+    let push: (Route) -> Void
+    func callAsFunction(_ route: Route) { push(route) }
+}
+
+extension EnvironmentValues {
+    @Entry var pushRoute = PushRoute { _ in }
+}
 
 extension View {
     /// What every screen reads from the environment: the shelf and the
     /// play screen (presented outside this hierarchy) both get it here.
     func appEnvironment(_ library: Library, _ settings: Settings) -> some View {
         environment(library).environment(settings)
+    }
+}
+
+/// A nearly square phone screen's shelves (the closed Duo's cover; docs/ipad/wireframes, frame 24):
+/// the strip down its side that held the status bar given back, so the cards and the tab bar take
+/// the full width (SquatShelves), and the status bar hidden, so the logo centres on the whole screen
+/// (SquatStatusBar, on the root). Left alone everywhere else (the iPhone keeps its status bar; an
+/// iPad's header hides its own, WideHeader).
+private struct SquatShelves: ViewModifier {
+    let squat: Bool
+    func body(content: Content) -> some View {
+        if squat { content.ignoresSafeArea(.container, edges: .horizontal) } else { content }
+    }
+}
+
+private struct SquatStatusBar: ViewModifier {
+    let squat: Bool
+    func body(content: Content) -> some View {
+        if squat { content.statusBarHidden(true) } else { content }
     }
 }
 
@@ -27,6 +58,8 @@ struct RootView: View {
     /// The system keyboard is up (All games' search): the tray steps aside, or the
     /// keyboard would lift it over the list.
     @State private var typing = false
+    /// The window is a nearly square phone screen's (PixelScale.isSquat).
+    @State private var squat = false
 
     var body: some View {
         GeometryReader { geo in
@@ -38,32 +71,58 @@ struct RootView: View {
                     .overlay(alignment: .bottom) { toast }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if !typing {
-                            PixelTabBar(selection: $tab, bottomInset: geo.safeAreaInsets.bottom)
-                                // Right down to the glass: the boxes fill the home-indicator zone.
-                                .padding(.bottom, -geo.safeAreaInsets.bottom)
+                            WideOr(wide: EmptyView()) {
+                                PixelTabBar(selection: $tab, bottomInset: geo.safeAreaInsets.bottom)
+                                    // Right down to the glass: the boxes fill the home-indicator zone.
+                                    .padding(.bottom, -geo.safeAreaInsets.bottom)
+                            }
                         }
                     }
+                    .modifier(wideHeader)
                     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
                     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
                     .navigationDestination(for: Route.self) { route in
                         switch route {
-                        case .setup: SettingsView().pixelNavigation(title: "")
-                        case .mt32: SettingsView(focus: .mt32).pixelNavigation(title: "")
-                        case .licences: LicencesView().pixelNavigation(title: "")
+                        case .setup: SettingsView().pixelNavigation(title: "", tabLike: true).modifier(wideHeader)
+                        case .mt32: SettingsView(focus: .mt32).pixelNavigation(title: "").modifier(wideHeader)
+                        case .licences: LicencesView().pixelNavigation(title: "").modifier(wideHeader)
+                        case .rewind(let id):
+                            if let game = Catalog.game(id) { RewindPage(game: game, play: start).modifier(wideHeader) }
                         }
                     }
                     .navigationDestination(for: Game.self) { game in
                         GameDetailView(game: game, play: start)
-                            .pixelNavigation(title: "")
+                            .pixelNavigation(title: "", back: tab == .add ? AddGamesView.title : tab.title)
+                            .modifier(wideHeader)
                     }
                     .toolbar(.hidden, for: .navigationBar)
+                    // A nearly square phone screen (the closed Duo's cover): the shelves take its full
+                    // width, the status bar hidden (PixelScale.isSquat; SquatShelves, below).
+                    .modifier(SquatShelves(squat: squat))
+                    .onChange(of: geo.size, initial: true) {
+                        squat = PixelScale.isSquat(CGSize(width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
+                                                          height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom))
+                    }
             }
+
+            .environment(\.pushRoute, PushRoute { path.append($0) })
             .tint(theme.amber)
             .background(theme.ink)
         }
+        // THE END: a finish just made, celebrated once over the shelf as the play screen goes;
+        // on to the game's page (TheEndCard).
+        .overlay {
+            if let finish = library.celebration, !playing, let game = Catalog.game(finish.gameID) {
+                TheEndCard(game: game, mode: .finished(finish)) {
+                    library.celebrated()
+                    path.append(game)
+                }
+                .transition(.opacity)
+            }
+        }
         // The review sheet: the automatic ask, or Setup's Rate and "Something wrong?" rows. Never over a game.
         .overlay {
-            if let mode = ReviewAsk.shared.mode, !playing { ReviewSheet(mode: mode) }
+            if let mode = ReviewAsk.shared.mode, !playing, library.celebration == nil { ReviewSheet(mode: mode) }
         }
         // MT-32 files a game came with: offered on the shelf, never over a game, an install or its toast.
         .overlay {
@@ -85,7 +144,10 @@ struct RootView: View {
             Toast.shared.clear()
         }
         .background(theme.ink.ignoresSafeArea())
+        // The screen's corner, from UIKit's public concentric corners (the tab bar's glass curve).
+        .background(ScreenCornerProbe().ignoresSafeArea().allowsHitTesting(false))
         .preferredColorScheme(.dark)
+        .modifier(SquatStatusBar(squat: squat))
         .persistentSystemOverlays(playing ? .hidden : .automatic)
         // The feed first: everything about games (names, covers, what files
         // identify them) comes from it, so recognising games, Steel Sky's
@@ -164,7 +226,7 @@ struct RootView: View {
             PlayView(game: game, slot: slot, copy: library.copy(of: game),
                      language: library.language(of: game), startLanguage: library.startLanguage(of: game))
                 .appEnvironment(library, settings)
-                .pixelGrid(),
+                .pixelGrid(play: true),
             onDismissed: {
                 playing = false
                 Task {
@@ -181,7 +243,7 @@ struct RootView: View {
                     #endif
                     // Real progress just made: the moment for the review ask, a beat later, if the shelf is quiet.
                     ReviewAsk.shared.played(from: before, to: library.percent(for: game)) {
-                        !playing && Toast.shared.message == nil && MT32Harvest.shared.offer == nil
+                        !playing && Toast.shared.message == nil && MT32Harvest.shared.offer == nil && library.celebration == nil
                     }
                 }
             }
@@ -218,6 +280,17 @@ struct RootView: View {
         }
     }
 
+    /// The wide layout's header in place of the tab bar, over every page (docs/ipad/PLAN.md); a
+    /// tab pressed there goes back to its screen.
+    private var wideHeader: WideHeaderInset {
+        WideHeaderInset(tab: Binding(get: { tab }, set: { tab = $0; path = NavigationPath(); inSetup = false }),
+                        inSetup: inSetup) {
+            if !inSetup { path.append(Route.setup); inSetup = true }
+        }
+    }
+    /// On an iPad Setup is the header's fourth tab (7 Dec 2026): its gear lit, no Back.
+    @State private var inSetup = false
+
     /// Dev launch options (DevLaunch): it does the work; the screen it asks for is opened here.
     private func applyLaunchArguments() {
         let jump = DevLaunch.run(library: library)
@@ -226,13 +299,18 @@ struct RootView: View {
         if DevArgs.has("-review") { ReviewAsk.shared.mode = .ask }          // the sheet, without the gates
         if DevArgs.has("-review-tell") { ReviewAsk.shared.mode = .tell }
         #endif
-        if let r = jump.route { path.append(r) }
+        if let r = jump.route { path.append(r); if r == .setup { inSetup = true } }
         if let g = jump.game { path.append(g) }
+        #if DEBUG
+        // `-rewind-page` (with `-game <id>`): that game's Rewind page over its page.
+        if DevArgs.has("-rewind-page"), let g = jump.game { path.append(Route.rewind(g.id)) }
+        #endif
         if let (game, resume) = jump.play {
             Task {
                 await library.refreshSaves()           // `-resume` needs the save list first
                 try? await Task.sleep(for: .milliseconds(300))
-                start(game, slot: resume ? library.newestSlot(for: game) : nil)
+                // `-slot <n>` (with `-resume`): that save, as Rewind from a game's page starts it.
+                start(game, slot: resume ? DevArgs.value("-slot").flatMap { Int($0) } ?? library.newestSlot(for: game) : nil)
             }
         }
     }
@@ -241,8 +319,8 @@ struct RootView: View {
     private var content: some View {
         switch tab {
         case .home: HomeView(tab: $tab, play: start) { path.append(Route.setup) }
-        case .library: LibraryView(tab: $tab)
-        case .add: AddGamesView()
+        case .library: LibraryView(tab: $tab, play: start)
+        case .add: AddGamesView(play: start)
         }
     }
 

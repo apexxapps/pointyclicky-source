@@ -1,6 +1,7 @@
 // Twin: BootScreen.swift
 package app.apexx.pointyclicky.play
 
+import app.apexx.pointyclicky.components.EndStamped
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -40,7 +41,7 @@ import kotlinx.coroutines.delay
 fun TitleCard(game: Game, progress: Double) {
     val theme = LocalTheme.current
     PixelVStack(spacing = Space.panel) {
-        PixelImage(game.cover, Modifier.pixelShadow(depth = 2f))
+        Box(Modifier.pixelShadow(depth = 2f)) { EndStamped(game) { PixelImage(game.cover) } }   // the stamp wherever the box shows (THE END)
         PixelText(game.title.uppercase(), face = PixelFace.Display, color = theme.cream, align = TextAlign.Center)
         PixelProgressBar(progress, Modifier.pixels(width = TitleCard.BAR_WIDTH), color = theme.amber)
     }

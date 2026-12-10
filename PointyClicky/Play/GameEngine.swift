@@ -45,10 +45,16 @@ protocol GameEngine: AnyObject, Observable {
     /// Lets go of every key held down (the dev rig's keys, a key the type box
     /// has down): the game paused or the app left the front.
     func releaseKeys()
-    /// Grim Fandango at one look (empty for any other game): the coat open (a tap
-    /// goes by where the finger lands, TouchLayer), something in Manny's hand (a
-    /// quick flick up puts it away).
-    func grimState() async -> PTGrimState
+    /// One look as a finger lifts (TouchLayer): Grim's coat open (a tap goes by
+    /// where the finger lands), something in Manny's hand (a quick flick up puts
+    /// it away), a line being said that the player can't act through (a tap skips it).
+    func touchState() async -> PTTouchState
+    /// Grim Fandango: the only game whose coat can be open as a finger lands, so the only one
+    /// asked for a look then (TouchLayer); every game is asked as the finger lifts.
+    var hasCoat: Bool { get }
+    /// The game's own skip-line input (by engine: pt::engine::lineSkip,
+    /// docs/SKIPLINE.md); nothing if no line is up by then.
+    func skipLine()
     /// Grim Fandango: puts away what Manny holds (the 1998 game's P).
     func grimPutAway()
     var canSkip: Bool { get }
@@ -74,6 +80,9 @@ protocol GameEngine: AnyObject, Observable {
     var maxSaveSlot: Int { get }
     func listSaves() async -> [EngineSave]
     func canSaveNow() async -> Bool
+    /// Would the game take a load now? Some scenes refuse every load while you're in them
+    /// (Monkey Island 2's coffin): Rewind asks before it keeps anything.
+    func canLoadNow() async -> Bool
     func save(slot: Int, name: String) async -> Bool
     /// `force`: past a start screen that switches loading off (Continue at boot, MI2's "Check one").
     func load(slot: Int, force: Bool) async -> Bool
@@ -91,6 +100,13 @@ protocol GameEngine: AnyObject, Observable {
 
 extension GameEngine {
     func load(slot: Int) async -> Bool { await load(slot: slot, force: false) }
+
+    /// A one-finger tap, given the look taken as it lifted: while a line is being
+    /// said and the player can't act, the game's own skip-line; otherwise the
+    /// left button, as always (TouchLayer, and the dev rig's `tap` step).
+    func tap(at p: CGPoint, _ state: PTTouchState) {
+        if state.contains(.talking) { skipLine() } else { click(.left, at: p) }
+    }
 }
 
 /// Puts the engine's view into SwiftUI, and starts the engine on first layout

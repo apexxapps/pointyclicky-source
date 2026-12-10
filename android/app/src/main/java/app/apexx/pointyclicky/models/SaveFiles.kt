@@ -14,10 +14,16 @@ import java.nio.file.StandardCopyOption
  *
  *  Three kinds of save (decided 8 Nov 2026): autosaves (behind the scenes, rotating
  *  through five; only Continue uses them), quicksaves (one tap in play, rotating through five;
- *  Quickload takes the newest), kept moments ("Save this moment"; never overwritten).
+ *  Quickload takes the newest), kept moments ("Save this moment"; never overwritten). Before every
+ *  rewind the place you were is kept this way too ("Before you went back", the seam: its journal
+ *  says `seam`, its name says so), so a rewind can always be taken back. Seams rotate: the newest
+ *  five stay; an older one is copied to SaveHistory before its slot is freed (Library.makeKeptRoom),
+ *  so rewinding never fills the kept slots. The player's own kept moments are never touched.
+ *  Rewind shows quicksaves and kept moments; autosaves never appear in a list.
  *
- *  Slots, the same in every game: 1…5 autosaves, 6…10 quicksaves, 11… kept moments (up to the
- *  engine's own last slot, at most 99), 0 never written.
+ *  Slots, the same in every game: 1…5 autosaves, 6…10 quicksaves, 11…98 kept moments (up to the
+ *  engine's own last slot, at most 98), 99 never written now (the old quicksave sat there: a save
+ *  found there keeps its name's kind), 0 never written (some engines reserve it: Steel Sky refuses it).
  *
  *  What a save IS comes from its name, not its slot, so saves from before this layout keep their
  *  meaning wherever they sit. The layout heals itself as you play (Library.nextSlot / tidy).
@@ -32,12 +38,17 @@ object SaveFiles {
     val quickSlots = 6..10
     /** The first kept-moment slot. */
     const val KEPT_FROM = 11
+    /** The last a kept moment can ever have: one bound for handing slots out (keptSlots) and for
+     *  calling a save kept by its slot (kind). */
+    const val KEPT_TO = 98
+    /** The seams ("Before you went back") a game keeps: the newest five. */
+    const val SEAMS_KEPT = 5
 
     /** Kept moments: from 11 up to the engine's last slot (learned the first time the game runs;
-     *  99 until then, and never above 99). Moves to a new phone: no (it's relearned; DECISIONS.md). */
+     *  98 until then, and never above 98). Moves to a new phone: no (it's relearned; DECISIONS.md). */
     fun keptSlots(gameID: String): IntRange {
-        val max = Prefs.int("saveSlots.$gameID") ?: 99
-        return KEPT_FROM..maxOf(KEPT_FROM, minOf(max, 99))
+        val max = Prefs.int("saveSlots.$gameID") ?: KEPT_TO
+        return KEPT_FROM..maxOf(KEPT_FROM, minOf(max, KEPT_TO))
     }
     /** Where the engine's slots end, noted once it is up (Library.remember). */
     fun remember(maxSlot: Int, gameID: String) = Prefs.set("saveSlots.$gameID", maxSlot)
@@ -45,11 +56,14 @@ object SaveFiles {
     const val QUICK_NAME = "Quicksave"
     const val AUTO_NAME = "Autosave"
     const val KEPT_NAME = "Kept moment"
+    /** The kept moment saved before a rewind (the seam on Rewind's timeline): what the engine is
+     *  told to call it, and what the app calls it (through the copy editor, 9 Dec 2026). */
+    const val SEAM_NAME = "Before you went back"
 
     /** What a save is, from its name. Unnamed, from where it sits. A save in a kept slot (11…98)
      *  is a kept moment whatever its name. 99 is left out: the old quicksave sat there. */
     fun kind(slot: Int, name: String): Kind {
-        if (slot in KEPT_FROM until 99) return Kind.Kept
+        if (slot in KEPT_FROM..KEPT_TO) return Kind.Kept
         if (name.startsWith(AUTO_NAME)) return Kind.Auto
         if (name.startsWith(QUICK_NAME)) return Kind.Quick
         if (name.isNotEmpty()) return Kind.Kept
@@ -60,9 +74,10 @@ object SaveFiles {
     fun slots(kind: Kind, gameID: String): IntRange = when (kind) { Kind.Auto -> autoSlots; Kind.Quick -> quickSlots; Kind.Kept -> keptSlots(gameID) }
 
     fun label(kind: Kind): String = when (kind) { Kind.Quick -> QUICK_NAME; Kind.Kept -> KEPT_NAME; Kind.Auto -> AUTO_NAME }
-    /** How each kind is drawn in a list: its icon, and the short tag under a picture (Rewind). */
+    /** A save's own name in a list: its kind's, or the seam's. */
+    fun label(save: SaveSlot): String = if (save.isSeam) SEAM_NAME else label(save.kind)
+    /** How each kind is drawn in a list: its icon. */
     fun icon(kind: Kind): String = if (kind == Kind.Kept) "star" else "disk"
-    fun tag(kind: Kind): String = when (kind) { Kind.Quick -> "QUICK"; Kind.Kept -> "KEPT"; Kind.Auto -> "AUTO" }
 
     /** The lowest kept-moment slot not in `used`. */
     fun freeSlot(used: Set<Int>, gameID: String): Int? = keptSlots(gameID).firstOrNull { it !in used }
@@ -146,6 +161,12 @@ object SaveFiles {
             }.getOrDefault(false)
             if (i == 0 && !ok) return false
         }
+        // Steel Sky names its saves in an index of its own: the copy takes the name with it.
+        if (gameID == "sky") {
+            val saves = File(root, Paths.SAVES_FOLDER)
+            SkyIndex.set(SkyIndex.name(slot, saves), dest, saves, gameID)
+            if (!copy) SkyIndex.set(null, slot, saves, gameID)
+        }
         return true
     }
 
@@ -159,6 +180,73 @@ object SaveFiles {
     fun remove(slot: Int, game: Game) {
         files(game)[slot]?.delete()
         for (path in bundle("", slot, game.id).drop(1)) File(Paths.root(game), path).delete()
+        if (game.id == "sky") SkyIndex.set(null, slot, Paths.saves(game), game.id)
+    }
+}
+
+/** Steel Sky's own index of save names, Saves/SKY-VM.SAV: 999 names, each ended by a zero byte,
+ *  slot N's the Nth (ScummVM's sky engine, Control::saveDescriptions; the engine lists a save by
+ *  its file and names it from here). A save the app copies, moves or removes outside the engine
+ *  has its entry changed as the engine would change it, so the copy is named (and a freed slot
+ *  carries no stale name) in our lists and in the game's own. Every other entry stays as it is,
+ *  and the index as it was is copied to SaveHistory first. ScummVM writes it gzipped; it reads
+ *  either, so it is written back plain. */
+object SkyIndex {
+    const val FILE = "SKY-VM.SAV"
+    const val COUNT = 999
+    /** The engine takes names up to 79 bytes (MAX_TEXT_LEN less its zero). */
+    const val LONGEST = 79
+
+    fun name(slot: Int, saves: File): String? {
+        val names = read(saves)
+        if (slot !in 1..COUNT || slot > names.size || names[slot - 1].isEmpty()) return null
+        return names[slot - 1]
+    }
+
+    /** Slot `slot`'s entry set to `name` (null: none). Nothing written if it already says so. */
+    fun set(name: String?, slot: Int, saves: File, gameID: String) {
+        if (slot !in 1..COUNT) return
+        val file = File(saves, FILE)
+        val names = read(saves).toMutableList()
+        while (names.size < COUNT) names.add("")
+        var value = name ?: ""
+        while (value.toByteArray(Charsets.UTF_8).size > LONGEST) value = value.dropLast(1)
+        if (names[slot - 1] == value) return
+        if (file.exists()) {
+            val history = File(File(Paths.appSupport, "History"), gameID).apply { mkdirs() }
+            runCatching { Files.copy(file.toPath(), File(history, "${System.currentTimeMillis()}-$FILE").toPath()) }
+            prune(history)
+        }
+        names[slot - 1] = value
+        val out = java.io.ByteArrayOutputStream()
+        for (n in names.take(COUNT)) { out.write(n.toByteArray(Charsets.UTF_8)); out.write(0) }
+        val tmp = File(saves, "$FILE.tmp")
+        runCatching { tmp.writeBytes(out.toByteArray()); Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE) }
+            .onFailure { Log.w("SkyIndex", "$it"); tmp.delete() }
+    }
+
+    /** The names as the engine reads them: the file (un-gzipped) cut at each zero byte. */
+    fun read(saves: File): List<String> {
+        var data = runCatching { File(saves, FILE).readBytes() }.getOrNull() ?: return emptyList()
+        gunzip(data)?.let { data = it }
+        val out = ArrayList<String>(); var start = 0
+        for (i in data.indices) if (data[i] == 0.toByte()) { out.add(String(data, start, i - start, Charsets.UTF_8)); start = i + 1 }
+        out.add(String(data, start, data.size - start, Charsets.UTF_8))
+        return out.take(COUNT)
+    }
+
+    /** A gzip member's contents (ScummVM's compressed save streams), else null. */
+    fun gunzip(data: ByteArray): ByteArray? {
+        if (data.size <= 18 || data[0] != 0x1f.toByte() || data[1] != 0x8b.toByte() || data[2] != 8.toByte()) return null
+        return runCatching { java.util.zip.GZIPInputStream(data.inputStream()).use { it.readBytes() } }.getOrNull()
+    }
+
+    /** The index's older copies: the newest ten, and any from the last 30 days. */
+    private fun prune(dir: File) {
+        val month = System.currentTimeMillis() - 30L * 86_400_000
+        fun stamp(name: String) = name.substringBefore('-').toLongOrNull() ?: 0
+        val copies = (dir.list() ?: emptyArray()).filter { it.endsWith("-$FILE") }.sortedByDescending(::stamp)
+        for (old in copies.drop(10)) if (stamp(old) < month) File(dir, old).delete()
     }
 }
 

@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -69,6 +70,7 @@ import app.apexx.pointyclicky.design.PixelIcon
 import app.apexx.pointyclicky.design.PixelText
 import app.apexx.pointyclicky.design.PixelVStack
 import app.apexx.pointyclicky.design.Space
+import app.apexx.pointyclicky.design.Wide
 import app.apexx.pointyclicky.design.pad
 import app.apexx.pointyclicky.design.pixelPanel
 import app.apexx.pointyclicky.design.pixelShadow
@@ -89,14 +91,19 @@ import kotlinx.coroutines.launch
 /** Segmented progress bar, the kind you watched fill while a floppy loaded. The bar is a whole
  *  number of blocks: whatever width it's given, the track and its border shrink to the last whole
  *  block (left-aligned), so a full bar always ends on a full block, never a gap. */
+/** The bar's height, in pixels, unless a caller asks for another (ProgressLine's slim). */
+const val PROGRESS_STANDARD = 6f
+
 @Composable
-fun PixelProgressBar(progress: Double, modifier: Modifier = Modifier, color: Color? = null, height: Float = 6f) {
+fun PixelProgressBar(progress: Double, modifier: Modifier = Modifier, color: Color? = null, height: Float = PROGRESS_STANDARD) {
     val px = LocalPx.current; val theme = LocalTheme.current
     val lit = color ?: theme.cyan
     Box(modifier.fillMaxWidth().height(ui(height + 2)).drawBehind {
         val segment = px * BLOCK; val gap = px; val border = px
         val count = maxOf(1, ((size.width - 2 * border + gap) / (segment + gap)).toInt())
-        val on = Fill.lit(count, progress)
+        // Filled from the whole percentage printed beside it (Format.percent), so the two always agree:
+        // 100% is every block, 99% never is; anything from 1% shows its first block (Fill.lit).
+        val on = Fill.lit(count, Format.percent(progress) / 100.0)
         val inner = count * segment + (count - 1) * gap
         val w = inner + 2 * border
         drawRect(theme.edgeDark, Offset.Zero, Size(w, size.height))
@@ -109,12 +116,18 @@ fun PixelProgressBar(progress: Double, modifier: Modifier = Modifier, color: Col
 private const val BLOCK = 3f
 
 /** The one CONTINUE / PLAY button (Home and a game's page): big, full width, with the caret
- *  blinking on the button in its ink (12 Nov 2026). While the game is coming in there's
+ *  blinking on the button in its ink (12 Nov 2026; back on 10 Dec: "feels dynamic and
+ *  alive"). PLAY AGAIN once the playthrough has reached its ending, with no caret: `again` asks
+ *  (StartAgainDialog: a new game, every save kept; THE END). While the game is coming in there's
  *  nothing to play: the button is the download's bar (13 Nov 2026). */
 @Composable
-fun ContinueButton(game: Game, play: (Game, Int?) -> Unit) {
+fun ContinueButton(game: Game, play: (Game, Int?) -> Unit, again: (() -> Unit)? = null) {
     val library = LocalLibrary.current; val theme = LocalTheme.current
     if (Installs.stage[game.id] != null) { InstallBar(game); return }
+    if (again != null && library.playthroughFinished(game)) {
+        PixelButton(EndWords.PLAY_AGAIN.uppercase(), icon = "play", style = PixelButtonStyle.Primary, fullWidth = true, big = true, action = again)
+        return
+    }
     val save = library.continueSave(game)
     Box(contentAlignment = Alignment.CenterStart) {
         PixelButton(if (save != null) "CONTINUE" else "PLAY", trailing = "chevron-right", style = PixelButtonStyle.Primary, fullWidth = true, big = true) {
@@ -180,7 +193,8 @@ fun BlinkCursor(modifier: Modifier = Modifier, color: Color? = null) {
     val theme = LocalTheme.current
     val still = Shot.name != null || reduceMotion()
     var on by remember { mutableStateOf(true) }
-    LaunchedEffect(still) { while (!still) { delay(530); on = !on } }
+    // Restarted whenever stillness changes, and lit first: motion going off mid-blink never leaves the caret dark.
+    LaunchedEffect(still) { on = true; while (!still) { delay(530); on = !on } }
     Box(modifier.pixels(CARET_W, CARET_H).alpha(if (on) 1f else 0f).background(color ?: theme.amber).clearAndSetSemantics {})
 }
 /** The caret: four wide, a line of text tall. */
@@ -230,13 +244,24 @@ fun ExperimentalBadge(modifier: Modifier = Modifier) {
 
 /** Section title with a dotted leader line, in the style of a 90s menu. */
 @Composable
-fun SectionHeader(title: String, action: (() -> Unit)? = null, actionTitle: String = "See all") {
+fun SectionHeader(
+    title: String, action: (() -> Unit)? = null, actionTitle: String = "See all",
+    /** The title in amber: Home heads its hero so (Playing now). */
+    accent: Boolean = false,
+    /** A quiet word at the leader's end (when it was last played). */
+    note: String? = null,
+    /** The action in amber, as Home draws its Library link. */
+    actionAccent: Boolean = false,
+) {
     val theme = LocalTheme.current
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(ui(Space.gap)), Alignment.Bottom) {
         // The title takes its width first; the leader fills what's left. A title wider than its row wraps, as iOS's.
-        PixelText(title.uppercase(), face = PixelFace.Display, color = theme.cream)
+        PixelText(title.uppercase(), face = PixelFace.Display, color = if (accent) theme.amber else theme.cream)
         DottedLeader(Modifier.weight(1f).padding(bottom = ui(1f)))
-        if (action != null) Box(Modifier.clickable { Sfx.play(Sfx.Tap); action() }) { PixelText(actionTitle, color = theme.cyan) }
+        if (note != null) PixelText(note, face = PixelFace.Small, color = theme.muted, maxLines = 1, softWrap = false)
+        if (action != null) Box(Modifier.clickable { Sfx.play(Sfx.Tap); action() }) {
+            PixelText(actionTitle, color = if (actionAccent) theme.amber else theme.cyan, maxLines = 1, softWrap = false)
+        }
     }
 }
 
@@ -533,3 +558,32 @@ fun reduceMotion(): Boolean {
 private const val PITCH = 2f
 /** A line along an edge stops a pixel short of either end (the notches). */
 internal const val BOTH_ENDS = 2f
+
+/** The chosen thing's outline (a moment on Rewind's timeline; dashed for NOW, `dash` in UI pixels:
+ *  drawn, gone): `Wide.chosenLine` thick, a pixel clear of what it rings. Hard pixels (pixelFill).
+ *  Drawn only while `on`. */
+@Composable
+fun Modifier.chosenOutline(color: Color, on: Boolean = true, dash: FloatArray? = null): Modifier {
+    if (!on) return this
+    val px = LocalPx.current
+    return drawWithContent {
+        drawContent()
+        val w = px * Wide.chosenLine
+        val out = px * (Wide.chosenLine + Space.line)
+        val l = -out; val t = -out; val r = size.width + out; val b = size.height + out
+        val path = Path()
+        fun run(x: Float, y: Float, length: Float, across: Boolean) {
+            // One edge, whole or in dashes along it.
+            var at = 0f; var drawn = true
+            while (at < length) {
+                val step = if (dash == null) length else px * (if (drawn) dash[0] else dash[1])
+                val piece = minOf(step, length - at)
+                if (drawn || dash == null) path.addRect(if (across) Rect(x + at, y, x + at + piece, y + w) else Rect(x, y + at, x + w, y + at + piece))
+                at += piece; drawn = !drawn
+            }
+        }
+        run(l, t, r - l, true); run(l, b - w, r - l, true)
+        run(l, t, b - t, false); run(r - w, t, b - t, false)
+        pixelFill(path, color)
+    }
+}

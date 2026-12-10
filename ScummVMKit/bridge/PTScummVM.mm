@@ -858,14 +858,21 @@ static void PTScummVMHostRun() {
     for (auto &k : held) [self key:k.first ascii:k.second down:NO];
 }
 
-- (void)grimControlState:(void (^)(PTGrimState))completion {
-    void (^done)(PTGrimState) = [[completion copy] autorelease];
+- (void)touchState:(void (^)(PTTouchState))completion {
+    void (^done)(PTTouchState) = [[completion copy] autorelease];
     [self runOnEngine:^(BOOL alive) {
-        bool coat = false, holding = false;
-        PTGrimState state = 0;
-        if (alive && engineInPlay() && pt::engine::grim(coat, holding))
-            state = (coat ? PTGrimStateCoat : 0) | (holding ? PTGrimStateHolding : 0);
+        PTTouchState state = alive && engineInPlay() ? (PTTouchState)pt::engine::touchState() : 0;
         dispatch_async(dispatch_get_main_queue(), ^{ done(state); });
+    }];
+}
+
+- (void)skipLine {
+    [self runOnEngine:^(BOOL alive) {
+        std::optional<pt::engine::LineSkip> skip;
+        if (alive && engineInPlay()) skip = pt::engine::lineSkip();
+        if (!skip || pt::engine::skipOnEngine(*skip)) return;     // a button or a shut-up happens here, on the engine thread
+        pt::engine::LineSkip s = *skip;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self sendKey:s.keycode ascii:s.ascii]; });
     }];
 }
 
@@ -1041,6 +1048,13 @@ static BOOL saveAllowed(std::string &why) { return pt::engine::saveAllowed(why);
     [self runOnEngine:^(BOOL alive) {
         std::string why;
         BOOL can = alive && saveAllowed(why);
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(can); });
+    }];
+}
+
+- (void)canLoadNow:(void (^)(BOOL))completion {
+    [self runOnEngine:^(BOOL alive) {
+        BOOL can = alive && pt::engine::loadAllowed(false);
         dispatch_async(dispatch_get_main_queue(), ^{ completion(can); });
     }];
 }

@@ -68,7 +68,7 @@ struct GOGProduct: Codable, Hashable {
 
 struct Game: Identifiable, Codable, Hashable {
     /// catalog.json: keys with sensible defaults (cover = "cover-<id>", engine, nativeSize as [w, h]).
-    private enum Keys: String, CodingKey { case id, title, year, developer, synopsis, cover, source, signatureFiles, engine, hasVoice, hours, buyNote, savesNote, storeHow = "store_how", layout, nativeSize, saves, ownMenuUntilEngineSaves, continueMode = "continue", skip, awardString, gogFiles = "gog_files", gogAlso = "gog_also", experimental, gog, youGet = "you_get", versions, adds, addsOnly = "adds_only", renderer, keep, addons, mt32, critic }
+    private enum Keys: String, CodingKey { case id, title, year, developer, synopsis, hook, cover, source, signatureFiles, engine, hasVoice, hours, buyNote, savesNote, storeHow = "store_how", layout, nativeSize, saves, ownMenuUntilEngineSaves, continueMode = "continue", skip, awardString, gogFiles = "gog_files", gogAlso = "gog_also", experimental, gog, youGet = "you_get", versions, adds, addsOnly = "adds_only", renderer, keep, addons, mt32, critic, room }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: Keys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -76,6 +76,7 @@ struct Game: Identifiable, Codable, Hashable {
         year = try c.decodeIfPresent(Int.self, forKey: .year) ?? 0
         developer = try c.decodeIfPresent(String.self, forKey: .developer) ?? ""
         synopsis = try c.decodeIfPresent(String.self, forKey: .synopsis) ?? ""
+        hook = try c.decodeIfPresent(String.self, forKey: .hook)
         cover = try c.decodeIfPresent(String.self, forKey: .cover) ?? "cover-\(id)"
         source = try c.decodeIfPresent(GameSource.self, forKey: .source) ?? .imported
         signatureFiles = try c.decodeIfPresent([String].self, forKey: .signatureFiles) ?? []
@@ -87,6 +88,7 @@ struct Game: Identifiable, Codable, Hashable {
         storeHow = try c.decodeIfPresent(String.self, forKey: .storeHow)
         layout = try c.decodeIfPresent([LayoutRule].self, forKey: .layout) ?? []
         if let wh = try c.decodeIfPresent([Int].self, forKey: .nativeSize), wh.count == 2 { nativeSize = CGSize(width: wh[0], height: wh[1]) }
+        room = try c.decodeIfPresent(CGFloat.self, forKey: .room) ?? 1
         let saves = try c.decodeIfPresent(String.self, forKey: .saves)
         ownMenu = saves == "own-menu"
         ownMenuUntilEngineSaves = try c.decodeIfPresent(Bool.self, forKey: .ownMenuUntilEngineSaves) ?? false
@@ -114,10 +116,10 @@ struct Game: Identifiable, Codable, Hashable {
     func encode(to e: Encoder) throws {
         var c = e.container(keyedBy: Keys.self)
         try c.encode(id, forKey: .id); try c.encode(title, forKey: .title); try c.encode(year, forKey: .year)
-        try c.encode(developer, forKey: .developer); try c.encode(synopsis, forKey: .synopsis); try c.encode(cover, forKey: .cover)
+        try c.encode(developer, forKey: .developer); try c.encode(synopsis, forKey: .synopsis); try c.encodeIfPresent(hook, forKey: .hook); try c.encode(cover, forKey: .cover)
         try c.encode(source, forKey: .source); try c.encode(signatureFiles, forKey: .signatureFiles)
         try c.encode(engineID, forKey: .engine); try c.encode(hasVoice, forKey: .hasVoice); try c.encode(hours, forKey: .hours)
-        try c.encode(buyNote, forKey: .buyNote); if !savesNote.isEmpty { try c.encode(savesNote, forKey: .savesNote) }; try c.encodeIfPresent(storeHow, forKey: .storeHow); if !layout.isEmpty { try c.encode(layout, forKey: .layout) }; try c.encode([Int(nativeSize.width), Int(nativeSize.height)], forKey: .nativeSize)
+        try c.encode(buyNote, forKey: .buyNote); if !savesNote.isEmpty { try c.encode(savesNote, forKey: .savesNote) }; try c.encodeIfPresent(storeHow, forKey: .storeHow); if !layout.isEmpty { try c.encode(layout, forKey: .layout) }; try c.encode([Int(nativeSize.width), Int(nativeSize.height)], forKey: .nativeSize); if room < 1 { try c.encode(room, forKey: .room) }
         if ownMenu { try c.encode("own-menu", forKey: .saves) }
         if ownMenuUntilEngineSaves { try c.encode(true, forKey: .ownMenuUntilEngineSaves) }
         if continueMode != .afterBoot { try c.encode(continueMode.rawValue, forKey: .continueMode) }
@@ -148,6 +150,9 @@ struct Game: Identifiable, Codable, Hashable {
     let year: Int
     let developer: String
     let synopsis: String
+    /// One line on what the game is, for a card with room for no more (the first launch's
+    /// free games; the game list's `hook`, through the copy editor). nil where none is written.
+    var hook: String? = nil
     let cover: String         // image asset name
     /// The 28×39 cover for rows: pixelated from the raw art at that size, so
     /// it is real pixels rather than the big one shrunk.
@@ -176,6 +181,10 @@ struct Game: Identifiable, Codable, Hashable {
     var layout: [LayoutRule] = []
     /// The game's own frame. Nearly everything is 320×200; the late-90s ones are 640×480.
     var nativeSize = CGSize(width: 320, height: 200)
+    /// The share of a save's picture that is the room, the verbs and inventory under it left
+    /// off where a scene is shown (HeroCard, DetailsHeader): `room` in the game list (SCUMM's
+    /// 0.72, Amazon Queen's 0.75, Simon 2's 0.66); 1, the whole picture.
+    var room: CGFloat = 1
 
     /// What each game needs, from the game list (content/details*.json), so a
     /// quirk the sign-off finds is fixed on the server, not in an app update:
@@ -310,6 +319,20 @@ struct Game: Identifiable, Codable, Hashable {
         return t
     }
 
+    /// The title as a main title and its subtitle, apart (the iPad's details): split at
+    /// ": " ("Monkey Island 2" / "LeChuck's Revenge") or before " and the " ("Indiana
+    /// Jones" / "and the Fate of Atlantis"); a title with neither stays whole.
+    var titleParts: (main: String, sub: String?) {
+        if let r = title.range(of: ": ") { return (String(title[..<r.lowerBound]), String(title[r.upperBound...])) }
+        if let r = title.range(of: " and the ") {
+            return (String(title[..<r.lowerBound]), String(title[title.index(after: r.lowerBound)...]))
+        }
+        return (title, nil)
+    }
+
+    /// The game's own scene (the site's header scenes, in the feed): its name for Feed.image and SceneCrop.
+    var scene: String { "scene-" + id }
+
     var isFree: Bool { if case .freeware = source { return true } else { return false } }
 }
 
@@ -332,8 +355,11 @@ struct SaveSlot: Identifiable, Codable, Hashable {
 
     /// Quicksave, kept moment or autosave (SaveFiles has the rules).
     var kind: SaveFiles.Kind { SaveFiles.kind(slot: slot, name: description) }
+    /// The place kept before a rewind: Rewind's seam. Its journal says so; a seam saved in
+    /// play also carries the name, which holds when its journal never arrived.
+    var isSeam: Bool { kind == .kept && (story?.seam == true || description == SaveFiles.seamName) }
 
-    var progressPercent: Int { Format.percent(progress) }
+    var progressPercent: Int { Format.percent(Completion.shown(progress, finished: story?.ended == true)) }   // 100% only past THE END
 }
 
 /// A game you own, while its files are on this device (removing a game takes

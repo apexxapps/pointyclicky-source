@@ -8,6 +8,8 @@ import SwiftUI
 struct RevealRow: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
+    /// A big screen: a little roomier (Simon's review, 9 Dec 2026).
+    @Environment(\.bigScreen) private var big
     /// "2 · HINT".
     let label: String
     /// "A little more help".
@@ -28,7 +30,7 @@ struct RevealRow: View {
                 PixelIcon("plus", color: reachable ? theme.amber : theme.dim)
             }
             .padding(.horizontal, px * Space.header)
-            .padding(.vertical, px * Space.row)
+            .padding(.vertical, px * (big ? Space.panel : Space.row))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         // Raised like a secondary button when it's next; flat and still until then.

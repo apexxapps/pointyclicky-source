@@ -187,7 +187,18 @@ struct AndroidPlatform : pt::Platform {
     }
     void pointer(int, int) override {}         // Native.kt pushes pointer events itself
     void mouseButton(bool, bool) override {}
-    void keyPress(int, int) override {}
+    /// A press and its release 50 ms later, into the backend's own queue so the
+    /// keymapper sees it (iOS: kInputHostKey). Host::skipLine sends its keys here.
+    void keyPress(int keycode, int ascii) override {
+        auto push = [keycode, ascii](bool down) {
+            Common::Event event;
+            event.type = down ? Common::EVENT_KEYDOWN : Common::EVENT_KEYUP;
+            event.kbd = Common::KeyState((Common::KeyCode)keycode, (uint16)ascii);
+            android_hostPushEvent(event);
+        };
+        push(true);
+        toMainAfter(50, [push]() { if (g_host && g_host->isRunning()) push(false); });
+    }
     void quitEvent() override { env()->CallStaticVoidMethod(g_native, m_quitEvent); }
     void suspend(bool paused) override { env()->CallStaticVoidMethod(g_native, m_suspend, (jboolean)paused); }
     void runIdle(std::function<void()> fn) override {
@@ -287,18 +298,9 @@ FNR(jstring, mixerStatus)(JNIEnv *e, jclass) {
 
 FN(key)(JNIEnv *, jclass, jint keycode, jint ascii, jboolean down) { g_host->key(keycode, ascii, down); }
 FN(releaseAllKeys)(JNIEnv *, jclass) { g_host->releaseAllKeys(); }
-/// A press and its release 50 ms later, into the backend's own queue so the
-/// keymapper sees it (iOS: kInputHostKey; Escape skips through the game's keymap).
+/// A press and its release 50 ms later (the Platform's keyPress; Escape skips through the game's keymap).
 FN(sendKey)(JNIEnv *, jclass, jint keycode, jint ascii) {
-    if (!g_host->isRunning()) return;
-    auto push = [keycode, ascii](bool down) {
-        Common::Event event;
-        event.type = down ? Common::EVENT_KEYDOWN : Common::EVENT_KEYUP;
-        event.kbd = Common::KeyState((Common::KeyCode)keycode, (uint16)ascii);
-        android_hostPushEvent(event);
-    };
-    push(true);
-    g_platform.toMainAfter(50, [push]() { if (g_host->isRunning()) push(false); });
+    if (g_host->isRunning()) g_platform.keyPress(keycode, ascii);
 }
 /// The game's own Save or Restore button (pt_host.h, Host::setGameAsked; iOS:
 /// gameAskedHandler): on, Native.gameAsked(save) is called on the main thread and
@@ -345,6 +347,14 @@ FN(detectGamesIn)(JNIEnv *e, jclass, jobjectArray folders, jlong token) {
     });
 }
 FN(canSaveNow)(JNIEnv *, jclass, jlong token) { g_host->canSaveNow([token](bool ok) { complete(token, boxBool(env(), ok)); }); }
+/// Would the running game take a load now (some scenes refuse every load: Monkey Island 2's coffin), as a
+/// load asks it (pt::engine::loadAllowed; iOS: PTScummVM canLoadNow:).
+FN(canLoadNow)(JNIEnv *, jclass, jlong token) {
+    g_host->runOnEngine([token](bool alive) {
+        bool can = alive && pt::engine::loadAllowed(false);
+        g_platform.toMain([token, can]() { complete(token, boxBool(env(), can)); });
+    });
+}
 FN(saveToSlot)(JNIEnv *e, jclass, jint slot, jstring name, jlong token) {
     g_host->saveToSlot(slot, str(e, name), [token](bool ok) { complete(token, boxBool(env(), ok)); });
 }
@@ -364,7 +374,10 @@ FN(captureSentence)(JNIEnv *, jclass, jlong token) {
     g_host->captureSentence([token](std::optional<std::string> s) { complete(token, s ? (jobject)bytes(env(), *s) : nullptr); });
 }
 FN(currentRoom)(JNIEnv *, jclass, jlong token) { g_host->currentRoom([token](int r) { complete(token, boxInt(env(), r)); }); }
-FN(grimControlState)(JNIEnv *, jclass, jlong token) { g_host->grimControlState([token](int s) { complete(token, boxInt(env(), s)); }); }
+FN(touchState)(JNIEnv *, jclass, jlong token) { g_host->touchState([token](int s) { complete(token, boxInt(env(), s)); }); }
+/// The engine's own skip-line (Host::skipLine: a key comes back through keyPress
+/// above, a button or Grim's shut-up happens on the engine thread). iOS: skipLine.
+FN(skipLine)(JNIEnv *, jclass) { if (g_host->isRunning()) g_host->skipLine(); }
 FN(captureScreenshot)(JNIEnv *, jclass, jlong token) {
     g_host->captureScreenshot([token](std::optional<pt::Image> img) {
         JNIEnv *e = env();

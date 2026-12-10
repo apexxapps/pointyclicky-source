@@ -9,11 +9,17 @@ import CoreImage
 /// Corners: pause (top-left), the actions tray (top-right: quicksave,
 /// quickload, skip, the type box), the controls guide (bottom-left, unless hidden from the
 /// guide itself), hints (bottom-right, on games with a walkthrough).
+/// On a big screen on its side the game is framed instead, the same buttons in the border and
+/// NudgeAI beside the running game (PlayStage, FramedPlayChrome; docs/ipad/PLAN.md, step 8);
+/// upright, the game has the upper half and the Adventure Deck the lower (a clear band between),
+/// the deck the trackpad, NudgeAI, the Type keyboard or the actions (DeckChrome).
 /// Saving (decided 8 Nov 2026, see SaveFiles): Quicksave and Quickload in the
 /// tray; Save this moment and Rewind in the pause menu; autosaves behind the
 /// scenes on entering a new room, on quitting and on leaving the app.
 struct PlayView: View {
     @Environment(\.displayScale) private var displayScale
+    /// A big screen's window (PixelScale.isBig): the pause menu's Resume is the big button there.
+    @Environment(\.bigScreen) private var bigScreen
     @Environment(Library.self) var library
     @Environment(Settings.self) private var settings
     /// The game's colours, for every bit of chrome drawn over it.
@@ -37,6 +43,8 @@ struct PlayView: View {
     /// Not private: the DEBUG type steps (PlayView+TypeSteps.swift) open it.
     @State var typist: Typist?
     @State private var rewinding = false
+    /// Rewind closed with Close: back to the pause menu, not the game.
+    @State private var rewindToMenu = false
     /// The controls guide (the bottom-left button or the pause menu).
     @State private var showControls = false
     /// Opened from the corner button (not the pause menu): closing it resumes the game.
@@ -56,6 +64,14 @@ struct PlayView: View {
     @State private var ambient: UIImage?
     var hints: HintMatcher? { session.hints }
     @State var showHints = false
+    /// A big screen's play, framed on its side or over the deck upright (PlayStage.bigScreen):
+    /// there NudgeAI opens beside the running game, a companion, instead of over a paused one
+    /// (8 Dec 2026).
+    @State private var companion = false
+    /// The fingers on the Adventure Deck, for it to draw (an iPad upright).
+    @State private var deckFeel = DeckFeel()
+    /// The hint paused the game as it opened (the phone's way), so closing it resumes.
+    @State private var hintPaused = false
     /// Whether autosaves may be written. Off while a Continue hasn't been
     /// confirmed to load, so a failed load never rotates over the real resume point.
     @State var resumeOK = true
@@ -90,9 +106,9 @@ struct PlayView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let scale = PixelScale.fill(native: engine.nativeSize, in: geo.size)
-            let size = CGSize(width: engine.nativeSize.width * scale, height: engine.nativeSize.height * scale)
+        // Where the game goes: filling the height (a phone), or framed (a big screen on its side, PlayStage).
+        PlayStageReader(native: engine.nativeSize, assisted: showHints && hints != nil, bigScreen: { companion = $0 }) { stage in
+            let scale = stage.scale
             // Everything drawn over the game is at the app's pixel (set by the
             // play host's .pixelGrid()), which is the VGA game's own; a 640×480
             // title's picture is finer than its chrome.
@@ -102,15 +118,19 @@ struct PlayView: View {
                     surface(scale: scale)
                     CRTOverlay(lineHeight: scale)
                 }
-                .frame(width: size.width, height: size.height)
+                .frame(width: stage.picture.width, height: stage.picture.height)
                 .pixelGlow()
+                .position(x: stage.picture.midX, y: stage.picture.midY)
+                .allowsHitTesting(false)
                 // The trackpad is the whole screen, glow and all, not only the picture
                 // (14 Nov 2026): it moves the pointer by how far a finger slides,
                 // never by where it lands. Every game, Grim too. The HUD sits above it.
-                TouchLayer(engine: engine, scale: scale, onTouch: touched)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .allowsHitTesting(typist == nil)     // no pointer, no click while the type box is open
-                hud(gutter: (geo.size.width - size.width) / 2)
+                TouchLayer(engine: engine, scale: TouchLayer.speed(picture: scale, native: engine.nativeSize, bigScreen: stage.bigScreen),
+                           onTouch: touched, contact: stage.deck ? { deckFeel.take($0) } : { _ in }, twoClicks: stage.deck)
+                    .frame(width: stage.window.width, height: stage.window.height)
+                    // No pointer, no click while the type box is open, nor, upright, while a dialog is up over the game.
+                    .allowsHitTesting(typist == nil && !(stage.deck && dialogUp))
+                if stage.deck { deckChrome(stage) } else if stage.framed { framedChrome(stage) } else { hud(gutter: stage.gutter, top: stage.picture.minY) }
                 if let notice {
                     PixelVStack {
                         PixelToast(message: notice.text, icon: notice.icon, color: notice.good ? theme.amber : theme.red)
@@ -120,29 +140,32 @@ struct PlayView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .allowsHitTesting(false)
                 }
-                if let typist {
+                if let typist, !stage.deck {
                     Overlay { TypeBox(title: "Type into the game", field: typist.field, busy: typist.sending, press: typist.press) }
                 }
                 if !booted { BootScreen(game: game) { cardDone = true; booted = cardDone && engineUp && !continuing } }
-                if session.paused, !rewinding, !showHints, !showControls, failedSlot == nil { pauseMenu }
-                if showControls {
-                    ControlsSheet(game: game) {
-                        showControls = false
-                        if guideResumes { guideResumes = false; session.resume() }
+                // On a big screen NudgeAI sits beside the running game: Menu still pauses with it open.
+                // One dialog at a time (`dialog`): what's up decides, never two stacked.
+                switch dialog {
+                case .paused: upstairs(stage) { pauseMenu(upstairs: stage.deck) }
+                case .controls: upstairs(stage) { ControlsSheet(game: game) { closeGuide() } }
+                case .failedLoad: if booted { upstairs(stage) { failedLoadDialog } }
+                case .stopped(let early): upstairs(stage) { stoppedDialog(early: early) }
+                case .stuck:
+                    upstairs(stage) {
+                        endDialog(title: "The game got stuck",
+                                  text: "It never finished starting. Close PointyClicky completely and open it again. Your saves are kept.")
                     }
+                case .rewind:
+                    upstairs(stage) { RewindSheet(game: game, session: session,
+                                onLoaded: { loadedSave(); Task { await resetAmbient() } },
+                                big: stage.bigScreen, now: ambient,
+                                saveMoment: library.savesInOwnMenu(game) || !engine.supportsSaves ? nil : { await keepMoment() },
+                                back: { rewindToMenu = true; rewinding = false }, upstairs: stage.deck) { rewinding = false; session.resume() } }
+                case nil: EmptyView()
                 }
-                if booted, failedSlot != nil { failedLoadDialog }
-                if let early = stoppedEarly { stoppedDialog(early: early) }
-                if stuckAtBoot, !engineUp, stoppedEarly == nil {
-                    endDialog(title: "The game got stuck",
-                              text: "It never finished starting. Close PointyClicky completely and open it again. Your saves are kept.")
-                }
-                if rewinding {
-                    RewindSheet(game: game, session: session,
-                                onLoaded: { loadedSave(); Task { await resetAmbient() } }) { rewinding = false; session.resume() }
-                }
-                if showHints, let hints {
-                    HintSheet(matcher: hints, nudgeAI: session.nudgeAI, game: game) { showHints = false; session.resume() }
+                if showHints, let hints, !stage.bigScreen {
+                    HintSheet(matcher: hints, nudgeAI: session.nudgeAI, game: game) { closeHints() }
                 }
                 // Leaving: the start card again, its bar emptying while the game saves and shuts down.
                 if quitting {
@@ -150,6 +173,7 @@ struct PlayView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(stage.framed ? .easeOut(duration: 0.25) : nil, value: stage.assisted)
         }
         .background(theme.ink)
         .environment(\.theme, theme)
@@ -167,7 +191,10 @@ struct PlayView: View {
         // replace the save you came to load); leaving the app saves first.
         .sensoryFeedback(.impact(flexibility: .soft), trigger: session.paused)
         .sensoryFeedback(trigger: outcome) { _, o in o.ok ? .success : .error }
-        .onChange(of: rewinding) { _, r in if r { session.pause() } else { session.resume() } }
+        // Rewind's Close goes back to the pause menu, the game still paused (rewindToMenu).
+        .onChange(of: rewinding) { _, r in
+            if r { session.pause() } else if rewindToMenu { rewindToMenu = false } else { session.resume() }
+        }
         // A paused game takes no keys: the type box shuts with it (the app left the front),
         // and what it was still sending stops there.
         .onChange(of: session.paused) { _, paused in if paused { shutTypeBox(); Task { await menuFrame() } } }
@@ -180,7 +207,8 @@ struct PlayView: View {
         .onChange(of: library.savesInOwnMenu(game)) { _, _ in answerGameAsked() }
         .onChange(of: showHints) { _, h in
             guard h else { return }
-            session.pause()
+            // The phone's hint sheet covers the game, so the game waits; on a big screen it runs on beside it.
+            if !companion, !session.paused { session.pause(); hintPaused = true }
             // A fresh reading as the sheet opens, so "Right here" is where you are now.
             Task { if let hints, engine.supportsState, let state = await engine.captureState() { session.recorder.observe(state); hints.update(state) } }
         }
@@ -215,7 +243,8 @@ struct PlayView: View {
             if DevArgs.has("-typebox") { Task { try? await Task.sleep(for: .seconds(6)); openTypeBox() } }
             if let steps = DevArgs.value("-type-steps") { Task { await runTypeSteps(steps) } }
             // `-steps-live` (LiveSteps): the type box's steps as they are written to
-            // Documents/live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `pause`, `resume`, `tray`, `hints` or `quit` presses that button,
+            // Documents/live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `skip`, `rewind`, `pause`, `resume`, `tray`, `hints`, `type`, `guide` or `quit` presses that button,
+            // `deck:dimple`, `deck:ripple` or `deck:rest` holds the Adventure Deck's look (DeckFeel.hold),
             // `glow:N` sets Behind the game's step as the pause menu's steps do.
             if DevArgs.has("-steps-live") {
                 Task {
@@ -225,10 +254,15 @@ struct PlayView: View {
                         case "quickload": await quickload()
                         case "moment": await keepMoment()
                         case "quit": quit()
+                        case "skip": engine.skip()
+                        case "rewind": rewinding = true
                         case "pause": session.pause()
                         case "resume": session.resume()
                         case "tray": showActions.toggle()
                         case "hints": showHints = true
+                        case "type": openTypeBox()
+                        case "guide": openGuide()
+                        case _ where line.hasPrefix("deck:"): deckFeel.hold(String(line.dropFirst(5)))
                         case _ where line.hasPrefix("glow:"): glow = Int(line.dropFirst(5)) ?? glow
                         default: await runTypeSteps(line)
                         }
@@ -269,6 +303,10 @@ struct PlayView: View {
             // `-signoff` / `-signoff-continue`: the per-game sign-off (tools/signoff).
             if DevArgs.has("-signoff") { Task { await signoffSave() } }
             if DevArgs.has("-signoff-continue") { Task { await signoffContinue() } }
+            // `-rewind-proof`: save before rewind on a real save (PlayView+Signoff).
+            if DevArgs.has("-rewind-proof") { Task { await rewindProof() } }
+            // `-rewind-fill`: every kept slot filled, rewinds still work (seams rotate; PlayView+Signoff).
+            if DevArgs.has("-rewind-fill") { Task { await rewindFill() } }
             // `-shot bridge` / `-shot nudge` (Shot): the store's play scenes, once the save is in.
             if Shot.inGame { Task { await shotScene() } }
             // `-load N`: load a save slot once the game is up, for testing from a known spot.
@@ -315,6 +353,12 @@ struct PlayView: View {
             stuckAtBoot = true
             booted = true
         }
+    }
+
+    /// The hint goes: the game picks up again if the hint paused it.
+    private func closeHints() {
+        showHints = false
+        if hintPaused { hintPaused = false; session.resume() }
     }
 
     /// First contact with the game: the tray folds away.
@@ -367,7 +411,11 @@ struct PlayView: View {
             if !session.paused {
                 if engine.supportsState, let state = await engine.captureState() {
                     session.recorder.observe(state)
-                    hints?.update(state)
+                    switch hints?.update(state) {
+                    case .reached: library.markEnding(game)                    // THE END, reached live (Completion)
+                    case .newPlaythrough: library.newPlaythrough(game)        // the game's own restart after it
+                    case nil: break
+                    }
                 } else if case let room = await engine.currentRoom(), room >= 0 {
                     // Engines without the full reader: just the room, which is all a room map needs.
                     var state = GameState(); state.room = room
@@ -396,41 +444,117 @@ struct PlayView: View {
     }
 
     /// The corner buttons sit centred in the dead space either side of the
-    /// game, not hugging the screen edges. `gutter` is that space's width.
-    private func hud(gutter: CGFloat) -> some View {
-        let tint = theme.amber
+    /// game, not hugging the screen edges. `gutter` is that space's width; `top`, the
+    /// picture's distance from the top (a picture stepped down beside its buttons: they
+    /// stand level with it).
+    private func hud(gutter: CGFloat, top: CGFloat) -> some View {
+        let tint = theme.amber, b = playButtons()
         return PixelVStack {
             PixelHStack(alignment: .top) {
-                HUDButton(icon: "pause", tint: tint) { session.pause() }
+                HUDButton(b.menu, tint: tint)
                     .gutterInset(.leading, gutter)
                 Spacer()
-                actionsTray(tint: tint)
+                actionsTray(b, tint: tint)
                     .gutterInset(.trailing, gutter)
             }
             Spacer()
             PixelHStack {
                 // How to play this game, bottom left (15 Nov 2026), unless hidden in the guide.
-                if controlsButton {
-                    HUDButton(icon: "g-tap", tint: tint) { openGuide() }
-                        .accessibilityLabel("Controls")
+                if let controls = b.controls {
+                    HUDButton(controls, tint: tint)
                         .gutterInset(.leading, gutter)
                 }
                 Spacer()
                 // Hints get their own corner: it's where PointyClicky+ is offered (7 Nov 2026).
-                if hints != nil {
+                if let hint = b.hint {
                     // Lit, blinking slowly like a cursor, when the player seems stuck
                     // (steady with Reduce Motion); a tap resets it.
-                    PhaseAnimator(stuck && !reduceMotion ? [true, false] : [stuck]) { lit in
-                        HUDButton(icon: "bulb", tint: tint, active: lit) { showActions = false; showHints = true; stuckFor = 0 }
+                    PhaseAnimator(hint.blink && !reduceMotion ? [true, false] : [hint.blink]) { lit in
+                        HUDButton(hint, tint: tint, active: lit)
                     } animation: { _ in .linear(duration: 0.8) }
-                        .accessibilityLabel(stuck ? "Hint. You might be stuck" : "Hint")
                         .gutterInset(.trailing, gutter)
                 }
             }
         }
         .pad(.vertical, Space.hud)
+        .levelWithPicture(top)
         .animation(.easeOut(duration: 0.18), value: showActions)
         .animation(.easeOut(duration: 0.3), value: stuck)
+    }
+
+    /// Framed (a big screen on its side, docs/ipad/PLAN.md step 8): the same buttons as the
+    /// corners', doing the same things, in the border round the game (FramedPlayChrome); with
+    /// NudgeAI open, its panel beside the game, which runs on.
+    private func framedChrome(_ stage: PlayStage) -> some View {
+        let b = playButtons()
+        return FramedPlayChrome(
+            stage: stage, menu: b.menu, controls: b.controls, type: b.type, actions: b.actions, hint: b.hint,
+            tray: b.tray, trayOpen: showActions
+        ) {
+            if let hints {
+                HintSheet(matcher: hints, nudgeAI: session.nudgeAI, game: game, beside: true) { closeHints() }
+            }
+        }
+    }
+
+    /// Upright on a big screen (docs/ipad/PLAN.md step 8, the Adventure Deck): the same buttons
+    /// in the housing's strip, and under them the surface, the trackpad or the job a button put
+    /// in its place (Type, Actions, Hint). One job at a time; its button lit, and tapped again the
+    /// surface is the trackpad again, the game untouched (it keeps running with NudgeAI open).
+    /// Menu and Controls open dialogs upstairs (`upstairs`), the mode left as it is.
+    private func deckChrome(_ stage: PlayStage) -> some View {
+        let job: DeckJob = typist != nil ? .type : showHints && hints != nil ? .hint : showActions ? .actions : .pad
+        let b = playButtons(job: job), tray = b.tray
+        // Menu and Controls open dialogs; Type, Actions (only when there are any) and Hint are modes.
+        let push = [b.menu] + [b.controls].compactMap { $0 }
+        let modes = [b.type] + (tray.isEmpty ? [] : [b.actions]) + [b.hint].compactMap { $0 }
+        return DeckChrome(stage: stage, push: push, modes: modes, job: job, held: dialogUp, toolbarHeld: toolbarHeld, feel: deckFeel) {
+            switch job {
+            case .hint: if let hints { HintSheet(matcher: hints, nudgeAI: session.nudgeAI, game: game, beside: true, chromeless: true) { closeHints() } }
+            case .type: if let typist { DeckKeyboard(field: typist.field, busy: typist.sending, press: typist.press) }
+            case .actions: DeckActions(actions: tray)
+            case .pad: EmptyView()
+            }
+        }
+    }
+
+    /// Play's buttons, once for every screen: which there are, their icons, words and spoken
+    /// names, and what each does. The phone wears them as its corner buttons and tray
+    /// (HUDButton), a big screen on its side in the border (FramedPlayChrome), upright on the
+    /// deck's toolbar (DeckChrome). `job` is the deck's mode: there Type, Actions and Hint toggle
+    /// it, lit while on, and Menu and Controls open their dialogs upstairs, leaving it as it is;
+    /// elsewhere each opens its own.
+    private func playButtons(job: DeckJob? = nil) -> PlayButtons {
+        let open = job.map { $0 == .actions } ?? showActions
+        var tray: [PlayButton] = []
+        // Not where the game saves only from its own menu (a Sierra game the list
+        // marks so has an engine that could, and the buttons could only say "failed").
+        if engine.supportsSaves, !library.savesInOwnMenu(game) {
+            tray.append(PlayButton(icon: "disk", label: "Quicksave") { Task { await quicksave() } })
+            tray.append(PlayButton(icon: "folder", label: "Quickload") { Task { await quickload() } })
+        }
+        if engine.canSkip { tray.append(PlayButton(icon: "skip", label: "Skip") { engine.skip() }) }
+        return PlayButtons(
+            // On the deck, Menu and Controls open dialogs upstairs over the game; the deck's mode stays as it is.
+            menu: PlayButton(icon: "pause", label: "Menu", spoken: "Pause") { session.pause() },
+            controls: !controlsButton ? nil : PlayButton(icon: "g-tap", label: "Controls") {
+                if job != nil, showControls { closeGuide() } else { openGuide() }
+            },
+            type: PlayButton(icon: "keys", label: "Type", active: job == .type) {
+                guard let job else { openTypeBox(); return }
+                if job == .type { shutTypeBox() } else { closeHints(); openTypeBox() }
+            },
+            actions: PlayButton(icon: job == nil && open ? "close" : "bolt", label: "Actions", active: open,
+                                spoken: open ? "Close quick actions" : "Quick actions") {
+                if let job, job != .actions { shutTypeBox(); closeHints() }
+                showActions.toggle()
+            },
+            hint: hints == nil ? nil : PlayButton(icon: "bulb", label: "Hint", active: job == .hint, blink: stuck && job != .hint,
+                                                  spoken: stuck ? "Hint. You might be stuck" : "Hint") {
+                showActions = false; stuckFor = 0
+                if job.map({ $0 == .hint }) ?? showHints { closeHints() } else { if job != nil { shutTypeBox() }; showHints = true }
+            },
+            tray: tray)
     }
 
     /// Everything the keyboard used to be for, as a few buttons that fold out,
@@ -438,20 +562,13 @@ struct PlayView: View {
     /// Quicksave and Quickload, the way emulators do them: one tap each, five
     /// rotating quicksaves, Quickload the newest. Kept moments and Rewind live
     /// in the pause menu.
-    private func actionsTray(tint: Color) -> some View {
+    private func actionsTray(_ b: PlayButtons, tint: Color) -> some View {
         PixelVStack(alignment: .trailing, spacing: Space.row) {
-            HUDButton(icon: showActions ? "close" : "bolt", tint: tint, active: showActions) { showActions.toggle() }
+            HUDButton(b.actions, tint: tint)
             if showActions {
-                Group {
-                    // Not where the game saves only from its own menu (a Sierra game the list
-                    // marks so has an engine that could, and the buttons could only say "failed").
-                    if engine.supportsSaves, !library.savesInOwnMenu(game) {
-                        trayRow("Quicksave", icon: "disk", tint: tint) { Task { await quicksave() } }
-                        trayRow("Quickload", icon: "folder", tint: tint) { Task { await quickload() } }
-                    }
-                    if engine.canSkip { trayRow("Skip", icon: "skip", tint: tint) { engine.skip() } }
-                    // Every game: one that asks for a name, a code or a save's title is never a dead end.
-                    trayRow("Type", icon: "keys", tint: tint) { openTypeBox() }
+                // Type last, in every game: one that asks for a name, a code or a save's title is never a dead end.
+                PixelVStack(alignment: .trailing, spacing: Space.row) {
+                    ForEach(b.tray + [b.type]) { trayRow($0, tint: tint) }
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -481,10 +598,10 @@ struct PlayView: View {
     }
 
     /// One tray action: the label sits to the left of its button, in the game's colour.
-    private func trayRow(_ label: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
+    private func trayRow(_ b: PlayButton, tint: Color) -> some View {
         PixelHStack(spacing: Space.gap) {
-            GlassLabel(label)
-            HUDButton(icon: icon, tint: tint, action: action)
+            GlassLabel(b.label)
+            HUDButton(b, tint: tint)
         }
     }
 
@@ -494,15 +611,18 @@ struct PlayView: View {
         // At once if the game is calm; otherwise a beat later, once it settles.
         switch await session.save(.quick, wait: 10, library: library, settling: { say("Saving when the scene settles…", good: true) }) {
         case .saved: say("Quicksaved", good: true)
-        case .notCalm: say("Can't save during this scene", good: false)
-        case .failed: say("Quicksave failed", good: false)
+        case .notCalm: say(RewindWords.cantSave, good: false)
+        case .failed, .noRoom: say("Quicksave failed", good: false)
         }
     }
 
     /// "Save this moment": a kept save, never rotated over, in the next free slot.
     private func keepMoment() async {
-        let result = await session.running { await session.save(.kept, wait: 10, library: library) }
-        if case .saved = result { say("Moment kept", good: true) } else { say("Can't save during this scene", good: false) }
+        switch await session.running({ await session.save(.kept, wait: 10, library: library) }) {
+        case .saved: say("Moment kept", good: true)
+        case .noRoom: say("No room for another kept moment", good: false)
+        case .notCalm, .failed: say(RewindWords.cantSave, good: false)
+        }
     }
 
     private func quickload() async {
@@ -514,33 +634,79 @@ struct PlayView: View {
 
     // MARK: Overlays
 
-    private var pauseMenu: some View {
-        Overlay {
-            // As wide as the other in-play dialogs, so "Save this moment" fits whole (10 Nov 2026).
-            PixelDialog(title: "Paused", width: Space.wideDialog, footer: AnyView(pauseButtons)) {
-                PixelVStack(spacing: Space.row) {
-                    PixelText(game.title.uppercased(), face: .display, color: theme.cream)
-                        .multilineTextAlignment(.center)
-                    PixelText(currentLocation, face: .small, color: theme.muted)
-                    if library.percent(for: game) > 0 { ProgressLine(game: game, style: .bar).pad(.vertical, Space.tight) }
-                }
-                .frame(maxWidth: .infinity)
-            }
+    /// The dialog up over the game, the one the body shows and the deck is held for: the game's
+    /// end first (stopped, stuck), then a save that won't open, Rewind, Controls, the pause menu
+    /// (on a phone not while the hint sheet paused the game: that sheet is its own).
+    private enum PlayDialog: Equatable { case stopped(early: Bool), stuck, failedLoad, rewind, controls, paused }
+    private var dialog: PlayDialog? {
+        if let early = stoppedEarly { return .stopped(early: early) }
+        if stuckAtBoot, !engineUp { return .stuck }
+        if failedSlot != nil { return .failedLoad }
+        if rewinding { return .rewind }
+        if showControls { return .controls }
+        if session.paused, !showHints || companion { return .paused }
+        return nil
+    }
+
+    /// A dialog is up: upright, the deck keeps its mode but takes no game input meanwhile.
+    private var dialogUp: Bool { dialog != nil }
+    /// The deck's toolbar is held too, under every dialog but the two its own buttons open (the
+    /// pause menu and Controls: there its buttons still act, wireframe 28).
+    private var toolbarHeld: Bool { dialog.map { $0 != .paused && $0 != .controls } ?? false }
+
+    /// Upright over the Adventure Deck, a dialog (the pause menu, Controls, Rewind, a confirmation) opens upstairs: centred over the
+    /// game in the upper half, sized to it, the deck below as it was. At the app's own size, not
+    /// the reading size (an iPhone Duo's half is too short for it): a half is the game's smaller
+    /// stage. Elsewhere, over the whole screen.
+    @ViewBuilder private func upstairs<V: View>(_ stage: PlayStage, @ViewBuilder _ dialog: () -> V) -> some View {
+        if stage.deck {
+            dialog()
+                .environment(\.bigScreen, false)
+                .environment(\.upstairs, true)
+                .frame(width: stage.upper.width, height: stage.upper.height)
+                .position(x: stage.upper.midX, y: stage.upper.midY)
+        } else {
+            dialog()
         }
     }
 
-    /// The pause menu's buttons, fixed below the game's name and where you are.
-    private var pauseButtons: some View {
-        PixelVStack(spacing: Space.row) {
-            PixelButton("Resume", icon: "play", style: .primary, fullWidth: true) { session.resume() }
+    private func pauseMenu(upstairs: Bool) -> some View {
+        // A big screen: a size up, roomier (the modal sizing rule); upstairs over the Adventure
+        // Deck's game the app's own size (`upstairs`).
+        Overlay { pauseCard(upstairs: upstairs).readingSize() }
+    }
+
+    private func pauseCard(upstairs: Bool) -> some View {
+        // As wide as the other in-play dialogs, so "Save this moment" fits whole (10 Nov 2026).
+        PixelDialog(title: "Paused", width: Space.wideDialog, footer: AnyView(pauseButtons(upstairs: upstairs))) {
+            // A title and its caption, tight (STYLE.md: the grid), so the big Resume fits a phone whole.
+            PixelVStack(spacing: Space.tight) {
+                PixelText(game.title.uppercased(), face: .display, color: theme.cream)
+                    .multilineTextAlignment(.center)
+                PixelText(currentLocation, face: .small, color: theme.muted)
+                if library.percent(for: game) > 0 { ProgressLine(game: game, style: .bar) }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// The pause menu's buttons, fixed below the game's name and where you are. `upstairs`: over
+    /// the Adventure Deck's game, in its half, which is short (an iPhone Duo's): the rows as close
+    /// as a phone's, and no Controls (the deck's strip has it, in view below), so Leave game shares
+    /// Subtitles' line.
+    private func pauseButtons(upstairs: Bool) -> some View {
+        // Resume the big button, on every screen (the review, 9 Dec 2026; the iPhone's take-back);
+        // on a big screen the rest further apart.
+        PixelVStack(spacing: bigScreen && !upstairs ? Space.panel : Space.row) {
+            PixelButton("Resume", icon: "play", style: .primary, fullWidth: true, big: true) { session.resume() }
             if library.savesInOwnMenu(game) {
                 PixelText("This game saves from its own menu. When it asks for a name or a code, tap Type.", face: .small, color: theme.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             } else if engine.supportsSaves {
                 PixelHStack(spacing: Space.row) {
-                    PixelButton("Save this moment", icon: "star", fullWidth: true) { Task { await keepMoment() } }
-                        .accessibilityLabel("Save this moment, save game")
+                    PixelButton(RewindWords.saveMoment, icon: "star", fullWidth: true) { Task { await keepMoment() } }
+                        .accessibilityLabel(RewindWords.saveMomentSpoken)
                     PixelButton("Rewind", icon: "clock", fullWidth: true) { rewinding = true }
                         .accessibilityLabel("Rewind, load a saved game")
                         .disabled(library.moments(for: game).isEmpty)
@@ -550,21 +716,35 @@ struct PlayView: View {
             // Subtitles on the same line, set well apart so it reads as its own control
             // (6 Dec 2026); only where this copy has speech and its engine
             // takes the change at once (SubtitlesSetting.inPauseMenu).
-            PixelHStack(spacing: Space.screen * 2) {
-                BackdropSteps()
-                if SubtitlesSetting.inPauseMenu(game, voice: game.hasVoice || library.features(of: game).contains(.voice)) {
-                    SubtitlesBox { engine.setSubtitles($0) }
+            // Where they don't fit side by side (a big screen's bigger type), Subtitles goes under.
+            if upstairs {
+                BackdropSteps().fixedSize().frame(maxWidth: .infinity)
+                PixelHStack(spacing: Space.row) {
+                    subtitlesBox.frame(maxWidth: .infinity)
+                    leaveButton
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    PixelHStack(spacing: Space.screen * 2) { BackdropSteps().fixedSize(); subtitlesBox }
+                    PixelVStack(spacing: Space.row) { BackdropSteps().fixedSize(); subtitlesBox }
+                }
+                .frame(maxWidth: .infinity)
+                // Controls and Leave game on one line, so the card is no taller than before
+                // Behind the game came (6 Dec 2026).
+                PixelHStack(spacing: Space.row) {
+                    PixelButton("Controls", icon: "pointer", style: .ghost, fullWidth: true) {
+                        showControls = true
+                    }
+                    leaveButton
                 }
             }
-            .frame(maxWidth: .infinity)
-            // Controls and Leave game on one line, so the card is no taller than before
-            // Behind the game came (6 Dec 2026).
-            PixelHStack(spacing: Space.row) {
-                PixelButton("Controls", icon: "pointer", style: .ghost, fullWidth: true) {
-                    showControls = true
-                }
-                leaveButton
-            }
+        }
+    }
+
+    /// The pause menu's Subtitles, where this copy has speech (beside Behind the game's steps).
+    @ViewBuilder private var subtitlesBox: some View {
+        if SubtitlesSetting.inPauseMenu(game, voice: game.hasVoice || library.features(of: game).contains(.voice)) {
+            SubtitlesBox { engine.setSubtitles($0) }.fixedSize()
         }
     }
 
@@ -572,6 +752,12 @@ struct PlayView: View {
     private func openGuide() {
         if !session.paused { session.pause(); guideResumes = true }
         showControls = true
+    }
+
+    /// The guide's Done (or, on the deck, its button again): the game picks up if the guide paused it.
+    private func closeGuide() {
+        showControls = false
+        if guideResumes { guideResumes = false; session.resume() }
     }
 
 
@@ -681,14 +867,15 @@ struct PlayView: View {
         switch await session.save(.auto, wait: wait, library: library) {
         case .saved(let slot): NSLog("autosave: slot %d", slot); return true
         case .notCalm: lastAutosave = before; NSLog("autosave: skipped, not calm"); return false
-        case .failed: return false
+        case .failed, .noRoom: return false
         }
     }
 
     /// The engine ended without being asked (ScummVM couldn't open a file,
     /// or hit an error mid-game): say so plainly instead of a black screen.
     private func engineEnded(_ code: Int32?) {
-        guard let code, !quitting, stoppedEarly == nil else { return }
+        guard let code else { return }
+        guard !quitting, stoppedEarly == nil else { return }
         if code == 0, engineUp { quit(); return }        // the game's own Quit
         if code == PTScummVMNoGame {
             if engineUp { quit(); return }               // a game's own "return to launcher", after it ran

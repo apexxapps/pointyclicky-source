@@ -1,7 +1,7 @@
 // Twin: TouchLayer.swift's rules (the trackpad), case by case (Twin's mapping R15)
 package app.apexx.pointyclicky
 
-import app.apexx.pointyclicky.engine.GrimState
+import app.apexx.pointyclicky.engine.TouchState
 import app.apexx.pointyclicky.play.PointerButton
 import app.apexx.pointyclicky.play.Trackpad
 import app.apexx.pointyclicky.play.Trackpad.Action
@@ -18,11 +18,22 @@ class TrackpadTest {
 
     @Test fun startsMidPicture() = assertEquals(Pt(160f, 100f), pad().cursor)
 
-    @Test fun aTapClicksLeftAtTheCursor() {
+    @Test fun aTapIsATapAtTheCursor() {
         val p = pad(); p.begin(Pt(1000f, 500f), 0)
         p.move(Pt(1004f, 500f))                         // under two game pixels (10 device): still a tap
         val a = p.decide(p.end(120), 0, wide)
-        assertEquals(Action.Click(PointerButton.Left, Pt(160f, 100f)), a)
+        assertEquals(Action.Tap(Pt(160f, 100f)), a)     // GameEngine.tap: the left button, as no line is up
+    }
+
+    /** A line being said: a one-finger tap still goes to GameEngine.tap (which skips the line); two
+     *  fingers stay the right button, and a slide stays pointing (TouchLayer.swift's lift). */
+    @Test fun whileALineIsSaidOnlyAOneFingerTapSkips() {
+        val p = pad(); p.begin(Pt(1000f, 500f), 0)
+        assertEquals(Action.Tap(Pt(160f, 100f)), p.decide(p.end(120), TouchState.TALKING, wide))
+        val q = pad(); q.begin(Pt(1000f, 500f), 0); q.count(2)
+        assertEquals(Action.Click(PointerButton.Right, Pt(160f, 100f)), q.decide(q.end(120), TouchState.TALKING, wide))
+        val r = pad(); r.begin(Pt(1000f, 500f), 0); r.move(Pt(1100f, 500f))
+        assertEquals(Action.Nothing, r.decide(r.end(500), TouchState.TALKING, wide))
     }
 
     @Test fun aSlideMovesThePointerAndDoesntClick() {
@@ -71,21 +82,21 @@ class TrackpadTest {
     @Test fun grimAQuickFlickUpPutsAwayAndThePointerGoesBack() {
         val p = pad(); p.begin(Pt(1000f, 900f), 0)
         p.move(Pt(1000f, 880f)); p.move(Pt(1005f, 700f))                       // up 200 device px (> 20 game px)
-        val a = p.decide(p.end(200), GrimState.HOLDING, wide)
+        val a = p.decide(p.end(200), TouchState.HOLDING, wide)
         assertEquals(Action.PutAway(Pt(160f, 100f)), a)
     }
 
     @Test fun aSlowFlickIsPointing() {
         val p = pad(); p.begin(Pt(1000f, 900f), 0)
         p.move(Pt(1000f, 880f)); p.move(Pt(1005f, 700f))
-        assertEquals(Action.Nothing, p.decide(p.end(800), GrimState.HOLDING, wide))
+        assertEquals(Action.Nothing, p.decide(p.end(800), TouchState.HOLDING, wide))
     }
 
     @Test fun grimsCoatGoesByThirdsAndTheFingerDoesntSteer() {
         for ((x, third) in listOf(100f to 320f / 6, 1200f to 160f, 2300f to 5 * 320f / 6)) {
             val p = pad(); p.begin(Pt(x, 500f), 0); p.coatOpen = true
             p.move(Pt(x + 2f, 500f))
-            assertEquals(Action.Click(PointerButton.Left, Pt(third, 100f)), p.decide(p.end(100), GrimState.COAT, wide))
+            assertEquals(Action.Click(PointerButton.Left, Pt(third, 100f)), p.decide(p.end(100), TouchState.COAT, wide))
         }
         val p = pad(); p.begin(Pt(1000f, 500f), 0); p.coatOpen = true
         p.move(Pt(1000f, 600f)); p.move(Pt(1300f, 600f))
@@ -94,9 +105,9 @@ class TrackpadTest {
 
     @Test fun grimsCoatTwoFingersLookAndASwipeUpClosesIt() {
         val p = pad(); p.begin(Pt(100f, 500f), 0); p.count(2)
-        assertEquals(Action.Click(PointerButton.Right, Pt(160f, 100f)), p.decide(p.end(100), GrimState.COAT, wide))
+        assertEquals(Action.Click(PointerButton.Right, Pt(160f, 100f)), p.decide(p.end(100), TouchState.COAT, wide))
         val q = pad(); q.begin(Pt(1000f, 900f), 0); q.coatOpen = true
         q.move(Pt(1000f, 880f)); q.move(Pt(1000f, 600f))
-        assertEquals(Action.CloseCoat, q.decide(q.end(300), GrimState.COAT, wide))
+        assertEquals(Action.CloseCoat, q.decide(q.end(300), TouchState.COAT, wide))
     }
 }

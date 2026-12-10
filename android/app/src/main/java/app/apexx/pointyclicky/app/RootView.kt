@@ -1,6 +1,8 @@
 // Twin: RootView.swift
 package app.apexx.pointyclicky.app
 
+import app.apexx.pointyclicky.components.TheEndCard
+import app.apexx.pointyclicky.components.TheEndMode
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -99,6 +101,10 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
     val theme = app.apexx.pointyclicky.design.Theme.app
     var tab by rememberSaveable { mutableStateOf(AppTab.Home.raw) }
     val path = rememberSaveable(saver = listSaver({ it.toList() }, { it.toMutableStateList() })) { mutableStateListOf<String>() }
+    val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    // Popping a page forgets its state; a page pushed again later starts fresh, as iOS's does.
+    fun pop() { if (path.isEmpty()) return; pages.removeState("${path.lastIndex}:${path.last()}"); path.removeAt(path.lastIndex) }
+    fun clearPath() { path.forEachIndexed { i, r -> pages.removeState("$i:$r") }; path.clear() }
     var serverRefresh by androidx.compose.runtime.remember { mutableStateOf<Job?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     /** A game is in play over the shelf: the shelf's sheets wait for it. */
@@ -112,7 +118,7 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
     LaunchedEffect(HandedOver.uri) {
         val uri = HandedOver.uri ?: return@LaunchedEffect
         HandedOver.uri = null
-        tab = AppTab.Add.raw; path.clear()
+        tab = AppTab.Add.raw; clearPath()
         AppWork.launch("import a handed-over file") { Installer.importItem(uri, library) }
     }
 
@@ -145,7 +151,7 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                     return@launch
                 }
                 // Real progress just made: the moment for the review ask, a beat later, if the shelf is quiet.
-                ReviewAsk.played(before, library.percent(game)) { !playing && Toast.message == null && MT32Harvest.offer == null }
+                ReviewAsk.played(before, library.percent(game)) { !playing && Toast.message == null && MT32Harvest.offer == null && library.celebration == null }
             }
         }
     }
@@ -215,7 +221,10 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
         jump.tab?.let { tab = it.raw }
         jump.route?.let { path.add(it) }
         jump.game?.let { open(it) }
-        jump.play?.let { (game, resume) -> start(game, if (resume) library.newestSlot(game) else null) }
+        // `-rewind-page` (with `-game <id>`): that game's Rewind page over its page.
+        if (DevArgs.has("-rewind-page")) jump.game?.let { path.add("rewind:${it.id}") }
+        // `-slot <n>` (with `-resume`): that save, as Rewind from a game's page starts it.
+        jump.play?.let { (game, resume) -> start(game, if (resume) DevArgs.value("-slot")?.toIntOrNull() ?: library.newestSlot(game) else null) }
         Launch.jump = null
     }
     // Back to the front: the server may have changed things meanwhile; saves copied in too.
@@ -233,9 +242,10 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
         delay(3000)
         Toast.clear()
     }
-    BackHandler(enabled = path.isNotEmpty()) { Sfx.play(Sfx.Back); path.removeAt(path.lastIndex) }
+    BackHandler(enabled = path.isNotEmpty()) { Sfx.play(Sfx.Back); pop() }
 
-    CompositionLocalProvider(LocalLibrary provides library, LocalOpenRoute provides { r: String -> path.add(r) }) {
+    CompositionLocalProvider(LocalLibrary provides library, LocalOpenRoute provides { r: String -> path.add(r) },
+        app.apexx.pointyclicky.components.LocalPlay provides ::start) {
         PixelGrid {
             val bottom = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toFloat() }
             // The system keyboard is up (All games' search): the tab bar steps aside and the
@@ -254,7 +264,13 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                                     AppTab.Add -> AddGamesView(::open)
                                 }
                             }
-                            if (top != null) key(top) { Page(top, ::start) { path.removeAt(path.lastIndex) } }
+                            // A page under the one on top keeps its state (its scroll, what's open), as a
+                            // NavigationStack keeps the pages beneath alive: each page's saveable state is held by
+                            // its place in the stack and dropped when it is popped (a game's page after its Rewind page).
+                            if (top != null) {
+                                val place = "${path.lastIndex}:$top"
+                                key(place) { pages.SaveableStateProvider(place) { Page(top, ::start) { pop() } } }
+                            }
                             Toast.message?.let { m ->
                                 PixelToast(m, Modifier.align(Alignment.BottomCenter).pad(Edges.Bottom, Space.screen),
                                     icon = if (Toast.good) "check" else "close", color = if (Toast.good) theme.amber else theme.red)
@@ -262,10 +278,20 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                         }
                         // The shelf's own (iOS: a safe-area inset on the root): a page pushed over it
                         // covers the whole screen, as iOS's stack does.
-                        if (path.isEmpty() && !typing) PixelTabBar(AppTab.of(tab) ?: AppTab.Home, { tab = it.raw; path.clear() }, bottomInset = bottom)
+                        if (path.isEmpty() && !typing) PixelTabBar(AppTab.of(tab) ?: AppTab.Home, { tab = it.raw; clearPath() }, bottomInset = bottom)
+                    }
+                    // THE END: a finish just made, celebrated once over the shelf as the play screen goes;
+                    // on to the game's page (TheEndCard).
+                    val finish = library.celebration
+                    val finished = finish?.let { Catalog.game(it.gameID) }
+                    if (finish != null && finished != null && !playing) {
+                        TheEndCard(finished, TheEndMode.Finished(finish)) {
+                            library.celebrated()
+                            open(finished)
+                        }
                     }
                     // The review sheet: the automatic ask, or Setup's Rate and "Something wrong?" rows.
-                    ReviewAsk.mode?.let { if (!playing) ReviewSheet(it) }
+                    ReviewAsk.mode?.let { if (!playing && library.celebration == null) ReviewSheet(it) }
                     // MT-32 files a game came with: offered on the shelf, never over an install or its toast.
                     MT32Harvest.offer?.let { offer -> if (Toast.message == null && Installs.stage.isEmpty()) MT32OfferDialog(offer) }
                 }
@@ -278,6 +304,11 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
  *  under the pixel back bar. */
 @Composable
 private fun Page(route: String, play: (Game, Int?) -> Unit, back: () -> Unit) {
+    // A game's Rewind page carries its own way back in its heading (the game's name), no back bar.
+    if (route.startsWith("rewind:")) {
+        Catalog.game(route.removePrefix("rewind:"))?.let { app.apexx.pointyclicky.components.RewindPage(it, back, play) }
+        return
+    }
     PixelNavigation("", back) {
         Box(Modifier.fillMaxWidth().weight(1f).background(LocalTheme.current.ink)) {
             when {

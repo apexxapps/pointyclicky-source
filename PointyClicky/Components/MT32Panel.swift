@@ -105,7 +105,7 @@ struct MT32Panel: View {
             .buttonStyle(.plain)
             .accessibilityLabel(rom.map { "\(label): \($0.name), in place" } ?? "\(label): not yet. Add MT-32 files")
             if rom != nil {
-                PixelButton("", icon: "trash", style: .ghost) { askRemove(slot) }
+                PixelButton("", icon: "trash", style: .destructive) { askRemove(slot) }
                     .accessibilityLabel("Remove the \(slot.file)")
             }
         }

@@ -85,6 +85,17 @@ class PlaySession(
         }
     }
 
+    /** Would the game take a load? At once, else asked again twice a second, up to `maxWait`
+     *  seconds (a passing cutscene switches loading off for a moment; a scene that holds, for good). */
+    suspend fun waitForLoad(maxWait: Double): Boolean {
+        val start = System.nanoTime()
+        while (true) {
+            if (engine.canLoadNow()) return true
+            if ((System.nanoTime() - start) / 1e9 >= maxWait) return false
+            delay(500)
+        }
+    }
+
     // MARK: Pause
 
     /** The player's pause: a menu, a sheet or the hint screen is up, or the app has left the
@@ -116,14 +127,18 @@ class PlaySession(
         data class Saved(val slot: Int) : SaveResult()
         /** Never calm within the wait: nothing written. */
         data object NotCalm : SaveResult()
-        /** Calm, but no slot or the engine refused. */
+        /** A kept moment with nowhere to go: the player's own kept moments fill every kept slot
+         *  (seams make room for themselves: Library.makeKeptRoom). */
+        data object NoRoom : SaveResult()
+        /** Calm, but the engine refused (or the app saves only from the game's own menu). */
         data object Failed : SaveResult()
     }
 
     /** Every save goes this way: quicksave, a kept moment, the autosaves. The calm rule; then the
-     *  slot (the next of the kind's five, or the lowest free kept slot), the name, the save, and
-     *  the tidy of older saves of its kind. */
-    suspend fun save(kind: SaveFiles.Kind, wait: Double, library: Library, name: String? = null, settling: () -> Unit = {}): SaveResult {
+     *  slot (the next of the kind's five, or a kept slot: Library.makeKeptRoom; a seam first lets
+     *  the oldest of five go), the name, the save, and the tidy of older saves of its kind. */
+    suspend fun save(kind: SaveFiles.Kind, wait: Double, library: Library, name: String? = null, seam: Boolean = false,
+                     settling: () -> Unit = {}): SaveResult {
         // A game that saves from its own menu is never saved by the app, not even an autosave.
         if (library.savesInOwnMenu(game)) return SaveResult.Failed
         val calmNow = engine.canSaveNow()
@@ -133,20 +148,55 @@ class PlaySession(
             settling()
             if (!waitForCalm(wait)) return SaveResult.NotCalm
         }
-        val slot = (if (kind == SaveFiles.Kind.Kept) library.freeKeptSlot(game) else library.nextSlot(kind, game)) ?: return SaveResult.Failed
+        if (seam) library.makeSeamRoom(game)
+        val slot = (if (kind == SaveFiles.Kind.Kept) library.makeKeptRoom(game) else library.nextSlot(kind, game))
+            ?: return if (kind == SaveFiles.Kind.Kept) SaveResult.NoRoom else SaveResult.Failed
         val named = name ?: when (kind) {
             SaveFiles.Kind.Quick -> "${SaveFiles.QUICK_NAME} · $DEVICE · ${LocalTime.now().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))}"
             SaveFiles.Kind.Kept -> SaveFiles.KEPT_NAME
             SaveFiles.Kind.Auto -> SaveFiles.AUTO_NAME
         }
-        if (!write(slot, named, library)) return SaveResult.Failed
+        if (!write(slot, named, library, seam)) return SaveResult.Failed
         library.tidy(kind, game)
         return SaveResult.Saved(slot)
     }
 
+    /** Before a rewind in play: where you are, saved as a kept moment marked as the seam ("Before
+     *  you went back"), so the rewind can be taken back. Anything but `Saved` (a cutscene that won't
+     *  settle, the player's own kept moments in every slot) means: don't rewind. */
+    suspend fun keepPlace(library: Library): SaveResult =
+        save(SaveFiles.Kind.Kept, wait = 10.0, library = library, name = SaveFiles.SEAM_NAME, seam = true)
+
+    sealed class RewindResult {
+        /** Back at the moment; where you were is the seam's slot. */
+        data class Rewound(val seam: Int) : RewindResult()
+        /** Where you are couldn't be saved (a cutscene, the engine refused): nothing loaded. */
+        data object NotCalm : RewindResult()
+        /** No kept slot for where you are (the player's own moments fill them): nothing loaded. */
+        data object NoRoom : RewindResult()
+        /** The scene refuses every load while you're in it (Monkey Island 2's coffin): nothing
+         *  kept, nothing loaded; once you've moved on it works again. */
+        data object SceneHolds : RewindResult()
+        /** Kept, but the moment wouldn't open. */
+        data object Failed : RewindResult()
+    }
+
+    /** Every rewind in play goes this way (RewindSheet, the rewind proof): first, would the game
+     *  take a load here at all (a scene that refuses every load keeps nothing: a seam made there
+     *  couldn't be gone back to from it either); then where you are kept (keepPlace); only then the
+     *  moment loaded. */
+    suspend fun rewind(slot: Int, library: Library): RewindResult = running {
+        if (!waitForLoad(10.0)) return@running RewindResult.SceneHolds
+        when (val kept = keepPlace(library)) {
+            is SaveResult.Saved -> if (load(slot, library = library)) RewindResult.Rewound(kept.slot) else RewindResult.Failed
+            SaveResult.NoRoom -> RewindResult.NoRoom
+            SaveResult.NotCalm, SaveResult.Failed -> RewindResult.NotCalm
+        }
+    }
+
     /** The write itself. The bridge answers once the file is on disk, so the rest follows at
      *  once: the picture, the journal copied beside the save, then the library's list. */
-    private suspend fun write(slot: Int, name: String, library: Library): Boolean {
+    private suspend fun write(slot: Int, name: String, library: Library, seam: Boolean = false): Boolean {
         writing = true
         try {
             if (!engine.save(slot, name)) return false
@@ -160,7 +210,7 @@ class PlaySession(
                     runCatching { temp.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }; temp.renameTo(to) }
                 }
             }
-            library.journalSaved(game, slot, recorder.runNow())
+            library.journalSaved(game, slot, recorder.runNow(), seam)
             if (engine.supportsSaves) library.syncSaves(game, engine.listSaves())
             return true
         } finally { writing = false }

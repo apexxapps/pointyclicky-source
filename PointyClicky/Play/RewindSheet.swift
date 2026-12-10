@@ -1,100 +1,93 @@
 // Android: play/RewindSheet.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
-/// Rewind: the moments you can go back to, as a strip of the scenes
-/// themselves, oldest on the left, newest on the right (selected first).
-/// Quicksaves and kept moments only: autosaves stay behind the scenes, for
-/// Continue. It replaces the old Load sheet (decided 8 Nov 2026, SaveFiles).
+/// Rewind in play: the board (RewindBoard) as a sheet over the paused game, as tall as its
+/// content, NOW the game's frame as it paused (`now`); purple, as everything in a game. On a
+/// phone (always on its side in play) the card stands beside the picture; on a big screen as its
+/// layout says. Before it loads a moment, where you are is saved as a kept moment (the seam,
+/// PlaySession.keepPlace); a game that won't save then (a cutscene) isn't rewound. Close goes
+/// `back` to the pause menu (docs/ipad/wireframes, frames 13 and 22). Upright over the Adventure
+/// Deck (`upstairs`) it is a dialog like the pause menu's, in the game's half: the title bar
+/// says Rewind, the count and Close; the board as a phone's sheet, its picture column as wide as
+/// the half leaves beside a readable card (`Wide.rewindCardLeast`), the timeline scrolling.
 struct RewindSheet: View {
     @Environment(\.theme) private var theme
     @Environment(Library.self) private var library
     let game: Game
     let session: PlaySession
     var onLoaded: () -> Void = {}
+    /// A big screen's play (PlayStage.bigScreen): the board as its layout arranges it.
+    var big = false
+    var now: UIImage? = nil
+    /// The pause menu's Save this moment, offered on the board while there's nothing to rewind to
+    /// (nil where the game saves only from its own menu).
+    var saveMoment: (() async -> Void)? = nil
+    var back: () -> Void = {}
+    /// Upright over the Adventure Deck: a dialog in the game's half (PlayView.upstairs).
+    var upstairs = false
     let close: () -> Void
 
-    @State private var picked: Int?            // the chosen moment's slot
     @State private var busy = false
-    @State private var failed = false
+    @State private var refused: String?
     @State private var outcome = Outcome()
 
     /// Oldest first, so the newest sits at the right, where the strip opens.
     private var moments: [SaveSlot] { library.moments(for: game).reversed() }
-    private var chosen: SaveSlot? { moments.first { $0.slot == picked } ?? moments.last }
 
     var body: some View {
-        Overlay(dismiss: close) {
-            PixelDialog(title: "Rewind", width: Space.wideDialog, footer: AnyView(
-                PixelHStack(spacing: Space.row) {
-                    if let s = chosen {
-                        PixelButton("Rewind to here", icon: "clock", style: .primary, fullWidth: true) {
-                            Task { await rewind(to: s) }
+        // Nothing leaves the sheet while a rewind is under way: its answer lands here.
+        Overlay(dismiss: leave) {
+            if upstairs { dialog } else {
+                PanelScroll(alignment: .center) {
+                    board(beside: big ? nil : true) {
+                        PixelText(RewindPage.count(moments.count) + " ·", face: .small, color: theme.muted).fixedSize()
+                        Button { Sfx.play(.back); leave() } label: {
+                            PixelHStack(spacing: Space.tight) {
+                                PixelText("Close", face: .small, color: theme.cream)
+                                PixelIcon("close", color: theme.cream)
+                            }
                         }
-                        .accessibilityLabel("Rewind to here, load this save")
+                        .disabled(busy)
                     }
-                    PixelButton("Back to the game", icon: "play", style: .secondary, fullWidth: true, action: close)
                 }
-                .disabled(busy))) {
-                PixelVStack(alignment: .leading, spacing: Space.header) {
-                    if moments.isEmpty {
-                        PixelText("Nothing to rewind to yet. Quicksave, or Save this moment from the pause menu.",
-                                  color: theme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        strip
-                        if let s = chosen { detail(s) }
-                    }
-                    if failed { PixelText("That save wouldn't open. Your saves are untouched.", face: .small, color: theme.red) }
-                }
-                .disabled(busy)
             }
         }
         .transition(.opacity)
         .sensoryFeedback(trigger: outcome) { _, o in o.ok ? .success : .error }
     }
 
-    /// The scenes, side by side; opens scrolled to the newest.
-    private var strip: some View {
-        ScrollViewReader { reader in
-            ScrollView(.horizontal, showsIndicators: false) {
-                PixelHStack(spacing: Space.row) {
-                    ForEach(moments, id: \.slot) { s in
-                        Button { picked = s.slot } label: { card(s) }
-                            .buttonStyle(.plain)
-                            .id(s.slot)
-                            .accessibilityLabel("\(SaveFiles.label(s.kind)), \(Format.date(s.date))")
-                    }
-                }
-            }
-            .onAppear { if let last = moments.last { reader.scrollTo(last.slot, anchor: .trailing) } }
+    private func leave() { if !busy { back() } }
+
+    /// Upright: the board in a dialog sized to the game's half (RewindDialog).
+    private var dialog: some View {
+        RewindDialog(count: moments.count, close: leave) { beside, column in
+            board(beside: beside, heading: false, column: column) { EmptyView() }
         }
     }
 
-    private func card(_ s: SaveSlot) -> some View {
-        let on = s.slot == chosen?.slot
-        return PixelVStack(alignment: .leading, spacing: Space.tight) {
-            SaveThumb(image: thumbnail(s), icon: SaveFiles.icon(s.kind), accent: on, large: true)
-            PixelText(SaveFiles.tag(s.kind), face: .small, color: on ? theme.amber : theme.muted)
+    /// The board, once for the sheet and the dialog: only where it stands and what trails its heading differ.
+    private func board<T: View>(beside: Bool?, heading: Bool = true, column: CGFloat = Wide.rewindPicturePhone,
+                                @ViewBuilder trailing: () -> T) -> some View {
+        RewindBoard(moments: moments, now: now ?? library.continueSave(for: game).flatMap(library.picture), busy: busy,
+                    saveMoment: saveMoment.map { save in { Task { await save() } } },
+                    refused: refused, beside: beside, heading: heading, pictureColumn: column, trailing: trailing) { s in
+            Task { await rewind(to: s) }
         }
-        .pad(Space.tight)
-        .pixelPanel(fill: on ? theme.raised : theme.panel)
     }
 
-    /// The chosen moment as its card: how far through, where, what you'd done
-    /// by then, when (SaveCard). Rewind to here sits under it, for the strip.
-    private func detail(_ s: SaveSlot) -> some View {
-        SaveCard(save: s, heading: game.shortTitle, headingIsGame: true)
-            .pad(Space.row)
-            .pixelPanel(fill: theme.raised)
-    }
+    private static let wontOpen = "That save wouldn't open. Your saves are untouched."
 
-    private func thumbnail(_ s: SaveSlot) -> UIImage? { library.picture(of: s) }
-
+    /// Where you are saved first (never lost to a rewind), then the moment loaded.
     private func rewind(to s: SaveSlot) async {
-        busy = true; failed = false
-        let ok = await session.running { await session.load(slot: s.slot, library: library) }
+        busy = true; refused = nil
+        let result = await session.rewind(to: s.slot, library: library)
         busy = false
-        outcome.report(ok)
-        if ok { onLoaded(); close() } else { failed = true }
+        switch result {
+        case .rewound: outcome.report(true); onLoaded(); close()
+        case .notCalm: outcome.report(false); refused = RewindWords.cantKeep
+        case .noRoom: outcome.report(false); refused = RewindWords.noRoom
+        case .sceneHolds: outcome.report(false); refused = RewindWords.sceneHolds
+        case .failed: outcome.report(false); refused = Self.wontOpen
+        }
     }
 }

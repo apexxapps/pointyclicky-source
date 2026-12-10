@@ -39,10 +39,10 @@ import java.io.File
  *  does what can be done here and says which screen to open; RootView opens it.
  *
  *  Read so far: -setup -mt32 -licences -sync-test -matcher-test -unlock -reset -undo-reset
- *  -fresh-install -new-game -download -dl-test -dl-game -stop-after -tab -game -play -resume -plus-preview
+ *  -fresh-install -completed -completed-still -uncompleted -new-game -download -dl-test -dl-game -stop-after -tab -game -play -resume -plus-preview
  *  -home-upgrades -bring-back -upgrade -mt32-keep -mt32-notnow -mt32-use -mt32-remove -review
  *  -review-tell -mt32-plant -set-language -gog-install -prefer -gog-choose, and in the screens -perfection -files -import's tab -gog -readme -whats-best
- *  -ready -language -gog-ready -gog-signin -preferred-language
+ *  -ready -language -gog-ready -gog-signin -preferred-language -end-card
  *  -all-games -filter -find -typing -ask -foot -top-rated -rate, -buy-pass -buy-plus (the hint sheet's offer), and in play -typebox -type-steps -type-lower -type-hold -type-gap -type-log -vm-set -steps-live (and -mouse-steps' press). The rest of iOS's flags
  *  (-mt32-add/-fake/-download, -gog-test, -gog-token-file, -gog-own/-gog-owns, -hint-context, -detect, -import's work,
  *  -watch-downloads, -attest-check, -dump-themes) are read with the services they press. */
@@ -134,8 +134,20 @@ object DevLaunch {
             DevArgs.value("-undo-reset")?.let(Catalog::game)?.let { library.undoReset(it) }
             // `-fresh-install` presses Setup's Reset to a fresh install.
             if (DevArgs.has("-fresh-install")) library.resetToFreshInstall()
+            // `-completed <game>` / `-uncompleted <game>`: the completed stamp (Completion) set, with this
+            // playthrough finished and its celebration (TheEndCard) up, or taken away, for screenshots;
+            // `-completed-still <game>`: set without the celebration. Each a finish: twice is "Finished again".
+            DevArgs.value("-completed")?.let(Catalog::game)?.let { library.setCompleted(it, true) }
+            DevArgs.value("-completed-still")?.let(Catalog::game)?.let { library.setCompleted(it, true, celebrate = false) }
+            DevArgs.value("-uncompleted")?.let(Catalog::game)?.let { library.setCompleted(it, false) }
             // `-new-game <game>` presses the page's Start a new game and its confirm.
             DevArgs.value("-new-game")?.let(Catalog::game)?.let { library.startNewGame(it); jump.play = it to false }
+            // `-page-keep <game>`: what a rewind from the game's page does first (Library.keepPlace: the
+            // seam kept as a copy), without the rewind; the answer in the dev mailbox's page-keep.txt.
+            DevArgs.value("-page-keep")?.let(Catalog::game)?.let { g ->
+                val kept = library.keepPlace(g)
+                runCatching { File(Paths.documents, "page-keep.txt").writeText(kept.toString()) }
+            }
             // `-download <game>` presses a free game's Free download.
             DevArgs.value("-download")?.let(Catalog::game)?.let { g -> scope.launch { Installer.download(g, library) } }
             // `-dl-test <url>`: the Downloader against the local test server (DownloadTest, docs/DOWNLOADS.md).

@@ -17,6 +17,7 @@ import app.apexx.pointyclicky.engine.EngineState
 import app.apexx.pointyclicky.engine.Key
 import app.apexx.pointyclicky.engine.PTScummVM
 import app.apexx.pointyclicky.engine.SaveInfo
+import app.apexx.pointyclicky.engine.TouchState
 import app.apexx.pointyclicky.hints.GameState
 import app.apexx.pointyclicky.hints.HintBook
 import app.apexx.pointyclicky.models.DetectedCopy
@@ -108,7 +109,7 @@ class ScummVMEngine(
         if (DevArgs.has("-steps-live")) scope.launch { LiveSteps.follow("live-mouse.txt") { runMouseSteps(it) } }
     }
 
-    /** `-mouse-steps "wait:30 key:27 press:286 move:320/300 click:320/300 dbl:320/300 right:320/300 save:20 load:20 subs:0"`:
+    /** `-mouse-steps "wait:30 key:27 press:286 move:320/300 click:320/300 tap:320/300 skiptest:20 dbl:320/300 right:320/300 save:20 load:20 subs:0"`:
      *  the iOS rig's pointer script, for proving a pointer game without a finger. Keys are ScummVM's
      *  codes; `press` goes through ScummVM's key mapper, `key` past it. */
     private suspend fun runMouseSteps(steps: String) {
@@ -121,6 +122,28 @@ class ScummVMEngine(
                 "wait" -> delay(((arg.toDoubleOrNull() ?: 1.0) * 1000).toLong())
                 "move" -> point(arg)?.let(::hover)
                 "click" -> point(arg)?.let { hover(it); delay(100); click(PointerButton.Left, it) }
+                // tap:x/y, a one-finger tap as TouchLayer sends it (a line being said is skipped)
+                "tap" -> point(arg)?.let {
+                    hover(it); delay(100)
+                    val state = touchState()
+                    Log.i("mouse-steps", "tap $arg ${if (state and TouchState.TALKING != 0) "skips a line" else "clicks"}")
+                    tap(it, state)
+                }
+                // skiptest:<secs>[/0]: when a line is up, tap once (/0: don't); log how long until the look says it's gone
+                "skiptest" -> {
+                    val parts = arg.split("/"); val tapIt = parts.size < 2 || parts[1] != "0"
+                    val until = System.currentTimeMillis() + (((parts.firstOrNull()?.toDoubleOrNull()) ?: 20.0) * 1000).toLong()
+                    fun talking(s: Int) = s and TouchState.TALKING != 0
+                    while (System.currentTimeMillis() < until && !talking(touchState())) delay(50)
+                    if (!talking(touchState())) Log.i("mouse-steps", "skiptest no line came")
+                    else {
+                        val seen = System.currentTimeMillis()
+                        delay(300)
+                        if (tapIt) tap(PointF(1f, 1f), touchState())
+                        while (talking(touchState()) && System.currentTimeMillis() - seen < 20_000) delay(50)
+                        Log.i("mouse-steps", "skiptest ${if (tapIt) "tapped" else "untouched"}: the line up for ${System.currentTimeMillis() - seen} ms")
+                    }
+                }
                 "right" -> point(arg)?.let { hover(it); delay(100); click(PointerButton.Right, it) }
                 "dbl" -> point(arg)?.let { hover(it); delay(100); click(PointerButton.Left, it); delay(180); click(PointerButton.Left, it) }
                 // press:<code>, through the backend as Skip's Escape goes: ScummVM's key mapper sees it (Steel
@@ -156,7 +179,11 @@ class ScummVMEngine(
 
     override fun releaseKeys() = vm.releaseAllKeys()
 
-    override suspend fun grimState(): Int = if (game.engineID == "grim") vm.grimControlState() else 0
+    override suspend fun touchState(): Int = vm.touchState()
+
+    override fun skipLine() = vm.skipLine()
+
+    override val hasCoat: Boolean get() = game.engineID == "grim"
 
     override fun grimPutAway() { if (game.engineID == "grim") vm.sendKey(112, 112) }   // P
 
@@ -196,6 +223,7 @@ class ScummVMEngine(
     /** The running game's saves; none once retired (a different game's engine would answer). */
     override suspend fun listSaves(): List<EngineSave> = if (retired) emptyList() else vm.listSaves().map(::engineSave)
     override suspend fun canSaveNow(): Boolean = !retired && vm.canSaveNow()
+    override suspend fun canLoadNow(): Boolean = !retired && vm.canLoadNow()
 
     override suspend fun save(slot: Int, name: String): Boolean {
         if (retired) return false

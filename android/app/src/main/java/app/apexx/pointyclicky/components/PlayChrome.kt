@@ -1,4 +1,4 @@
-// Twin: PlayChrome.swift (HUDButton; SaveThumb is in SaveCard.kt), RevealRow.swift
+// Twin: PlayChrome.swift (HUDButton; SaveThumb is in SaveCard.kt), RevealRow.swift, FramedPlay.swift (PlayButton, PlayButtons alone: the framed chrome is a big screen's, DECISIONS.md Q1)
 package app.apexx.pointyclicky.components
 
 import androidx.compose.ui.layout.layout
@@ -63,7 +63,7 @@ fun HUDButton(icon: String, tint: Color, modifier: Modifier = Modifier, label: S
                 layout(p.width - t - t, p.height - t - t) { p.place(-t, -t) }
             }
             .clickable(source, null, role = Role.Button) { Sfx.play(Sfx.Tap); action() }
-            .semantics { contentDescription = spoken ?: label ?: SPOKEN[icon] ?: icon }
+            .semantics { contentDescription = label ?: spoken ?: icon }
             .padding(ui(TOUCH)),
     ) {
         PixelVStack(Modifier.offset(y = if (pressed) ui(1f) else ui(0f)), spacing = Space.line) {
@@ -75,9 +75,36 @@ fun HUDButton(icon: String, tint: Color, modifier: Modifier = Modifier, label: S
     }
 }
 
-/** What an icon-only HUD button is called out loud. */
-private val SPOKEN = mapOf("pause" to "Pause", "bolt" to "Quick actions", "close" to "Close",
-    "disk" to "Quicksave", "folder" to "Quickload", "skip" to "Skip", "keys" to "Type", "bulb" to "Hint")
+/** A play button (PlayView.playButtons) worn as the phone's: its icon alone, lit as it says (or
+ *  `active`: the blinking bulb's beat), spoken as it says. */
+@Composable
+fun HUDButton(button: PlayButton, tint: Color, modifier: Modifier = Modifier, active: Boolean? = null) =
+    HUDButton(button.icon, tint, modifier, active = active ?: button.active, spoken = button.spoken ?: button.label, action = button.action)
+
+/** One of play's buttons: what it shows, what it's called, what it does (FramedPlay.swift's
+ *  PlayButton; the phone wears it as a HUDButton). */
+class PlayButton(
+    val icon: String,
+    val label: String,
+    /** Lit in the game's accent (the open tray's close). */
+    val active: Boolean = false,
+    /** Lit and blinking slowly, like a cursor (the bulb when you seem stuck; steady with motion off). */
+    val blink: Boolean = false,
+    /** Said out loud, when it's more than the label. */
+    val spoken: String? = null,
+    val action: () -> Unit,
+)
+
+/** Play's buttons, as PlayView.playButtons lists them once (FramedPlay.swift's PlayButtons). */
+class PlayButtons(
+    val menu: PlayButton,
+    val controls: PlayButton?,
+    val type: PlayButton,
+    val actions: PlayButton,
+    val hint: PlayButton?,
+    /** The actions' tray: Quicksave, Quickload, Skip, where the game has them. */
+    val tray: List<PlayButton>,
+)
 /** The touch's margin round a HUD button, in pixels (iOS's 7 points, at 2 points a pixel). */
 private const val TOUCH = 3f
 

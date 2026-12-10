@@ -355,3 +355,13 @@ bool PTAgosProbe::rawFlags(std::vector<int> &vars, std::vector<unsigned char> &b
 	}
 	return true;
 }
+
+bool PTAgosProbe::speechWait() {
+	if (!pt_runningEngine("agos")) return false;
+	AGOSEngine *e = static_cast<AGOSEngine *>(g_engine);
+	int type = e->getGameType();
+	if (type != GType_SIMON1 && type != GType_SIMON2 && type != GType_FF) return false;
+	if (!layoutHolds(e)) return false;
+	// waitForSync's own test for the right button (script.cpp).
+	return e->_vgaWaitFor == 200 && (type == GType_FF || !e->getBitFlag(14));
+}

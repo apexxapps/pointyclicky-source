@@ -43,6 +43,7 @@
 #include "engines/stark/ui/screen.h"
 #include "engines/stark/ui/world/gamescreen.h"
 #include "engines/stark/ui/world/dialogpanel.h"
+#include "engines/stark/ui/dialogbox.h"
 #undef private
 #undef protected
 #pragma clang diagnostic pop
@@ -241,4 +242,21 @@ bool PTStarkProbe::capture(PTScummProbe::State &out, const Wanted &wanted) {
 		if (valueOf(atol(w.first.c_str() + 1), Common::String(w.second.c_str()), v)) out.vars.push_back({w.first, v});
 	}
 	return true;
+}
+
+bool PTStarkProbe::lineUp() {
+	if (!running() || !layoutHolds()) return false;
+	UserInterface *ui = StarkUserInterface;
+	Current *c = current();
+	if (!c || !ui->_currentScreen || ui->_currentScreen->getName() != Screen::kScreenGame) return false;
+	if (ui->_interactive || (ui->_modalDialog && ui->_modalDialog->isVisible())) return false;
+	// GameInterface::skipCurrentSpeeches's own list: Global's level, the level and the location.
+	Resources::Object *roots[] = { StarkGlobal->getLevel(), c->getLevel(), c->getLocation() };
+	for (Resources::Object *root : roots) {
+		if (!root) continue;
+		Common::Array<Resources::Speech *> speeches = root->listChildrenRecursive<Resources::Speech>();
+		for (uint i = 0; i < speeches.size(); i++)
+			if (speeches[i]->isPlaying()) return true;
+	}
+	return false;
 }

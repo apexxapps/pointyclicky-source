@@ -41,19 +41,44 @@ final class HintMatcher {
 
     // MARK: Feeding it
 
+    /// What a reading did to THE END (Completion), the one edge the play screen acts on:
+    /// reached it, or, once past it, the game began a new playthrough of its own.
+    enum EndEvent: String { case reached, newPlaythrough }
+
     /// Every reading comes here, cutscenes included, so `watching` is always
     /// current. Steps are ticked only while the player is in control, in the
     /// game proper. Everything decided here (done, forks, facts, lost, passed)
     /// goes in the journal, so a save's journal is scored the same way later
     /// without the game running.
-    func update(_ reading: GameState) {
+    @discardableResult
+    func update(_ reading: GameState) -> EndEvent? {
         // The book says how its game keeps flags (Loom's bits in the variables).
         var s = reading
         s.bitsInVars = book.bitsInVars
         state = s
+        var event: EndEvent?
+        if let end = book.end {
+            if journal.ended != true, inGame, holds(end.when) {
+                // THE END: the book's end flag, read on every reading, cutscenes included (a finale
+                // is one), once the game proper has begun. Kept in the journal, so every save made
+                // from here on carries it.
+                journal.ended = true
+                persist()
+                NSLog("hints: THE END (%@)", book.game)
+                event = .reached
+            } else if journal.ended == true, !s.inCutscene, bookRooms.contains(s.room), !holds(end.when, live: true) {
+                // Past THE END, the player in control in the game proper where the end's state no
+                // longer holds now (its rooms by where the player stands, not where they have
+                // been): the game started again by itself or from its own menu (Maniac Mansion's
+                // restart, Discworld's RestartGame). A new playthrough: a new journal, as a new game's.
+                recorder.reset(fromStart: true)
+                NSLog("hints: a new playthrough after THE END (%@)", book.game)
+                return .newPlaythrough
+            }
+        }
         // A cutscene moves nothing on; nor does a title or difficulty menu (the game's
         // flags aren't set up yet, and a "flag is 0" step would pass).
-        guard !s.inCutscene, inGame else { return }
+        guard !s.inCutscene, inGame else { return event }
         let before = journal
         var j = journal
         // Facts: settled at a new game, read every time (the latest reading wins).
@@ -96,6 +121,7 @@ final class HintMatcher {
         if j != before { journal = j; persist() }
         NSLog("hints: room=%d '%@' objects=%d inventory=%d here=%d open=%d next=%@%@", s.room, s.roomName, s.objects.count, s.inventory.count,
               here.count, open.count, next?.id ?? "-", offRoute.map { " off route: \($0)" } ?? "")
+        return event
     }
 
     /// A step whose dependant is finished is finished too, whether or not the
@@ -118,16 +144,17 @@ final class HintMatcher {
     /// A condition against the live reading and the journal: every key holds;
     /// `any`, `all`, `not` combine; a fact or a branch is what the journal has
     /// settled. An empty condition never holds.
-    func holds(_ c: HintBook.Condition, _ j: Journal? = nil) -> Bool {
+    /// `live`: a room holds only while the player stands in it (THE END's "does it still hold now").
+    func holds(_ c: HintBook.Condition, _ j: Journal? = nil, live: Bool = false) -> Bool {
         let j = j ?? journal
         guard !c.isEmpty else { return false }
         return c.inventoryHas.allSatisfy { state.has($0) }
             && c.holds.allSatisfy { state.inventoryIds.contains($0) }
             && c.vars.allSatisfy { state.value(of: $0.key) == $0.value }
-            && (c.visitedRoom.map { j.visitedRooms.contains($0) } ?? true)
-            && (c.any.isEmpty || c.any.contains { holds($0, j) })
-            && c.all.allSatisfy { holds($0, j) }
-            && !c.not.contains { holds($0, j) }
+            && (c.visitedRoom.map { live ? state.room == $0 : j.visitedRooms.contains($0) } ?? true)
+            && (c.any.isEmpty || c.any.contains { holds($0, j, live: live) })
+            && c.all.allSatisfy { holds($0, j, live: live) }
+            && !c.not.contains { holds($0, j, live: live) }
             && (c.fact.map { j.facts[$0] == true } ?? true)
             && (c.branch.map { b in
                     guard let ref = HintBook.branchRef(b) else { return false }
@@ -304,6 +331,9 @@ final class HintMatcher {
         guard offRoute == nil else { return nil }
         return here.first ?? open.first
     }
+
+    /// This playthrough has reached THE END (Completion).
+    var ended: Bool { journal.ended == true }
 
     /// Steps seen finished so far, in Book order (passed ones aren't: nobody saw them done).
     var finished: [HintBook.Step] { book.steps.filter { applies($0) && journal.done.contains($0.id) } }

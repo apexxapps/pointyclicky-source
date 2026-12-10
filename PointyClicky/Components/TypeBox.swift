@@ -4,9 +4,10 @@ import SwiftUI
 /// Typing into a game (28 Nov 2026; docs/DESIGN.md, "Typing into a
 /// game"): our own floating box over the picture, which stays where it is and
 /// at its size, and our own keyboard along the bottom. Put it on an `Overlay`
-/// (the dim, and the margins every overlaid box keeps); it fills what the
-/// Overlay leaves, the box at the top and the keys at the bottom, the game
-/// showing between them.
+/// (the dim, and the margins every overlaid box keeps); one box at the foot of
+/// what the Overlay leaves, the field directly above the keys, the game showing
+/// above it (the iPad's take-back, 9 Dec 2026: the keyboard and its field as one,
+/// on a phone as on a big screen; the Adventure Deck's keyboard is the same).
 ///
 /// The keyboard is a strict grid ("the alignment should either be
 /// perfect, or half, like bricks"): ten whole keys across, every key's edge on
@@ -43,8 +44,39 @@ struct TypeBox: View {
     static let row: ClosedRange<CGFloat> = 16...26
     /// What the box takes above the field: its title bar and its padding.
     private static let boxChrome = PixelFonts.grid + 2 * Space.row + 2 * Space.panel
-    /// The least of the game left showing between the box and the keys.
-    private static let between = Space.header
+    /// The least of the game left showing above the box.
+    private static let above = Space.header
+
+    /// Every character the keys type (TypeKeys has them).
+    static var characters: [Character] { TypeKeys.characters }
+
+    var body: some View {
+        GeometryReader { geo in
+            // Whole pixels: six rows share what's left (the field's is one of them).
+            let free = (geo.size.height / px).rounded(.down) - Self.boxChrome - Self.above - 2 * Space.tight
+            let row = min(max((free / CGFloat(TypeKeys.rowCount + 1)).rounded(.down), Self.row.lowerBound), Self.row.upperBound)
+            let keys = TypeKeys(field: field, busy: busy, key: Self.key, row: row, press: press)
+            PixelDialog(title: title, width: Self.width) {
+                VStack(spacing: px * Space.row) {
+                    keys.fieldRow
+                    keys.keyRows
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+    }
+}
+
+/// The TypeBox's keyboard, at any key size: its field with Send over the last two keys, and
+/// its five rows of keys. The TypeBox draws it over the game; the Adventure Deck (an iPad
+/// upright, Deck.swift) draws it filling the deck, its keys taller.
+struct TypeKeys {
+    let field: TypeField
+    var busy = false
+    /// A key's width and a row's height, in pixels.
+    let key: CGFloat
+    let row: CGFloat
+    let press: (TypeKey) -> Void
 
     private typealias Row = (inset: CGFloat, keys: [(key: TypeKey, wide: CGFloat)])
     private static func chars(_ s: String) -> [(key: TypeKey, wide: CGFloat)] { s.map { (.char($0), 1) } }
@@ -55,91 +87,106 @@ struct TypeBox: View {
         (0, [(.left, 1)] + chars("ZXCVBNM") + [(.right, 1), (.backspace, 1)]),
         (0, [(.close, 2), (.char("'"), 1), (.char("-"), 1), (.char(" "), 3), (.char("."), 1), (.clear, 2)]),
     ]
+    /// How many rows of keys (the field's row is one more).
+    static var rowCount: Int { rows.count }
     /// Every character the keys type: each must make a GameKey (`-sync-test` holds the two lists together).
     static var characters: [Character] { rows.flatMap { $0.keys.compactMap { if case .char(let c) = $0.key { c } else { nil } } } }
 
-    var body: some View {
-        GeometryReader { geo in
-            // Whole pixels: six rows share what's left (the field's is one of them).
-            let free = (geo.size.height / px).rounded(.down) - Self.boxChrome - Self.between - 2 * Space.tight
-            let row = min(max((free / CGFloat(Self.rows.count + 1)).rounded(.down), Self.row.lowerBound), Self.row.upperBound)
-            VStack(spacing: 0) {
-                PixelDialog(title: title, width: Self.width) {
-                    HStack(spacing: 0) {
-                        line.frame(width: px * (Self.fieldKeys * Self.key - 2 * Space.line), height: px * (row - 2 * Space.line))
-                            .pixelPanel(fill: theme.ink, pressed: true)
-                            .padding(px * Space.line)
-                        cap(.send, wide: Self.keysAcross - Self.fieldKeys, row: row)
-                    }
-                    // The dialog pads its content; the row sits on the keys' columns.
-                    .frame(width: px * Space.wideDialog)
-                }
-                Spacer(minLength: px * Self.between)
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Self.rows.indices, id: \.self) { r in
-                        HStack(spacing: 0) {
-                            ForEach(Self.rows[r].keys, id: \.key) { k in cap(k.key, wide: k.wide, row: row) }
-                        }
-                        .padding(.leading, px * Self.rows[r].inset * Self.key)
-                    }
-                }
-                .frame(width: px * Space.wideDialog, alignment: .leading)
-                .padding(.horizontal, px * Space.panel)
-                .padding(.vertical, px * Space.tight)
-                .pixelPanel(fill: theme.panel)
-                .pixelShadow(depth: 2)
+    /// The field over the first eight keys, Send over the rest.
+    var fieldRow: some View { FieldRow(keys: self) }
+    /// The five rows, every key's edge on a half-key line.
+    var keyRows: some View { KeyRows(keys: self) }
+
+    private struct FieldRow: View {
+        @Environment(\.px) private var px
+        @Environment(\.theme) private var theme
+        let keys: TypeKeys
+        var body: some View {
+            HStack(spacing: 0) {
+                Line(keys: keys).frame(width: px * (TypeBox.fieldKeys * keys.key - 2 * Space.line), height: px * (keys.row - 2 * Space.line))
+                    .pixelPanel(fill: theme.ink, pressed: true)
+                    .padding(px * Space.line)
+                Cap(keys: keys, key: .send, wide: TypeBox.keysAcross - TypeBox.fieldKeys)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: px * TypeBox.keysAcross * keys.key)
+        }
+    }
+
+    private struct KeyRows: View {
+        @Environment(\.px) private var px
+        let keys: TypeKeys
+        var body: some View {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(TypeKeys.rows.indices, id: \.self) { r in
+                    HStack(spacing: 0) {
+                        ForEach(TypeKeys.rows[r].keys, id: \.key) { k in Cap(keys: keys, key: k.key, wide: k.wide) }
+                    }
+                    .padding(.leading, px * TypeKeys.rows[r].inset * keys.key)
+                }
+            }
+            .frame(width: px * TypeBox.keysAcross * keys.key, alignment: .leading)
         }
     }
 
     /// What's typed, in the display capitals, the block cursor where the next letter goes.
-    private var line: some View {
-        HStack(spacing: 0) {
-            PixelText(field.beforeCursor, face: .display, color: busy ? theme.muted : theme.cream)
-            BlinkCursor().padding(.horizontal, px * Space.line)
-            PixelText(field.afterCursor, face: .display, color: busy ? theme.muted : theme.cream)
-            Spacer(minLength: 0)
+    private struct Line: View {
+        @Environment(\.px) private var px
+        @Environment(\.theme) private var theme
+        let keys: TypeKeys
+        var body: some View {
+            HStack(spacing: 0) {
+                PixelText(keys.field.beforeCursor, face: .display, color: keys.busy ? theme.muted : theme.cream)
+                BlinkCursor().padding(.horizontal, px * Space.line)
+                PixelText(keys.field.afterCursor, face: .display, color: keys.busy ? theme.muted : theme.cream)
+                Spacer(minLength: 0)
+            }
+            .lineLimit(1)
+            .padding(.horizontal, px * Space.row)
         }
-        .lineLimit(1)
-        .padding(.horizontal, px * Space.row)
     }
 
     /// One key, `wide` keys wide: a bevelled cap a pixel inside its cell on every
     /// side, so two caps are two pixels apart and every cell's edge is on the grid.
-    private func cap(_ key: TypeKey, wide: CGFloat, row: CGFloat) -> some View {
-        let send = key == .send
-        return Button {
-            Sfx.play(send ? .confirm : .tap)
-            press(key)
-        } label: {
-            face(key, ink: send ? theme.ink : theme.cream)
-                .frame(width: px * (wide * Self.key - 2 * Space.line), height: px * (row - 3 * Space.line))
-                // The whole cell is the touch, not only the cap.
-                .contentShape(Rectangle().inset(by: -px * Space.line))
+    private struct Cap: View {
+        @Environment(\.px) private var px
+        @Environment(\.theme) private var theme
+        let keys: TypeKeys
+        let key: TypeKey
+        let wide: CGFloat
+        var body: some View {
+            let send = key == .send
+            Button {
+                Sfx.play(send ? .confirm : .tap)
+                keys.press(key)
+            } label: {
+                face(ink: send ? theme.ink : theme.cream)
+                    .frame(width: px * (wide * keys.key - 2 * Space.line), height: px * (keys.row - 3 * Space.line))
+                    // The whole cell is the touch, not only the cap.
+                    .contentShape(Rectangle().inset(by: -px * Space.line))
+            }
+            .buttonStyle(send ? PixelKey(fill: theme.amber, light: theme.amber.lifted(0.5), dark: theme.amberDark, shadow: theme.amberDark)
+                              : PixelKey(fill: theme.raised, light: theme.edgeLight, dark: theme.edgeDark, shadow: theme.edgeDark))
+            .padding(px * Space.line)
+            .disabled(keys.busy)
         }
-        .buttonStyle(send ? PixelKey(fill: theme.amber, light: theme.amber.lifted(0.5), dark: theme.amberDark, shadow: theme.amberDark)
-                          : PixelKey(fill: theme.raised, light: theme.edgeLight, dark: theme.edgeDark, shadow: theme.edgeDark))
-        .padding(px * Space.line)
-        .disabled(busy)
-    }
 
-    @ViewBuilder
-    private func face(_ key: TypeKey, ink: Color) -> some View {
-        switch key {
-        case .char(" "): word("Space", ink)
-        case .char(let c): PixelText(String(c), face: .display, color: ink)
-        case .left: PixelIcon("key-left", color: ink)
-        case .right: PixelIcon("key-right", color: ink)
-        case .backspace: PixelIcon("key-back", color: ink)
-        case .close: word("Close", ink)
-        case .clear: word("Clear", ink)
-        case .send: word("Send", ink)
+        @ViewBuilder
+        private func face(ink: Color) -> some View {
+            switch key {
+            case .char(" "): word("Space", ink)
+            case .char(let c): PixelText(String(c), face: .display, color: ink)
+            case .left: PixelIcon("key-left", color: ink)
+            case .right: PixelIcon("key-right", color: ink)
+            case .backspace: PixelIcon("key-back", color: ink)
+            case .close: word("Close", ink)
+            case .clear: word("Clear", ink)
+            case .send: word("Send", ink)
+            }
         }
-    }
 
-    /// A key with a word on it: small capitals, as a `caps` PixelButton's.
-    private func word(_ text: String, _ ink: Color) -> some View {
-        PixelText(text.uppercased(), face: .ui, color: ink).lineLimit(1)
+        /// A key with a word on it: small capitals, as a `caps` PixelButton's.
+        private func word(_ text: String, _ ink: Color) -> some View {
+            PixelText(text.uppercased(), face: .ui, color: ink).lineLimit(1)
+        }
     }
 }

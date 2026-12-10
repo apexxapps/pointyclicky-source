@@ -1,101 +1,100 @@
 // Twin: RewindSheet.swift
 package app.apexx.pointyclicky.play
 
-import app.apexx.pointyclicky.app.AppWork
+import android.graphics.Bitmap
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import app.apexx.pointyclicky.app.AppWork
 import app.apexx.pointyclicky.components.Overlay
-import app.apexx.pointyclicky.components.PixelButton
-import app.apexx.pointyclicky.components.PixelButtonStyle
-import app.apexx.pointyclicky.components.PixelDialog
-import app.apexx.pointyclicky.components.SaveCard
-import app.apexx.pointyclicky.components.SaveThumb
+import app.apexx.pointyclicky.components.RewindBoard
+import app.apexx.pointyclicky.components.RewindWords
 import app.apexx.pointyclicky.design.LocalTheme
 import app.apexx.pointyclicky.design.PixelFace
 import app.apexx.pointyclicky.design.PixelHStack
+import app.apexx.pointyclicky.design.PixelIcon
 import app.apexx.pointyclicky.design.PixelText
-import app.apexx.pointyclicky.design.PixelVStack
 import app.apexx.pointyclicky.design.Space
+import app.apexx.pointyclicky.design.Wide
 import app.apexx.pointyclicky.design.pad
+import app.apexx.pointyclicky.design.pixelCard
 import app.apexx.pointyclicky.design.pixelPanel
-import app.apexx.pointyclicky.models.Format
+import app.apexx.pointyclicky.design.pixelShadow
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.Library
-import app.apexx.pointyclicky.models.SaveFiles
-import app.apexx.pointyclicky.models.SaveSlot
-import kotlinx.coroutines.launch
+import app.apexx.pointyclicky.services.Sfx
 
-/** Rewind: the moments you can go back to, as a strip of the scenes themselves, oldest on the
- *  left, newest on the right (selected first). Quicksaves and kept moments only: autosaves stay
- *  behind the scenes, for Continue. */
+private const val WONT_OPEN = "That save wouldn't open. Your saves are untouched."
+
+// no twin: the upright dialog's own board (RewindSheet.swift `upstairs`: its save-a-moment and rewind Tasks), big screens only (DECISIONS.md, 10 Dec 2026)
+// no twin: the same dialog's rewind Task
+
+/** Rewind in play: the board (RewindBoard) as a sheet over the paused game, as tall as its content,
+ *  NOW the game's frame as it paused (`now`); purple, as everything in a game. On a phone (always
+ *  on its side in play) the card stands beside the picture. Before it loads a moment, where you are
+ *  is saved as a kept moment (the seam, PlaySession.keepPlace); a game that won't save then (a
+ *  cutscene) isn't rewound. Close goes `back` to the pause menu (docs/ipad/wireframes, frame 22). */
 @Composable
-fun RewindSheet(game: Game, session: PlaySession, library: Library, onLoaded: () -> Unit = {}, close: () -> Unit) {
+fun RewindSheet(
+    game: Game, session: PlaySession, library: Library, onLoaded: () -> Unit = {}, now: Bitmap? = null,
+    saveMoment: (suspend () -> Unit)? = null, back: () -> Unit = {}, close: () -> Unit,
+) {
     val theme = LocalTheme.current
     val view = LocalView.current
-    val scope = rememberCoroutineScope()
-    var picked by remember { mutableStateOf<Int?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    var refused by remember { mutableStateOf<String?>(null) }
     // Oldest first, so the newest sits at the right, where the strip opens.
     val moments = library.moments(game).reversed()
-    val chosen: SaveSlot? = moments.firstOrNull { it.slot == picked } ?: moments.lastOrNull()
 
-    fun rewind(s: SaveSlot) = AppWork.launch("rewind") {
-        busy = true; failed = false
-        val ok = session.running { session.load(s.slot, library = library) }
+    // Where you are saved first (never lost to a rewind), then the moment loaded.
+    fun rewind(slot: Int) = AppWork.launch("rewind") {
+        busy = true; refused = null
+        val result = session.rewind(slot, library)
         busy = false
+        val ok = result is PlaySession.RewindResult.Rewound
         view.performHapticFeedback(if (ok) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT)
-        if (ok) { onLoaded(); close() } else failed = true
+        when (result) {
+            is PlaySession.RewindResult.Rewound -> { onLoaded(); close() }
+            PlaySession.RewindResult.NotCalm -> refused = RewindWords.CANT_KEEP
+            PlaySession.RewindResult.NoRoom -> refused = RewindWords.NO_ROOM
+            PlaySession.RewindResult.SceneHolds -> refused = RewindWords.SCENE_HOLDS
+            PlaySession.RewindResult.Failed -> refused = WONT_OPEN
+        }
     }
 
-    Overlay(dismiss = close) {
-        PixelDialog("Rewind", width = Space.wideDialog, footer = {
-            PixelHStack(Modifier.fillMaxWidth(), spacing = Space.row) {
-                if (chosen != null) PixelButton("Rewind to here", Modifier.weight(1f), icon = "clock", style = PixelButtonStyle.Primary,
-                    fullWidth = true, enabled = !busy, label = "Rewind to here, load this save") { rewind(chosen) }
-                PixelButton("Back to the game", Modifier.weight(1f), icon = "play", style = PixelButtonStyle.Secondary, fullWidth = true,
-                    enabled = !busy, action = close)
-            }
-        }) {
-            PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
-                if (moments.isEmpty()) {
-                    PixelText("Nothing to rewind to yet. Quicksave, or Save this moment from the pause menu.", color = theme.muted)
-                } else {
-                    // The scenes, side by side; opens scrolled to the newest.
-                    val strip = rememberScrollState()
-                    LaunchedEffect(moments.size) { strip.scrollTo(strip.maxValue) }
-                    PixelHStack(Modifier.horizontalScroll(strip), spacing = Space.row) {
-                        for (s in moments) {
-                            val on = s.slot == chosen?.slot
-                            PixelVStack(Modifier.clickable(enabled = !busy) { picked = s.slot }
-                                .semantics { contentDescription = "${SaveFiles.label(s.kind)}, ${Format.date(s.date)}" }
-                                .pixelPanel(fill = if (on) theme.raised else theme.panel).pad(Space.tight),
-                                alignment = Alignment.Start, spacing = Space.tight) {
-                                SaveThumb(library.picture(s), icon = SaveFiles.icon(s.kind), accent = on, large = true)
-                                PixelText(SaveFiles.tag(s.kind), face = PixelFace.Small, color = if (on) theme.amber else theme.muted)
-                            }
-                        }
+    // Nothing leaves the sheet while a rewind is under way: its answer lands here.
+    fun leave() { if (!busy) back() }
+
+    Overlay(dismiss = ::leave) {
+        // As tall as its content, scrolling inside the panel's margin once that is taller (PanelScroll).
+        Box(Modifier.pixelCard(pad = Wide.panelPad, raised = true).verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopStart) {
+            RewindBoard(moments, now = now ?: library.continueSave(game)?.let { library.picture(it) }, busy = busy,
+                saveMoment = saveMoment?.let { save -> { AppWork.launch("keep a moment") { save() } } },
+                refused = refused, beside = true,
+                trailing = {
+                    PixelText(RewindWords.count(moments.size) + " ·", face = PixelFace.Small, color = theme.muted, softWrap = false)
+                    PixelHStack(Modifier.clickable(enabled = !busy) { Sfx.play(Sfx.Back); leave() }
+                        .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = "Close" }, spacing = Space.tight) {
+                        PixelText("Close", face = PixelFace.Small, color = theme.cream)
+                        PixelIcon("close", color = theme.cream)
                     }
-                    // The chosen moment as its card: how far through, where, what you'd done by then, when.
-                    chosen?.let { SaveCard(it, game.shortTitle, Modifier.pixelPanel(fill = theme.raised).pad(Space.row), headingIsGame = true) }
-                }
-                if (failed) PixelText("That save wouldn't open. Your saves are untouched.", face = PixelFace.Small, color = theme.red)
-            }
+                },
+            ) { s -> rewind(s.slot) }
         }
     }
 }

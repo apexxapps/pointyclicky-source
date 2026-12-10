@@ -8,7 +8,8 @@ extension PlayView {
     /// The store's play scenes (Shot): Monkey Island 2's opening, skipped to the first
     /// frame you play, the game's cursor resting in the sky (bridge); or, once Continue's
     /// save is in, the hint sheet on the puzzle in front of you with the journal's kept
-    /// nudge and hint (nudge). Each once the backdrop has caught up.
+    /// nudge and hint (nudge); or just the game from its save (play). Each once the
+    /// backdrop has caught up.
     func shotScene() async {
         while !booted { try? await Task.sleep(for: .milliseconds(200)) }
         if Shot.name == "bridge" {
@@ -28,6 +29,7 @@ extension PlayView {
             return
         }
         try? await Task.sleep(for: Shot.gameSettle)
+        if Shot.name == "play" { Shot.reach(.game); return }
         // The player in control, the puzzle known and its words kept. The sheet takes a
         // fresh reading as it opens; one caught mid-cutscene says "Nothing to solve yet",
         // so it closes and tries again.

@@ -33,13 +33,35 @@ class HintMatcher(
     // MARK: Feeding it
 
     /** Every reading comes here, cutscenes included, so `watching` is always current. Steps are
-     *  ticked only while the player is in control, in the game proper. */
-    fun update(reading: GameState) {
+     *  ticked only while the player is in control, in the game proper. Returns what the reading did
+     *  to THE END (EndEvent), the one edge the play screen acts on. */
+    fun update(reading: GameState): EndEvent? {
         // The book says how its game keeps flags (Loom's bits in the variables).
         val s = reading.copy(bitsInVars = book.bitsInVars)
         state = s
+        var event: EndEvent? = null
+        val end = book.end
+        if (end != null) {
+            if (journal.ended != true && inGame && holds(end.`when`)) {
+                // THE END (Completion): the book's end flag, read on every reading, cutscenes included
+                // (a finale is one), once the game proper has begun. Kept in the journal, so every save
+                // made from here on carries it.
+                journal = journal.copy(ended = true)
+                persist()
+                Log.i("hints", "THE END (${book.game})")
+                event = EndEvent.Reached
+            } else if (journal.ended == true && !s.inCutscene && s.room in bookRooms && !holds(end.`when`, live = true)) {
+                // Past THE END, the player in control in the game proper where the end's state no
+                // longer holds now (its rooms by where the player stands, not where they have been):
+                // the game started again by itself or from its own menu (Maniac Mansion's restart,
+                // Discworld's RestartGame). A new playthrough: a new journal, as a new game's.
+                recorder.reset(fromStart = true)
+                Log.i("hints", "a new playthrough after THE END (${book.game})")
+                return EndEvent.NewPlaythrough
+            }
+        }
         // A cutscene moves nothing on; nor does a title or difficulty menu.
-        if (s.inCutscene || !inGame) return
+        if (s.inCutscene || !inGame) return event
         val before = journal
         var j = journal
         // Facts: settled at a new game, read every time (the latest reading wins).
@@ -88,7 +110,12 @@ class HintMatcher(
             }
         }
         if (j != before) { journal = j; persist() }
+        return event
     }
+
+    /** What a reading did to THE END (Completion): reached it, or, once past it, the game began a
+     *  new playthrough of its own. */
+    enum class EndEvent(val raw: String) { Reached("reached"), NewPlaythrough("newPlaythrough") }
 
     /** A step whose dependant is finished is finished too, whether or not the engine ever showed
      *  us the moment it happened: never a lost one. */
@@ -112,16 +139,17 @@ class HintMatcher(
     // MARK: Conditions
 
     /** A condition against the live reading and the journal: every key holds; `any`, `all`,
-     *  `not` combine; a fact or a branch is what the journal has settled. An empty one never holds. */
-    fun holds(c: HintBook.Condition, j: Journal = journal): Boolean {
+     *  `not` combine; a fact or a branch is what the journal has settled. An empty one never holds.
+     *  `live`: a room holds only while the player stands in it (THE END's "does it still hold now"). */
+    fun holds(c: HintBook.Condition, j: Journal = journal, live: Boolean = false): Boolean {
         if (c.isEmpty) return false
         return c.inventoryHas.all { state.has(it) } &&
             c.holds.all { it in state.inventoryIds } &&
             c.vars.all { (k, v) -> state.value(k) == v } &&
-            (c.visitedRoom?.let { it in j.visitedRooms } ?: true) &&
-            (c.any.isEmpty() || c.any.any { holds(it, j) }) &&
-            c.all.all { holds(it, j) } &&
-            c.not.none { holds(it, j) } &&
+            (c.visitedRoom?.let { if (live) state.room == it else it in j.visitedRooms } ?: true) &&
+            (c.any.isEmpty() || c.any.any { holds(it, j, live) }) &&
+            c.all.all { holds(it, j, live) } &&
+            c.not.none { holds(it, j, live) } &&
             (c.fact?.let { j.facts[it] == true } ?: true) &&
             (c.branch?.let { b -> HintBook.branchRef(b)?.let { (fork, branch) -> j.forks[fork]?.branch == branch } ?: false } ?: true)
     }
@@ -274,6 +302,9 @@ class HintMatcher(
 
     /** What to do next: the first open step here, else the first open anywhere. None off route. */
     val next: HintBook.Step? get() = if (offRoute != null) null else here.firstOrNull() ?: open.firstOrNull()
+
+    /** This playthrough has reached THE END (Completion). */
+    val ended: Boolean get() = journal.ended == true
 
     /** Steps seen finished so far, in Book order (passed ones aren't: nobody saw them done). */
     val finished: List<HintBook.Step> get() = book.steps.filter { applies(it) && it.id in journal.done }

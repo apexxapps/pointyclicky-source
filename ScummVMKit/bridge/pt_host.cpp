@@ -33,6 +33,7 @@
 #include "PTSciProbe.h"
 #include "PTKyraProbe.h"
 #include "PTGobProbe.h"
+#include "PTLureProbe.h"
 #include "PTGrimProbe.h"
 
 #include "pt_host.h"
@@ -125,6 +126,7 @@ const Reader readers[] = {
     {PTSciProbe::available,         [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTSciProbe::capture(st, w); }, rawVarsOnly<PTSciProbe::rawVars>},
     {PTKyraProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTKyraProbe::capture(st); }, rawVarsAndBits<PTKyraProbe::rawFlags>},
     {PTGobProbe::available,         [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTGobProbe::capture(st); }, rawVarsOnly<PTGobProbe::rawVars>},
+    {PTLureProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTLureProbe::capture(st); }, rawVarsOnly<PTLureProbe::rawVars>},
 };
 
 std::string lower(std::string s) {
@@ -155,6 +157,14 @@ std::vector<Save> listOfMetaEngine(const MetaEngine &me, const char *target) {
     if (!me.hasFeature(MetaEngine::kSupportsListSaves)) return result;
     const bool meta = me.hasFeature(MetaEngine::kSavesSupportMetaInfo);
     const int autosaveSlot = me.getAutosaveSlot();
+    // ScummVM caches the save folder's listing (DefaultSaveFileManager) and learns only of the
+    // files it writes or removes itself: a save the app copies in (a kept copy, the seam a
+    // rewind from a game's page keeps, a sync's arrival) would stay unlisted until the folder
+    // changed. Asked afresh on every listing (the backend's own "refresh next time"; one folder read).
+    if (Common::SaveFileManager *sfm = g_system->getSavefileManager()) {
+        Common::StringArray none;
+        sfm->updateSavefilesList(none);
+    }
     SaveStateList list = me.listSaves(target);
     for (const SaveStateDescriptor &entry : list) {
         // listSaves gives slot + name only; the rest comes from the save header.
@@ -684,12 +694,20 @@ void Host::currentRoom(std::function<void(int)> done) {
     });
 }
 
-void Host::grimControlState(std::function<void(int)> done) {
+void Host::touchState(std::function<void(int)> done) {
     runOnEngine([=](bool alive) {
-        bool coat = false, holding = false;
-        int state = 0;
-        if (alive && engine::inPlay() && engine::grim(coat, holding)) state = (coat ? 1 : 0) | (holding ? 2 : 0);
+        int state = alive ? engine::touchState() : 0;
         _p.toMain([=]() { done(state); });
+    });
+}
+
+void Host::skipLine() {
+    runOnEngine([=](bool alive) {
+        std::optional<engine::LineSkip> skip;
+        if (alive) skip = engine::lineSkip();
+        if (!skip || engine::skipOnEngine(*skip)) return;
+        engine::LineSkip s = *skip;
+        _p.toMain([=]() { if (_running) _p.keyPress(s.keycode, s.ascii); });
     });
 }
 
@@ -853,7 +871,13 @@ std::vector<Save> listOffline(const std::string &game, const std::string &path, 
         if (plugin) {
             const MetaEngine &me = plugin->get<MetaEngine>();
             supports = me.hasFeature(MetaEngine::kSupportsListSaves);
-            // The transient target scummvm creates for `-p dir gameid` is the game id.
+            // The transient target scummvm creates for `-p dir gameid` is the game id. Between
+            // sessions it no longer exists, and some engines read it while listing: Kyrandia's
+            // querySaveMetaInfos takes ConfMan.getDomain(target)->getVal("gameid") unchecked, so
+            // the listing after its ending (or its own Quit) crashed the app (Charlie, 9 Dec
+            // 2026). Made here as the launcher would have it.
+            if (!ConfMan.hasGameDomain(game.c_str())) ConfMan.addGameDomain(game.c_str());
+            ConfMan.getDomain(game.c_str())->setVal("gameid", game.c_str());
             result = listOfMetaEngine(me, game.c_str());
         }
     } else {
@@ -979,7 +1003,65 @@ int room() {
     return -1;
 }
 
-bool grim(bool &coat, bool &holding) { return PTGrimProbe::controlState(coat, holding); }
+int touchState() {
+    if (!inPlay()) return 0;
+    int bits = 0;
+    bool coat = false, holding = false;
+    if (PTGrimProbe::controlState(coat, holding)) bits |= (coat ? kTouchCoat : 0) | (holding ? kTouchHolding : 0);
+    if (lineSkip()) bits |= kTouchTalking;
+    return bits;
+}
+
+/// SCUMM: a line is up (the message on screen, or its time still running) and
+/// the game has the player's input switched off (a talk, a cutscene). With
+/// input on, a click already starts a new sentence, which replaces the line.
+static bool scummLineUp() {
+    PTScummProbe::State st;
+    if (!PTScummProbe::capture(st)) return false;
+    int haveMsg = 0, talkDelay = 0, userPut = 1;
+    for (const auto &v : st.vars) {
+        if (v.first == "engineHaveMsg") haveMsg = v.second;
+        else if (v.first == "talkDelay") talkDelay = v.second;
+        else if (v.first == "userPut") userPut = v.second;
+    }
+    return (haveMsg != 0 || talkDelay > 0) && userPut <= 0;
+}
+
+std::optional<LineSkip> lineSkip() {
+    if (!inPlay()) return std::nullopt;
+    const Common::String id = ConfMan.get("engineid");
+    // Each engine's own skip-line input, only under its exact signal (docs/SKIPLINE.md).
+    // The engines whose click already skips a line need no row; gob, groovie
+    // and mohawk are left as they are (no line a click can't end, or no one-line skip).
+    if (id == "scumm" && scummLineUp()) return LineSkip::key(Common::KEYCODE_PERIOD, '.');          // VAR_TALKSTOP_KEY
+    if (id == "queen" && PTQueenProbe::speaking() && speechPlaying()) return LineSkip::key(Common::KEYCODE_SPACE, ' ');  // SKIPTEXT
+    if (id == "bladerunner" && PTBladeRunnerProbe::lineUp()) return LineSkip::key(Common::KEYCODE_RETURN, Common::ASCII_RETURN);  // SKIPDLG
+    if (id == "agos" && PTAgosProbe::speechWait()) return LineSkip::button(LineSkip::kRightButton);   // waitForSync's skipSpeech
+    if (id == "stark" && PTStarkProbe::lineUp()) return LineSkip::key(Common::KEYCODE_ESCAPE, Common::ASCII_ESCAPE);   // SKIP: skipCurrentSpeeches first
+    if (id == "grim" && PTGrimProbe::lineUp()) return LineSkip::button(LineSkip::kShutUp);   // Lua's ShutUpActor ('.' skips nothing here)
+    int x = 0, y = 0;
+    if (id == "lure" && PTLureProbe::closableBubble(x, y)) return LineSkip::button(LineSkip::kLeftButton, x, y);   // Game::handleClick
+    return std::nullopt;
+}
+
+bool skipOnEngine(const LineSkip &skip) {
+    if (skip.input == LineSkip::kKey) return false;
+    if (skip.input == LineSkip::kShutUp) { PTGrimProbe::shutUpLine(); return true; }
+    if (!g_system || !g_system->getEventManager()) return true;
+    Common::EventManager *em = g_system->getEventManager();
+    const Common::Point back = em->getMousePos();
+    const bool right = skip.input == LineSkip::kRightButton;
+    Common::Event e;
+    e.type = right ? Common::EVENT_RBUTTONDOWN : Common::EVENT_LBUTTONDOWN;
+    e.mouse = skip.x >= 0 ? Common::Point(skip.x, skip.y) : back;
+    em->pushEvent(e);
+    // The release where the pointer is: the engine's own pointer goes back
+    // with it (the backend's never moved), so the next touch carries on from there.
+    e.type = right ? Common::EVENT_RBUTTONUP : Common::EVENT_LBUTTONUP;
+    e.mouse = back;
+    em->pushEvent(e);
+    return true;
+}
 
 /// The backend's mixer exists once initBackend() ran and is never deleted
 /// while the process lives; its queries take its own lock (any thread).

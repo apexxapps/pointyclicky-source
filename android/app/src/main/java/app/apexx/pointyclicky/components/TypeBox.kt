@@ -6,9 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,7 +23,6 @@ import app.apexx.pointyclicky.design.PixelText
 import app.apexx.pointyclicky.design.Space
 import app.apexx.pointyclicky.design.lifted
 import app.apexx.pointyclicky.design.pixelPanel
-import app.apexx.pointyclicky.design.pixelShadow
 import app.apexx.pointyclicky.design.ui
 import app.apexx.pointyclicky.play.TypeField
 import app.apexx.pointyclicky.play.TypeKey
@@ -35,8 +32,8 @@ import kotlin.math.floor
 /** Typing into a game (28 Nov 2026; docs/DESIGN.md, "Typing into a game"): our own
  *  floating box over the picture, which stays where it is and at its size, and our own keyboard
  *  along the bottom. Put it on an `Overlay` (the dim, and the margins every overlaid box keeps);
- *  it fills what the Overlay leaves, the box at the top and the keys at the bottom, the game
- *  showing between them.
+ *  one box at the foot of what the Overlay leaves, the field directly above the keys, the game
+ *  showing above it (the iPad's take-back, 9 Dec 2026: the keyboard and its field as one).
  *
  *  The keyboard is a strict grid ("the alignment should either be perfect, or half, like
  *  bricks"): ten whole keys across, every key's edge on a half-key line. The box is as wide as the
@@ -54,14 +51,14 @@ import kotlin.math.floor
 @Composable
 fun TypeBox(title: String, field: TypeField, busy: Boolean = false, press: (TypeKey) -> Unit) {
     val px = LocalPx.current; val theme = LocalTheme.current
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         // Whole pixels: six rows share what's left (the field's is one of them).
-        val free = floor(constraints.maxHeight / px) - BOX_CHROME - BETWEEN - Space.tight - Space.tight
+        val free = floor(constraints.maxHeight / px) - BOX_CHROME - ABOVE - Space.tight - Space.tight
         val row = floor(free / (ROWS.size + 1)).coerceIn(ROW_MIN, ROW_MAX)
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            PixelDialog(title, width = WIDTH) {
-                // The dialog pads its content; the row sits on the keys' columns.
-                Row(Modifier.width(ui(Space.wideDialog))) {
+        PixelDialog(title, width = WIDTH) {
+            Column(verticalArrangement = Arrangement.spacedBy(ui(Space.row))) {
+                // The field over the first eight keys, Send over the rest.
+                Row(Modifier.width(ui(KEYS_ACROSS * KEY))) {
                     Box(
                         Modifier.padding(ui(Space.line)).size(ui(FIELD_KEYS * KEY - Space.line - Space.line), ui(row - Space.line - Space.line))
                             .pixelPanel(fill = theme.ink, pressed = true),
@@ -69,14 +66,11 @@ fun TypeBox(title: String, field: TypeField, busy: Boolean = false, press: (Type
                     ) { Line(field, busy) }
                     Cap(TypeKey.Send, KEYS_ACROSS - FIELD_KEYS, row, busy, press)
                 }
-            }
-            Spacer(Modifier.weight(1f).heightIn(min = ui(BETWEEN)))
-            Column(
-                Modifier.pixelShadow(depth = 2f).pixelPanel(fill = theme.panel)
-                    .padding(horizontal = ui(Space.panel), vertical = ui(Space.tight)).width(ui(Space.wideDialog)),
-            ) {
-                for (r in ROWS) Row(Modifier.padding(start = ui(r.inset * KEY))) {
-                    for ((key, wide) in r.keys) Cap(key, wide, row, busy, press)
+                // The five rows, every key's edge on a half-key line.
+                Column(Modifier.width(ui(KEYS_ACROSS * KEY))) {
+                    for (r in ROWS) Row(Modifier.padding(start = ui(r.inset * KEY))) {
+                        for ((key, wide) in r.keys) Cap(key, wide, row, busy, press)
+                    }
                 }
             }
         }
@@ -142,8 +136,8 @@ private const val ROW_MIN = 16f
 private const val ROW_MAX = 26f
 /** What the box takes above the field: its title bar and its padding. */
 private const val BOX_CHROME = PixelFonts.GRID + Space.row + Space.row + Space.panel + Space.panel
-/** The least of the game left showing between the box and the keys. */
-private const val BETWEEN = Space.header
+/** The least of the game left showing above the box. */
+private const val ABOVE = Space.header
 /** Send's bevel highlight, as a primary PixelButton's. */
 private const val SEND_LIFT = 0.5f
 

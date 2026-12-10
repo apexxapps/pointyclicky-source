@@ -86,7 +86,7 @@ fun TickList(choice: TickChoice, extra: @Composable () -> Unit = {}) {
                 PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Top, spacing = Space.gap) {
                     PixelCheckbox(r.id in choice.ticked, { on -> choice.setTicked(if (on) choice.ticked + r.id else choice.ticked - r.id) },
                         enabled = r.tickable && !choice.busy)
-                    r.game?.let { PixelImage(it.smallCover) }
+                    r.game?.let { g -> EndStamped(g, small = true) { PixelImage(g.smallCover) } }
                     PixelVStack(Modifier.weight(1f), alignment = Alignment.Start, spacing = Space.line) {
                         PixelText(r.title, face = PixelFace.Small, color = theme.cream, maxLines = 2)
                         // A game coming in shows the one download bar, stop and all (14 Nov 2026).

@@ -36,6 +36,12 @@ bool sentence(std::string &out);
 bool rawFlags(std::vector<int> &vars, std::vector<unsigned char> &bits,
               std::vector<unsigned char> &states, std::vector<unsigned char> &owners);
 
+/// Simon 1, Simon 2 or The Feeble Files waits for a line of speech to end
+/// (waitForSync(200)), where the right button skips it (skipSpeech), as the
+/// engine allows it: always in Feeble, unless bit flag 14 is set in Simon 1 and 2
+/// (docs/SKIPLINE.md).
+bool speechWait();
+
 }
 
 #endif

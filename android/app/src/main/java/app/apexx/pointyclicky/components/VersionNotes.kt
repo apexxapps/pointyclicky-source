@@ -65,16 +65,17 @@ fun YourVersionNote(game: Game, copy: DetectedCopy, standing: VersionStanding, o
     val theme = LocalTheme.current
     val edition = standing.edition
     PixelVStack(alignment = Alignment.Start, spacing = Space.row) {
+        // The star on a line of its own (the review, 8 Dec 2026): nothing beside it. Its WHY? rides
+        // on the edition's ticked line below; with no checklist the star line opens it.
         if (standing.star) {
-            WhatsBestTap(onWhy) {
+            WhatsBestTap(if (standing.checked) null else onWhy) {
                 PixelHStack(spacing = Space.gap) {
                     GoldStar(GoldStar.Size.Regular)
-                    PixelText("The best version there is", color = theme.cream)
-                    if (onWhy != null) WhyTag()
+                    PixelText(GoldStar.meaning, color = theme.amber)
                 }
             }
         }
-        if (standing.checked) QualityChecklist(game, standing, onWhy = if (standing.star) null else onWhy)
+        if (standing.checked) QualityChecklist(game, standing, onWhy = onWhy)
         PixelVStack(alignment = Alignment.Start, spacing = Space.tight) {
             // "Yours: the Special Edition (SE/DOS/English)": our name for it, then ScummVM's own words.
             val yours = if (edition == null) "Yours: ${copy.description}"
@@ -175,12 +176,12 @@ fun MT32SetupLink(ask: MT32Ask, button: Boolean = false) {
     } else Box(Modifier.clickable(onClick = go).pad(Edges.Vertical, Space.line)) { row() }
 }
 
-/** What we do on top of the files you bring (`adds`), a line each. */
+/** What we do on top of the files you bring (`adds`), a line each: a small amber label inside Your version. */
 @Composable
 fun WeAddNote(lines: List<String>) {
     val theme = LocalTheme.current
     PixelVStack(alignment = Alignment.Start, spacing = Space.tight) {
-        PixelText("ON TOP, FROM US", face = PixelFace.Small, color = theme.amber)
+        PixelText(WeAddNote.title.uppercase(), face = PixelFace.Small, color = theme.amber)
         lines.forEach { l ->
             PixelHStack(alignment = Alignment.Top, spacing = Space.gap) {
                 PixelIcon("plus", color = theme.muted)
@@ -188,6 +189,11 @@ fun WeAddNote(lines: List<String>) {
             }
         }
     }
+}
+
+object WeAddNote {
+    /** The copy editor's word (8 Dec 2026), for "On top, from us". */
+    const val title = "What we add"
 }
 
 /** A better copy is ready (Upgrades): the quiet panel on the page, and the one-off card on Home. */

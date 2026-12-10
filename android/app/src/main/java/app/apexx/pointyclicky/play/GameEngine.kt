@@ -3,6 +3,7 @@ package app.apexx.pointyclicky.play
 
 import android.graphics.Bitmap
 import android.graphics.PointF
+import app.apexx.pointyclicky.engine.TouchState
 import app.apexx.pointyclicky.hints.GameState
 import app.apexx.pointyclicky.models.DetectedCopy
 import app.apexx.pointyclicky.models.Game
@@ -42,9 +43,16 @@ interface GameEngine {
     /** Lets go of every key held down (the dev rig's keys, a key the type box has down): the game
      *  paused or the app left the front. */
     fun releaseKeys()
-    /** Grim Fandango at one look (0 for any other game): the coat open, something in Manny's
-     *  hand (GrimState's bits). */
-    suspend fun grimState(): Int
+    /** One look as a finger lifts (TouchLayer; TouchState's bits): Grim's coat open (a tap goes by
+     *  where the finger lands), something in Manny's hand (a quick flick up puts it away), a line
+     *  being said that the player can't act through (a tap skips it). */
+    suspend fun touchState(): Int
+    /** Grim Fandango: the only game whose coat can be open as a finger lands, so the only one asked
+     *  for a look then (TouchLayer); every game is asked as the finger lifts. */
+    val hasCoat: Boolean
+    /** The game's own skip-line input (by engine: pt::engine::lineSkip, docs/SKIPLINE.md); nothing
+     *  if no line is up by then. */
+    fun skipLine()
     /** Grim Fandango: puts away what Manny holds (the 1998 game's P). */
     fun grimPutAway()
     val canSkip: Boolean
@@ -70,6 +78,9 @@ interface GameEngine {
     val maxSaveSlot: Int
     suspend fun listSaves(): List<EngineSave>
     suspend fun canSaveNow(): Boolean
+    /** Would the game take a load now? Some scenes refuse every load while you're in them (Monkey
+     *  Island 2's coffin): Rewind asks before it keeps anything. */
+    suspend fun canLoadNow(): Boolean
     suspend fun save(slot: Int, name: String): Boolean
     /** `force`: past a start screen that switches loading off (Continue at boot, MI2's "Check one"). */
     suspend fun load(slot: Int, force: Boolean = false): Boolean
@@ -83,6 +94,13 @@ interface GameEngine {
     val exitCode: Int?
     /** The play screen is done with it: the session ends (iOS: the engine's deinit). */
     fun end()
+}
+
+/** A one-finger tap, given the look taken as it lifted: while a line is being said and the player
+ *  can't act, the game's own skip-line; otherwise the left button, as always (TouchLayer, and the dev
+ *  rig's `tap` step). Twin of GameEngine.swift's `tap(at:_:)`. */
+fun GameEngine.tap(at: PointF, state: Int) {
+    if (state and TouchState.TALKING != 0) skipLine() else click(PointerButton.Left, at)
 }
 
 /** Every game runs in ScummVM. One factory so the play screen never needs to know which engine

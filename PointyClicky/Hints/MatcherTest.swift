@@ -48,8 +48,13 @@ enum MatcherTest {
             for (i, r) in (c["readings"] as? [[String: Any]] ?? []).enumerated() {
                 let s = state(r)
                 recorder.observe(s)           // the Recorder folds each reading in first, as in a game
-                m.update(s)
-                problems += compare(m, r["expect"] as? [String: Any] ?? [:], "reading \(i + 1)")
+                let event = m.update(s)
+                var expect = r["expect"] as? [String: Any] ?? [:]
+                if expect.keys.contains("event") {      // what this reading did to THE END (HintMatcher.EndEvent)
+                    let want = expect.removeValue(forKey: "event") as? String
+                    if event?.rawValue != want { problems.append("reading \(i + 1): event is \(event?.rawValue ?? "null"), expected \(want ?? "null")") }
+                }
+                problems += compare(m, expect, "reading \(i + 1)")
             }
             problems += compare(m, c["expect"] as? [String: Any] ?? [:], "at the end")
         }
@@ -142,6 +147,11 @@ enum MatcherTest {
                     m.journal.forks[id] == Journal.Fork(branch: f["branch"] as? String, locked: f["locked"] as? Bool ?? false)
                 }
                 if !same { note(k, m.journal.forks, w) }
+            case "ended":
+                if m.ended != (want as? Bool) { note(k, m.ended, want) }
+            case "endProved":
+                let got = m.book.end.map { Completion.proved($0.when, by: m.journal) } ?? false
+                if got != (want as? Bool) { note(k, got, want) }
             default:
                 out.append("\(when): unknown expectation \(k)")
             }

@@ -159,6 +159,37 @@ enum SaveSyncTest {
               && !fm.fileExists(atPath: loose.appendingPathComponent("Monkey.zip").path)
               && ["Game/MONKEY.000", "Saves/monkey.s01", "Journal/j01.json", "Game.old/MONKEY.000"].allSatisfy { read(loose, $0) == $0 })
 
+        // 11. Kept slots end at 98, one bound for handing them out and for reading them: a copy
+        //     kept in the last kept slot (an autosave's, carrying the engine's "Autosave") is a kept
+        //     moment, never taken back into the autosaves' rotation; 99 keeps its name's kind.
+        SaveFiles.remember(maxSlot: 120, for: "kept-bound-test")
+        let bound = SaveFiles.keptSlots(for: "kept-bound-test")
+        UserDefaults.standard.removeObject(forKey: "saveSlots.kept-bound-test")
+        check("kept slots end at 98, and the last one's copy is a kept moment", bound.upperBound == SaveFiles.keptTo
+              && SaveFiles.kind(slot: bound.upperBound, name: SaveFiles.autoName) == .kept
+              && SaveFiles.kind(slot: 99, name: SaveFiles.autoName) == .auto
+              && SaveFiles.keptSlots(for: "never-run-test").upperBound == SaveFiles.keptTo)
+
+        // 12. A seam is known by its journal or, when its journal never arrived, by its name.
+        let named = SaveSlot(slot: 12, gameID: "x", description: SaveFiles.seamName, date: .now, playTime: 0, progress: 0, thumbnail: nil)
+        let own = SaveSlot(slot: 13, gameID: "x", description: SaveFiles.keptName, date: .now, playTime: 0, progress: 0, thumbnail: nil)
+        check("a seam is known by its name without its journal", named.isSeam && !own.isSeam && SaveFiles.label(named) == SaveFiles.seamName)
+
+        // 13. Steel Sky's own index of names (SkyIndex): a save the app copies takes its name to
+        //     the new slot, a move or a removal frees the old entry, every other entry stays as it was.
+        let sky = base.appendingPathComponent("sky"), skySaves = sky.appendingPathComponent(Paths.savesFolder)
+        try? fm.createDirectory(at: skySaves, withIntermediateDirectories: true)
+        var skyNames = Array(repeating: "", count: SkyIndex.count); skyNames[0] = "Autosave"; skyNames[5] = "Quicksave"; skyNames[12] = "Old seam"
+        try? Data(skyNames.flatMap { Array($0.utf8) + [0] }).write(to: skySaves.appendingPathComponent(SkyIndex.file))
+        for slot in [1, 6] { try? Data("save \(slot)".utf8).write(to: skySaves.appendingPathComponent(String(format: "SKY-VM.%03d", slot))) }
+        let skyCopied = SaveFiles.carry(1, to: 11, savePath: "Saves/SKY-VM.001", in: sky, gameID: "sky", copy: true)
+        let skyMoved = SaveFiles.carry(6, to: 12, savePath: "Saves/SKY-VM.006", in: sky, gameID: "sky", copy: false)
+        let after = SkyIndex.read(skySaves)
+        check("Steel Sky's index names a copy, frees a move's old entry, keeps the rest", skyCopied && skyMoved
+              && after.count == SkyIndex.count && after[0] == "Autosave" && after[10] == "Autosave"
+              && after[5] == "" && after[11] == "Quicksave" && after[12] == "Old seam"
+              && after.enumerated().allSatisfy { [0, 10, 11, 12].contains($0.offset) || $0.element.isEmpty })
+
         log.append(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         try? log.joined(separator: "\n").write(to: Paths.documents.appendingPathComponent("sync-test.txt"), atomically: true, encoding: .utf8)
         try? fm.removeItem(at: base)

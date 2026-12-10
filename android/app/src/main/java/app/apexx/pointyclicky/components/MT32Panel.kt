@@ -106,7 +106,7 @@ private fun RomBox(slot: MT32Slot, pick: () -> Unit, askRemove: (MT32Slot) -> Un
             if (rom != null) QualityMark(false)   // the files: valid; the star is the pair's, on the line below
             PixelSpacer()
         }
-        if (rom != null) PixelButton("", icon = "trash", style = PixelButtonStyle.Ghost, label = "Remove the ${slot.file}") { askRemove(slot) }
+        if (rom != null) PixelButton("", icon = "trash", style = PixelButtonStyle.Destructive, label = "Remove the ${slot.file}") { askRemove(slot) }
     }
 }
 

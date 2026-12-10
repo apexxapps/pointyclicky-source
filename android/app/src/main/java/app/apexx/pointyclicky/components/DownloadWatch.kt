@@ -78,7 +78,7 @@ fun DownloadWatch(game: Game, stage: WatchStage, grab: () -> Unit = {}) {
     val locked = stage is WatchStage.Found || stage == WatchStage.Ready
     PixelVStack(Modifier.fillMaxWidth().pixelCard(), alignment = Alignment.Start, spacing = Space.header) {
         PixelHStack(alignment = Alignment.Top, spacing = Space.gap) {
-            PixelImage(game.smallCover, Modifier.pixelShadow(depth = 1f))
+            Box(Modifier.pixelShadow(depth = 1f)) { EndStamped(game, small = true) { PixelImage(game.smallCover) } }
             PixelVStack(alignment = Alignment.Start, spacing = Space.tight) {
                 PixelHStack(spacing = Space.tight) { PixelIcon(icon, color = color); PixelText(heading, color = color) }
                 if (!installing) PixelText(detail, face = PixelFace.Small, color = theme.muted)

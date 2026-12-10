@@ -42,6 +42,20 @@ for f in $(find PointyClicky -name '*.swift'); do
   grep -nE 'Image\(systemName' "$f"                                            | while IFS=: read -r n _; do report "$f:$n" "no system icons: draw it on the 12x12 sheet"; done
 done
 
+# The colour meanings and the two siblings (STYLE.md: "Colour", "Two siblings, three layers"),
+# where a rule can be read off the code:
+# - a door to something that can't be undone (its trash icon) wears the muted red, `.destructive`;
+# - the bright red `.danger` is only the deed inside a ConfirmDialog;
+# - a layout asks the window's width (Layout), never which device it is: the one exception is
+#   the shelf's orientation lock, which iOS asks per device (PointyClickyApp.swift).
+for f in $(find PointyClicky -name '*.swift'); do
+  grep -nE 'PixelButton\(.*icon: "trash"' "$f" | grep -v '\.destructive' | while IFS=: read -r n _; do report "$f:$n" "a destructive door is PixelButtonStyle .destructive, the muted red (STYLE.md: Buttons)"; done
+  case "$f" in PointyClicky/Components/PixelWidgets.swift|PointyClicky/Components/PixelButton.swift) ;; *)
+    grep -nE 'style: \.danger' "$f" | while IFS=: read -r n _; do report "$f:$n" ".danger is only a ConfirmDialog's deed; a door is .destructive"; done ;;
+  esac
+  [ "$f" = PointyClicky/App/PointyClickyApp.swift ] || grep -nE 'userInterfaceIdiom' "$f" | while IFS=: read -r n _; do report "$f:$n" "ask the window's width (Layout), never the device: one design, arranged per window"; done
+done
+
 # Art is drawn one UI pixel per image pixel, so every file must be the size
 # its slot is: covers 56x78, row covers 28x39, icons 12x12 (the brand marks
 # are their own size).
@@ -63,8 +77,8 @@ for pair in small:9x9 regular:19x18 big:37x35; do
   f=PointyClicky/Resources/Art/mark-star-${pair%%:*}.png
   got=$(size "$f"); [ "$got" = "${pair#*:}" ] || report "$f:1" "the ${pair%%:*} star is ${got}; it is drawn at ${pair#*:} (tools/art.py)"
 done
-# The gold ticket (a game's Hint Pass) and its sparkle's frames, the same way.
-for pair in ticket:12x9 sparkle-0:7x7 sparkle-1:7x7 sparkle-2:7x7; do
+# The gold ticket (a game's Hint Pass) and its sparkle's frames, and THE END's stamp, the same way.
+for pair in ticket:12x9 sparkle-0:7x7 sparkle-1:7x7 sparkle-2:7x7 the-end:44x11 the-end-twinkle:44x11 the-end-small:22x15 the-end-small-twinkle:22x15; do
   f=PointyClicky/Resources/Art/mark-${pair%%:*}.png
   got=$(size "$f"); [ "$got" = "${pair#*:}" ] || report "$f:1" "mark-${pair%%:*} is ${got}; it is drawn at ${pair#*:} (tools/art.py)"
 done

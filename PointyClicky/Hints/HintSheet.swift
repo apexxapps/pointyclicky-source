@@ -32,6 +32,12 @@ struct HintSheet: View {
     let matcher: HintMatcher
     let nudgeAI: NudgeAI
     let game: Game
+    /// Beside the game (an iPad on its side) instead of over it: NudgeAI's panel, its own close
+    /// in the bar; the game runs on meanwhile, so a step the game moves past is said (`movedOn`).
+    var beside = false
+    /// A mode in the Adventure Deck's surface: the rungs and their words as they are, with no
+    /// title bar, close or frame (PixelDialog's `chromeless`); the Hint button is the way out.
+    var chromeless = false
     let close: () -> Void
 
     /// What each rung says, once fetched (nudge, hint, answer).
@@ -48,6 +54,9 @@ struct HintSheet: View {
     /// A purchase from the offer under way: the offer stays up until it ends (what's bought is
     /// held a moment before the purchase returns, which would swap the offer for the rungs).
     @State private var buying = false
+    /// Beside the game: the game moved past the puzzle the words were about (it runs on with the
+    /// panel open). Said, with a way to ask about where you are now, instead of the words vanishing.
+    @State private var movedOn = false
 
     private var free: FreePuzzles { FreePuzzles.shared }
     private var gameID: String { matcher.book.game }
@@ -65,39 +74,64 @@ struct HintSheet: View {
     }
 
     var body: some View {
-        Overlay(dismiss: close) {
-            PixelDialog(title: "Need a hand?", width: Space.wideDialog, note: corner.note, mark: corner.ticket ? AnyView(GoldTicket()) : nil,
-                        action: !paid && !offer && matcher.offRoute == nil ? (label: PassWords.unlock, run: { Sfx.play(.tap); asked = true }) : nil,
-                        // One way out, where the thumb is after reading (tapping outside, or the bulb, also closes):
-                        // fixed below, the rungs scroll above it.
-                        footer: AnyView(PixelHStack(alignment: .center) {
-                            // With the offer up: Terms, Privacy and Restore purchases, in view before any purchase.
-                            if offer { HintOfferLinks(game: game, unlocked: bought) } else { NudgeAILabel() }
-                            Spacer()
-                            // The same way out from the rungs and from the offer (from an offer that was asked for: back to the rungs).
+        Group {
+            if beside { dialog } else { Overlay(dismiss: close) { dialog } }
+        }
+        .transition(.opacity)
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: said.count) { old, new in new > old }
+        .sensoryFeedback(.success, trigger: yours) { _, new in new != nil }
+        .onChange(of: matcher.next?.id) { _, _ in
+            // Beside the running game, words already given (or on their way) stay until the player asks again.
+            if beside, !offer, loading != nil || !said.isEmpty || !failed.isEmpty { movedOn = true; return }
+            said = [:]; failed = [:]; open()
+        }
+        .onChange(of: offer) { was, now in if was && !now { open() } }   // the pass bought, or subscribed
+        .onAppear(perform: open)
+    }
+
+    /// The sheet (over the game) or the panel (beside it): the same dialog.
+    private var dialog: some View {
+        PixelDialog(title: "Need a hand?", width: beside ? .infinity : Space.wideDialog, note: corner.note, mark: corner.ticket ? AnyView(GoldTicket()) : nil,
+                    action: !paid && !offer && matcher.offRoute == nil ? (label: PassWords.unlock, run: { Sfx.play(.tap); asked = true }) : nil,
+                    // One way out, where the thumb is after reading (tapping outside, or the bulb, also closes):
+                    // fixed below, the rungs scroll above it.
+                    footer: AnyView(PixelHStack(alignment: .center) {
+                        // With the offer up: Terms, Privacy and Restore purchases, in view before any purchase.
+                        if offer { HintOfferLinks(game: game, unlocked: bought, stacked: beside) } else { NudgeAILabel() }
+                        Spacer()
+                        // The same way out from the rungs and from the offer (from an offer that was asked for: back to the rungs).
+                        // Beside the game the bar's close is the way out, and the game was never left.
+                        if !beside {
                             PixelButton("Back to the game", icon: "play", style: offer ? .secondary : .primary) {
                                 if asked { asked = false; open() } else { close() }
                             }
                             // The offer's is the quiet one (its two ways in are the loud ones): swap, never morph.
                             .id(offer)
                             .transaction { $0.animation = nil }
-                        })) {
-                content
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    // Room under the last rung, so its bevel never meets the bottom of the scrolling content
-                    // (the offer ends in a line of words and needs none: it fits the small iPhone without scrolling).
-                    .pad(.bottom, offer ? 0 : Space.row)
-            }
-            // The offer and the rungs are different pages of the one dialog: each starts at its top
-            // (the offer is scrolled to reach PointyClicky+; the rungs after it came up with their title cut off).
-            .id(offer)
+                        }
+                    }),
+                    close: beside ? { if asked { asked = false; open() } else { close() } } : nil, chromeless: chromeless) {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Room under the last rung, so its bevel never meets the bottom of the scrolling content
+                // (the offer ends in a line of words and needs none: it fits the small iPhone without scrolling).
+                .pad(.bottom, offer ? 0 : Space.row)
         }
-        .transition(.opacity)
-        .sensoryFeedback(.impact(flexibility: .soft), trigger: said.count) { old, new in new > old }
-        .sensoryFeedback(.success, trigger: yours) { _, new in new != nil }
-        .onChange(of: matcher.next?.id) { _, _ in said = [:]; failed = [:]; open() }
-        .onChange(of: offer) { was, now in if was && !now { open() } }   // the pass bought, or subscribed
-        .onAppear(perform: open)
+        // The offer and the rungs are different pages of the one dialog: each starts at its top
+        // (the offer is scrolled to reach PointyClicky+; the rungs after it came up with their title cut off).
+        .id(offer)
+    }
+
+    /// Beside the game, the game moved past the puzzle the panel was answering: said gently, with
+    /// the way to ask again about where you are now.
+    private var movedOnNote: some View {
+        PixelVStack(alignment: .leading, spacing: Space.header) {
+            PixelText(HintWords.movedOn, face: .small, color: theme.amber)
+            words(HintWords.movedOnLine)
+            PixelButton(HintWords.askAgain, icon: "bulb", style: .primary, fullWidth: true) {
+                movedOn = false; said = [:]; failed = [:]; open()
+            }
+        }
     }
 
 
@@ -106,6 +140,8 @@ struct HintSheet: View {
     @ViewBuilder private var content: some View {
         if offer {
             locked
+        } else if movedOn {
+            movedOnNote
         } else if matcher.watching {
             words("Nothing to solve yet. Hints come back when you're in control.")
         } else if matcher.state.room < 0 {
@@ -113,7 +149,8 @@ struct HintSheet: View {
         } else if matcher.offRoute != nil {
             offRoute
         } else if let step = matcher.next {
-            PixelVStack(alignment: .leading, spacing: Space.header) {
+            // Beside the game (an iPad) the puzzle and its three rungs a little further apart.
+            PixelVStack(alignment: .leading, spacing: beside ? Space.panel : Space.header) {
                 // Nothing left to solve in this room: say so before the puzzle elsewhere,
                 // so an earlier puzzle never looks like a mistake (11 Nov 2026).
                 if !matcher.isHere(step) {
@@ -174,14 +211,21 @@ struct HintSheet: View {
                 }
             } else if let why = failed[ask] {
                 PixelText(why.text, face: .small, color: theme.red).fixedSize(horizontal: false, vertical: true)
-                PixelHStack(spacing: Space.row) {
-                    PixelButton("Try again", icon: "clock", style: .secondary) { fetch(ask, step) }
-                    if why.restore {
-                        PixelButton(PassWords.restore, style: .secondary) {
-                            Task { await Plus.shared.restore(); fetch(ask, step) }
-                        }
-                    }
+                // Side by side; one under the other where they don't fit (the panel beside the game).
+                ViewThatFits(in: .horizontal) {
+                    PixelHStack(spacing: Space.row) { retry(ask, step, restore: why.restore) }
+                    PixelVStack(alignment: .leading, spacing: Space.row) { retry(ask, step, restore: why.restore) }
                 }
+            }
+        }
+    }
+
+    /// Try again, and Restore purchases when that could be why.
+    @ViewBuilder private func retry(_ ask: NudgeAI.Ask, _ step: HintBook.Step, restore: Bool) -> some View {
+        PixelButton("Try again", icon: "clock", style: .secondary) { fetch(ask, step) }
+        if restore {
+            PixelButton(PassWords.restore, style: .secondary) {
+                Task { await Plus.shared.restore(); fetch(ask, step) }
             }
         }
     }
@@ -225,7 +269,7 @@ struct HintSheet: View {
                 PixelText(PassWords.headline, face: .display, color: theme.cream)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HintOffer(game: game, previewPrice: previewPrice, yours: yours, get: get)
+            HintOffer(game: game, previewPrice: previewPrice, yours: yours, get: get, stacked: beside)
             Button { openURL(AppLinks.page("walkthroughs/\(game.id)")) } label: {
                 PixelHStack(spacing: Space.row) {
                     PixelText(PassWords.walkthrough, face: .small, color: theme.cyan)
@@ -344,7 +388,12 @@ struct HintSheet: View {
     }
 
     /// What went wrong, in a line, and whether Restore purchases could fix it.
-    struct Trouble { let text: String; var restore = false }
+    struct Trouble {
+        let text: String
+        var restore = false
+        /// The server's "empty" and the app's own empty answer say the same.
+        static let noAnswer = "No answer came back. Try again."
+    }
 
     /// Why NudgeAI didn't answer, one cause per line (11 Nov 2026). By now it
     /// has already tried once more by itself (NudgeAI.worthRetrying). The
@@ -374,7 +423,7 @@ struct HintSheet: View {
             case (429, "rate"): return Trouble(text: "Slow down a moment, then try again.")
             case (429, _), (_, "busy"): return Trouble(text: "NudgeAI is busy. Try again in a moment.")
             case (_, "drift"): return Trouble(text: "NudgeAI couldn't be sure of the answer. Try again.")
-            case (_, "empty"): return Trouble(text: "No answer came back. Try again.")
+            case (_, "empty"): return Trouble(text: Trouble.noAnswer)
             case (_, let r?) where r.hasPrefix("upstream"): return Trouble(text: "NudgeAI couldn't think just now. Try again in a moment.")
             case (500...599, nil): return Trouble(text: "NudgeAI's server is down for a moment. Try again shortly.")
             case (400, _): NSLog("nudgeai: unexplained %@", "\(error)"); return Trouble(text: "NudgeAI didn't understand the question. Try again, or update the app.")
@@ -383,7 +432,7 @@ struct HintSheet: View {
             default: break
             }
         case NudgeAI.Failure.refused: return Trouble(text: "NudgeAI wouldn't answer that one.")
-        case NudgeAI.Failure.empty: return Trouble(text: "No answer came back. Try again.")
+        case NudgeAI.Failure.empty: return Trouble(text: Trouble.noAnswer)
         default: break
         }
         NSLog("nudgeai: unexplained failure %@", "\(error)")
@@ -401,4 +450,11 @@ struct NudgeAILabel: View {
         }
         .accessibilityElement(children: .combine)
     }
+}
+
+/// The hint panel's own words beside a running game (an iPad on its side).
+enum HintWords {
+    static let movedOn = "YOU'VE MOVED ON"
+    static let movedOnLine = "The game has gone past the puzzle these hints were for."
+    static let askAgain = "Ask about where I am"
 }

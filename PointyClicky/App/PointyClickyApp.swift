@@ -39,8 +39,10 @@ enum Orientation {
     /// sits over the menu, which folds down from the top right.
     static let play: UIInterfaceOrientationMask = .landscapeRight
 
-    /// The shelf is portrait.
-    static let menus: UIInterfaceOrientationMask = .portrait
+    /// The shelf is portrait on an iPhone. On an iPad it turns any way: there the
+    /// window's width, not the way up, picks the iPhone layout or the wide one
+    /// (docs/ipad/PLAN.md); how the device turns is the one thing that asks which it is.
+    static let menus: UIInterfaceOrientationMask = UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
 
     /// Presents `content` full screen in landscape, from whatever is on top.
     @MainActor

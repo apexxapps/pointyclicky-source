@@ -106,6 +106,47 @@ object Space {
     const val hudButton = 22f // a HUDButton's width: the 14-pixel icon and 4 each side
 }
 
+// MARK: - Wide (iOS's name: the measures the iPad's design brought, the phone's share of them)
+//
+// Pixel.swift's `Wide`. Android is phones only (DECISIONS Q1), so only what a phone layout uses
+// is here; the big-screen widths stay on iOS until big screens come to Android.
+
+object Wide {
+    /// The gap between the dashboard's columns, and between covers on the shelf.
+    const val gutter = 10f
+    /// Above Your collection.
+    const val shelfGap = 18f
+    /// An Also in play card: its least height, and the gap round and inside it.
+    const val card = 56f
+    const val cardGap = 6f
+    /// Also in play shows at most this many on a phone (one column); the rest are in the Library.
+    const val uprightCards = 4
+    /// The hero's scene is never taller than this share of its width.
+    const val sceneHeight = 0.41f
+    /// How far the box hangs below the scene's foot.
+    const val boxOverhang = 20f
+    /// A game's page, and the first launch's column, never wider than this (a phone's always is narrower).
+    const val page = 317f
+    /// Inside the details panel; and between a game's details' sections.
+    const val panelPad = 7f
+    const val section = 12f
+    /// The chosen box's (or moment's) amber outline, and the dark gap between it and the box.
+    const val chosenLine = 2f
+    /// A details scene's height for its width (the site's header scenes, 320×144).
+    const val detailsScene = 0.45f
+    /// How much of the box stands on the page's scene's foot.
+    const val pageBoxOver = 26f
+    /// Rewind: the chosen moment's picture, its height for its width.
+    const val rewindScene = 0.57f
+    /// A phone's Rewind sheet in play (frame 22): the picture's column, the card taking the rest.
+    const val rewindPicturePhone = 150f
+    /// Its height for its width: a shallower banner, so the sheet fits a phone's height whole.
+    const val rewindScenePhone = 0.4f
+    /// The first launch on a phone (frame 20): a shallow scene, the box a little over it.
+    const val welcomeScenePhone = 44f
+    const val welcomeBoxBelowPhone = 40f
+}
+
 // MARK: - Palette
 //
 // A 16-colour palette: midnight blues for chrome, cream for ink, amber for action, cyan for
@@ -134,6 +175,10 @@ object Palette {
     val greenDark = hex(0x66800A)
     val redLight = hex(0xFFA3A3)
     val redDark = hex(0x7A1F1F)
+    /** The muted red of a door to something that can't be undone (PixelButtonStyle.Destructive):
+     *  a wine fill, its highlight, the light red its words are in. */
+    val redMuted = hex(0x3A1A26)
+    val redMutedLight = hex(0x5A2632)
     val white = hex(0xFFFFFF)
     val black = hex(0x000000)
 }
@@ -289,11 +334,11 @@ fun Modifier.pixelShadow(color: Color? = null, depth: Float = 1f): Modifier {
     return drawBehind { translate(px * depth, px * depth) { pixelFill(NotchedRect.path(size, px), c) } }
 }
 
-/** A card on a screen: padded, full width, on a panel; `raised` adds the drop shadow Home's
- *  cards have. Every screen's cards are drawn by this. */
+/** A card on a screen: padded (`pad`, the grid's panel unless a card says more), full width, on a
+ *  panel; `raised` adds the drop shadow Home's cards have. Every screen's cards are drawn by this. */
 @Composable
-fun Modifier.pixelCard(raised: Boolean = false): Modifier =
-    fillMaxWidth().let { if (raised) it.pixelShadow(depth = 2f) else it }.pixelPanel().pad(Space.panel)
+fun Modifier.pixelCard(pad: Float = Space.panel, raised: Boolean = false): Modifier =
+    fillMaxWidth().let { if (raised) it.pixelShadow(depth = 2f) else it }.pixelPanel().pad(pad)
 
 /** Crisp pixel-art image: scales by whole pixels only (FilterQuality.None). */
 @Composable

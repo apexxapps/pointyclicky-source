@@ -11,12 +11,19 @@ import Foundation
 ///   leaving the app, rotating through five. Only Continue uses them.
 /// - **Quicksave**: one tap in play, rotating through five. Quickload takes the newest.
 /// - **Kept moment**: "Save this moment" in the pause menu. Never overwritten.
+///   Before every rewind the place you were is kept this way too ("Before you went
+///   back", the seam: its journal says `seam`, its name says so), so a rewind can
+///   always be taken back. Seams rotate: the newest five stay; an older one is
+///   copied to SaveHistory before its slot is freed (Library.makeKeptRoom), so
+///   rewinding never fills the kept slots. The player's own kept moments are
+///   never touched.
 /// Rewind shows quicksaves and kept moments; autosaves never appear in a list.
 ///
 /// Slots, the same in every game:
 ///     1…5    autosaves
 ///     6…10   quicksaves
-///     11…    kept moments (up to the engine's own last slot, at most 99)
+///     11…98  kept moments (up to the engine's own last slot, at most 98)
+///     99     never written now (the old quicksave sat there: a save found there keeps its name's kind)
 ///     0      never written (some engines reserve it: Steel Sky refuses it)
 ///
 /// What a save IS comes from its name ("Autosave", "Quicksave · …", anything
@@ -38,12 +45,17 @@ enum SaveFiles {
     static let quickSlots = 6...10
     /// The first kept-moment slot.
     static let keptFrom = 11
+    /// The last a kept moment can ever have: one bound for handing slots out (keptSlots)
+    /// and for calling a save kept by its slot (kind).
+    static let keptTo = 98
+    /// The seams ("Before you went back") a game keeps: the newest five.
+    static let seamsKept = 5
 
     /// Kept moments: from 11 up to the engine's last slot (learned the first
-    /// time the game runs; 99 until then, and never above 99).
+    /// time the game runs; 98 until then, and never above 98).
     nonisolated static func keptSlots(for gameID: String) -> ClosedRange<Int> {
-        let max = UserDefaults.standard.object(forKey: "saveSlots.\(gameID)") as? Int ?? 99
-        return keptFrom...Swift.max(keptFrom, Swift.min(max, 99))
+        let max = UserDefaults.standard.object(forKey: "saveSlots.\(gameID)") as? Int ?? keptTo
+        return keptFrom...Swift.max(keptFrom, Swift.min(max, keptTo))
     }
     /// Where the engine's slots end, noted once it is up (Library.remember).
     nonisolated static func remember(maxSlot: Int, for gameID: String) {
@@ -53,6 +65,9 @@ enum SaveFiles {
     static let quickName = "Quicksave"
     static let autoName = "Autosave"
     static let keptName = "Kept moment"
+    /// The kept moment saved before a rewind (the seam on Rewind's timeline): what the
+    /// engine is told to call it, and what the app calls it (through the copy editor, 9 Dec 2026).
+    static let seamName = "Before you went back"
 
     /// What a save is, from its name. Unnamed (a file the library hasn't seen
     /// the engine describe yet), from where it sits.
@@ -62,7 +77,7 @@ enum SaveFiles {
     /// engine's "Autosave" inside it, and must never be taken back into a
     /// rotation and tidied away. 99 is left out: the old quicksave sat there.
     nonisolated static func kind(slot: Int, name: String) -> Kind {
-        if (keptFrom..<99).contains(slot) { return .kept }
+        if (keptFrom...keptTo).contains(slot) { return .kept }
         if name.hasPrefix(autoName) { return .auto }
         if name.hasPrefix(quickName) { return .quick }
         if !name.isEmpty { return .kept }
@@ -77,11 +92,10 @@ enum SaveFiles {
     static func label(_ kind: Kind) -> String {
         switch kind { case .quick: quickName; case .kept: keptName; case .auto: autoName }
     }
-    /// How each kind is drawn in a list: its icon, and the short tag under a picture (Rewind).
+    /// A save's own name in a list: its kind's, or the seam's.
+    static func label(_ save: SaveSlot) -> String { save.isSeam ? seamName : label(save.kind) }
+    /// How each kind is drawn in a list: its icon.
     static func icon(_ kind: Kind) -> String { kind == .kept ? "star" : "disk" }
-    static func tag(_ kind: Kind) -> String {
-        switch kind { case .quick: "QUICK"; case .kept: "KEPT"; case .auto: "AUTO" }
-    }
 
     /// The lowest kept-moment slot not in `used`.
     nonisolated static func freeSlot(notIn used: Set<Int>, gameID: String) -> Int? {
@@ -181,6 +195,12 @@ enum SaveFiles {
             let ok = (try? copy ? fm.copyItem(at: src, to: dst) : fm.moveItem(at: src, to: dst)) != nil
             if i == 0, !ok { return false }
         }
+        // Steel Sky names its saves in an index of its own: the copy takes the name with it.
+        if gameID == "sky" {
+            let saves = root.appendingPathComponent(Paths.savesFolder)
+            SkyIndex.set(SkyIndex.name(slot: slot, in: saves), slot: dest, in: saves, gameID: gameID)
+            if !copy { SkyIndex.set(nil, slot: slot, in: saves, gameID: gameID) }
+        }
         return true
     }
 
@@ -197,6 +217,81 @@ enum SaveFiles {
         let fm = FileManager.default, root = Paths.root(for: game)
         if let file = files(for: game)[slot] { try? fm.removeItem(at: file) }
         for path in bundle(savePath: "", slot: slot, gameID: game.id).dropFirst() { try? fm.removeItem(at: root.appendingPathComponent(path)) }
+        if game.id == "sky" { SkyIndex.set(nil, slot: slot, in: Paths.saves(for: game), gameID: game.id) }
+    }
+}
+
+/// Steel Sky's own index of save names, Saves/SKY-VM.SAV: 999 names, each ended by a zero byte,
+/// slot N's the Nth (ScummVM's sky engine, Control::saveDescriptions; the engine lists a save by
+/// its file and names it from here). A save the app copies, moves or removes outside the engine
+/// has its entry changed as the engine would change it, so the copy is named (and a freed slot
+/// carries no stale name) in our lists and in the game's own. Every other entry stays as it is,
+/// and the index as it was is copied to SaveHistory first. ScummVM writes it gzipped; it reads
+/// either, so it is written back plain.
+enum SkyIndex {
+    nonisolated static let file = "SKY-VM.SAV"
+    nonisolated static let count = 999
+    /// The engine takes names up to 79 bytes (MAX_TEXT_LEN less its zero).
+    nonisolated static let longest = 79
+
+    nonisolated static func name(slot: Int, in saves: URL) -> String? {
+        let names = read(saves)
+        guard (1...count).contains(slot), slot <= names.count, !names[slot - 1].isEmpty else { return nil }
+        return names[slot - 1]
+    }
+
+    /// Slot `slot`'s entry set to `name` (nil: none). Nothing written if it already says so.
+    nonisolated static func set(_ name: String?, slot: Int, in saves: URL, gameID: String) {
+        guard (1...count).contains(slot) else { return }
+        let url = saves.appendingPathComponent(file)
+        var names = read(saves)
+        names += Array(repeating: "", count: max(0, count - names.count))
+        var value = name ?? ""
+        while value.utf8.count > longest { value.removeLast() }
+        guard names[slot - 1] != value else { return }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path) {
+            let history = Paths.appSupport.appendingPathComponent("History").appendingPathComponent(gameID)
+            try? fm.createDirectory(at: history, withIntermediateDirectories: true)
+            try? fm.copyItem(at: url, to: history.appendingPathComponent("\(Int(Date.now.timeIntervalSince1970 * 1000))-\(file)"))
+            prune(history)
+        }
+        names[slot - 1] = value
+        var data = Data()
+        for n in names.prefix(count) { data.append(contentsOf: Array(n.utf8)); data.append(0) }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// The names as the engine reads them: the file (un-gzipped) cut at each zero byte.
+    nonisolated static func read(_ saves: URL) -> [String] {
+        guard var data = try? Data(contentsOf: saves.appendingPathComponent(file)) else { return [] }
+        if let plain = gunzip(data) { data = plain }
+        return data.split(separator: 0, omittingEmptySubsequences: false).prefix(count).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// A gzip member's contents (ScummVM's compressed save streams), else nil.
+    nonisolated static func gunzip(_ data: Data) -> Data? {
+        let b = [UInt8](data)
+        guard b.count > 18, b[0] == 0x1f, b[1] == 0x8b, b[2] == 8 else { return nil }
+        let flags = b[3]
+        var i = 10
+        if flags & 4 != 0, i + 2 <= b.count { i += 2 + Int(b[i]) | Int(b[i + 1]) << 8 }   // FEXTRA
+        if flags & 8 != 0 { while i < b.count, b[i] != 0 { i += 1 }; i += 1 }            // FNAME
+        if flags & 16 != 0 { while i < b.count, b[i] != 0 { i += 1 }; i += 1 }           // FCOMMENT
+        if flags & 2 != 0 { i += 2 }                                                      // FHCRC
+        guard i < b.count - 8 else { return nil }
+        return try? (Data(b[i..<(b.count - 8)]) as NSData).decompressed(using: .zlib) as Data
+    }
+
+    /// The index's older copies: the newest ten, and any from the last 30 days.
+    nonisolated private static func prune(_ dir: URL) {
+        let fm = FileManager.default
+        let month = Date.now.addingTimeInterval(-30 * 86_400).timeIntervalSince1970 * 1000
+        let copies = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix("-" + file) }
+            .sorted { (Double($0.split(separator: "-").first ?? "") ?? 0) > (Double($1.split(separator: "-").first ?? "") ?? 0) }
+        for old in copies.dropFirst(10) where (Double(old.split(separator: "-").first ?? "") ?? 0) < month {
+            try? fm.removeItem(at: dir.appendingPathComponent(old))
+        }
     }
 }
 

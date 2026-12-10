@@ -26,7 +26,7 @@ struct DownloadWatch: View {
     var body: some View {
         PixelVStack(alignment: .leading, spacing: Space.header) {
             PixelHStack(alignment: .top, spacing: Space.gap) {
-                PixelImage(game.smallCover).pixelShadow(depth: 1)
+                PixelImage(game.smallCover).endStamp(game, small: true).pixelShadow(depth: 1)
                 PixelVStack(alignment: .leading, spacing: Space.tight) {
                     PixelHStack(spacing: Space.tight) {
                         PixelIcon(icon, color: color)

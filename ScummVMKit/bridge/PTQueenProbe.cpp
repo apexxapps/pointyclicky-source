@@ -145,3 +145,8 @@ bool PTQueenProbe::rawFlags(std::vector<int> &vars, std::vector<unsigned char> &
 	for (int n = 1; n <= L->_numObjects; n++) shown[n] = L->_objectData[n].name > 0 ? 1 : 0;
 	return true;
 }
+
+bool PTQueenProbe::speaking() {
+	QueenEngine *e = vm();
+	return e && layoutHolds(e) && e->_logic->joeWalk() == JWM_SPEAK;
+}

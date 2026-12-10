@@ -72,7 +72,7 @@ struct TickList<Extra: View>: View {
             PixelCheckbox(on: Binding(get: { choice.ticked.contains(r.id) },
                                       set: { on in if on { choice.ticked.insert(r.id) } else { choice.ticked.remove(r.id) } }),
                           enabled: r.tickable && !choice.busy)
-            if let g = r.game { PixelImage(g.smallCover) }
+            if let g = r.game { PixelImage(g.smallCover).endStamp(g, small: true) }
             PixelVStack(alignment: .leading, spacing: Space.line) {
                 PixelText(r.title, face: .small, color: theme.cream).lineLimit(2)
                 // A game coming in shows the one download bar, stop and all (14 Nov 2026).

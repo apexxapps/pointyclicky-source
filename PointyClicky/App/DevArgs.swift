@@ -31,6 +31,13 @@ enum DevArgs {
         }
     }
 
+    /// A catalogue's dev openers (Add's and Library's): `-choose <game>` shows that game in the
+    /// details beside it, `-scroll-to <game>` opens it with that box at the top. Nothing set twice.
+    static func catalogue(chosen: inout String?, top: inout String?) {
+        if let id = value("-choose"), chosen == nil { chosen = id }
+        if let id = value("-scroll-to"), top == nil { top = id }
+    }
+
     /// Points after `-flag`, as "x,y;x,y" (the sign-off's start clicks, in game pixels).
     static func points(_ flag: String) -> [CGPoint] {
         (value(flag) ?? "").split(separator: ";").compactMap { pair in

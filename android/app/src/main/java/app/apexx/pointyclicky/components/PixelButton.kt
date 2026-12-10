@@ -46,7 +46,8 @@ enum class PixelButtonStyle {
     Download,   // green: getting a game from us
     Secondary,  // raised panel
     Ghost,      // text only, no chrome
-    Danger,
+    Danger,     // red: the deed, only inside a ConfirmDialog
+    Destructive, // muted red: the door to something that can't be undone (Reset progress, Remove game, Start over)
 }
 
 /** Room round a button's label, in pixels: a word, a big call to action, and an icon alone
@@ -63,15 +64,16 @@ fun PixelButton(
     val theme = LocalTheme.current
     val fill = when (style) {
         PixelButtonStyle.Primary -> theme.amber; PixelButtonStyle.Download -> theme.green; PixelButtonStyle.Secondary -> theme.raised
-        PixelButtonStyle.Ghost -> null; PixelButtonStyle.Danger -> theme.red
+        PixelButtonStyle.Ghost -> null; PixelButtonStyle.Danger -> theme.red; PixelButtonStyle.Destructive -> Palette.redMuted
     }
     val ink = when (style) {
         PixelButtonStyle.Primary, PixelButtonStyle.Download -> theme.ink; PixelButtonStyle.Secondary -> theme.cream
-        PixelButtonStyle.Ghost -> theme.muted; PixelButtonStyle.Danger -> theme.cream
+        PixelButtonStyle.Ghost -> theme.muted; PixelButtonStyle.Danger -> theme.cream; PixelButtonStyle.Destructive -> Palette.redLight
     }
     val light = when (style) {
         PixelButtonStyle.Primary -> theme.amber.lifted(0.5f)   // follows a game's own accent
-        PixelButtonStyle.Download -> Palette.greenLight; PixelButtonStyle.Danger -> Palette.redLight; else -> theme.edgeLight
+        PixelButtonStyle.Download -> Palette.greenLight; PixelButtonStyle.Danger -> Palette.redLight
+        PixelButtonStyle.Destructive -> Palette.redMutedLight; else -> theme.edgeLight
     }
     val dark = when (style) {
         PixelButtonStyle.Primary -> theme.amberDark; PixelButtonStyle.Download -> Palette.greenDark; PixelButtonStyle.Danger -> Palette.redDark

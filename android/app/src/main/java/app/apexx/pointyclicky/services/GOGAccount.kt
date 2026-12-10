@@ -391,7 +391,7 @@ object GOGAccount {
                 val i = all.firstOrNull { language.among(listOf(it.optString("language"))) } ?: all.firstOrNull { GameLanguage.english.among(listOf(it.optString("language"))) } ?: all.firstOrNull() ?: continue
                 val fs = filesOf(i)
                 val bytes = fs.sumOf { it.optLong("size", 0) }
-                val name = when (want) { "mac" -> "Mac installer"; "linux" -> "Linux installer"; else -> "Windows installer" }
+                val name = when (want) { "mac" -> DownloadCandidate.Kind.Pkg; "linux" -> DownloadCandidate.Kind.Linux; else -> DownloadCandidate.Kind.Windows }.label
                 return Pick(fs[0].getString("downlink"), if (bytes > 0) bytes else i.optLong("total_size", 0), name, fs.drop(1).map { it.getString("downlink") })
             } else {
                 val b = list(d?.optJSONArray("bonus_content")).firstOrNull { it.optString("name").equals(want, ignoreCase = true) } ?: continue
@@ -497,7 +497,7 @@ object GOGAccount {
         else if (language != GameLanguage.english)
             Installer.expect(InstallOrigin(InstallOrigin.Route.Gog, language = GameLanguage.english.code), game.id)   // GOG has no such installer: English
         measured(game, pick.bytes)
-        val factor = Installer.unpackFactor(if (pick.name == "Mac installer") "pkg" else "exe")
+        val factor = Installer.unpackFactor(if (pick.name == DownloadCandidate.Kind.Pkg.label) "pkg" else "exe")
         var fetched = 0L
         for ((n, part) in pick.parts.withIndex()) {
             val link = link(part)

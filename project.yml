@@ -14,7 +14,7 @@ settings:
     # Info.plist reads $(MARKETING_VERSION) / $(CURRENT_PROJECT_VERSION).
     # /release bumps MARKETING_VERSION here; Xcode Cloud's ci_scripts/ci_post_clone.sh
     # stamps CURRENT_PROJECT_VERSION. Never by hand.
-    MARKETING_VERSION: "1.5.4"
+    MARKETING_VERSION: "1.6.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: V7RQ5D655L
@@ -64,6 +64,14 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeRight
+        # iPad: every way up, any window size (iPadOS 26 runs apps in resizable windows and
+        # no longer honours an orientation lock or full screen); the window's width alone
+        # picks the iPhone layout or the wide one (docs/ipad/PLAN.md).
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UIUserInterfaceStyle: Dark
         # The player's data is the app's own (Paths): no PointyClicky folder in
         # the Files app. Zips and disc images (.iso) handed to the app still open
@@ -90,9 +98,10 @@ targets:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_BUNDLE_IDENTIFIER: app.apexx.pointyclicky
-        # iPhone only for launch (4 Nov 2026). On the TARGET: xcodegen sets "1,2" on
-        # every iOS target, which beats a project-level value (cost us build 2: ITMS-90474).
-        TARGETED_DEVICE_FAMILY: "1"
+        # iPhone and iPad (the iPad's wide layout: docs/ipad/PLAN.md; iPhone only from
+        # 4 Nov to the iPad's release). On the TARGET: a project-level value loses to
+        # xcodegen's own (cost us build 2: ITMS-90474).
+        TARGETED_DEVICE_FAMILY: "1,2"
         # iCloud: switch on once the App ID has the iCloud capability (Xcode →
         # Signing & Capabilities → + iCloud → iCloud Documents, container
         # iCloud.app.apexx.pointyclicky). Until then the cloud door says "coming".

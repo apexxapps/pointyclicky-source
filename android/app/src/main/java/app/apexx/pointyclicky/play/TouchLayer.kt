@@ -14,7 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
-import app.apexx.pointyclicky.engine.GrimState
+import app.apexx.pointyclicky.engine.TouchState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -29,8 +29,10 @@ import kotlin.math.hypot
  *    hold (still, 0.4 s)       left button held; slide on to drag, lift to let go
  *    two fingers: tap, double tap, hold    the same with the right button
  *
- *  Nothing else. One exception: Grim's coat, while open, goes by where the finger lands, not
- *  where the pointer is. The rules are the pure `Trackpad` below (Twin's mapping R15, with its
+ *  Nothing else. Two exceptions: Grim's coat, while open, goes by where the finger lands, not
+ *  where the pointer is; and while a line is being said and the player can't act, a one-finger tap
+ *  skips the line, with the game's own skip-line input (GameEngine.touchState, docs/SKIPLINE.md).
+ *  The rules are the pure `Trackpad` below (Twin's mapping R15, with its
  *  JUnit cases); this view only feeds it the fingers and does what it says. */
 class Trackpad(val width: Int, val height: Int) {
     /** A point (game or device pixels): plain, so the rules run on the JVM's own (JUnit). */
@@ -111,25 +113,27 @@ class Trackpad(val width: Int, val height: Int) {
 
     fun clamp(p: Pt) = Pt(p.x.coerceIn(0f, width - 1f), p.y.coerceIn(0f, height - 1f))
 
-    /** What a lift does, asked with the game's one look as the finger lifts (`grim`: GrimState's
-     *  bits, 0 for any other game). `viewWidth`: the trackpad's width in device pixels. */
+    /** What a lift does, asked with the game's one look as the finger lifts (`look`: TouchState's
+     *  bits). `viewWidth`: the trackpad's width in device pixels. */
     sealed class Action {
         data object Nothing : Action()
         /** The end of a hold or a drag. */
         data class Release(val button: PointerButton, val at: Pt) : Action()
         data class Click(val button: PointerButton, val at: Pt) : Action()
+        /** A one-finger tap: GameEngine.tap with the look (a line being said is skipped, else the left button). */
+        data class Tap(val at: Pt) : Action()
         /** Grim: a quick flick up while Manny holds something puts it away; the pointer goes back. */
         data class PutAway(val back: Pt) : Action()
         /** Grim's coat: a swipe up puts it back (the original's Esc). */
         data object CloseCoat : Action()
     }
 
-    fun decide(g: Lift, grim: Int, viewWidth: Float): Action {
+    fun decide(g: Lift, look: Int, viewWidth: Float): Action {
         g.held?.let { return Action.Release(it, g.cursor) }
-        if (grim and GrimState.COAT != 0) return coatTap(g, viewWidth)
-        if (g.moved && g.quick && g.fingers == 1 && isFlickUp(g) && grim and GrimState.HOLDING != 0) return Action.PutAway(g.cursorAtStart)
+        if (look and TouchState.COAT != 0) return coatTap(g, viewWidth)
+        if (g.moved && g.quick && g.fingers == 1 && isFlickUp(g) && look and TouchState.HOLDING != 0) return Action.PutAway(g.cursorAtStart)
         if (g.moved) return Action.Nothing                                   // just pointing
-        return Action.Click(if (g.fingers >= 2) PointerButton.Right else PointerButton.Left, g.cursor)
+        return if (g.fingers >= 2) Action.Click(PointerButton.Right, g.cursor) else Action.Tap(g.cursor)
     }
 
     /** Mostly upward, and far enough to be meant (the coat's swipe uses the same test). */
@@ -180,7 +184,8 @@ fun TouchLayer(engine: GameEngine, scale: Float, modifier: Modifier = Modifier, 
                     primary = first.id
                     pad.begin(Trackpad.Pt(first.position.x, first.position.y), System.currentTimeMillis())
                     onTouch()
-                    scope.launch { pad.coatOpen = engine.grimState() and GrimState.COAT != 0 }   // view-only: the pad's own coat flag
+                    // Grim's coat only (to keep the pointer still while it's open): no other game is asked as a finger lands.
+                    if (engine.hasCoat) scope.launch { pad.coatOpen = engine.touchState() and TouchState.COAT != 0 }   // view-only: the pad's own coat flag
                     hold = scope.launch {      // view-only: the gesture's hold, held and cancelled by the gesture
                         delay(Trackpad.HOLD_MS)
                         pad.holdDue()?.let { b -> engine.press(b, true, pad.cursor.f); feel(HapticFeedbackConstants.LONG_PRESS) }
@@ -193,10 +198,11 @@ fun TouchLayer(engine: GameEngine, scale: Float, modifier: Modifier = Modifier, 
                     val width = size.width.toFloat()
                     AppWork.launch("trackpad lift") {
                         // Asked as the finger lifts, so the answer is about now (the coat may just have shut).
-                        val grim = if (lift.held != null) 0 else engine.grimState()
-                        when (val a = pad.decide(lift, grim, width)) {
+                        val look = if (lift.held != null) 0 else engine.touchState()
+                        when (val a = pad.decide(lift, look, width)) {
                             is Trackpad.Action.Release -> engine.press(a.button, false, a.at.f)
                             is Trackpad.Action.Click -> { engine.click(a.button, a.at.f); feel(HapticFeedbackConstants.KEYBOARD_TAP) }
+                            is Trackpad.Action.Tap -> { engine.tap(a.at.f, look); feel(HapticFeedbackConstants.KEYBOARD_TAP) }   // a second tap soon after is the game's double-click
                             is Trackpad.Action.PutAway -> { pad.restore(a.back); engine.hover(a.back.f); engine.grimPutAway() }
                             Trackpad.Action.CloseCoat -> engine.skip()
                             Trackpad.Action.Nothing -> {}

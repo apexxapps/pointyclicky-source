@@ -65,18 +65,21 @@ object Installer {
 
     // MARK: Free games, installed for you
 
-    /** The free games: Beneath a Steel Sky, Flight of the Amazon Queen (Lure of the Temptress
-     *  waits: below). Never downloaded without a tap (8 Nov 2026): a new player's Home offers
-     *  a pick of one. Each stays free on All games (Steel Sky and Amazon Queen on the Hall of Fame
-     *  wall too). Lure is held back until its walkthrough is done (5 Dec 2026: no new game
-     *  without one); its required files and readme stay, ready for its release. */
-    val freeOffer = listOf("sky", "queen")
+    /** The free games: Beneath a Steel Sky (Revolution's freeware release), Flight of the Amazon
+     *  Queen (John Passfield and Steve Stamatiadis's freeware talkie) and Lure of the Temptress
+     *  (Revolution's freeware release; held back 5 Dec 2026 until its walkthrough was done, back in
+     *  1.5.5), readmes intact. Never downloaded without a tap (8 Nov 2026): a new player's Home
+     *  offers a pick of one. Each stays free on All games (Steel Sky and Amazon Queen on the Hall of
+     *  Fame wall too). Not in the app, so it stays small and a game can be updated or withdrawn from
+     *  the server. */
+    val freeOffer = listOf("sky", "queen", "lure")
     private const val WELCOME_KEY = "freePickDone"
     private var welcomeUsed = false
 
     fun welcomeOffer(library: Library): List<Game> {
-        // Dev: `-welcome` shows the pick once per launch even with games in the library.
-        val forced = DevArgs.has("-welcome") && !welcomeUsed
+        // Dev: `-welcome` shows the pick once per launch even with games in the library;
+        // `-welcome-pick <game>` keeps it, to show the pick coming in.
+        val forced = DevArgs.has("-welcome") && (!welcomeUsed || DevArgs.has("-welcome-pick"))
         if (!(forced || (!Prefs.bool(WELCOME_KEY) && library.games.isEmpty()))) return emptyList()
         return freeOffer.mapNotNull(Catalog::game)
     }

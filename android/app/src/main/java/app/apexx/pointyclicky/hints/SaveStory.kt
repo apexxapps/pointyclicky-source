@@ -1,6 +1,7 @@
 // Twin: SaveStory.swift, Progress.swift, RoomMap.swift
 package app.apexx.pointyclicky.hints
 
+import app.apexx.pointyclicky.models.Completion
 import app.apexx.pointyclicky.models.Json
 import app.apexx.pointyclicky.models.arr
 import app.apexx.pointyclicky.models.bool
@@ -20,6 +21,8 @@ data class SaveStory(
     val place: String? = null,         // where the player was
     val line: String? = null,          // the latest done step's done_line, or "Latest: <its title>"
     val run: Double? = null,           // its playthrough's clock when it was made; null: not known
+    val seam: Boolean? = null,         // the place kept before a rewind (Journal.seam): Rewind's "Before you went back"
+    val ended: Boolean? = null,        // its own journal is at or past THE END (Completion.reached): the game completed in hindsight
 ) {
     /** "Part I: The Largo Embargo · Woodtick", whichever there is. */
     val placeLine: String?
@@ -33,10 +36,12 @@ data class SaveStory(
     fun encode(): JSONObject = JSONObject().apply {
         progress?.let { put("progress", it) }; walkthrough?.let { put("walkthrough", it) }
         chapter?.let { put("chapter", it) }; place?.let { put("place", it) }; line?.let { put("line", it) }; run?.let { put("run", it) }
+        seam?.let { put("seam", it) }
+        ended?.let { put("ended", it) }
     }
 
     companion object {
-        fun decode(o: JSONObject) = SaveStory(o.dbl("progress"), o.bool("walkthrough"), o.str("chapter"), o.str("place"), o.str("line"), o.dbl("run"))
+        fun decode(o: JSONObject) = SaveStory(o.dbl("progress"), o.bool("walkthrough"), o.str("chapter"), o.str("place"), o.str("line"), o.dbl("run"), o.bool("seam"), o.bool("ended"))
 
         /** The one reader of a save's journal: told as a story, its progress with it. */
         fun of(gameID: String, journal: Journal): SaveStory {
@@ -57,7 +62,11 @@ data class SaveStory(
         /** A save's story, from the journal copied beside it. Null when there's no journal,
          *  except an autosave, told from the live journal (the autosave is where play stopped). */
         fun of(gameID: String, slot: Int, isAutosave: Boolean): SaveStory? {
-            Journal.load(gameID, slot)?.let { return of(gameID, it) }
+            Journal.load(gameID, slot)?.let { j ->
+                // Only a save's own journal judges THE END (never the live one an autosave is told from).
+                val ended = HintBook.load(gameID)?.let { Completion.reached(j, it) } == true
+                return of(gameID, j).copy(seam = j.seam, ended = if (ended) true else null)
+            }
             return if (isAutosave) of(gameID, Journal.load(gameID)) else null
         }
 

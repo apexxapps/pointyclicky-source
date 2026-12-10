@@ -1,6 +1,7 @@
 // Twin: SettingsView.swift
 package app.apexx.pointyclicky.screens
 
+import app.apexx.pointyclicky.models.Format
 import app.apexx.pointyclicky.app.AppWork
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -157,7 +158,7 @@ private fun PlusCard(previewPrice: String?) {
     PixelVStack(Modifier.fillMaxWidth().pixelCard(), alignment = Alignment.Start, spacing = Space.header) {
         SectionHeader("PointyClicky+")
         if (Plus.active) {
-            PixelText(Plus.renews?.let { "Subscribed. Renews ${abbreviated(it)}." } ?: "Subscribed.", color = theme.cream)
+            PixelText(Plus.renews?.let { "Subscribed. Renews ${Format.day(it)}." } ?: "Subscribed.", color = theme.cream)
             PixelButton("Manage subscription", icon = "external", style = PixelButtonStyle.Secondary, fullWidth = true) { AppWork.launch("manage subscription") { Plus.manage() } }
         } else PlusOffer(previewPrice)
     }
@@ -240,7 +241,7 @@ private fun StartOver(wipe: () -> Unit) {
         SectionHeader("Start over")
         // No saves between devices on Android (DECISIONS.md, Q2): iOS's iCloud sentence has no twin.
         PixelText("Back to a fresh install: every game, save, journal and setting on this phone goes. Your PointyClicky+ subscription stays.", color = theme.muted)
-        PixelButton("Reset to a fresh install", icon = "trash", style = PixelButtonStyle.Ghost, action = wipe)
+        PixelButton("Reset to a fresh install", icon = "trash", style = PixelButtonStyle.Destructive, action = wipe)
     }
 }
 
@@ -300,7 +301,3 @@ private fun CodePrompt(close: () -> Unit) {
         }
     }
 }
-
-/** A date as iOS's `.formatted(date: .abbreviated, time: .omitted)`: "26 Nov 2026". */
-private fun abbreviated(d: java.time.Instant): String =
-    java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withZone(java.time.ZoneId.systemDefault()).format(d)

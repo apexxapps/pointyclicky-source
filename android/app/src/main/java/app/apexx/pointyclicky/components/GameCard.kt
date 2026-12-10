@@ -46,11 +46,13 @@ fun GameCard(game: Game, wall: Boolean = false, scores: Boolean = false) {
     // A game arriving for the first time fills its cover as it comes in, on the Library's shelf only.
     val fill = if (!wall && Installs.isArriving(game, library)) Installs.stage[game.id]?.bar else null
     // What the corner of the box says. Downloading beats everything; then what's on this device;
-    // then how to get it; "Own it?" for a game no shop sells.
+    // then how to get it; "Own it?" for a game no shop sells. The wall says less, unless the game is
+    // completed: its THE END stamp sits there instead.
     val unsold = game.source is GameSource.Unavailable
     val ownIt = "Own it?" to theme.dim
     val label: Pair<String, androidx.compose.ui.graphics.Color>? = if (wall) {
         when {
+            library.isCompleted(game) -> null   // THE END takes the box's foot (the stamp says more)
             library.isOnDevice(game) -> "In library" to theme.amber
             game.isFree -> "Free" to theme.green
             unsold -> ownIt
@@ -70,7 +72,7 @@ fun GameCard(game: Game, wall: Boolean = false, scores: Boolean = false) {
     }
     // The players' average for this game, where the server has one to show (Ratings).
     val players = if (scores) Ratings.players[game.id] else null
-    val spoken = game.title + (if (game.experimental) ", experimental" else "") + (if (library.isOnDevice(game)) ", in your library" else "") +
+    val spoken = game.title + (if (game.experimental) ", experimental" else "") + (if (library.isCompleted(game)) EndWords.SPOKEN else "") + (if (library.isOnDevice(game)) ", in your library" else "") +
         (if (!wall && Plus.holdsPass(game.id)) ", " + PassWords.YOURS else "") +
         (Installs.stage[game.id]?.let { ", " + it.caption() } ?: "") + (if (scores) spokenScores(game.critic, players?.avg) else "")
     Column(Modifier.pixels(width = WIDTH_PIXELS).clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(ui(Space.row))) {
@@ -78,7 +80,7 @@ fun GameCard(game: Game, wall: Boolean = false, scores: Boolean = false) {
             Box(contentAlignment = Alignment.BottomEnd) {
                 // Coming in: greyscale, filling with colour as it comes (CoverFill; 14 Nov 2026).
                 // My Games: the gold ticket while the game's Hint Pass is held (the wall says less).
-                val cover = @Composable { Box(Modifier.pixelShadow(depth = 2f)) { CoverFill(game.cover, fill) } }
+                val cover = @Composable { Box(Modifier.pixelShadow(depth = 2f)) { EndStamped(game) { CoverFill(game.cover, fill) } } }
                 if (wall) cover() else PassTicketCorner(game.id, cover)
                 if (label != null) PixelBadge(label.first, Modifier.offset(ui(1f), ui(1f)), color = label.second)
             }
@@ -98,6 +100,9 @@ fun spokenScores(critic: Int?, players: Double?): String =
 
 /** A cover's width in pixels. */
 const val WIDTH_PIXELS = 56f
+const val HEIGHT_PIXELS = 78f
+/** From an edge to the words beside a box set `pad` in from it, `pad` clear of it (SceneWithBox). */
+fun besideBox(pad: Float): Float = pad + WIDTH_PIXELS + pad
 
 /** The wall of boxes (Add's Hall of Fame and All games): three covers across, each one the way
  *  to its game's page (`open`: Compose has no NavigationLink). Laid out here once.
@@ -127,16 +132,20 @@ fun Logo(wide: Boolean = false) = PixelImage(if (wide) "brand-logo-wide" else "b
  *  never scaled. Full colour, the same gold in every theme. */
 @Composable
 fun GoldStar(size: GoldStar.Size) {
-    Box(Modifier.semantics { contentDescription = "The best there is" }) { PixelImage("mark-star-${size.raw}") }
+    Box(Modifier.semantics { contentDescription = GoldStar.meaning }) { PixelImage("mark-star-${size.raw}") }
 }
 
-object GoldStar { enum class Size(val raw: String) { Small("small"), Regular("regular"), Big("big") } }
+object GoldStar {
+    enum class Size(val raw: String) { Small("small"), Regular("regular"), Big("big") }
+    /** What it means, wherever it stands: its label, and the words beside it on a game's page. */
+    const val meaning = "The best there is"
+}
 
 /** The mark of a copy in place: the gold star when it's the best there is, else a tick. */
 @Composable
 fun QualityMark(best: Boolean) {
     val theme = LocalTheme.current
-    Box(Modifier.semantics { contentDescription = if (best) "The best there is" else "In place" }) {
+    Box(Modifier.semantics { contentDescription = if (best) GoldStar.meaning else "In place" }) {
         if (best) GoldStar(GoldStar.Size.Regular) else PixelIcon("check", color = theme.amber)
     }
 }

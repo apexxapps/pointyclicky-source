@@ -30,6 +30,10 @@ bool capture(PTScummProbe::State &out);
 /// as the book's done_when names them).
 bool rawFlags(std::vector<int> &vars, std::vector<unsigned char> &shown);
 
+/// A line is being said (Talk::speak): Joe's walk mode is SPEAK from the line's
+/// start until the talk or the command that said it ends (docs/SKIPLINE.md).
+bool speaking();
+
 }
 
 #endif

@@ -45,17 +45,18 @@ struct YourVersionNote: View {
     var onWhy: (() -> Void)? = nil
     var body: some View {
         PixelVStack(alignment: .leading, spacing: Space.row) {
+            // The star on a line of its own (the review, 8 Dec 2026): nothing beside it. Its WHY?
+            // rides on the edition's ticked line below; with no checklist the star line opens it.
             if standing.star {
-                WhatsBestTap(action: onWhy) {
+                WhatsBestTap(action: standing.checked ? nil : onWhy) {
                     PixelHStack(spacing: Space.gap) {
                         GoldStar(size: .regular)
-                        PixelText("The best version there is", color: theme.cream)
-                        if onWhy != nil { WhyTag() }
+                        PixelText(GoldStar.meaning, color: theme.amber)
                     }
                 }
             }
             if standing.checked {
-                QualityChecklist(game: game, standing: standing, onWhy: standing.star ? nil : onWhy)
+                QualityChecklist(game: game, standing: standing, onWhy: onWhy)
             }
             PixelVStack(alignment: .leading, spacing: Space.tight) {
                 PixelText(yours, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
@@ -220,13 +221,18 @@ struct MT32SetupLink: View {
     }
 }
 
-/// What we do on top of the files you bring (`adds`), a line each.
+/// What we do on top of the files you bring (`adds`), a line each. On the iPhone a small amber
+/// label inside Your version; on an iPad its own section (`section`), the same word.
 struct WeAddNote: View {
     @Environment(\.theme) private var theme
+    /// The copy editor's word (8 Dec 2026), for "On top, from us".
+    static let title = "What we add"
     let lines: [String]
+    var section = false
     var body: some View {
-        PixelVStack(alignment: .leading, spacing: Space.tight) {
-            PixelText("ON TOP, FROM US", face: .small, color: theme.amber)
+        PixelVStack(alignment: .leading, spacing: section ? Space.header : Space.tight) {
+            if section { SectionHeader(title: Self.title) }
+            else { PixelText(Self.title.uppercased(), face: .small, color: theme.amber) }
             ForEach(lines, id: \.self) { line in
                 PixelHStack(alignment: .top, spacing: Space.gap) {
                     PixelIcon("plus", color: theme.muted)
@@ -296,7 +302,7 @@ struct QualityMark: View {
         Group {
             if best { GoldStar(size: .regular) } else { PixelIcon("check", color: theme.amber) }
         }
-        .accessibilityLabel(best ? "The best there is" : "In place")
+        .accessibilityLabel(best ? GoldStar.meaning : "In place")
     }
 }
 
@@ -306,11 +312,13 @@ struct QualityMark: View {
 /// Full colour, the same gold in every theme (Theme.gold).
 struct GoldStar: View {
     enum Size: String { case small, regular, big }
+    /// What it means, wherever it stands: its label, and the words beside it on a game's page.
+    static let meaning = "The best there is"
     let size: Size
     var body: some View {
         PixelImage("mark-star-\(size.rawValue)")
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("The best there is")
+            .accessibilityLabel(Self.meaning)
     }
 }
 
@@ -329,6 +337,7 @@ struct WhatMakesItBest: View {
                     PixelText(why, color: theme.cream).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .readingSize()      // a size up and wider on a big screen (the modal sizing rule)
         }
     }
 }

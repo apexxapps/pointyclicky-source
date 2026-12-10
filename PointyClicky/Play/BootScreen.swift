@@ -10,7 +10,7 @@ struct TitleCard: View {
     let progress: Double
     var body: some View {
         PixelVStack(spacing: Space.panel) {
-            PixelImage(game.cover, scale: 1).pixelShadow(depth: 2)
+            PixelImage(game.cover, scale: 1).endStamp(game).pixelShadow(depth: 2)   // the stamp wherever the box shows (THE END)
             PixelText(game.title.uppercased(), face: .display, color: theme.cream)
                 .multilineTextAlignment(.center)
             PixelProgressBar(progress: progress, color: theme.amber).pixels(width: Self.barWidth)

@@ -130,13 +130,19 @@ struct GutterInset: ViewModifier {
 /// Sets the UI pixel for everything beneath: the VGA game's zoom on this
 /// screen. The shelf and the play screen both start here, so it is the same
 /// number on both.
-/// Measured from the window, safe areas included.
+/// Measured from the window, safe areas included. `play`: the play screen's, where a phone is
+/// always `compact` (a phone on its side is as wide as the regular or wide layout, and every
+/// shared component over a game must draw its phone form there); a big screen's play as its width says.
 struct PixelGrid: ViewModifier {
     @Environment(\.displayScale) private var displayScale
     @State private var window = UIScreen.main.bounds.size
+    var play = false
     func body(content: Content) -> some View {
         content
             .environment(\.px, PixelScale.forScreen(window, displayScale: displayScale))
+            .environment(\.layout, play && !PixelScale.isBig(window) ? .compact
+                         : Layout(width: window.width / PixelScale.forScreen(window, displayScale: displayScale)))
+            .environment(\.bigScreen, PixelScale.isBig(window))
             .onGeometryChange(for: CGSize.self) { g in
                 CGSize(width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing,
                        height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom)
@@ -146,10 +152,21 @@ struct PixelGrid: ViewModifier {
     }
 }
 
+/// The corner buttons level with the picture's top and bottom where the picture doesn't reach
+/// them (stepped down beside its buttons: PixelScale.besideButtons); on an iPhone, whose game
+/// fills the height, nothing. `inset` is the picture's distance from the window's top, in points.
+/// It adds to the buttons' own `Space.hud`, so they sit at whichever is further in.
+struct LevelWithPicture: ViewModifier {
+    @Environment(\.px) private var px
+    let inset: CGFloat
+    func body(content: Content) -> some View { content.padding(.vertical, max(0, inset - px * Space.hud)) }
+}
+
 extension View {
     func pixelGlow() -> some View { modifier(PixelGlow()) }
+    func levelWithPicture(_ inset: CGFloat) -> some View { modifier(LevelWithPicture(inset: inset)) }
     func gutterInset(_ edge: Edge.Set, _ gutter: CGFloat) -> some View { modifier(GutterInset(edge: edge, gutter: gutter)) }
-    func pixelGrid() -> some View { modifier(PixelGrid()) }
+    func pixelGrid(play: Bool = false) -> some View { modifier(PixelGrid(play: play)) }
     /// A transparent view that still takes touches.
     func touchable() -> some View { contentShape(Rectangle()) }
 }

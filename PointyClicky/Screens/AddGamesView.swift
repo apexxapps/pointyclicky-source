@@ -16,17 +16,84 @@ struct AddGamesView: View {
     @State private var picking = false
     @State private var showing: [URL]?
     @State private var signingIn = false
-
+    @Environment(\.layout) private var layout
+    var play: (Game, Int?) -> Void = { _, _ in }
+    /// The iPad's: the game in the panel, and the box at the top of the wall (kept as it turns).
+    @State private var chosen: String?
+    @State private var top: String?
+    /// The games on Games' wall now (AllGamesView tells): the panel keeps to them.
+    @State private var onWall: [String]?
 
     enum Pane: Hashable { case games, files }
+    /// The screen's name (and, on an iPad, the way back to it from a game: RootView).
+    static let title = "Add a game"
     /// The top of the pane, for Games to scroll back to its search.
     private static let top = "top", foot = "foot"
 
     var body: some View {
+        Group {
+            if layout == .compact { phone } else { iPad }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: FolderCheck.pickable, allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result, !urls.isEmpty { showing = urls }
+        }
+        .overlay { if let picked = showing { FoundList(picked: picked) { showing = nil } } }
+        .overlay { if signingIn { GOGFlow { signingIn = false } } }
+        .onAppear {
+            // Dev: `-files` opens on Got the files? (and `-import`, handled by the root, lands here);
+            // `-check-folder <path>` is Check a folder with that folder picked (a relative path is
+            // inside the app's own folder, Paths.appSupport, where Twin's fixtures land).
+            if DevArgs.has("-files") || DevArgs.has("-import") { pane = .files }
+            if let p = DevArgs.value("-check-folder") {
+                pane = .files
+                showing = [p.hasPrefix("/") ? URL(fileURLWithPath: p, isDirectory: true) : Paths.appSupport.appendingPathComponent(p, isDirectory: true)]
+            }
+            DevArgs.catalogue(chosen: &chosen, top: &top)
+        }
+    }
+
+    /// The iPad's Add (docs/ipad/wireframes, frames 2 and 4): the catalogue, four across beside
+    /// the chosen game's details on its side, five across upright.
+    private var iPad: some View {
+        BrowseSplit(chosen: inPanel, choose: { chosen = $0.id }) {
+            ScrollViewReader { scroll in
+                ScrollView {
+                    PixelVStack(alignment: .leading, spacing: Space.screen) {
+                        SectionHeader(title: Self.title, accent: true).id(Self.top)
+                        PixelTabs(items: [(Pane.games, "Games"), (Pane.files, "Got the files?")], selection: $pane)
+                        switch pane {
+                        case .games: games { scroll.scrollTo(Self.top, anchor: .top) }
+                        case .files: files
+                        }
+                        PixelSpacer(Space.screen)
+                    }
+                    .pad(.leading, Space.screen)
+                    .pad(.trailing, layout == .wide ? 0 : Space.screen)
+                    .pad(.top, Space.screen)
+                }
+                .scrollDismissesKeyboard(.immediately)
+                .scrollPosition(id: $top, anchor: .top)
+            }
+        } panel: { game in
+            GameDetailView(game: game, play: play, panel: true)
+        }
+    }
+
+    /// The game in the panel: always one on the wall in front of you, updated as the filter or the
+    /// search changes it (Simon's review, 9 Dec 2026): the one chosen if it's there, else the
+    /// wall's first; none when the wall is empty. Got the files? keeps the last.
+    private var inPanel: Game? {
+        let picked = chosen.flatMap(Catalog.game) ?? Catalog.hallOfFame.first
+        guard pane == .games, let onWall else { return picked }
+        if let picked, onWall.contains(picked.id) { return picked }
+        return onWall.first.flatMap(Catalog.game)
+    }
+
+    private var phone: some View {
         ScrollViewReader { scroll in
             ScrollView {
                 PixelVStack(alignment: .leading, spacing: Space.screen) {
-                    ScreenTitle("Add a game").id(Self.top)
+                    ScreenTitle(Self.title).id(Self.top)
                     PixelVStack(alignment: .leading, spacing: Space.header) {
                         PixelTabs(items: [(Pane.games, "Games"), (Pane.files, "Got the files?")], selection: $pane)
                         switch pane {
@@ -43,21 +110,6 @@ struct AddGamesView: View {
             .scrollDismissesKeyboard(.immediately)
             // Dev: `-foot` shows the pane's foot (the wall's last boxes and its way to ask).
             .task { if DevArgs.has("-foot") { try? await Task.sleep(for: .seconds(1)); scroll.scrollTo(Self.foot, anchor: .bottom) } }
-        }
-        .fileImporter(isPresented: $picking, allowedContentTypes: FolderCheck.pickable, allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result, !urls.isEmpty { showing = urls }
-        }
-        .overlay { if let picked = showing { FoundList(picked: picked) { showing = nil } } }
-        .overlay { if signingIn { GOGFlow { signingIn = false } } }
-        .onAppear {
-            // Dev: `-files` opens on Got the files? (and `-import`, handled by the root, lands here);
-            // `-check-folder <path>` is Check a folder with that folder picked (a relative path is
-            // inside the app's own folder, Paths.appSupport, where Twin's fixtures land).
-            if DevArgs.has("-files") || DevArgs.has("-import") { pane = .files }
-            if let p = DevArgs.value("-check-folder") {
-                pane = .files
-                showing = [p.hasPrefix("/") ? URL(fileURLWithPath: p, isDirectory: true) : Paths.appSupport.appendingPathComponent(p, isDirectory: true)]
-            }
         }
     }
 
@@ -97,6 +149,8 @@ struct AddGamesView: View {
     /// Every game we play, once the list is in.
     @ViewBuilder
     private func games(toTop: @escaping () -> Void) -> some View {
-        if Catalog.isEmpty { fetching("the games") } else { AllGamesView(toTop: toTop, connectGOG: { signingIn = true }) }
+        if Catalog.isEmpty { fetching("the games") } else {
+            AllGamesView(toTop: toTop, connectGOG: { signingIn = true }, showing: { onWall = $0 })
+        }
     }
 }

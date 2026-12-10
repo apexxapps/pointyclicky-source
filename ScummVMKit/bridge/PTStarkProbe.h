@@ -38,6 +38,12 @@ typedef std::vector<std::pair<std::string, std::string> > Wanted;
 /// value that could be read, as a named var under its own key ("v89900002").
 bool capture(PTScummProbe::State &out, const Wanted &wanted);
 
+/// A line is being said (a Speech plays, as GameInterface::skipCurrentSpeeches
+/// finds them) on the game screen while the game isn't interactive and no
+/// modal box is up: exactly when the game's Escape (SKIP) stops the line and
+/// nothing else (docs/SKIPLINE.md).
+bool lineUp();
+
 }
 
 #endif

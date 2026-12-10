@@ -29,6 +29,10 @@ object Format {
         }
     }
 
+    /** "9 Dec 2026": a day to keep (a game's completion), always in British order. */
+    fun day(d: Instant): String = DAY.format(d)
+    private val DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.UK).withZone(java.time.ZoneId.systemDefault())
+
     /** "1.2 GB", the way the iPhone's Files writes sizes (ByteCountFormatter's file style:
      *  powers of 1000, whole KB, a tenth of an MB, a hundredth of a GB, no trailing zeros). */
     fun bytes(n: Long): String {

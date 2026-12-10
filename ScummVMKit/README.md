@@ -346,6 +346,20 @@ is a screen of a world, not a level (their saves are the game's own, `kPtRecipes
 `Mult::_objects` (Goblin_v2/v3, which never touch `_itemIdInPocket`), what's carried is kept by their scripts in
 variables, and the player's turn is another test; each needs its walkthrough's probe.md first.
 
+**Lure of the Temptress' hint reader** (`bridge/PTLureProbe.cpp`, 8 Dec 2026), the same way, from `include/lure/`
+(copies of the tree the library is built from: lure.h, game.h, room.h, res.h, hotspots.h, fights.h, strings.h and
+what they include; lure.h carries the room adapter's friend line, which moves nothing; sound.h, the one header
+lure_adlib_volume.patch touches, isn't included); no patch, no rebuild. What it reads is what walkthroughs/games/lure's
+steps test (its book's `probe`): the room as `pt_room_lure` gives it (-1 while a room fades, 999); what Diermot
+carries, every hotspot whose room is his (1000), numbered by hotspot id and named by the game's own strings in the
+inventory menu's order; the value table (`Resources::fieldList`, 90 fields) as `v0`-`v89` and the groats as `v90`,
+as engine/lure.py numbers them. The player's turn is the runthrough's (lure_run.py's `control`) less what only the
+rig's patch sees (a popup menu, an info dialog, a wait for a press) and Diermot walking: `_saveLoadAllowed` (off
+while an animation plays), no fight, the cursor state CS_NONE, no talk, no room change pending (fields 7 and 8), no
+restart, capture or restore under way, and Diermot in the room shown. Its layout check: the room is `pt_room_lure`'s,
+the room and resources are the singletons the game uses, the first hotspot is the one `getHotspot` finds by its id,
+and all 90 fields are `getField`'s. Android compiles the same file (the engine's CMakeLists.txt).
+
 If you re-run the header dependency check after touching the bridge:
 `clang++ -MM PTScummVM.mm` with the flags from `project.yml` (plus `-I<build-dir>
 -I<scummvm-src>`) lists what to copy into `include/`; `--check-headers` keeps the copies current.

@@ -74,6 +74,8 @@ enum ControlsGuide {
 /// the last line. A game with one part is one row; Grim is three.
 struct ControlsSheet: View {
     @Environment(\.theme) private var theme
+    /// A big screen: the guide at the reading size, its rows a little further apart.
+    @Environment(\.bigScreen) private var reading
     let game: Game
     let done: () -> Void
     @AppStorage(ControlsGuide.buttonKey) private var showButton = true
@@ -81,30 +83,35 @@ struct ControlsSheet: View {
     static let pictureColumn: CGFloat = 30
 
     var body: some View {
-        Overlay(dismiss: done) {
-            PixelDialog(title: "Controls", width: Space.wideDialog, footer: AnyView(
-                PixelHStack(alignment: .center, spacing: Space.gap) {
-                    // The corner button, kept or hidden; the pause menu's Controls is always there.
-                    Button { showButton.toggle() } label: {
-                        PixelHStack(alignment: .center, spacing: Space.gap) {
-                            PixelCheckbox(on: $showButton, enabled: true)
-                            PixelText("Show controls button during play", face: .small, color: theme.muted)
-                        }
+        Overlay(dismiss: done) { guide }
+    }
+
+    /// The guide's dialog: a size up over the game on a big screen (the modal sizing rule, `readingSize`).
+    private var guide: some View {
+        PixelDialog(title: "Controls", width: Space.wideDialog, footer: AnyView(
+            PixelHStack(alignment: .center, spacing: Space.gap) {
+                // The corner button, kept or hidden; the pause menu's Controls is always there.
+                Button { showButton.toggle() } label: {
+                    PixelHStack(alignment: .center, spacing: Space.gap) {
+                        PixelCheckbox(on: $showButton, enabled: true)
+                        PixelText("Show controls button during play", face: .small, color: theme.muted)
                     }
-                    .buttonStyle(.plain)
-                    Spacer()
-                    PixelButton("Done", style: .primary, action: done)
-                })) {
-                // Play is landscape only: the parts side by side, sharing the width;
-                // on a short screen they scroll, Done stays put.
-                PixelHStack(alignment: .top, spacing: Space.panel) { columns }
-            }
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                PixelButton("Done", style: .primary, action: done)
+            })) {
+            // The parts side by side, sharing the width (a phone's play is on its side, a big
+            // screen's wide, the deck as wide as the window); on a short screen they scroll, Done stays put.
+            PixelHStack(alignment: .top, spacing: Space.panel) { columns }
         }
+        // A size up over the game (upright, over the game in its half: PlayView.upstairs).
+        .readingSize()
     }
 
     private var columns: some View {
         ForEach(ControlsGuide.groups(for: game)) { group in
-            PixelVStack(alignment: .leading, spacing: Space.tight) {
+            PixelVStack(alignment: .leading, spacing: reading ? Space.panel : Space.tight) {
                 PixelText(group.title.uppercased(), face: .small, color: theme.amber)
                 if let intro = group.intro {
                     PixelText(intro, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)

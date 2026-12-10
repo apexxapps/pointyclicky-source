@@ -8,8 +8,13 @@ import SwiftUI
 struct LibraryView: View {
     @Environment(\.theme) private var theme
     @Environment(Library.self) private var library
+    @Environment(\.layout) private var layout
     @Binding var tab: AppTab
+    var play: (Game, Int?) -> Void = { _, _ in }
     @State private var pane = Pane.shelf
+    /// The iPad's: the game in the panel, and the box at the top of the shelf (kept as it turns).
+    @State private var chosen: String?
+    @State private var top: String?
 
     enum Pane: Hashable { case shelf, perfection }
 
@@ -22,13 +27,55 @@ struct LibraryView: View {
 
     /// "5 games · 1.2 GB on this iPhone": the collection and what it costs in
     /// space. Only games that are in: one still coming in isn't counted yet.
-    private var storageLine: String {
+    private var storageLine: String { countLine + " on this \(UIDevice.current.model)" }
+    /// "5 games · 1.2 GB" (the iPad's heading carries it as the wireframe does).
+    private var countLine: String {
         let n = installed.count
         let size = Format.bytes(installed.reduce(0) { $0 + library.sizeOnDevice($1) })
-        return "\(n) \(n == 1 ? "game" : "games") · \(size) on this \(UIDevice.current.model)"
+        return "\(n) \(n == 1 ? "game" : "games") · \(size)"
     }
 
     var body: some View {
+        Group { if layout == .compact { phone } else { iPad } }
+            // Dev: `-perfection` opens on the second tab (with `-tab library`).
+            .onAppear { if DevArgs.has("-perfection") { pane = .perfection } }
+    }
+
+    /// The iPad's Library (docs/ipad/wireframes, frame 3): the shelf four across (five
+    /// upright), each box with its bar, and the chosen game's details beside it.
+    private var iPad: some View {
+        let perfection = Perfection(library)
+        let shown = arriving + installed
+        // The panel always shows a game in the list in front of you (Simon's review, 9 Dec 2026):
+        // the one chosen, else the one in play, else the first; Perfection's checklist is its list.
+        let list = pane == .shelf ? shown : perfection.toDo + perfection.best + perfection.notChecked
+        let inPanel = [chosen.flatMap(Catalog.game), library.nowPlaying].compactMap { $0 }
+            .first { g in list.contains { $0.id == g.id } } ?? list.first
+        return BrowseSplit(chosen: inPanel, choose: { chosen = $0.id }) {
+            ScrollView {
+                PixelVStack(alignment: .leading, spacing: Space.screen) {
+                    SectionHeader(title: "Library", accent: true, note: installed.isEmpty ? nil : countLine)
+                    PixelTabs(items: [(Pane.shelf, "My games"), (Pane.perfection, perfection.tabLabel)], selection: $pane,
+                              star: perfection.earned ? Pane.perfection : nil)
+                    switch pane {
+                    case .shelf:
+                        if shown.isEmpty { shelf } else { GameWall(games: shown, shelf: true) }
+                    case .perfection: PerfectionView(perfection: perfection)
+                    }
+                    PixelSpacer(Space.screen)
+                }
+                .pad(.leading, Space.screen)
+                .pad(.trailing, layout == .wide ? 0 : Space.screen)
+                .pad(.top, Space.screen)
+            }
+            .scrollPosition(id: $top, anchor: .top)
+        } panel: { game in
+            GameDetailView(game: game, play: play, panel: true)
+        }
+        .onAppear { DevArgs.catalogue(chosen: &chosen, top: &top) }
+    }
+
+    private var phone: some View {
         ScrollView {
             PixelVStack(alignment: .leading, spacing: Space.screen) {
                 PixelVStack(alignment: .leading, spacing: Space.tight) {
@@ -50,10 +97,6 @@ struct LibraryView: View {
             }
             .pad(.horizontal, Space.screen)
             .pad(.top, Space.screen)
-        }
-        .onAppear {
-            // Dev: `-perfection` opens on the second tab (with `-tab library`).
-            if DevArgs.has("-perfection") { pane = .perfection }
         }
     }
 

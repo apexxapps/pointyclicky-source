@@ -121,6 +121,23 @@ final class ScummVMEngine: GameEngine {
                     for i in 1...10 { hover(at: CGPoint(x: p.x * Double(i) / 10 + 320 * (1 - Double(i) / 10), y: p.y)); try? await Task.sleep(for: .milliseconds(50)) }
                 }
             case "click": if let p = point(arg) { hover(at: p); try? await Task.sleep(for: .milliseconds(100)); click(.left, at: p) }
+            case "tap":     // tap:x/y, a one-finger tap as TouchLayer sends it (a line being said is skipped)
+                if let p = point(arg) {
+                    hover(at: p); try? await Task.sleep(for: .milliseconds(100))
+                    let state = await touchState()
+                    NSLog("mouse-steps: tap %@ %@", arg, state.contains(.talking) ? "skips a line" : "clicks")
+                    tap(at: p, state)
+                }
+            case "skiptest":    // skiptest:<secs>[/0]: when a line is up, tap once (/0: don't); log how long until the look says it's gone
+                let parts = arg.split(separator: "/"), tapIt = parts.count < 2 || parts[1] != "0"
+                let until = Date.now.addingTimeInterval(Double(parts.first ?? "") ?? 20)
+                while Date.now < until, !(await touchState()).contains(.talking) { try? await Task.sleep(for: .milliseconds(50)) }
+                guard (await touchState()).contains(.talking) else { NSLog("mouse-steps: skiptest no line came"); break }
+                let seen = Date.now
+                try? await Task.sleep(for: .milliseconds(300))
+                if tapIt { tap(at: CGPoint(x: 1, y: 1), await touchState()) }
+                while (await touchState()).contains(.talking), Date.now.timeIntervalSince(seen) < 20 { try? await Task.sleep(for: .milliseconds(50)) }
+                NSLog("mouse-steps: skiptest %@: the line up for %d ms", tapIt ? "tapped" : "untouched", Int(Date.now.timeIntervalSince(seen) * 1000))
             case "right": if let p = point(arg) { hover(at: p); try? await Task.sleep(for: .milliseconds(100)); click(.right, at: p) }
             case "dbl":
                 if let p = point(arg) {
@@ -185,10 +202,13 @@ final class ScummVMEngine: GameEngine {
 
     func releaseKeys() { vm.releaseAllKeys() }
 
-    func grimState() async -> PTGrimState {
-        guard game.engineID == "grim" else { return [] }
-        return await withCheckedContinuation { c in vm.grimControlState { c.resume(returning: $0) } }
+    func touchState() async -> PTTouchState {
+        await withCheckedContinuation { c in vm.touchState { c.resume(returning: $0) } }
     }
+
+    func skipLine() { vm.skipLine() }
+
+    var hasCoat: Bool { game.engineID == "grim" }
 
     func grimPutAway() { if game.engineID == "grim" { vm.sendKey(112, ascii: 112) } }   // P
 
@@ -272,6 +292,11 @@ final class ScummVMEngine: GameEngine {
     func canSaveNow() async -> Bool {
         if retired { return false }
         return await withCheckedContinuation { c in vm.canSaveNow { c.resume(returning: $0) } }
+    }
+
+    func canLoadNow() async -> Bool {
+        if retired { return false }
+        return await withCheckedContinuation { c in vm.canLoadNow { c.resume(returning: $0) } }
     }
 
     func save(slot: Int, name: String) async -> Bool {

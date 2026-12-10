@@ -7,7 +7,8 @@ struct PixelProgressBar: View {
     @Environment(\.theme) private var theme
     var progress: Double            // 0...1
     var color: Color? = nil
-    var height: CGFloat = 6         // in pixels
+    var height: CGFloat = standard  // in pixels
+    static let standard: CGFloat = 6
 
     /// One block of the bar is this wide, with a one-pixel gap.
     private static let block: CGFloat = 3
@@ -21,8 +22,9 @@ struct PixelProgressBar: View {
             let gap = px
             let border = px                 // one pixel, each side
             let count = max(1, Int((geo.size.width - 2 * border + gap) / (segment + gap)))
-            // Anything started shows its first block (Fill.lit).
-            let lit = Fill.lit(of: count, fill: progress)
+            // Filled from the whole percentage printed beside it (Format.percent), so the two always
+            // agree: 100% is every block, 99% never is; anything from 1% shows its first block (Fill.lit).
+            let lit = Fill.lit(of: count, fill: Double(Format.percent(progress)) / 100)
             HStack(spacing: gap) {
                 ForEach(0..<count, id: \.self) { i in
                     Rectangle()
@@ -41,13 +43,17 @@ struct PixelProgressBar: View {
 }
 
 /// The one CONTINUE / PLAY button (Home and a game's page): big, full width,
-/// with the caret blinking on the button in its ink (12 Nov 2026).
+/// with the caret blinking on the button in its ink (12 Nov 2026; back on 10 Dec:
+/// "feels dynamic and alive"). PLAY AGAIN once the playthrough has reached its ending, with no caret.
 struct ContinueButton: View {
     @Environment(\.theme) private var theme
     @Environment(Library.self) private var library
     let game: Game
     /// Starts the game: from the save Continue loads (Library.continueSave), or fresh (nil).
     let play: (Game, Int?) -> Void
+    /// Once this playthrough has reached its ending the button is Play again, and this asks
+    /// (StartAgainDialog: a new game, every save kept; THE END).
+    var again: (() -> Void)? = nil
     var body: some View {
         // While the game is coming in (a first install, or an upgrade over the copy
         // you have), there's nothing to play: the button is the download's bar, so a
@@ -59,18 +65,22 @@ struct ContinueButton: View {
         }
     }
 
-    private var button: some View {
-        let save = library.continueSave(for: game)
-        return PixelButton(save != nil ? "CONTINUE" : "PLAY", trailing: "chevron-right", style: .primary, fullWidth: true, big: true) { play(game, save?.slot) }
-            .overlay(alignment: .leading) {
-                BlinkCursor(color: theme.ink).pad(.leading, Space.header).allowsHitTesting(false)
-            }
+    @ViewBuilder private var button: some View {
+        if let again, library.playthroughFinished(game) {
+            PixelButton(EndWords.playAgain.uppercased(), icon: "play", style: .primary, fullWidth: true, big: true, action: again)
+        } else {
+            let save = library.continueSave(for: game)
+            PixelButton(save != nil ? "CONTINUE" : "PLAY", trailing: "chevron-right", style: .primary, fullWidth: true, big: true) { play(game, save?.slot) }
+                .overlay(alignment: .leading) {
+                    BlinkCursor(color: theme.ink).pad(.leading, Space.header).allowsHitTesting(false)
+                }
+        }
     }
 }
 
 /// A game coming in: the amber bar and its one caption (Installs.Stage.caption),
-/// wherever an install shows (ContinueButton, a game's page, Home's rows, the
-/// welcome card). The caption quotes the download's own size, by the route it
+/// wherever an install shows (ContinueButton, a game's page, Home's rows and cards,
+/// the first launch's hero). The caption quotes the download's own size, by the route it
 /// comes from (Game.downloadBytes), or none. Nothing while the game isn't on its way.
 struct InstallBar: View {
     @Environment(\.theme) private var theme
@@ -168,8 +178,12 @@ struct BlinkCursor: View {
             .frame(width: px * Self.size.width, height: px * Self.size.height)
             .opacity(on ? 1 : 0)
             .accessibilityHidden(true)
-            .task {
-                while !Task.isCancelled && !still {
+            // Restarted whenever stillness changes, and lit first: Reduce Motion coming on mid-blink
+            // never leaves the caret dark (EndStamp's shape).
+            .task(id: still) {
+                on = true
+                guard !still else { return }
+                while !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(530))
                     on.toggle()
                 }
@@ -254,19 +268,26 @@ struct SectionHeader: View {
     let title: String
     var action: (() -> Void)? = nil
     var actionTitle = "See all"
+    /// The title in amber: Home heads its hero so (Playing now), and a big screen's Add and Setup their panes.
+    var accent = false
+    /// A quiet word at the leader's end (when it was last played).
+    var note: String? = nil
+    /// The action in amber, as Home draws its Library link.
+    var actionAccent = false
 
     var body: some View {
         HStack(alignment: .bottom, spacing: px * Space.gap) {
             // The title takes its width first; the leader fills what's left. A title wider than
             // its row wraps (Setup's "Game language" on an iPhone 17): held to one
             // line it widened the whole page past the screen's edges (Twin, 28 Nov 2026).
-            PixelText(title.uppercased(), face: .display, color: theme.cream)
+            PixelText(title.uppercased(), face: .display, color: accent ? theme.amber : theme.cream)
                 .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
             DottedLeader().frame(height: px).padding(.bottom, px)
+            if let note { PixelText(note, face: .small, color: theme.muted).fixedSize() }
             if let action {
                 Button(action: { Sfx.play(.tap); action() }) {
-                    PixelText(actionTitle, color: theme.cyan)
+                    PixelText(actionTitle, color: actionAccent ? theme.amber : theme.cyan).fixedSize()
                 }
             }
         }
@@ -325,8 +346,14 @@ struct PixelTabs<T: Hashable>: View {
     /// The tab that wears the small gold star after its word (GoldStar):
     /// Library's PERFECTION once earned (13 Nov 2026).
     var star: T? = nil
+    @Environment(\.layout) private var layout
 
-    var body: some View {
+    /// One tab graphic on every screen (7 Dec 2026: "the tab graphics should be the same
+    /// between iPhone and iPad"). The iPad's open tab says its word in amber; whether the
+    /// iPhone's does too is a take-back to decide on its own (docs/ipad/PLAN.md, step 12).
+    var body: some View { tabs }
+
+    @ViewBuilder private var tabs: some View {
         let open = fill ?? theme.panel
         HStack(alignment: .bottom, spacing: px) {
             ForEach(items, id: \.0) { item in
@@ -335,12 +362,14 @@ struct PixelTabs<T: Hashable>: View {
                     if !on { Sfx.play(.tap); selection = item.0 }
                 } label: {
                     HStack(spacing: px * Space.tight) {
-                        PixelText(item.1.uppercased(), face: .small, color: on ? theme.cream : theme.muted)
+                        PixelText(item.1.uppercased(), face: .small, color: on ? (layout == .compact ? theme.cream : theme.amber) : theme.muted)
                         if star == item.0 { GoldStar(size: .small) }
                     }
-                        .padding(.horizontal, px * Space.header)
-                        .padding(.top, px * Space.row)
-                        .padding(.bottom, on ? px * Space.row + px : px * Space.row)
+                        // The iPad's tabs roomier than its filters, the word the same size
+                        // (7 Dec 2026: "somewhere between the two").
+                        .padding(.horizontal, px * (layout == .compact ? Space.header : Space.screen))
+                        .padding(.top, px * (layout == .compact ? Space.row : Space.panel))
+                        .padding(.bottom, (on ? px : 0) + px * (layout == .compact ? Space.row : Space.panel))
                         .background(TabShape(notch: px).fill(on ? open : theme.edgeDark))
                         .overlay(TabShape(notch: px).stroke(on ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
                 }
@@ -363,15 +392,16 @@ struct PixelFilter<T: Hashable>: View {
     @Environment(\.theme) private var theme
     let items: [(T, String)]
     @Binding var selection: T
+    @Environment(\.layout) private var layout
 
     var body: some View {
-        HStack(spacing: px * Space.gap) {
+        HStack(spacing: px * (layout == .compact ? Space.gap : Space.header)) {
             ForEach(items, id: \.0) { item in
                 let on = item.0 == selection
                 Button {
                     if !on { Sfx.play(.tap); selection = item.0 }
                 } label: {
-                    FilterBox(word: item.1, on: on)
+                    FilterBox(word: item.1, on: on, small: layout != .compact)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
@@ -389,11 +419,13 @@ private struct FilterBox: View {
     @Environment(\.theme) private var theme
     let word: String
     let on: Bool
+    /// The iPad's filters (docs/ipad/wireframes): smaller chips under the tabs, the picked word amber.
+    var small = false
 
     var body: some View {
-        PixelText(word.uppercased(), face: .small, color: on ? theme.cream : theme.muted)
-            .padding(.horizontal, px * Space.header)
-            .padding(.vertical, px * Space.row)
+        PixelText(word.uppercased(), face: .small, color: on ? (small ? theme.amber : theme.cream) : theme.muted)
+            .padding(.horizontal, px * (small ? Space.panel : Space.header))
+            .padding(.vertical, px * (small ? Space.tight : Space.row))
             .background(NotchedRect(notch: px).fill(on ? theme.raised : theme.edgeDark))
             .overlay(NotchedRect(notch: px).stroke(on ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
     }
@@ -500,6 +532,7 @@ struct GlassLabel: View {
 struct Overlay<Content: View>: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
+    @Environment(\.upstairs) private var upstairs
     var dismiss: (() -> Void)? = nil
     @ViewBuilder var content: Content
     var body: some View {
@@ -509,7 +542,8 @@ struct Overlay<Content: View>: View {
             content
             .safeAreaPadding()
             .padding(.horizontal, px * Space.screen)
-            .padding(.vertical, px * Space.dialogMargin)
+            .padding(.top, px * Space.dialogMargin)
+            .padding(.bottom, px * (upstairs ? Space.screen : Space.dialogMargin))
         }
         .transition(.opacity)
     }
@@ -590,10 +624,90 @@ extension View {
     func pixelScrollBar() -> some View { modifier(PixelScrollBar()) }
 }
 
+/// The modal sizing rule (docs/STYLE.md, "Big screens"; Simon's review, 9 Dec 2026): a dialog
+/// that teaches or explains (Controls, the pause menu, Why it's the best) is drawn a size up on a
+/// big screen, at `PixelScale.reading`, with more room inside (`Wide.dialogPad`) and a reading
+/// width (`Wide.readingDialog`): never the iPhone's dimensions floating on the canvas. On a phone
+/// it is the phone's dialog, untouched. Short ones (a yes/no, the rating sheet) stay as they are.
+struct ReadingSize: ViewModifier {
+    @Environment(\.bigScreen) private var big
+    func body(content: Content) -> some View {
+        if big {
+            content.environment(\.px, PixelScale.reading).environment(\.readingDialog, true)
+        } else {
+            content
+        }
+    }
+}
+
+/// The standalone pages rule (docs/STYLE.md, "Big screens"): a page opened on its own (MT-32
+/// sound, Licences, a readme) is never wider than a reading measure (`Wide.reading`), at the
+/// page's left margin; never a narrow column beside an empty one, never stretched. The iPhone's
+/// page as it is.
+struct StandalonePage: ViewModifier {
+    @Environment(\.layout) private var layout
+    func body(content: Content) -> some View {
+        if layout == .compact {
+            content
+        } else {
+            content.pixels(maxWidth: Wide.reading, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+extension View {
+    /// A dialog that teaches or explains: a size up on a big screen (ReadingSize).
+    func readingSize() -> some View { modifier(ReadingSize()) }
+    /// A page opened on its own: a reading width at the left margin on a big screen (StandalonePage).
+    func standalonePage() -> some View { modifier(StandalonePage()) }
+}
+
+/// Cards in two columns that flow (Setup upright): each card in turn goes to the shorter column,
+/// so the columns stay level without being balanced by hand or stretched. Top-aligned, each as
+/// tall as it is. Its spaces are named ones, as PixelColumns'.
+struct FlowColumns<Content: View>: View {
+    @Environment(\.px) private var px
+    var spacing: CGFloat
+    var rowSpacing: CGFloat
+    @ViewBuilder var content: Content
+    var body: some View { FlowLayout(spacing: px * spacing, rowSpacing: px * rowSpacing) { content } }
+}
+
+private struct FlowLayout: SwiftUI.Layout {
+    var spacing: CGFloat
+    var rowSpacing: CGFloat
+
+    private func place(_ subviews: Subviews, width: CGFloat) -> (frames: [CGRect], height: CGFloat) {
+        let column = max(0, (width - spacing) / 2)
+        var heights: [CGFloat] = [0, 0], frames: [CGRect] = []
+        for view in subviews {
+            let c = heights[1] < heights[0] ? 1 : 0
+            let size = view.sizeThatFits(ProposedViewSize(width: column, height: nil))
+            let y = heights[c] == 0 ? 0 : heights[c] + rowSpacing
+            frames.append(CGRect(x: CGFloat(c) * (column + spacing), y: y, width: column, height: size.height))
+            heights[c] = y + size.height
+        }
+        return (frames, heights.max() ?? 0)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 0
+        return CGSize(width: width, height: place(subviews, width: width).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, place(subviews, width: bounds.width).frames) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       proposal: ProposedViewSize(width: frame.width, height: frame.height))
+        }
+    }
+}
+
 /// Classic dialogue-box style frame with a title tab.
 struct PixelDialog<Content: View>: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
+    @Environment(\.readingDialog) private var reading
     let title: String
     /// Every dialog is this wide (the screen less its margins, if narrower); the hint screen is wider.
     var width: CGFloat = Space.dialog
@@ -606,41 +720,42 @@ struct PixelDialog<Content: View>: View {
     /// The buttons (Done, Keep / the deed): always in view below the content,
     /// which scrolls on its own when the screen is short (15 Nov 2026).
     var footer: AnyView? = nil
+    /// NudgeAI's panel beside the game (an iPad on its side): the bar in NudgeAI's purple with a
+    /// close at its end, and the note and action on their own line under it (the bar is narrow).
+    var close: (() -> Void)? = nil
+    /// A mode in the Adventure Deck's surface (NudgeAI there), not a dialog: no title bar, no
+    /// close, no frame of its own; as tall as it's given, the content's room growing.
+    var chromeless = false
     @ViewBuilder var content: Content
     /// The content's own height (nil until it has been laid out once), and the room it was given.
     @State private var contentHeight: CGFloat?
     @State private var visibleHeight: CGFloat = 0
 
     var body: some View {
+        let words = close == nil ? theme.ink : theme.cream
+        let inside = reading ? Wide.dialogPad : Space.panel
         VStack(alignment: .leading, spacing: 0) {
-            PixelHStack(alignment: .center) {
-                PixelText(title.uppercased(), face: .display, color: theme.ink)
-                Spacer(minLength: 0)
-                if let mark { mark }
-                if let note { PixelText(note, face: .small, color: theme.ink) }
-                if let action {
-                    Button(action: action.run) {
-                        PixelText(action.label, face: .small, color: theme.ink)
-                            .padding(.horizontal, px * Space.tight)
-                            .padding(.vertical, px * Space.line)
-                            .pixelPanel(fill: theme.cream)
+            if !chromeless { titleBar(words, inside: inside) }
+            if close != nil, note != nil || action != nil {
+                // The note on one line with the action beside it if they fit, the action under it if not.
+                ViewThatFits(in: .horizontal) {
+                    PixelHStack(alignment: .center) { bar(Palette.nudgeLight) }
+                    PixelVStack(alignment: .leading, spacing: Space.row) {
+                        if let mark { mark }
+                        if let note { PixelText(note, face: .small, color: Palette.nudgeLight).fixedSize(horizontal: false, vertical: true) }
+                        actionButton
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding([.horizontal, .top], px * Space.panel)
             }
-                .padding(.horizontal, px * Space.header)
-                .padding(.vertical, px * Space.row)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // A bare Color background spills into safe-area insets; keep it to the bar.
-                .background(theme.amber, ignoresSafeAreaEdges: [])
             // The content at its own height while there's room, scrolling in the room there is when
             // there isn't (measured, not ViewThatFits: on a phone whose pixel is a fraction of a
             // point, an iPhone 16e's 5/3, that took content that fitted exactly for too tall).
             ScrollView {
-                content.padding(px * Space.panel)
+                content.padding(px * inside)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
-            .frame(maxHeight: contentHeight)
+            .frame(maxHeight: chromeless ? .infinity : contentHeight, alignment: .top)
             .scrollBounceBehavior(.basedOnSize)
             .pixelScrollBar()
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
@@ -651,12 +766,53 @@ struct PixelDialog<Content: View>: View {
                 PixelRule(theme.edgeDark).padding(.bottom, px * Space.row)
             }
             if let footer {
-                footer.padding([.horizontal, .bottom], px * Space.panel)
+                footer.padding([.horizontal, .bottom], px * inside)
             }
         }
-        .pixelPanel(fill: theme.panel)
-        .pixelShadow(depth: 2)
-        .pixels(maxWidth: width)
+        .if(!chromeless) { $0.pixelPanel(fill: theme.panel).pixelShadow(depth: 2) }
+        .pixels(maxWidth: reading ? Wide.readingDialog : width)
+    }
+
+    /// The title bar: the title, and the close (NudgeAI's purple) or the note and action (amber).
+    private func titleBar(_ words: Color, inside: CGFloat) -> some View {
+        PixelHStack(alignment: .center) {
+            PixelText(title.uppercased(), face: .display, color: words)
+            Spacer(minLength: 0)
+            if let close {
+                Button(action: { Sfx.play(.tap); close() }) { PixelIcon("close", color: words) }
+                    .buttonStyle(.plain)
+                    .contentShape(Rectangle().inset(by: -px * Space.panel))
+                    .accessibilityLabel("Close")
+            } else {
+                bar(words)
+            }
+        }
+            .padding(.horizontal, px * (reading ? inside : Space.header))
+            .padding(.vertical, px * (reading ? Space.panel : Space.row))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // A bare Color background spills into safe-area insets; keep it to the bar.
+            .background(close == nil ? theme.amber : Palette.nudge, ignoresSafeAreaEdges: [])
+    }
+
+    /// The bar's note and its action: in the title bar, or (the panel) on the line under it.
+    @ViewBuilder private func bar(_ words: Color) -> some View {
+        if let mark { mark }
+        // The panel's line keeps the note whole, so ViewThatFits can tell when the action won't fit beside it.
+        if let note { PixelText(note, face: .small, color: words).if(close != nil) { $0.fixedSize() } }
+        if close != nil { Spacer(minLength: 0) }
+        actionButton
+    }
+
+    @ViewBuilder private var actionButton: some View {
+        if let action {
+            Button(action: action.run) {
+                PixelText(action.label, face: .small, color: theme.ink)
+                    .padding(.horizontal, px * Space.tight)
+                    .padding(.vertical, px * Space.line)
+                    .pixelPanel(fill: theme.cream)
+            }
+            .buttonStyle(.plain)
+        }
     }
 }
 
@@ -706,5 +862,29 @@ struct PixelRow: View {
             PixelText(value, color: theme.cream)
         }
         .padding(.vertical, px)
+    }
+}
+
+/// The chosen thing's outline (a box on the shelf, a moment on Rewind's timeline; dashed for
+/// NOW): `Wide.chosenLine` wide, a pixel clear of what it rings. Drawn only while `on`.
+private struct ChosenOutline: ViewModifier {
+    @Environment(\.px) private var px
+    let color: Color
+    let on: Bool
+    let dash: [CGFloat]
+    func body(content: Content) -> some View {
+        content.overlay {
+            if on {
+                Rectangle().stroke(color, style: StrokeStyle(lineWidth: px * Wide.chosenLine, dash: dash.map { px * $0 }))
+                    .padding(-px * (Wide.chosenLine / 2 + Space.line))
+            }
+        }
+    }
+}
+
+extension View {
+    /// The chosen thing's outline (ChosenOutline): `dash` in UI pixels, none for a solid line.
+    func chosenOutline(_ color: Color, on: Bool = true, dash: [CGFloat] = []) -> some View {
+        modifier(ChosenOutline(color: color, on: on, dash: dash))
     }
 }

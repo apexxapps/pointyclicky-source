@@ -6,7 +6,8 @@ enum PixelButtonStyle {
     case download   // green: getting a game from us
     case secondary  // raised panel
     case ghost      // text only, no chrome
-    case danger
+    case danger     // red: the deed, only inside a ConfirmDialog
+    case destructive // muted red: the door to something that can't be undone (Reset progress, Remove game, Start over)
 }
 
 /// A chunky bevelled button. It physically presses down one pixel.
@@ -46,6 +47,7 @@ struct PixelButton: View {
         case .secondary: return theme.raised
         case .ghost: return .clear
         case .danger: return theme.red
+        case .destructive: return Palette.redMuted
         }
     }
     private var ink: Color {
@@ -54,6 +56,7 @@ struct PixelButton: View {
         case .secondary: return theme.cream
         case .ghost: return theme.muted
         case .danger: return theme.cream
+        case .destructive: return Palette.redLight
         }
     }
     private var light: Color {
@@ -61,6 +64,7 @@ struct PixelButton: View {
         case .primary: return theme.amber.lifted(0.5)   // follows a game's own accent
         case .download: return Palette.greenLight
         case .danger: return Palette.redLight
+        case .destructive: return Palette.redMutedLight
         default: return theme.edgeLight
         }
     }

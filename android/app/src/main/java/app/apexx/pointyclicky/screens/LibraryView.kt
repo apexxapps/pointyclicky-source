@@ -1,6 +1,7 @@
 // Twin: LibraryView.swift, AddGamesView.swift
 package app.apexx.pointyclicky.screens
 
+import app.apexx.pointyclicky.components.EndStamped
 import app.apexx.pointyclicky.app.PlatformWords
 import app.apexx.pointyclicky.app.AppWork
 import androidx.compose.foundation.clickable
@@ -148,12 +149,12 @@ fun PerfectionView(perfection: Perfection, open: (Game) -> Unit) {
             }
         }
         if (perfection.toDo.isNotEmpty()) PerfectionSection("To do") { perfection.toDo.forEach { PerfectionRow(perfection, it, false, open) } }
-        if (perfection.best.isNotEmpty()) PerfectionSection("The best there is") { perfection.best.forEach { PerfectionRow(perfection, it, true, open) } }
+        if (perfection.best.isNotEmpty()) PerfectionSection(GoldStar.meaning) { perfection.best.forEach { PerfectionRow(perfection, it, true, open) } }
         if (perfection.notChecked.isNotEmpty()) PerfectionSection("Not checked") {
             PixelText("PointyClicky can't tell which version these are, so they don't count.", face = PixelFace.Small, color = theme.muted)
             perfection.notChecked.forEach { g ->
                 PixelHStack(Modifier.fillMaxWidth().clickable { open(g) }, spacing = Space.gap) {
-                    PixelImage(g.smallCover)
+                    EndStamped(g, small = true) { PixelImage(g.smallCover) }
                     PixelText(g.shortTitle, face = PixelFace.Small, color = theme.muted)
                 }
             }
@@ -175,7 +176,7 @@ private fun PerfectionSection(title: String, content: @Composable () -> Unit) {
 private fun PerfectionRow(perfection: Perfection, game: Game, best: Boolean, open: (Game) -> Unit) {
     val theme = LocalTheme.current; val library = LocalLibrary.current
     PixelHStack(Modifier.fillMaxWidth().pixelPanel(fill = theme.panel).pad(Space.row), alignment = Alignment.Top, spacing = Space.gap) {
-        Box(Modifier.clickable { open(game) }) { PixelImage(game.smallCover, Modifier.pixelShadow(depth = 1f)) }
+        Box(Modifier.clickable { open(game) }) { Box(Modifier.pixelShadow(depth = 1f)) { EndStamped(game, small = true) { PixelImage(game.smallCover) } } }
         PixelVStack(Modifier.weight(1f), alignment = Alignment.Start, spacing = Space.row) {
             PixelHStack(Modifier.fillMaxWidth().clickable { open(game) }, alignment = Alignment.Top, spacing = Space.gap) {
                 PixelText(game.shortTitle, Modifier.weight(1f), face = PixelFace.Small, color = theme.cream, maxLines = 2)

@@ -10,7 +10,8 @@
 //    engine-thread job queue. The platform does the rest through pt::Platform.
 //  - the engine-thread reads and writes (pt::engine): saves (the save rule, the
 //    request, the settled wait), loads, listings, detection, the readers table,
-//    the room adapters, Grim's controls, the screenshot, the mixer.
+//    the room adapters, the look as a finger lifts (Grim's controls, a line being
+//    said), the screenshot, the mixer.
 // Strings that come from a game are its own 8-bit text (Latin-1 never fails);
 // the shells convert them.
 
@@ -174,7 +175,11 @@ public:
     void captureState(bool full, int stringNumber, std::function<void(std::optional<State>)> done);
     void captureSentence(std::function<void(std::optional<std::string>)> done);
     void currentRoom(std::function<void(int)> done);
-    void grimControlState(std::function<void(int)> done);   // bit 0 coat, bit 1 holding
+    /// engine::touchState's bits, looked at once on the engine thread.
+    void touchState(std::function<void(int)> done);
+    /// The running engine's own skip-line input (engine::lineSkip), asked again
+    /// as it is sent; nothing when no line is up by then.
+    void skipLine();
     void captureScreenshot(std::function<void(std::optional<Image>)> done);
 
     // Driving and the lab (SCUMM).
@@ -254,7 +259,30 @@ bool capture(State &st, const std::map<std::string, std::string> &bookValues, bo
 bool stateAvailable();
 bool sentence(std::string &line);
 int room();
-bool grim(bool &coat, bool &holding);
+/// The one look the touch layer takes as a finger lifts (TouchLayer). Bits:
+/// Grim's coat is open, something is in Manny's hand (PTGrimProbe), a line is
+/// being said that the player can't act through (lineSkip has what skips it).
+enum TouchBits { kTouchCoat = 1 << 0, kTouchHolding = 1 << 1, kTouchTalking = 1 << 2 };
+int touchState();
+/// What skips the line being said now, as the engine's own player would
+/// (docs/SKIPLINE.md): a key, sent through the backend so a key-mapper action
+/// sees it; a mouse button the engine reads raw (AGOS's right button where the
+/// pointer is, Lure's left click inside the talk bubble); or, where no input of
+/// the game's skips one line (Grim), the engine's own shut-up for the line, as
+/// the game's Lua calls it. nullopt when no line is up or the player has
+/// control (a tap stays a click). One row per engine, in pt_host.cpp.
+struct LineSkip {
+    enum Input { kKey, kLeftButton, kRightButton, kShutUp } input = kKey;
+    int keycode = 0, ascii = 0;                     // kKey
+    int x = -1, y = -1;                             // a button's game pixel; -1: where the pointer is
+    static LineSkip key(int keycode, int ascii) { LineSkip s; s.keycode = keycode; s.ascii = ascii; return s; }
+    static LineSkip button(Input b, int x = -1, int y = -1) { LineSkip s; s.input = b; s.x = x; s.y = y; return s; }
+};
+std::optional<LineSkip> lineSkip();
+/// Does a LineSkip that happens on the engine thread (a button, down and up at
+/// once into the event manager with the pointer left where it was; a shut-up).
+/// False for a key, which the shell sends through the backend.
+bool skipOnEngine(const LineSkip &skip);
 bool screenshot(Image &img);
 /// Broken Sword II: a save made inside a conversation crashes the game when loaded.
 bool sword2SaveFileLoads(const std::string &file);

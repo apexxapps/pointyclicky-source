@@ -121,3 +121,11 @@ bool PTBladeRunnerProbe::rawFlags(std::vector<int> &vars, std::vector<unsigned c
 	for (int f = 0; f < nf; f++) bits.push_back(e->_gameFlags->query(f) ? 1 : 0);
 	return true;
 }
+
+bool PTBladeRunnerProbe::lineUp() {
+	BladeRunnerEngine *e = vm();
+	// The engine's own test for Return (handleCustomEventStart): true only inside
+	// Actor_Says's loop, whose gameTick polls the events, which is where this is read.
+	// Never while the dialogue menu waits for a pick, nor for ambient lines.
+	return e && layoutHolds(e) && e->_actorIsSpeaking && !e->_vqaIsPlaying;
+}

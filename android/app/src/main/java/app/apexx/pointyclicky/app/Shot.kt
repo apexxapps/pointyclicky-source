@@ -20,8 +20,11 @@ import java.io.File
  *    gog      Add › Games › Your GOG: the games a GOG account owns that we play
  *    upgrade  Home: the better-copy notice over the card
  *    nudge    Day of the Tentacle from its newest save, the hint sheet open
- *    free     Home on a first launch: the free games
- *    perfection, perfection-todo  Library › PERFECTION, earned and short of it */
+ *    free     Home on a first launch: the free games, from the top
+ *    perfection, perfection-todo  Library › PERFECTION, earned and short of it
+ *    rewind   Monkey Island 2's Rewind page from Library (its moments, the timeline)
+ *    theend   Library's shelf with THE END stamped on finished games' boxes
+ *  (iOS's `library` and `play` are the big screens' sets: DECISIONS.md, 9 Dec 2026) */
 object Shot {
     /** The launch flags each shot stands for. */
     fun flags(shot: String): List<String> = when (shot) {
@@ -31,7 +34,10 @@ object Shot {
         "bridge" -> listOf("-play", "monkey2", "-clicks-after", "14", "-clicks", "60,60")
         "nudge" -> listOf("-play", "tentacle", "-resume")
         "perfection", "perfection-todo" -> listOf("-tab", "library", "-perfection")
-        else -> emptyList()                      // home, free: the app as it opens
+        "rewind" -> listOf("-tab", "library", "-game", "monkey2", "-rewind-page")
+        "theend" -> listOf("-tab", "library")
+        "free" -> emptyList()            // from the top: the foot left a cut-off card under the status bar
+        else -> emptyList()                      // home: the app as it opens
     }
 
     /** The shot this launch is for, if any. */
@@ -75,7 +81,7 @@ object Shot {
     }
 
     private fun needs(shot: String): Set<Mark> = when (shot) {
-        "home", "wall", "perfection", "perfection-todo" -> setOf(Mark.Launched, Mark.Server)
+        "home", "wall", "perfection", "perfection-todo", "rewind", "theend" -> setOf(Mark.Launched, Mark.Server)
         "gog" -> setOf(Mark.Launched)
         "upgrade" -> setOf(Mark.Launched, Mark.Server, Mark.Upgrade)
         "free" -> setOf(Mark.Launched, Mark.Welcome)

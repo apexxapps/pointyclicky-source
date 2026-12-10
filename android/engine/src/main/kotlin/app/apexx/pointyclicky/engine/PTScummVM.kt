@@ -83,7 +83,14 @@ object PTScummVM {
     fun sendKey(keycode: Int, ascii: Int) = Native.sendKey(keycode, ascii)
     fun key(keycode: Int, ascii: Int, down: Boolean) = Native.key(keycode, ascii, down)
     fun releaseAllKeys() = Native.releaseAllKeys()
-    suspend fun grimControlState(): Int = call { Native.grimControlState(it) }
+    /** One look as a finger lifts (GameEngine.touchState, for TouchLayer): Grim's coat and hand, and
+     *  whether a line is being said that a tap should skip (pt::engine::touchState; TouchState's bits).
+     *  0 when nothing runs. */
+    suspend fun touchState(): Int = call { Native.touchState(it) }
+    /** The running engine's own skip-line input (pt::engine::lineSkip: SCUMM '.', Queen Space, Blade
+     *  Runner Return, TLJ Escape, AGOS the right button, Lure a click in the talk bubble, Grim the
+     *  line's shut-up), asked again as it is sent: nothing when no line is up by then (docs/SKIPLINE.md). */
+    fun skipLine() = Native.skipLine()
 
     /** Freezes the engine; false resumes. Never once the session is quitting (pt_host). */
     fun pause(paused: Boolean) = Native.pause(paused)
@@ -114,6 +121,9 @@ object PTScummVM {
     suspend fun detectGamesIn(folders: List<String>): List<List<Map<String, String>>> =
         call<Array<Any>> { Native.detectGamesIn(folders.toTypedArray(), it) }.map { it as List<Map<String, String>> }
     suspend fun canSaveNow(): Boolean = call { Native.canSaveNow(it) }
+    /** Would the running game take a load now? Some scenes refuse every load while you're in them
+     *  (Monkey Island 2's coffin), as a load asks it (pt::engine::loadAllowed). */
+    suspend fun canLoadNow(): Boolean = call { Native.canLoadNow(it) }
     suspend fun saveToSlot(slot: Int, name: String): Boolean = call { Native.saveToSlot(slot, name, it) }
     suspend fun loadSlot(slot: Int, force: Boolean = false): Boolean = call { Native.loadSlot(slot, force, it) }
     suspend fun quicksaveToSlot(slot: Int, name: String): Boolean = call { Native.quicksaveToSlot(slot, name, it) }
