@@ -209,9 +209,21 @@ enum PixelScale {
     /// The UI pixel for a window of this size, whichever way it is held: the zoom a
     /// 320×200 game gets on it. A big screen (its short side over the biggest
     /// iPhone's) has its own: 2.5 pt, everything a quarter bigger than an iPhone's
-    /// and still crisp (5 screen pixels). Every iPhone is unchanged.
+    /// and still crisp (5 screen pixels), or finer where that's too few across (`big`).
+    /// Every iPhone is unchanged.
     static func forScreen(_ size: CGSize, displayScale: CGFloat) -> CGFloat {
-        isBig(size) ? bigScreen : zoom(native: vga, in: size, displayScale: displayScale)
+        isBig(size) ? big(for: size, displayScale: displayScale) : zoom(native: vga, in: size, displayScale: displayScale)
+    }
+    /// A big screen's UI pixel: `bigScreen`, unless that leaves its long side narrower than the
+    /// wide layout needs (`Wide.least`): then the biggest whole number of screen pixels that
+    /// leaves it (23 Nov 2026: an opened iPhone Duo is the iPad's design, so it gets the
+    /// iPad's canvas, a little finer: 951 pt at 3x, 6 screen pixels, 2 pt, 475 across). Every
+    /// iPad keeps `bigScreen` (the mini's 1133 pt is 453 across).
+    static func big(for size: CGSize, displayScale: CGFloat) -> CGFloat {
+        let across = max(size.width, size.height) * displayScale
+        var k = (bigScreen * displayScale).rounded(.down)
+        while k > 1, across / k < Wide.least { k -= 1 }
+        return k / displayScale
     }
     /// A big screen's window: its short side over the biggest iPhone's (an iPhone on its side
     /// is as wide as the wide layout, so play asks this too: PlayStageReader).

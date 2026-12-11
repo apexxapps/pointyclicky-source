@@ -29,10 +29,12 @@ extension View {
 /// the full width (SquatShelves), and the status bar hidden, so the logo centres on the whole screen
 /// (SquatStatusBar, on the root). Left alone everywhere else (the iPhone keeps its status bar; an
 /// iPad's header hides its own, WideHeader).
+/// A big screen's shelves too (an opened iPhone Duo's inner screen keeps an 84 pt strip down its
+/// right side, where an iPad has none): the panes take the width, as the wide layout is drawn for.
 private struct SquatShelves: ViewModifier {
-    let squat: Bool
+    let fullWidth: Bool
     func body(content: Content) -> some View {
-        if squat { content.ignoresSafeArea(.container, edges: .horizontal) } else { content }
+        if fullWidth { content.ignoresSafeArea(.container, edges: .horizontal) } else { content }
     }
 }
 
@@ -60,6 +62,8 @@ struct RootView: View {
     @State private var typing = false
     /// The window is a nearly square phone screen's (PixelScale.isSquat).
     @State private var squat = false
+    /// The window is a big screen's (PixelScale.isBig): its shelves take the full width too.
+    @State private var big = false
 
     var body: some View {
         GeometryReader { geo in
@@ -96,12 +100,14 @@ struct RootView: View {
                             .modifier(wideHeader)
                     }
                     .toolbar(.hidden, for: .navigationBar)
-                    // A nearly square phone screen (the closed Duo's cover): the shelves take its full
-                    // width, the status bar hidden (PixelScale.isSquat; SquatShelves, below).
-                    .modifier(SquatShelves(squat: squat))
+                    // A nearly square phone screen (the closed Duo's cover) or a big screen: the shelves
+                    // take its full width; the cover's status bar hidden (PixelScale.isSquat; SquatShelves, above).
+                    .modifier(SquatShelves(fullWidth: squat || big))
                     .onChange(of: geo.size, initial: true) {
-                        squat = PixelScale.isSquat(CGSize(width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
-                                                          height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom))
+                        let whole = CGSize(width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
+                                           height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
+                        squat = PixelScale.isSquat(whole)
+                        big = PixelScale.isBig(whole)
                     }
             }
 
