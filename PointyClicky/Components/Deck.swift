@@ -9,8 +9,9 @@ import SwiftUI
 // they open upstairs over the game, dimmed, with a purple title bar and a way out (the pause
 // menu, Controls, confirmations, Rewind: PlayView.upstairs); modes help you play, so they take
 // the surface's place downstairs with no window chrome, the game in full view: the trackpad
-// (the iPhone's two-button trackpad given its own place: TouchLayer, the whole window, still
-// takes every touch; the surface only draws what the fingers do), the keyboard (Type), NudgeAI
+// (the iPhone's two-button trackpad given its own place: TouchLayer covers the surface alone, the
+// only way to point and click; the game's half, the band and the toolbar's gaps take no touch,
+// Simon 11 Dec 2026; the surface only draws what the fingers do), the keyboard (Type), NudgeAI
 // (Hint) and the actions. The toolbar says which is which: Menu and Controls push buttons on the
 // left, a separator, Type, Actions and Hint toggles on the right, lit while on, tapped again
 // back to the trackpad. The halves keep their own state: a dialog over a mode leaves the mode as
@@ -20,10 +21,11 @@ import SwiftUI
 enum DeckJob: Equatable { case pad, hint, type, actions }
 
 /// The fingers on the deck, as the trackpad tells them (TouchLayer.contact), kept apart from
-/// PlayView so a moving finger redraws the deck alone. Places are in the pad's own space.
+/// PlayView so a moving finger redraws the deck alone. Places are in the pad's own space (the
+/// trackpad's TouchLayer covers the pad alone, so it reports them there).
 @Observable @MainActor
 final class DeckFeel {
-    /// The pad, in the window's space (DeckChrome sets it).
+    /// The pad, in the window's space (DeckChrome sets it; its size bounds the fingers).
     var area: CGRect = .zero
     /// The fingers down on the pad now.
     private(set) var fingers: [CGPoint] = []
@@ -47,14 +49,14 @@ final class DeckFeel {
     func take(_ contact: TouchLayer.TouchContact) {
         switch contact {
         case .fingers(let all):
-            fingers = all.filter(area.contains).map(local)
+            fingers = all.filter(onSurface)
             if !fingers.isEmpty { onPad = true; lifted = nil }
         case .lifted:
             if let f = fingers.first { lifted = Moment(at: [f], when: .now); clear(\.lifted, after: DeckSurface.fade) }
             if onPad { touches += 1 }
             fingers = []; onPad = false
         case .click(let button, let places):
-            let inside = places.filter(area.contains).map(local)
+            let inside = places.filter(onSurface)
             guard !inside.isEmpty else { return }
             let m = Moment(at: inside, when: .now)
             if button == .right { pair = m; clear(\.pair, after: DeckSurface.fade) }
@@ -76,7 +78,8 @@ final class DeckFeel {
     }
     #endif
 
-    private func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - area.minX, y: p.y - area.minY) }
+    /// A finger still on the pad (one that slid off it keeps steering, but isn't drawn).
+    private func onSurface(_ p: CGPoint) -> Bool { CGRect(origin: .zero, size: area.size).contains(p) }
 
     /// That moment goes once it has played, unless a newer one has taken its place.
     private func clear(_ key: ReferenceWritableKeyPath<DeckFeel, Moment?>, after seconds: Double) {
@@ -201,7 +204,7 @@ struct DeckSurface: View {
 
 /// The deck, one housing in the lower half: the toolbar, and under it the surface, the trackpad
 /// or a mode in its place, laid out over the whole window (only the buttons and the modes take
-/// touches; the trackpad, like the rest, is TouchLayer's).
+/// touches; the trackpad is TouchLayer's, over the surface alone).
 struct DeckChrome<Mode: View>: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme

@@ -14,7 +14,7 @@ settings:
     # Info.plist reads $(MARKETING_VERSION) / $(CURRENT_PROJECT_VERSION).
     # /release bumps MARKETING_VERSION here; Xcode Cloud's ci_scripts/ci_post_clone.sh
     # stamps CURRENT_PROJECT_VERSION. Never by hand.
-    MARKETING_VERSION: "1.6.1"
+    MARKETING_VERSION: "1.6.2"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: V7RQ5D655L

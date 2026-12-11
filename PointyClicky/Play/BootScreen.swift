@@ -41,9 +41,15 @@ struct BootScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var stage = 0
     @State private var progress = 0.0
+    @Environment(\.bigScreen) private var bigScreen
     /// The logo starts upright for a phone still held portrait, then swings
-    /// clockwise into landscape: the cue to turn the phone the same way.
-    @State private var swing: Double = (UIDevice.current.orientation.isLandscape && !DevArgs.has("-swing")) ? 0 : -90
+    /// clockwise into landscape: the cue to turn the phone the same way. A phone's only
+    /// (the closed Duo's cover included): a big screen plays either
+    /// way up, so there's nothing to turn (11 Dec 2026). Nil until the swing runs.
+    @State private var swing: Double?
+    private var turnCue: Bool {
+        !bigScreen && !reduceMotion && (!UIDevice.current.orientation.isLandscape || DevArgs.has("-swing"))
+    }
 
     var body: some View {
         ZStack {
@@ -54,7 +60,7 @@ struct BootScreen: View {
                         Logo()
                         PixelText("presents", color: theme.muted)
                     }
-                    .rotationEffect(.degrees(swing))
+                    .rotationEffect(.degrees(swing ?? (turnCue ? -90 : 0)))
                 } else {
                     TitleCard(game: game, progress: progress)
                     // The game starting up can freeze the main thread mid-fill, and the
@@ -69,17 +75,18 @@ struct BootScreen: View {
             }
         }
         .task {
-            if swing != 0, reduceMotion { swing = 0 }
-            if swing != 0 {
+            if turnCue {
                 // Dev: `-swing` forces the swing and slows it 4× so screenshots catch it.
                 let slow: Double = DevArgs.has("-swing") ? 4 : 1
                 // Time to read the logo, the swing itself, then a pause to
                 // settle in landscape, and a breath before the title.
                 try? await Task.sleep(for: .milliseconds(1100 * slow))
+                swing = -90
                 withAnimation(.spring(response: 0.7 * slow, dampingFraction: 0.5)) { swing = 0 }
                 try? await Task.sleep(for: .milliseconds(1700 * slow))
                 try? await Task.sleep(for: .milliseconds(500))
             } else {
+                swing = 0
                 try? await Task.sleep(for: .milliseconds(1200))
             }
             withAnimation(.none) { stage = 1 }

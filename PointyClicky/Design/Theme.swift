@@ -4,8 +4,10 @@ import SwiftUI
 /// The colours of the chrome. The shelf uses the app's own (`Theme.app`);
 /// inside a game every button, dialog, badge and glow takes the game's, so
 /// pausing or asking for a hint never feels like leaving. Authored per game
-/// in Resources/Themes/theme-<id>.json next to its book and its cover; a game
-/// without one gets a theme derived from its cover art.
+/// in Resources/Themes/theme-<id>.json next to its book and its cover, and sent
+/// with the game list too (the feed's `themes`), so a new game brings its colours
+/// and a theme can be tuned without an app update; a game without one gets a
+/// theme derived from its cover art.
 struct Theme: Equatable {
     /// Pure black, whatever the game: the play screen's backdrop at the player's Black (BackdropSetting)
     /// (an OLED screen's pixels off, so the picture sits in the phone's own edge).
@@ -44,8 +46,8 @@ struct Theme: Equatable {
     // MARK: Per game
 
     private static var cache: [String: Theme] = [:]
-    /// A new feed may bring new covers: forget the themes derived from the old ones.
-    static func clearCache() { cache = [:] }
+    /// A new feed may bring new covers and new themes: forget the ones made from the old.
+    static func clearCache() { cache = [:]; served = nil }
 
     /// The authored theme if there is one, else one derived from the cover.
     @MainActor
@@ -56,12 +58,36 @@ struct Theme: Equatable {
         return t
     }
 
-    /// Resources/Themes/theme-<id>.json: sixteen hex colours with plain names (the last optional).
+    /// The game's theme: the server's copy (the feed's `themes`, kept with the game list), else
+    /// the one the app shipped with (Resources/Themes/theme-<id>.json, the same file: the feed is
+    /// built from them), else none. Either must be whole and readable, or it isn't used.
     static func load(gameID: String) -> Theme? {
+        if let file = servedFiles()[gameID] { return Theme(file) }
         guard let url = Bundle.main.url(forResource: "theme-\(gameID)", withExtension: "json"),
               let data = try? Data(contentsOf: url),
-              let file = try? JSONDecoder().decode(File.self, from: data) else { return nil }
+              let file = try? JSONDecoder().decode(File.self, from: data), file.isValid else { return nil }
         return Theme(file)
+    }
+
+    /// The themes in the game list we have (Feed.catalogFile), read once per feed. No list yet
+    /// (an offline first launch), or one from before themes travelled: none, so the bundled ones.
+    private static var served: [String: File]?
+    private static func servedFiles() -> [String: File] {
+        if let served { return served }
+        var files: [String: File] = [:]
+        if let data = try? Data(contentsOf: Feed.catalogFile),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let themes = root["themes"] as? [String: Any] {
+            for (id, entry) in themes {     // one by one: a bad theme costs only its own game
+                guard let json = try? JSONSerialization.data(withJSONObject: entry),
+                      let file = try? JSONDecoder().decode(File.self, from: json), file.isValid else {
+                    NSLog("theme: the server's %@ won't read; using the app's own", id); continue
+                }
+                files[id] = file
+            }
+        }
+        served = files
+        return files
     }
 
     /// The JSON shape: hex strings, names an author can reason about.
@@ -84,6 +110,15 @@ struct Theme: Equatable {
         var good: String                // green
         var bad: String                 // red
         var extra: String? = nil        // magenta; defaults to the accent
+
+        /// Every colour a real "#RRGGBB" (a typo would otherwise show as magenta).
+        var isValid: Bool {
+            [background, panel, raised, edgeLight, edgeDark, text, textOnAccent, muted, dim,
+             accent, accentDark, info, infoDark, good, bad, extra ?? accent].allSatisfy(Self.isHex)
+        }
+        static func isHex(_ s: String) -> Bool {
+            s.count == 7 && s.first == "#" && s.dropFirst().allSatisfy(\.isHexDigit)
+        }
     }
 
     init(_ f: File) {

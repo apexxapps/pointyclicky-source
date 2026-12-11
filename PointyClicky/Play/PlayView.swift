@@ -125,9 +125,12 @@ struct PlayView: View {
                 // The trackpad is the whole screen, glow and all, not only the picture
                 // (14 Nov 2026): it moves the pointer by how far a finger slides,
                 // never by where it lands. Every game, Grim too. The HUD sits above it.
+                // Upright over the Adventure Deck it is the deck's surface alone (                // 11 Dec 2026): the game's half takes no touch, so a line is skipped by the pad's tap.
+                let pad = stage.deck ? stage.deckArea : CGRect(origin: .zero, size: stage.window)
                 TouchLayer(engine: engine, scale: TouchLayer.speed(picture: scale, native: engine.nativeSize, bigScreen: stage.bigScreen),
                            onTouch: touched, contact: stage.deck ? { deckFeel.take($0) } : { _ in }, twoClicks: stage.deck)
-                    .frame(width: stage.window.width, height: stage.window.height)
+                    .frame(width: pad.width, height: pad.height)
+                    .position(x: pad.midX, y: pad.midY)
                     // No pointer, no click while the type box is open, nor, upright, while a dialog is up over the game.
                     .allowsHitTesting(typist == nil && !(stage.deck && dialogUp))
                 if stage.deck { deckChrome(stage) } else if stage.framed { framedChrome(stage) } else { hud(gutter: stage.gutter, top: stage.picture.minY) }
