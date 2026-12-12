@@ -1,0 +1,20 @@
+{
+  "game": "ite",
+  "mood": "Inherit the Earth: the verb panel's royal blue, Rif's fox orange, faire-ground parchment.",
+  "background": "#050D17",
+  "panel": "#0C1F34",
+  "raised": "#15304F",
+  "edgeLight": "#29588F",
+  "edgeDark": "#020508",
+  "text": "#DEE7F2",
+  "textOnAccent": "#29150A",
+  "muted": "#8EA7C2",
+  "dim": "#506986",
+  "accent": "#EE7C3A",
+  "accentDark": "#963F0D",
+  "info": "#E8D890",
+  "infoDark": "#9C8520",
+  "good": "#9CD870",
+  "bad": "#E8505A",
+  "extra": "#D878C0"
+}

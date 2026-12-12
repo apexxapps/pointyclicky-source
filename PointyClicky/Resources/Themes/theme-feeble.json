@@ -1,0 +1,20 @@
+{
+  "game": "feeble",
+  "mood": "The Feeble Files: the OmniBrain's space-black and surveillance teal, the logo's yellow, an alien's green skin.",
+  "background": "#091310",
+  "panel": "#152A25",
+  "raised": "#22413A",
+  "edgeLight": "#407769",
+  "edgeDark": "#030706",
+  "text": "#DEF2ED",
+  "textOnAccent": "#29230A",
+  "muted": "#8EC2B5",
+  "dim": "#508678",
+  "accent": "#E8C83C",
+  "accentDark": "#907811",
+  "info": "#4CC8C0",
+  "infoDark": "#206A65",
+  "good": "#9CE07A",
+  "bad": "#E8584A",
+  "extra": "#D070C0"
+}

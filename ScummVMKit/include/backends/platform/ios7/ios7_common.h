@@ -53,7 +53,8 @@ enum InputEvent {
 	kInputHostQuit,        // -> Common::EVENT_QUIT, scummvm_main returns
 	kInputHostScreenshot,  // -> iOS7_hostScreenshotHandler with the game screen as RGBA
 	kInputHostKey,         // value1 = Common::KeyCode, value2 = ascii; key down, key up 50 ms later
-	kInputHostRun          // -> iOS7_hostRunHandler() on the engine thread (host-side job queue)
+	kInputHostRun,         // -> iOS7_hostRunHandler() on the engine thread (host-side job queue)
+	kInputAudioRouteChanged // headphones came or went (or media services reset): the audio queue is rebuilt
 };
 
 enum ScreenOrientation {

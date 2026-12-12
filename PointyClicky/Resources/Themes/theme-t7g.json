@@ -1,0 +1,20 @@
+{
+  "game": "t7g",
+  "mood": "The 7th Guest: Stauf's mansion in moonlit blue, a ghost's lavender, candle gold.",
+  "background": "#060916",
+  "panel": "#0F1631",
+  "raised": "#19234A",
+  "edgeLight": "#314287",
+  "edgeDark": "#020308",
+  "text": "#DEE2F2",
+  "textOnAccent": "#130A29",
+  "muted": "#8E99C2",
+  "dim": "#505B86",
+  "accent": "#B8A0F0",
+  "accentDark": "#4E1EBE",
+  "info": "#E8C070",
+  "infoDark": "#946B18",
+  "good": "#8CD46E",
+  "bad": "#E8505A",
+  "extra": "#E070B0"
+}

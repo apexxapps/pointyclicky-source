@@ -1,0 +1,20 @@
+{
+  "game": "lsl5",
+  "mood": "Leisure Suit Larry 5: a red-carpet motel, purple zigzags, the box's teal.",
+  "background": "#150807",
+  "panel": "#2E1411",
+  "raised": "#47201C",
+  "edgeLight": "#813D36",
+  "edgeDark": "#080303",
+  "text": "#F2DFDE",
+  "textOnAccent": "#0A2929",
+  "muted": "#C2938E",
+  "dim": "#865550",
+  "accent": "#3CC0C0",
+  "accentDark": "#216A6A",
+  "info": "#F0A0C8",
+  "infoDark": "#AD1B64",
+  "good": "#9CD86A",
+  "bad": "#F06048",
+  "extra": "#D070E0"
+}

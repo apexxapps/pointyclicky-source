@@ -1,0 +1,20 @@
+{
+  "game": "gk2",
+  "mood": "Gabriel Knight 2: sepia photographs, Bavarian timber, a silver-grey forest.",
+  "background": "#100F0C",
+  "panel": "#25211B",
+  "raised": "#39342B",
+  "edgeLight": "#68604F",
+  "edgeDark": "#060504",
+  "text": "#F2EBDE",
+  "textOnAccent": "#291E0A",
+  "muted": "#B9AE98",
+  "dim": "#7C715A",
+  "accent": "#D9B97A",
+  "accentDark": "#916E29",
+  "info": "#90B0C8",
+  "infoDark": "#395A73",
+  "good": "#A8D070",
+  "bad": "#E05A4A",
+  "extra": "#C080B0"
+}

@@ -1,0 +1,138 @@
+diff --git a/backends/platform/ios7/ios7_common.h b/backends/platform/ios7/ios7_common.h
+index 02f357af..8dc1c712 100644
+--- a/backends/platform/ios7/ios7_common.h
++++ b/backends/platform/ios7/ios7_common.h
+@@ -53,7 +53,8 @@ enum InputEvent {
+ 	kInputHostQuit,        // -> Common::EVENT_QUIT, scummvm_main returns
+ 	kInputHostScreenshot,  // -> iOS7_hostScreenshotHandler with the game screen as RGBA
+ 	kInputHostKey,         // value1 = Common::KeyCode, value2 = ascii; key down, key up 50 ms later
+-	kInputHostRun          // -> iOS7_hostRunHandler() on the engine thread (host-side job queue)
++	kInputHostRun,         // -> iOS7_hostRunHandler() on the engine thread (host-side job queue)
++	kInputAudioRouteChanged // headphones came or went (or media services reset): the audio queue is rebuilt
+ };
+ 
+ enum ScreenOrientation {
+diff --git a/backends/platform/ios7/ios7_osys_events.cpp b/backends/platform/ios7/ios7_osys_events.cpp
+index 66100d92..bdad4382 100644
+--- a/backends/platform/ios7/ios7_osys_events.cpp
++++ b/backends/platform/ios7/ios7_osys_events.cpp
+@@ -169,6 +169,13 @@ bool OSystem_iOS7::pollEvent(Common::Event &event) {
+ 			_queuedEventTime = getMillis() + kQueuedInputEventDelay;
+ 			break;
+ 
++		case kInputAudioRouteChanged:
++			// Never while suspended: suspendLoop() drops this event and builds
++			// a new queue on resume anyway.
++			stopSoundsystem();
++			startSoundsystem();
++			return false;
++
+ 		case kInputHostRun:
+ 			// The host queued work for the engine thread (save/load/list saves);
+ 			// this is the same depth the GMM runs those calls from.
+diff --git a/backends/platform/ios7/ios7_osys_main.cpp b/backends/platform/ios7/ios7_osys_main.cpp
+index affc3977..1e1fb6c5 100644
+--- a/backends/platform/ios7/ios7_osys_main.cpp
++++ b/backends/platform/ios7/ios7_osys_main.cpp
+@@ -166,6 +166,8 @@ void OSystem_iOS7::initBackend() {
+ 	if (iOS7_hosted && _eventManager) {
+ 		_ptLogged = 0;          // PointyClicky: each session has its own ceiling on the log
+ 		hostSessionRestart();
++		stopSoundsystem();      // (quit() normally has)
++		startSoundsystem();     // a new queue for each session, on the session and route of its day (quit() stopped the last)
+ 		_eventManager->resetQuit();
+ 		_eventManager->resetReturnToLauncher();
+ 		BaseBackend::initBackend();
+@@ -392,6 +394,11 @@ Common::MutexInternal *OSystem_iOS7::createMutex() {
+ }
+ 
+ void OSystem_iOS7::quit() {
++	// Hosted: the game has ended but the process goes on. Its queue (playing
++	// silence) would otherwise run on under the host's menus, held on the
++	// route it was built on; initBackend() builds the next session's.
++	if (iOS7_hosted)
++		stopSoundsystem();
+ }
+ 
+ void OSystem_iOS7::getTimeAndDate(TimeDate &td, bool skipRecord) const {
+diff --git a/backends/platform/ios7/ios7_osys_sound.cpp b/backends/platform/ios7/ios7_osys_sound.cpp
+index 65008b26..4f03bb73 100644
+--- a/backends/platform/ios7/ios7_osys_sound.cpp
++++ b/backends/platform/ios7/ios7_osys_sound.cpp
+@@ -93,6 +93,8 @@ void OSystem_iOS7::startSoundsystem() {
+ }
+ 
+ void OSystem_iOS7::stopSoundsystem() {
++	if (!s_AudioQueue.queue)
++		return;     // never started, or already stopped
+ 	AudioQueueStop(s_AudioQueue.queue, true);
+ 
+ 	for (int i = 0; i < AUDIO_BUFFERS; i++) {
+@@ -100,5 +102,6 @@ void OSystem_iOS7::stopSoundsystem() {
+ 	}
+ 
+ 	AudioQueueDispose(s_AudioQueue.queue, true);
++	s_AudioQueue.queue = NULL;
+ 	_mixer->setReady(false);
+ }
+diff --git a/backends/platform/ios7/ios7_video.mm b/backends/platform/ios7/ios7_video.mm
+index 7b5cdd1e..6103f35a 100644
+--- a/backends/platform/ios7/ios7_video.mm
++++ b/backends/platform/ios7/ios7_video.mm
+@@ -31,6 +31,8 @@
+ 
+ #include "backends/platform/ios7/ios7_app_delegate.h"
+ 
++#import <AVFoundation/AVFoundation.h>
++
+ #ifdef __IPHONE_14_0
+ #include <GameController/GameController.h>
+ #endif
+@@ -430,6 +432,15 @@ - (id)initWithFrame:(struct CGRect)frame {
+ 	_keyboardView = nil;
+ 	_eventLock = [[NSLock alloc] init];
+ 
++	// The audio queue is built on the route of its day and does not reliably
++	// follow a new one: Bluetooth headphones connected before or during a game
++	// left the game on the phone's speaker. Rebuild it when an output comes or
++	// goes, and after a media services reset (which leaves it dead).
++	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(audioRouteChanged:)
++		name:AVAudioSessionRouteChangeNotification object:nil];
++	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(audioRouteChanged:)
++		name:AVAudioSessionMediaServicesWereResetNotification object:nil];
++
+ 	// Initialize the OpenGL ES context
+ 	[self createContext];
+ 
+@@ -572,6 +583,19 @@ -(void)safeAreaInsetsDidChange {
+ }
+ #endif
+ 
++- (void)audioRouteChanged:(NSNotification *)note {
++	NSUInteger reason = [note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
++	BOOL reset = [note.name isEqualToString:AVAudioSessionMediaServicesWereResetNotification];
++	NSMutableArray<NSString *> *outputs = [NSMutableArray array];
++	for (AVAudioSessionPortDescription *port in [AVAudioSession sharedInstance].currentRoute.outputs)
++		[outputs addObject:port.portType];
++	printf("Audio route: %s (%s)\n", [[outputs componentsJoinedByString:@", "] UTF8String],
++		reset ? "media services reset" : [[NSString stringWithFormat:@"reason %lu", (unsigned long)reason] UTF8String]);
++	if (reset || reason == AVAudioSessionRouteChangeReasonNewDeviceAvailable ||
++		reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable)
++		[self addEvent:InternalEvent(kInputAudioRouteChanged, 0, 0)];
++}
++
+ - (void)addEvent:(InternalEvent)event {
+ 	[_eventLock lock];
+ 	_events.push_back(event);
+diff --git a/configure b/configure
+index fb144a5c..036e8fcd 100755
+--- a/configure
++++ b/configure
+@@ -4331,6 +4331,7 @@ case $_backend in
+ 		append_var LIBS "-framework QuartzCore -framework CoreFoundation -framework Foundation"
+ 		append_var LIBS "-framework AudioToolbox -framework CoreAudio -framework SystemConfiguration"
+ 		append_var LIBS "-framework GameController -framework CoreMIDI"
++		append_var LIBS "-framework AVFoundation"     # AVAudioSession: the audio queue follows route changes
+ 		if test "$_host" = 'tvos'; then
+ 			append_var LDFLAGS "-mtvos-version-min=9 -arch arm64"
+ 			append_var CFLAGS "-mtvos-version-min=9 -arch arm64"

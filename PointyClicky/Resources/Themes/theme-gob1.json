@@ -1,0 +1,20 @@
+{
+  "game": "gob1",
+  "mood": "Gobliiins: the village's mossy earth and grey stone, the inventory bar's orange glaze, a cartoon sky.",
+  "background": "#12120A",
+  "panel": "#292717",
+  "raised": "#3F3D24",
+  "edgeLight": "#736F44",
+  "edgeDark": "#070604",
+  "text": "#F2F1DE",
+  "textOnAccent": "#29140A",
+  "muted": "#C1BD8F",
+  "dim": "#858151",
+  "accent": "#F07840",
+  "accentDark": "#9B3A0C",
+  "info": "#6AA8E8",
+  "infoDark": "#175492",
+  "good": "#B4D858",
+  "bad": "#E2484E",
+  "extra": "#D47AC0"
+}

@@ -15,7 +15,11 @@ import SwiftUI
 /// hints). Two exceptions: Grim's coat, while open, goes by where the finger
 /// lands, not where the pointer is; and while a line is being said and the
 /// player can't act, a one-finger tap skips the line, with the game's own
-/// skip-line input (GameEngine.touchState, docs/SKIPLINE.md).
+/// skip-line input (GameEngine.touchState, docs/SKIPLINE.md). And where play has two layouts
+/// (`pinch`; PixelScale.canImmerse): two fingers pinching move between Framed and Immersive (PlayPinch). A pinch is
+/// one only once the fingers' span has changed by `Wide.pinchThreshold`: less is still a
+/// two-finger tap; and from then that touch moves nothing and clicks nothing. While two fingers
+/// are down and it isn't yet clear which, the pointer waits (a pinch never moves it).
 struct TouchLayer: View {
     let engine: any GameEngine
     let scale: CGFloat             // points per game pixel the pointer moves (TouchLayer.speed)
@@ -25,6 +29,8 @@ struct TouchLayer: View {
     var contact: (TouchLayer.TouchContact) -> Void = { _ in }
     /// The deck's haptics: a right click feels a little different from a left (the phone's are one).
     var twoClicks = false
+    /// Where play has two layouts (PixelScale.canImmerse): pinches, told as they go (nil: there are none, two fingers are the right button).
+    var pinch: ((TouchLayer.Pinch) -> Void)? = nil
 
     @State private var cursor = CGPoint(x: 160, y: 100)   // in game pixels
     @State private var tracking = false
@@ -56,6 +62,15 @@ struct TouchLayer: View {
     @State private var startedAt = Date.distantPast
     @State private var cursorAtStart = CGPoint.zero
     @State private var size: CGSize = .zero
+    // The pinch (`pinch`): the span as the second finger landed, whether this touch is a pinch,
+    // the pointer's travel held while two fingers are down and undecided, and the last few spans.
+    @State private var span0: CGFloat?
+    @State private var pinching = false
+    @State private var held = CGPoint.zero
+    @State private var heldTravel: CGFloat = 0
+    @State private var spans: [(t: Date, ratio: CGFloat)] = []
+    /// A finger of the pinch has lifted: its reading is final.
+    @State private var settled = false
 
     var body: some View {
         Color.clear.touchable()
@@ -103,6 +118,7 @@ struct TouchLayer: View {
                     // Grim's coat only (to keep the pointer still while it's open): no other game is asked as a finger lands.
                     if engine.hasCoat { Task { coatOpen = await engine.touchState().contains(.coat) } } else { coatOpen = false }
                     fingers = 0; travelled = 0; moved = false; down = nil
+                    span0 = nil; pinching = false; settled = false; held = .zero; heldTravel = 0; spans = []
                     holdTask = Task {
                         try? await Task.sleep(for: .milliseconds(400))
                         guard !Task.isCancelled, tracking, !moved, down == nil else { return }
@@ -113,6 +129,7 @@ struct TouchLayer: View {
                 if active.count >= fingers { spread = active.map(\.location) }
                 fingers = max(fingers, active.count)
                 contact(.fingers(active.map(\.location)))
+                if pinchWatch(active) { return }
                 // The first finger steers; if it lifts, whichever is left takes over.
                 guard let finger = active.first(where: { $0.id == primary }) ?? active.first else { return }
                 if finger.id != primary { primary = finger.id; last = finger.location; return }
@@ -125,8 +142,12 @@ struct TouchLayer: View {
                         if down == nil { holdTask?.cancel() }
                         watchHover()
                     }
-                    if moved, !coatOpen {
-                        cursor = clamp(CGPoint(x: cursor.x + d.x / scale, y: cursor.y + d.y / scale))
+                    if pinch != nil, fingers >= 2, span0 != nil, heldTravel < Wide.pinchThreshold {
+                        // Two fingers, not yet a pinch nor clearly a slide: the pointer waits.
+                        held.x += d.x; held.y += d.y; heldTravel += hypot(d.x, d.y)
+                    } else if moved, !coatOpen {
+                        cursor = clamp(CGPoint(x: cursor.x + (d.x + held.x) / scale, y: cursor.y + (d.y + held.y) / scale))
+                        held = .zero
                         engine.hover(at: cursor)
                     }
                 }
@@ -135,7 +156,8 @@ struct TouchLayer: View {
             .onEnded { _ in
                 holdTask?.cancel(); hoverTask?.cancel()
                 contact(.lifted)
-                defer { tracking = false; primary = nil; last = nil; down = nil; moved = false; fingers = 0; start = nil }
+                defer { tracking = false; primary = nil; last = nil; down = nil; moved = false; fingers = 0; start = nil; span0 = nil; pinching = false }
+                if pinching { pinch?(.ended(spans.last?.ratio ?? 1, velocity: spanVelocity())); return }   // a pinch clicks nothing
                 if let b = down { engine.press(b, down: false, at: cursor); return }   // the end of a hold or a drag
                 // Asked as the finger lifts, so the answer is about now (the coat may just have shut).
                 let gesture = Lift(moved: moved, fingers: fingers, start: start, end: last)
@@ -159,6 +181,58 @@ struct TouchLayer: View {
                     contact(.click(b, places))
                 }
             }
+    }
+
+    /// A pinch as it goes: the fingers' span as a share of what it was as the second landed.
+    enum Pinch {
+        case began
+        case changed(CGFloat)
+        /// Lifted: the last share, and how fast it was changing (a second).
+        case ended(CGFloat, velocity: CGFloat)
+    }
+
+    /// Two fingers down on a surface that pinches: their span watched from the moment the
+    /// second lands; past `Wide.pinchThreshold` this touch is a pinch, everything it was
+    /// about to do (a hold, the pointer) undone. True while it is one (the trackpad stands aside).
+    private func pinchWatch(_ active: [SpatialEventCollection.Event]) -> Bool {
+        guard let pinch else { return false }
+        // Once a finger lifts the pinch is over: the reading stays where it was with two fingers
+        // down (a lifting finger's last move must never read as a flick).
+        guard active.count >= 2 else { if pinching { settled = true }; return pinching }
+        if settled { return true }
+        let a = active[0].location, b = active[1].location
+        let span = hypot(a.x - b.x, a.y - b.y)
+        guard let first = span0 else { span0 = max(span, 1); return pinching }
+        if !pinching {
+            guard abs(span - first) > Wide.pinchThreshold else { return false }
+            pinching = true
+            holdTask?.cancel(); hoverTask?.cancel()
+            if let b = down { engine.press(b, down: false, at: cursor); down = nil }
+            held = .zero
+            // The live scale starts from the span as the pinch is recognised, never from where the
+            // fingers landed: the threshold's travel is not stored up and spent in one go.
+            span0 = max(span, 1)
+            pinch(.began)
+        }
+        let ratio = span / (span0 ?? span)
+        let now = Date.now
+        spans.append((now, ratio))
+        spans.removeAll { now.timeIntervalSince($0.t) > Wide.pinchFlickWindow * 4 }
+        pinch(.changed(ratio))
+        return true
+    }
+
+    /// As the fingers lift: the span's share changing a second over the last `Wide.pinchFlickWindow`
+    /// with both fingers down, and only when every step in it went the same way (a clear,
+    /// steady flick); fingers that slowed before lifting have none: a slow pinch is never a flick.
+    private func spanVelocity() -> CGFloat {
+        guard let end = spans.last else { return 0 }
+        let recent = spans.filter { end.t.timeIntervalSince($0.t) <= Wide.pinchFlickWindow }
+        guard let f = recent.first, recent.count >= 3 else { return 0 }
+        let steps = zip(recent, recent.dropFirst()).map { $1.ratio - $0.ratio }
+        guard steps.allSatisfy({ $0 >= 0 }) || steps.allSatisfy({ $0 <= 0 }) else { return 0 }
+        let dt = end.t.timeIntervalSince(f.t)
+        return dt > 0.02 ? (end.ratio - f.ratio) / dt : 0
     }
 
     /// What the fingers did, told to a surface that draws them (TouchLayer.contact).

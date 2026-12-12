@@ -34,6 +34,7 @@
 #include "PTKyraProbe.h"
 #include "PTGobProbe.h"
 #include "PTLureProbe.h"
+#include "PTCruiseProbe.h"
 #include "PTGrimProbe.h"
 
 #include "pt_host.h"
@@ -127,6 +128,7 @@ const Reader readers[] = {
     {PTKyraProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTKyraProbe::capture(st); }, rawVarsAndBits<PTKyraProbe::rawFlags>},
     {PTGobProbe::available,         [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTGobProbe::capture(st); }, rawVarsOnly<PTGobProbe::rawVars>},
     {PTLureProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTLureProbe::capture(st); }, rawVarsOnly<PTLureProbe::rawVars>},
+    {PTCruiseProbe::available,      [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTCruiseProbe::capture(st, w); }, nullptr},
 };
 
 std::string lower(std::string s) {

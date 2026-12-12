@@ -1,0 +1,20 @@
+{
+  "game": "lit",
+  "mood": "Lost in Time: a ship's hold of dark mahogany, a storm-blue sea, the title's orange.",
+  "background": "#150907",
+  "panel": "#2F1511",
+  "raised": "#48211B",
+  "edgeLight": "#833F35",
+  "edgeDark": "#080303",
+  "text": "#F2E0DE",
+  "textOnAccent": "#29160A",
+  "muted": "#C2958E",
+  "dim": "#865750",
+  "accent": "#F27A30",
+  "accentDark": "#963F09",
+  "info": "#6CA8F0",
+  "infoDark": "#10519E",
+  "good": "#9CD46A",
+  "bad": "#E84A5A",
+  "extra": "#D07AD0"
+}

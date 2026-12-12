@@ -1,0 +1,20 @@
+{
+  "game": "kq5",
+  "mood": "King's Quest V: Serenia's blue-black woods and snowy peaks, the box's sunset salmon.",
+  "background": "#0A0E12",
+  "panel": "#172029",
+  "raised": "#24323F",
+  "edgeLight": "#445C73",
+  "edgeDark": "#040507",
+  "text": "#DEE8F2",
+  "textOnAccent": "#29130A",
+  "muted": "#8FA8C1",
+  "dim": "#516B85",
+  "accent": "#F09A78",
+  "accentDark": "#B24114",
+  "info": "#7CC0F0",
+  "infoDark": "#1367A3",
+  "good": "#B8DC60",
+  "bad": "#E05A4A",
+  "extra": "#C87AB8"
+}

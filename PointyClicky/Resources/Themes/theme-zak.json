@@ -1,0 +1,20 @@
+{
+  "game": "zak",
+  "mood": "Zak McKracken: a space-age violet, Mars-orange, the Caponians' cool teal.",
+  "background": "#0C0814",
+  "panel": "#1B142C",
+  "raised": "#2B2044",
+  "edgeLight": "#4F3D7B",
+  "edgeDark": "#040307",
+  "text": "#E4DEF2",
+  "textOnAccent": "#29190A",
+  "muted": "#9E8EC2",
+  "dim": "#605086",
+  "accent": "#FF9A38",
+  "accentDark": "#AB5400",
+  "info": "#6CD8C0",
+  "infoDark": "#22806B",
+  "good": "#A0D860",
+  "bad": "#E84858",
+  "extra": "#E070C8"
+}

@@ -1,0 +1,20 @@
+{
+  "game": "ecoquest2",
+  "mood": "EcoQuest 2: the rainforest's canopy green, a toucan's orange, the river's teal.",
+  "background": "#08140E",
+  "panel": "#122E20",
+  "raised": "#1E4632",
+  "edgeLight": "#397F5C",
+  "edgeDark": "#030705",
+  "text": "#DEF2E8",
+  "textOnAccent": "#291D0A",
+  "muted": "#8EC2A8",
+  "dim": "#50866B",
+  "accent": "#F5A832",
+  "accentDark": "#9B6108",
+  "info": "#50C0C8",
+  "infoDark": "#21666B",
+  "good": "#C0EC5A",
+  "bad": "#E84A50",
+  "extra": "#D878C0"
+}

@@ -1,0 +1,20 @@
+{
+  "game": "lsl6hires",
+  "mood": "Larry 6: La Costa Lotta's purple velvet, poolside blue, a sunset peach.",
+  "background": "#110913",
+  "panel": "#27152A",
+  "raised": "#3C2241",
+  "edgeLight": "#6E4077",
+  "edgeDark": "#060307",
+  "text": "#EFDEF2",
+  "textOnAccent": "#29190A",
+  "muted": "#BA8EC2",
+  "dim": "#7D5086",
+  "accent": "#F2B070",
+  "accentDark": "#B26010",
+  "info": "#6AB4F0",
+  "infoDark": "#105E9D",
+  "good": "#9CD86A",
+  "bad": "#E85050",
+  "extra": "#F070B0"
+}

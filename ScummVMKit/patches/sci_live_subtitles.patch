@@ -1,0 +1,22 @@
+diff --git a/engines/sci/engine/guest_additions.cpp b/engines/sci/engine/guest_additions.cpp
+index 49fac66..88abeed 100644
+--- a/engines/sci/engine/guest_additions.cpp
++++ b/engines/sci/engine/guest_additions.cpp
+@@ -66,6 +66,17 @@ void GuestAdditions::syncSoundSettingsFromScummVM() const {
+ 		syncAudioVolumeGlobalsFromScummVM();
+ 	else
+ 		syncMasterVolumeFromScummVM();
++
++	// Speech and subtitles too, so that a change in the ScummVM options
++	// takes effect mid-game, from the next message. Not before the message
++	// type has first been synchronised, and not in LSL6 hires, which can only
++	// show or hide its text window when a game is restored.
++	if (_messageTypeSynced
++#ifdef ENABLE_SCI32
++		&& _features->getMessageTypeSyncStrategy() != kMessageTypeSyncStrategyLSL6Hires
++#endif
++		)
++		syncMessageTypeFromScummVM();
+ }
+ 
+ void GuestAdditions::syncAudioOptionsFromScummVM() const {

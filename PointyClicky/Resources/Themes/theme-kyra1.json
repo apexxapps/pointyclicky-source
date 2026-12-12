@@ -1,0 +1,20 @@
+{
+  "game": "kyra1",
+  "mood": "The Legend of Kyrandia: the box's royal purple, the title's gold, the amulet's teal.",
+  "background": "#0E0715",
+  "panel": "#21112E",
+  "raised": "#331C47",
+  "edgeLight": "#5E3681",
+  "edgeDark": "#050308",
+  "text": "#E9DEF2",
+  "textOnAccent": "#291F0A",
+  "muted": "#AA8EC2",
+  "dim": "#6D5086",
+  "accent": "#ECB030",
+  "accentDark": "#8F660D",
+  "info": "#50C8C0",
+  "infoDark": "#216B66",
+  "good": "#A0D868",
+  "bad": "#E8505A",
+  "extra": "#E070C8"
+}

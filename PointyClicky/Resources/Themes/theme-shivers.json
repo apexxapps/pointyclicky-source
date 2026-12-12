@@ -1,0 +1,20 @@
+{
+  "game": "shivers",
+  "mood": "Shivers: Professor Windlenot's museum after dark, an eclipse's orange rim, the Ixupi's blue.",
+  "background": "#150D07",
+  "panel": "#2F1D11",
+  "raised": "#482E1B",
+  "edgeLight": "#835535",
+  "edgeDark": "#080503",
+  "text": "#F2E6DE",
+  "textOnAccent": "#0A0F29",
+  "muted": "#C2A48E",
+  "dim": "#866750",
+  "accent": "#6E86FF",
+  "accentDark": "#0021C9",
+  "info": "#F08A30",
+  "infoDark": "#86440A",
+  "good": "#A0D868",
+  "bad": "#E84A5A",
+  "extra": "#D070C8"
+}

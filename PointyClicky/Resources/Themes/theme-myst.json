@@ -1,0 +1,20 @@
+{
+  "game": "myst",
+  "mood": "Myst Island at dusk: slate sea, a weathered dock, the linking book's brass.",
+  "background": "#0A0F12",
+  "panel": "#172328",
+  "raised": "#25363E",
+  "edgeLight": "#466372",
+  "edgeDark": "#040607",
+  "text": "#DEEBF2",
+  "textOnAccent": "#291D0A",
+  "muted": "#90B0C0",
+  "dim": "#537384",
+  "accent": "#D8A85A",
+  "accentDark": "#886120",
+  "info": "#8CC8E0",
+  "infoDark": "#27718F",
+  "good": "#A8D46A",
+  "bad": "#E05A4A",
+  "extra": "#C080B8"
+}

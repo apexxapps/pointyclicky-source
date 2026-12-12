@@ -1,0 +1,20 @@
+{
+  "game": "longbow",
+  "mood": "Conquests of the Longbow: Sherwood's green shade, a campfire's peach glow.",
+  "background": "#0A120B",
+  "panel": "#17291A",
+  "raised": "#243F29",
+  "edgeLight": "#44734C",
+  "edgeDark": "#040704",
+  "text": "#DEF2E1",
+  "textOnAccent": "#29170A",
+  "muted": "#8FC198",
+  "dim": "#51855A",
+  "accent": "#F09A5C",
+  "accentDark": "#A74F0F",
+  "info": "#5CC8B8",
+  "infoDark": "#256D62",
+  "good": "#C8E060",
+  "bad": "#E05A4A",
+  "extra": "#D080B0"
+}

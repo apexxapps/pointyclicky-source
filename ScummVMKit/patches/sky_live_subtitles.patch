@@ -1,0 +1,30 @@
+diff --git a/engines/sky/sky.cpp b/engines/sky/sky.cpp
+index 81baee6..0b45dc3 100644
+--- a/engines/sky/sky.cpp
++++ b/engines/sky/sky.cpp
+@@ -147,6 +147,16 @@ void SkyEngine::syncSoundSettings() {
+ 	// so we "translate" between them
+ 	_skyMusic->setVolume(mute ? 0: CLIP(ConfMan.getInt("music_volume") >> 1, 0, 127));
+ 
++	// CD version: text and speech follow the ScummVM options mid-game too,
++	// as they do from the native options menu (see Control::toggleText)
++	if (isCDVersion()) {
++		_systemVars->systemFlags &= ~(SF_ALLOW_SPEECH | SF_ALLOW_TEXT);
++		if (ConfMan.getBool("subtitles"))
++			_systemVars->systemFlags |= SF_ALLOW_TEXT;
++		if (!ConfMan.getBool("speech_mute"))
++			_systemVars->systemFlags |= SF_ALLOW_SPEECH;
++	}
++
+ 	// write-back to ini file for persistence
+ 	ConfMan.flushToDisk();
+ }
+@@ -390,7 +400,7 @@ Common::Error SkyEngine::init() {
+ 		if (ConfMan.hasKey("nosubtitles")) {
+ 			warning("Configuration key 'nosubtitles' is deprecated. Use 'subtitles' instead");
+ 			if (!ConfMan.getBool("nosubtitles"))
+-				_systemVars->systemFlags |= SF_ALLOW_TEXT;
++				ConfMan.setBool("subtitles", true);
+ 		}
+ 
+ 		if (ConfMan.getBool("subtitles"))

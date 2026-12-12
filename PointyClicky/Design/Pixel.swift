@@ -129,6 +129,39 @@ enum Wide {
     /// A button and its label, as tall as they stand (the key, a row's gap, the label).
     static var playButton: CGFloat { playKey + Space.row + playLabel }
 
+    // Pinch to immersive (where PixelScale.canImmerse): Framed and Immersive, and only a pinch on
+    // the play surface between them (11 Dec 2026; PlayPinch, TouchLayer.pinch). The tunables:
+    /// How far the two fingers' span must change, in points, before a pinch is a pinch: anything
+    /// less stays a two-finger tap (the right click) or a two-finger slide.
+    static let pinchThreshold: CGFloat = 36
+    /// On release, the share of the way to the other layout past which it goes there.
+    static let pinchCommit: CGFloat = 0.5
+    /// ...or a flick: the span changing at least this fast (its ratio a second) over the last
+    /// `pinchFlickWindow` seconds before the fingers lift, in the pinch's direction and at least
+    /// `pinchFlickLeast` of the way. Measured only on release: a slow pinch never completes itself.
+    static let pinchFlick: CGFloat = 1.5
+    static let pinchFlickLeast: CGFloat = 0.15
+    static let pinchFlickWindow: Double = 0.08
+    /// Past either layout the picture goes on a little, this share of the way, then stiffens.
+    static let pinchStretch: CGFloat = 0.08
+    /// The snap to a layout on release: a spring this long, this bouncy (11 Dec 2026: gentler).
+    static let pinchSnap: Double = 0.5
+    static let pinchBounce: Double = 0.0
+    /// Back to Framed, as the game lands: the buttons slide in from their edges over this
+    /// long, one after another, each this share of the way after the last. (Out to Immersive they
+    /// go with the fingers, all at the game's pace.)
+    static let pinchFollow: Double = 0.24
+    static let pinchStagger: CGFloat = 0.08
+    /// They set off this share of the way through the game's landing (`pinchSnap`), not after it.
+    static let pinchFollowAt: Double = 0.4
+    /// The hint under the Framed game (PinchHint): a beat after the game is on screen, it fades
+    /// in over `pinchHintFade`, stays `pinchHintStays`, and fades out (Reduce Motion: no fade).
+    static let pinchHintAfter: Double = 1.5
+    static let pinchHintStays: Double = 4
+    static let pinchHintFade: Double = 0.4
+    /// Reduce Motion: the dip to black and back between the layouts, each way, in seconds.
+    static let pinchDip: Double = 0.18
+
     // Play upright: the Adventure Deck (docs/ipad/wireframes, frame 10; Components/Deck.swift;
     // PlayStageReader.deck). A strict 50/50 split (9 Dec 2026), a little retro computer:
     // the upper half the game alone, centred at its crisp zoom; a clear band across the middle;
@@ -253,6 +286,20 @@ enum PixelScale {
         while k > 1, native.width * k / displayScale > size.width * Wide.playWidest
                 || native.height * k / displayScale > size.height * Wide.playTallest { k -= 1 }
         return max(k - CGFloat(stepsDown), 1) / displayScale
+    }
+
+    /// Immersive play (pinch out; PlayPinch): the biggest whole number of screen pixels a game
+    /// pixel that fits the whole window, nothing cropped, nothing else on screen.
+    static func immersive(native: CGSize, in size: CGSize, displayScale: CGFloat) -> CGFloat {
+        max(min(size.width * displayScale / native.width, size.height * displayScale / native.height).rounded(.down), 1) / displayScale
+    }
+    /// The one rule for where the pinch (and the Framed/Immersive pair) exists: wherever play's
+    /// own layout on its side shows the game smaller than `immersive`. Squarer screens: an iPad,
+    /// the opened Duo (framed, `framed`), the closed Duo's cover (a crisp step down beside its
+    /// buttons, `besideButtons`). Never a wide phone: there the game already fills the height
+    /// (`fill`), as big as `immersive` or bigger, its buttons in the space beside it.
+    static func canImmerse(_ zoom: CGFloat, native: CGSize, in size: CGSize, displayScale: CGFloat) -> Bool {
+        (immersive(native: native, in: size, displayScale: displayScale) - zoom) * displayScale >= 0.5
     }
 
     /// The zoom a picture of `native` size gets to fill `size` in landscape:

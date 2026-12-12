@@ -1,0 +1,20 @@
+{
+  "game": "sq4",
+  "mood": "Space Quest IV: the box's electric blue, Roger's orange title, a time pod's yellow.",
+  "background": "#071015",
+  "panel": "#11252F",
+  "raised": "#1B3948",
+  "edgeLight": "#356983",
+  "edgeDark": "#030608",
+  "text": "#DEEBF2",
+  "textOnAccent": "#29160A",
+  "muted": "#8EB1C2",
+  "dim": "#507486",
+  "accent": "#F2843C",
+  "accentDark": "#9C440A",
+  "info": "#F0D040",
+  "infoDark": "#8D750B",
+  "good": "#A8D860",
+  "bad": "#E84858",
+  "extra": "#D070C0"
+}

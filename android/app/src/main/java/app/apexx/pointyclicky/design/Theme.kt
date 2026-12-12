@@ -13,7 +13,9 @@ import org.json.JSONObject
 /** The colours of the chrome. The shelf uses the app's own (`Theme.app`); inside a game every
  *  button, dialog, badge and glow takes the game's, so pausing or asking for a hint never feels
  *  like leaving. Authored per game in Resources/Themes/theme-<id>.json next to its book and its
- *  cover; a game without one gets a theme derived from its cover art. */
+ *  cover, and sent with the game list too (the feed's `themes`), so a new game brings its colours
+ *  and a theme can be tuned without an app update; a game without one gets a theme derived from
+ *  its cover art. */
 data class Theme(
     val ink: Color,          // the background behind everything
     val panel: Color,        // cards, bars
@@ -56,27 +58,59 @@ data class Theme(
         )
 
         private val cache = HashMap<String, Theme>()
-        /** A new feed may bring new covers: forget the themes derived from the old ones. */
-        fun clearCache() = synchronized(cache) { cache.clear() }
+        /** The themes in the game list we have (Feed.catalogFile), read once per feed. */
+        private var served: Map<String, Theme>? = null
+        /** A new feed may bring new covers and new themes: forget the ones made from the old. */
+        fun clearCache() = synchronized(cache) { cache.clear(); served = null }
 
         /** The authored theme if there is one, else one derived from the cover. */
         fun forGame(game: Game): Theme = synchronized(cache) {
             cache.getOrPut(game.id) { load(game.id) ?: derived(game) }
         }
 
-        /** Themes/theme-<id>.json: sixteen hex colours with plain names (the last optional). */
+        /** The game's theme: the server's copy (the feed's `themes`, kept with the game list), else
+         *  the one the app shipped with (Themes/theme-<id>.json, the same file: the feed is built
+         *  from them), else none. Either must be whole and readable, or it isn't used. */
         fun load(gameID: String): Theme? {
+            servedThemes()[gameID]?.let { return it }
             val text = Assets.text("Themes/theme-$gameID.json") ?: return null
-            return runCatching {
-                val f = JSONObject(text)
-                fun c(k: String) = hex(f.getString(k))
-                Theme(
-                    c("background"), c("panel"), c("raised"), c("edgeLight"), c("edgeDark"),
-                    c("text"), c("textOnAccent"), c("muted"), c("dim"), c("accent"), c("accentDark"),
-                    c("info"), c("infoDark"), c("good"), c("bad"),
-                    if (f.has("extra")) c("extra") else c("accent"), Palette.white,
-                )
-            }.getOrNull()
+            return runCatching { parse(JSONObject(text)) }.getOrNull()
+        }
+
+        /** No list yet (an offline first launch), or one from before themes travelled: none, so
+         *  the bundled ones. */
+        private fun servedThemes(): Map<String, Theme> = synchronized(cache) {
+            served ?: fromFeed(runCatching { Feed.catalogFile.readText() }.getOrNull()).also { served = it }
+        }
+
+        /** The feed's `themes`, one by one: a bad theme costs only its own game. */
+        fun fromFeed(text: String?): Map<String, Theme> {
+            val themes = text?.let { runCatching { JSONObject(it).optJSONObject("themes") }.getOrNull() } ?: return emptyMap()
+            val out = HashMap<String, Theme>()
+            for (id in themes.keys()) {
+                val t = themes.optJSONObject(id)?.let { runCatching { parse(it) }.getOrNull() }
+                if (t == null) { android.util.Log.w("theme", "the server's $id won't read; using the app's own"); continue }
+                out[id] = t
+            }
+            return out
+        }
+
+        private val KEYS = listOf("background", "panel", "raised", "edgeLight", "edgeDark", "text", "textOnAccent",
+            "muted", "dim", "accent", "accentDark", "info", "infoDark", "good", "bad")
+        private val HEX = Regex("#[0-9A-Fa-f]{6}")
+
+        /** Sixteen hex colours with plain names (the last optional), every one a real "#RRGGBB"
+         *  (a typo would otherwise show as magenta), else null. */
+        fun parse(f: JSONObject): Theme? {
+            val keys = if (f.has("extra")) KEYS + "extra" else KEYS
+            if (!keys.all { HEX.matches(f.optString(it)) }) return null
+            fun c(k: String) = hex(f.getString(k))
+            return Theme(
+                c("background"), c("panel"), c("raised"), c("edgeLight"), c("edgeDark"),
+                c("text"), c("textOnAccent"), c("muted"), c("dim"), c("accent"), c("accentDark"),
+                c("info"), c("infoDark"), c("good"), c("bad"),
+                if (f.has("extra")) c("extra") else c("accent"), Palette.white,
+            )
         }
 
         /** A theme from the cover: the cover's dark tones become the chrome, the catalogue

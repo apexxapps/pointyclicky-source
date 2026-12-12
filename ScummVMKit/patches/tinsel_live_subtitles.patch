@@ -1,0 +1,32 @@
+diff --git a/engines/tinsel/tinsel.h b/engines/tinsel/tinsel.h
+index 7e0a3d7..731e7b9 100644
+--- a/engines/tinsel/tinsel.h
++++ b/engines/tinsel/tinsel.h
+@@ -176,6 +176,7 @@ protected:
+ public:
+ 	TinselEngine(OSystem *syst, const TinselGameDescription *gameDesc);
+ 	~TinselEngine() override;
++	void syncSoundSettings() override;
+ 	int getGameId() {
+ 		return _gameId;
+ 	}
+diff --git a/engines/tinsel/tinsel.cpp b/engines/tinsel/tinsel.cpp
+index 77626df..196da77 100644
+--- a/engines/tinsel/tinsel.cpp
++++ b/engines/tinsel/tinsel.cpp
+@@ -998,6 +998,15 @@ TinselEngine::~TinselEngine() {
+ 	CoroScheduler.destroy();
+ }
+ 
++void TinselEngine::syncSoundSettings() {
++	Engine::syncSoundSettings();
++
++	// Subtitles follow the ScummVM options mid-game too, as they follow the
++	// game's own options menu (Config::writeToDisk keeps the key in step)
++	if (_config && ConfMan.hasKey("subtitles"))
++		_config->_useSubtitles = ConfMan.getBool("subtitles");
++}
++
+ Common::String TinselEngine::getSavegameFilename(int16 saveNum) const {
+ 	return Common::String::format("%s.%03d", getTargetName().c_str(), saveNum);
+ }

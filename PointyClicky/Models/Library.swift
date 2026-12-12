@@ -305,9 +305,10 @@ final class Library {
     /// several, shown with that save's own run time (0, no time on the card, when it has none); no celebration. Each
     /// launch and each book that arrives runs it (rescore), so it changes nothing the second time:
     /// a game already completed only has its first date moved back. The playthrough is finished
-    /// whenever the live journal, the current playthrough's, is past THE END and nothing says so
-    /// yet (a first stamp here, or a reset taken back): as of its latest such save
-    /// (playthroughFinished). After Start again the live journal is a new one, so never then.
+    /// whenever the live journal, the current playthrough's, is at or past THE END (Completion.reached,
+    /// the saves' own rule): as of its newest save at the end too, so an autosave made there later
+    /// is no playthrough going on (playthroughFinished). After Start again, a rewind or the game's
+    /// own restart the live journal is a new or earlier one, so never then.
     private func endingsInHindsight() {
         for (id, list) in Dictionary(grouping: saves.filter { $0.story?.ended == true }, by: \.gameID) {
             guard let game = Catalog.game(id), let first = list.min(by: { $0.date < $1.date }), let latest = list.map(\.date).max() else { continue }
@@ -325,9 +326,17 @@ final class Library {
                 Completion.Store.save(completions)
                 NSLog("completion: %@ completed in hindsight (a save of %@ is past THE END)", game.id, "\(earliest)")
             }
-            if finished[game.id] == nil, Journal.load(game: id).ended == true {
-                finished[game.id] = latest
+            // The current playthrough is the live journal: at or past THE END by the same proof as
+            // a save's (Completion.reached; a journal from before 1.6.2 never kept `ended` itself),
+            // it is finished as of its newest save there too: one whose own journal is past THE END,
+            // or one with no journal of its own (an autosave, told by the live journal).
+            guard let book = HintBook.load(for: id), Completion.reached(Journal.load(game: id), book: book) else { continue }
+            let atEnd = saves(for: game).filter { $0.kind == .auto && Journal.load(game: id, slot: $0.slot) == nil }.map(\.date).max()
+            let at = max(latest, atEnd ?? latest)
+            if finished[game.id] ?? .distantPast < at {
+                finished[game.id] = at
                 persist()
+                NSLog("completion: %@ this playthrough is finished, as of %@", game.id, "\(at)")
             }
         }
     }

@@ -1,0 +1,20 @@
+{
+  "game": "kyra2",
+  "mood": "Kyrandia 2: Zanthia's purple laboratory, her blue gown, a potion's yellow.",
+  "background": "#130715",
+  "panel": "#2B112F",
+  "raised": "#421B48",
+  "edgeLight": "#783583",
+  "edgeDark": "#070308",
+  "text": "#F0DEF2",
+  "textOnAccent": "#0A1829",
+  "muted": "#BB8EC2",
+  "dim": "#7F5086",
+  "accent": "#5AA0F0",
+  "accentDark": "#0F56A6",
+  "info": "#E8D060",
+  "infoDark": "#8F7A15",
+  "good": "#A8DC60",
+  "bad": "#E8505A",
+  "extra": "#E070C8"
+}

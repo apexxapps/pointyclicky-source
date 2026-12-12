@@ -1,0 +1,20 @@
+{
+  "game": "laurabow2",
+  "mood": "Laura Bow 2: a 1920s museum after dark, Egyptian gold, the floor's teal tiles.",
+  "background": "#0A1213",
+  "panel": "#16282A",
+  "raised": "#233D40",
+  "edgeLight": "#437075",
+  "edgeDark": "#030607",
+  "text": "#DEF0F2",
+  "textOnAccent": "#291B0A",
+  "muted": "#8EBDC2",
+  "dim": "#508186",
+  "accent": "#EBA040",
+  "accentDark": "#955A10",
+  "info": "#50C8B8",
+  "infoDark": "#216B61",
+  "good": "#A8D468",
+  "bad": "#E8505A",
+  "extra": "#E890B8"
+}

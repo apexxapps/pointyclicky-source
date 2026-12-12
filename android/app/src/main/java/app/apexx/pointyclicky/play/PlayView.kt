@@ -381,6 +381,9 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         // no twin: `-signoff` (PlayView+Signoff.swift: tools/signoff's iOS rig; the engine's sign-off on Android is android/engine's test screen)
         // no twin: `-signoff-continue`, the same rig's Continue half
         // no twin: `-rewind-fill`, every kept slot filled and the seams rotating (PlayView+Signoff.swift), runs on the simulator only.
+        // no twin: the pinch's reduce-motion dip (PlayView.swift's pinch .ended), big screen only (iPad, the opened Duo): phones have no pinch
+        // no twin: the pinch's buttons following on back to Framed, big screen only
+        // no twin: the pinch hint's timer (teachPinch), big screen only
         // `-rewind-proof`: save before rewind on a real save (PlayView+Signoff.swift's rewindProof).
         if (DevArgs.has("-rewind-proof")) AppWork.launch("dev -rewind-proof") {
             RewindProof.run(game, session, library, engine, booted = { booted }, resumeOK = { resumeOK }) { quit() }

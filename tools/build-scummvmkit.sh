@@ -39,13 +39,16 @@ DEPS_ROOT=${DEPS_ROOT:-$BUILD_ROOT/mi1wma/deps}
 # others (29 Nov 2026): android_host_savefile.patch on android_android.cpp/.h.patch, and
 # log_ceiling.patch on that and on ios7_osys_main.cpp/.h.patch and ios7_osys_video.mm.patch;
 # the alphabet already puts each after what it stands on. scumm_mise_subtitles.patch (6 Dec
-# 2026) is written on top of scumm_se_repeated_speech.patch, so it follows it. A patch in patches/ that is not
-# listed, or listed and missing, stops the build: add a new one where it belongs.
+# 2026) is written on top of scumm_se_repeated_speech.patch, so it follows it; ios7_audio_route.patch
+# (11 Dec 2026) on the ios7_* patches and log_ceiling.patch, so it follows that. The four
+# *_live_subtitles.patch (11 Dec 2026, docs/SUBTITLES.md) each stand alone.
+# A patch in patches/ that is not listed, or listed and missing, stops the build: add a new one where it belongs.
 PATCHES=(
   grim_mouse.patch
   grim_edition.patch
   grim_fixes.patch
   grim_host_save.patch
+  agos_live_subtitles.patch
   agos_saves.patch
   android_ScummVM.java.patch
   android_android.cpp.patch
@@ -74,12 +77,14 @@ PATCHES=(
   ios7_video.h.patch
   ios7_video.mm.patch
   log_ceiling.patch
+  ios7_audio_route.patch
   lure_adlib_volume.patch
   lure_npc_blocked_exit.patch
   module.mk.patch
   mt32_lcd_off.patch
   pt_state.patch
   saveload.cpp.patch
+  sci_live_subtitles.patch
   script.cpp.patch
   scumm.cpp.patch
   scumm.h.patch
@@ -87,10 +92,12 @@ PATCHES=(
   scumm_cursor_empty.patch
   scumm_se_repeated_speech.patch
   scumm_mise_subtitles.patch
+  sky_live_subtitles.patch
   soundse_wma.patch
   stark_fixes.patch
   string.cpp.patch
   tinsel_host_save.patch
+  tinsel_live_subtitles.patch
 )
 
 die() { echo "build-scummvmkit: $*" >&2; exit 1; }

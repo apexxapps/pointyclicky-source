@@ -1,0 +1,20 @@
+{
+  "game": "pq3",
+  "mood": "Police Quest 3: station-house grey, a siren's blue, the badge's gold.",
+  "background": "#0C0E11",
+  "panel": "#1A1F25",
+  "raised": "#2A303A",
+  "edgeLight": "#4E596A",
+  "edgeDark": "#040506",
+  "text": "#DEE6F2",
+  "textOnAccent": "#0A1929",
+  "muted": "#96A5BA",
+  "dim": "#59687D",
+  "accent": "#4CA0FF",
+  "accentDark": "#0055B6",
+  "info": "#E8C050",
+  "infoDark": "#8A6A12",
+  "good": "#8CD46E",
+  "bad": "#E8504A",
+  "extra": "#C878C0"
+}

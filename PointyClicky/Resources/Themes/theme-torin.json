@@ -1,0 +1,20 @@
+{
+  "game": "torin",
+  "mood": "Torin's Passage: Lowerworld's violet dusk, a sunset's orange, the Escarpment's turquoise crystals.",
+  "background": "#120B12",
+  "panel": "#271827",
+  "raised": "#3D273D",
+  "edgeLight": "#6F486F",
+  "edgeDark": "#060406",
+  "text": "#F2DEF2",
+  "textOnAccent": "#29180A",
+  "muted": "#BE92BE",
+  "dim": "#825582",
+  "accent": "#F09850",
+  "accentDark": "#A2510E",
+  "info": "#48D0C0",
+  "infoDark": "#1D6F66",
+  "good": "#B8E060",
+  "bad": "#E8505A",
+  "extra": "#E070C0"
+}

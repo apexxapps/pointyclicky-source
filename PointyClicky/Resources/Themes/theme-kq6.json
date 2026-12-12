@@ -1,0 +1,20 @@
+{
+  "game": "kq6",
+  "mood": "King's Quest VI: the Isle of the Crown's sea and jungle, sunset coral on the sand.",
+  "background": "#081412",
+  "panel": "#142C28",
+  "raised": "#20443E",
+  "edgeLight": "#3D7B71",
+  "edgeDark": "#030706",
+  "text": "#DEF2EF",
+  "textOnAccent": "#29130A",
+  "muted": "#8EC2BA",
+  "dim": "#50867D",
+  "accent": "#EC8458",
+  "accentDark": "#A03C12",
+  "info": "#5CD0D8",
+  "infoDark": "#1E767C",
+  "good": "#A8DC64",
+  "bad": "#E84A5A",
+  "extra": "#D07AC0"
+}

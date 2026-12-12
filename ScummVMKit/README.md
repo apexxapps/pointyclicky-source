@@ -360,6 +360,16 @@ restart, capture or restore under way, and Diermot in the room shown. Its layout
 the room and resources are the singletons the game uses, the first hotspot is the one `getHotspot` finds by its id,
 and all 90 fields are `getField`'s. Android compiles the same file (the engine's CMakeLists.txt).
 
+**Cruise for a Corpse's hint reader** (`bridge/PTCruiseProbe.cpp`, 11 Dec 2026), the same way, from `include/cruise/`
+(copies of the tree the library is built from; no patch touches the engine): no rebuild. The room is SUPER's `salle`
+(the number the game gives each room, as walkthroughs/engine/cruise.py numbers rooms; ScummVM's room adapter
+`pt_room_cruise` still hashes the walk mask for the room map); what Raoul carries, every loaded overlay's object but a
+talk topic whose state is below -1 (buildInventory's list), numbered overlay * 1000 + object by the game's sorted
+overlay list; and the book's stored values (`probe`: "SUPER:10:w" a word of an overlay's own data, "...:b" a byte,
+"S01#5" an object's state), read while that overlay is loaded. The player's turn is the runthrough's (cruise_run.py's
+`control`) less Raoul's walk. Its layout check: SUPER's export table puts `salle` at the offset read, and every
+loaded overlay is one of the game's. Android compiles the same file (the engine's CMakeLists.txt, 12 Dec 2026).
+
 If you re-run the header dependency check after touching the bridge:
 `clang++ -MM PTScummVM.mm` with the flags from `project.yml` (plus `-I<build-dir>
 -I<scummvm-src>`) lists what to copy into `include/`; `--check-headers` keeps the copies current.
@@ -402,6 +412,15 @@ If you re-run the header dependency check after touching the bridge:
   (`shouldInjectMISEAudio()`); every other game, and MI with its original
   audio, is unchanged. `actor.cpp`, `scumm.h`, `sound.cpp/.h`, `soundse.cpp/.h`;
   against the tree as the other patches leave it (after `soundse_wma.patch`).
+- `agos_live_subtitles.patch`, `sci_live_subtitles.patch`, `sky_live_subtitles.patch`,
+  `tinsel_live_subtitles.patch` (11 Dec 2026): a Subtitles change mid-game (the pause
+  menu's tickbox through `pt::engine::setSubtitles`, or ScummVM's own options) takes
+  effect from the next line, where these engines read `subtitles` only at start. Each
+  engine's `syncSoundSettings` now sets it as its own options do: Steel Sky CD's
+  `SF_ALLOW_TEXT`/`SF_ALLOW_SPEECH`, AGOS talkies' `_subtitles` (with init's rules; the T
+  key writes the key back), Tinsel's `_config->_useSubtitles` (a new override), SCI's
+  message type (`syncMessageTypeFromScummVM`, as after a restore; not LSL6 hires). The
+  review and every game's row: docs/SUBTITLES.md.
 - `scumm_mise_subtitles.patch` (6 Dec 2026): Subtitles off works in Monkey
   Island 1 and 2 played with the Special Edition voices. Three causes. MI1's
   boot script sets `VAR_NOSUBTITLES = 0`, which `writeVar()` turns into
@@ -638,6 +657,20 @@ If you re-run the header dependency check after touching the bridge:
   session writes at most 1 MB to `scummvm.log`, then one line saying so, then
   only errors (a runaway wrote 16 MB a second). Written on top of the ios7 and
   android patches of the same files.
+- `ios7_audio_route.patch` (11 Dec 2026): the game's sound follows Bluetooth
+  headphones (a player heard the game on the phone's speaker while everything
+  else went to the headphones). The backend's one AudioQueue was built in the
+  first session's `initBackend()` and ran for the life of the process, through
+  the menus' ambient session, and nothing rebuilt it when the route changed.
+  Now: hosted, `quit()` stops it and each session's `initBackend()` builds a
+  new one (after the host has set and activated its playback session); a new
+  or lost output (`AVAudioSessionRouteChangeNotification`, NewDeviceAvailable /
+  OldDeviceUnavailable) or a media services reset queues
+  `kInputAudioRouteChanged`, and the engine thread rebuilds the queue. Each
+  route change is written to `scummvm.log` ("Audio route: …"). The route part
+  is an upstream candidate (docs/upstream/README.md). The ios7 target now links
+  AVFoundation (configure). Written on top of the ios7 patches and
+  `log_ceiling.patch`.
 - `android_host_savefile.patch` (29 Nov 2026): `android_hostEnsureSavefileManager()`,
   the twin of iOS's: the save manager before the first game session, so a save
   listing then needs no refusal in the JNI shell (which calls it first; its

@@ -1,0 +1,20 @@
+{
+  "game": "ecoquest",
+  "mood": "EcoQuest: under the sea, Eluria's aqua, the warmth of coral.",
+  "background": "#061116",
+  "panel": "#0F2731",
+  "raised": "#193C4A",
+  "edgeLight": "#316D87",
+  "edgeDark": "#020608",
+  "text": "#DEECF2",
+  "textOnAccent": "#0A2729",
+  "muted": "#8EB3C2",
+  "dim": "#507686",
+  "accent": "#38C8D0",
+  "accentDark": "#1C7175",
+  "info": "#F0906A",
+  "infoDark": "#9D3810",
+  "good": "#9CDC6A",
+  "bad": "#E8505A",
+  "extra": "#D070C8"
+}

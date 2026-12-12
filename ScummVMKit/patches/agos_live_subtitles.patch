@@ -1,0 +1,41 @@
+diff --git a/engines/agos/agos.cpp b/engines/agos/agos.cpp
+index 7dda20f..3ea1b5f 100644
+--- a/engines/agos/agos.cpp
++++ b/engines/agos/agos.cpp
+@@ -1282,6 +1282,20 @@ void AGOSEngine::syncSoundSettings() {
+ 	}
+ 	_speech = !ConfMan.getBool("speech_mute");
+ 
++	// Talkies: subtitles follow the ScummVM options mid-game too, with the
++	// rules applied at startup (see init())
++	if (getGameType() != GType_PP && (getFeatures() & GF_TALKIE)) {
++		_subtitles = ConfMan.getBool("subtitles");
++
++		// English and German versions of Simon 1 don't have full subtitles
++		if (getGameType() == GType_SIMON1 && (_language == Common::EN_ANY || _language == Common::DE_DEU))
++			_subtitles = false;
++
++		// Default to speech only, if both speech and subtitles disabled
++		if (!_speech && !_subtitles)
++			_speech = true;
++	}
++
+ 	if (_midiEnabled)
+ 		_midi->syncSoundSettings();
+ }
+diff --git a/engines/agos/input.cpp b/engines/agos/input.cpp
+index 61b017f..d4f48fc 100644
+--- a/engines/agos/input.cpp
++++ b/engines/agos/input.cpp
+@@ -685,8 +685,10 @@ bool AGOSEngine::processSpecialKeys() {
+ 	case kActionToggleSubtitle:
+ 		if (getGameType() == GType_FF || (getGameType() == GType_SIMON2 && (getFeatures() & GF_TALKIE)) ||
+ 			((getFeatures() & GF_TALKIE) && _language != Common::EN_ANY && _language != Common::DE_DEU)) {
+-			if (_speech)
++			if (_speech) {
+ 				_subtitles = !_subtitles;
++				ConfMan.setBool("subtitles", _subtitles);
++			}
+ 		}
+ 		break;
+ 	case kActionToggleSpeech:

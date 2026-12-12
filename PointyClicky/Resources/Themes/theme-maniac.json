@@ -1,0 +1,20 @@
+{
+  "game": "maniac",
+  "mood": "Maniac Mansion: a B-movie night, the meteor's moonlit teal, the logo's yellow.",
+  "background": "#0A0D12",
+  "panel": "#171E29",
+  "raised": "#242F3F",
+  "edgeLight": "#445873",
+  "edgeDark": "#040507",
+  "text": "#DEE6F2",
+  "textOnAccent": "#29250A",
+  "muted": "#8FA4C1",
+  "dim": "#516785",
+  "accent": "#F0D630",
+  "accentDark": "#94810B",
+  "info": "#5CC8D8",
+  "infoDark": "#1E707C",
+  "good": "#7CD86E",
+  "bad": "#E8504A",
+  "extra": "#C07AE8"
+}

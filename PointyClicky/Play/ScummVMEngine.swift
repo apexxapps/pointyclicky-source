@@ -157,6 +157,8 @@ final class ScummVMEngine: GameEngine {
                 UserDefaults.standard.set(arg == "1", forKey: SubtitlesSetting.key)
                 setSubtitles(arg == "1")
                 NSLog("mouse-steps: subtitles %@", arg)
+            case "mixer":   // which kinds of sound are playing now (a spoken line: speech=1)
+                NSLog("mouse-steps: mixer %@ %@", arg, vm.mixerStatus)
             case "shot":
                 if let img = await screenshot(), let png = img.pngData() {
                     try? png.write(to: Paths.documents.appendingPathComponent(String(format: "mouse-%02d-%@.png", n, arg)))

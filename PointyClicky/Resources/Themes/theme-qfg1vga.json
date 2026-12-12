@@ -1,0 +1,20 @@
+{
+  "game": "qfg1vga",
+  "mood": "Quest for Glory I: Spielburg's pine-dark valley, the character sheet's straw-gold parchment.",
+  "background": "#0D120B",
+  "panel": "#1F2718",
+  "raised": "#303D27",
+  "edgeLight": "#596F48",
+  "edgeDark": "#050604",
+  "text": "#E6F2DE",
+  "textOnAccent": "#29200A",
+  "muted": "#A5BE92",
+  "dim": "#678255",
+  "accent": "#F2C14E",
+  "accentDark": "#A4770C",
+  "info": "#E8D49A",
+  "infoDark": "#9D7E24",
+  "good": "#B8DC60",
+  "bad": "#E84A5A",
+  "extra": "#D07AB8"
+}

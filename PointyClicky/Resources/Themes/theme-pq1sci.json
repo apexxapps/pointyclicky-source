@@ -1,0 +1,20 @@
+{
+  "game": "pq1sci",
+  "mood": "Police Quest 1: Lytton's midnight blue, the badge's gold.",
+  "background": "#070B15",
+  "panel": "#111A2F",
+  "raised": "#1B2948",
+  "edgeLight": "#354C83",
+  "edgeDark": "#030408",
+  "text": "#DEE4F2",
+  "textOnAccent": "#29210A",
+  "muted": "#8E9EC2",
+  "dim": "#506086",
+  "accent": "#F0C850",
+  "accentDark": "#A27D0E",
+  "info": "#78B8F8",
+  "infoDark": "#095CAF",
+  "good": "#8CD46E",
+  "bad": "#E8504A",
+  "extra": "#C87AC8"
+}

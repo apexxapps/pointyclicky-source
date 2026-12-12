@@ -1,0 +1,20 @@
+{
+  "game": "tony",
+  "mood": "Tony Tough: a rainy-night blue study, Tony's mustard mac, Pantagruel's purple.",
+  "background": "#0B0C12",
+  "panel": "#181C27",
+  "raised": "#272C3D",
+  "edgeLight": "#48526F",
+  "edgeDark": "#040406",
+  "text": "#DEE3F2",
+  "textOnAccent": "#29210A",
+  "muted": "#929DBE",
+  "dim": "#556082",
+  "accent": "#E8B828",
+  "accentDark": "#87690E",
+  "info": "#A8C8F0",
+  "infoDark": "#1E5EAE",
+  "good": "#8CD46E",
+  "bad": "#E85A4A",
+  "extra": "#C080E8"
+}

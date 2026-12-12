@@ -1,0 +1,20 @@
+{
+  "game": "lsl7",
+  "mood": "Larry 7: a love boat's raspberry cabins, the ocean's blue, a lifebelt's yellow.",
+  "background": "#14080E",
+  "panel": "#2E1220",
+  "raised": "#461E32",
+  "edgeLight": "#7F395C",
+  "edgeDark": "#070305",
+  "text": "#F2DEE8",
+  "textOnAccent": "#0A1A29",
+  "muted": "#C28EA8",
+  "dim": "#86506B",
+  "accent": "#4CA0F0",
+  "accentDark": "#0D59A0",
+  "info": "#E8D050",
+  "infoDark": "#8A7712",
+  "good": "#9CD86A",
+  "bad": "#F05A48",
+  "extra": "#E070C0"
+}

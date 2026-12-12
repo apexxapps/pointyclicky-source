@@ -173,6 +173,7 @@ protected:
 public:
 	TinselEngine(OSystem *syst, const TinselGameDescription *gameDesc);
 	~TinselEngine() override;
+	void syncSoundSettings() override;
 	int getGameId() {
 		return _gameId;
 	}

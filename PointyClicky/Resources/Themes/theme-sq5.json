@@ -1,0 +1,20 @@
+{
+  "game": "sq5",
+  "mood": "Space Quest V: starfield indigo, the Eureka's scrubber teal, its tan corridors.",
+  "background": "#090913",
+  "panel": "#16152A",
+  "raised": "#232241",
+  "edgeLight": "#424077",
+  "edgeDark": "#030307",
+  "text": "#DEDEF2",
+  "textOnAccent": "#0A2923",
+  "muted": "#908EC2",
+  "dim": "#525086",
+  "accent": "#5CE0C8",
+  "accentDark": "#1C927D",
+  "info": "#F0A858",
+  "infoDark": "#96560E",
+  "good": "#8CDC6E",
+  "bad": "#E84A4A",
+  "extra": "#E070E0"
+}

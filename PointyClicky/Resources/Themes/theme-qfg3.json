@@ -1,0 +1,20 @@
+{
+  "game": "qfg3",
+  "mood": "Quest for Glory III: Tarna's sunbaked clay, savanna gold, the magic's blue.",
+  "background": "#140C08",
+  "panel": "#2E1A12",
+  "raised": "#462A1E",
+  "edgeLight": "#7F4E39",
+  "edgeDark": "#070403",
+  "text": "#F2E4DE",
+  "textOnAccent": "#291C0A",
+  "muted": "#C29E8E",
+  "dim": "#866050",
+  "accent": "#E8A23A",
+  "accentDark": "#8F5C11",
+  "info": "#5CA8E8",
+  "infoDark": "#14568E",
+  "good": "#A8D860",
+  "bad": "#E84A5A",
+  "extra": "#D07AC0"
+}

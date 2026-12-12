@@ -13,6 +13,9 @@ import CoreImage
 /// NudgeAI beside the running game (PlayStage, FramedPlayChrome; docs/ipad/PLAN.md, step 8);
 /// upright, the game has the upper half and the Adventure Deck the lower (a clear band between),
 /// the deck the trackpad, NudgeAI, the Type keyboard or the actions (DeckChrome).
+/// Where the game shows smaller than it could (PixelScale.canImmerse: an iPad or the opened Duo on
+/// its side, the closed Duo's cover) a pinch moves between Framed and Immersive, the game alone at
+/// its biggest crisp size (PlayPinch; `pinched`).
 /// Saving (decided 8 Nov 2026, see SaveFiles): Quicksave and Quickload in the
 /// tray; Save this moment and Rewind in the pause menu; autosaves behind the
 /// scenes on entering a new room, on quitting and on leaving the app.
@@ -51,6 +54,21 @@ struct PlayView: View {
     @State private var guideResumes = false
     @AppStorage(ControlsGuide.buttonKey) private var controlsButton = true
     @AppStorage(BackdropSetting.key) private var glow = BackdropSetting.steps
+    /// Where the pinch exists: the player's last layout, Framed or Immersive (PlayPinch), and the pinch's
+    /// way between them: nil at rest, 0 (Framed) to 1 (Immersive) while a pinch or its snap runs.
+    @AppStorage(PlayPinch.immersiveKey) private var immersive = false
+    @AppStorage(PlayPinch.learntKey) private var pinchLearnt = false
+    @State private var morph: CGFloat?
+    @State private var pinchFrom: CGFloat = 0
+    /// Each pinch's number: a snap still landing from the last one never lands over this one.
+    @State private var pinchRun = 0
+    /// Reduce Motion: the dip to black between the layouts.
+    @State private var dip = false
+    /// The buttons coming back to Framed after the game has settled (PlayPinch.Buttons), 0 to 1;
+    /// nil while they go with the picture (out to Immersive, and at rest).
+    @State private var followOn: CGFloat?
+    /// The pinch's hint is showing in the band under the game (`teachPinch`).
+    @State private var pinchHint = false
     @State private var stuckFor = 0             // seconds of play with no new room or step
     @State private var progressMark = ""        // what "progress" looked like at the last reading
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -107,19 +125,25 @@ struct PlayView: View {
 
     var body: some View {
         // Where the game goes: filling the height (a phone), or framed (a big screen on its side, PlayStage).
-        PlayStageReader(native: engine.nativeSize, assisted: showHints && hints != nil, bigScreen: { companion = $0 }) { stage in
+        PlayStageReader(native: engine.nativeSize, assisted: showHints && hints != nil, immersive: immersive, bigScreen: { companion = $0 }) { stage in
             let scale = stage.scale
+            // Framed to Immersive (PlayPinch): the picture drawn at the layout at rest, scaled live
+            // with the pinch round the screen's centre, and exactly 1 again once it lands.
+            let m = stage.zooms == nil ? 0 : morph ?? (immersive ? 1 : 0)
+            let shown = stage.zooms.map { PlayPinch.scale($0, morph: m) } ?? scale
             // Everything drawn over the game is at the app's pixel (set by the
             // play host's .pixelGrid()), which is the VGA game's own; a 640×480
             // title's picture is finer than its chrome.
             ZStack {
                 AmbientBackdrop(image: ambient, tint: theme.amber)
+                if stage.zooms != nil { PlayVeil(amount: PlayPinch.veil(m)) }
                 ZStack(alignment: .topLeading) {
                     surface(scale: scale)
                     CRTOverlay(lineHeight: scale)
                 }
                 .frame(width: stage.picture.width, height: stage.picture.height)
                 .pixelGlow()
+                .scaleEffect(shown / scale)
                 .position(x: stage.picture.midX, y: stage.picture.midY)
                 .allowsHitTesting(false)
                 // The trackpad is the whole screen, glow and all, not only the picture
@@ -128,13 +152,17 @@ struct PlayView: View {
                 // Upright over the Adventure Deck it is the deck's surface alone (                // 11 Dec 2026): the game's half takes no touch, so a line is skipped by the pad's tap.
                 let pad = stage.deck ? stage.deckArea : CGRect(origin: .zero, size: stage.window)
                 TouchLayer(engine: engine, scale: TouchLayer.speed(picture: scale, native: engine.nativeSize, bigScreen: stage.bigScreen),
-                           onTouch: touched, contact: stage.deck ? { deckFeel.take($0) } : { _ in }, twoClicks: stage.deck)
+                           onTouch: touched, contact: stage.deck ? { deckFeel.take($0) } : { _ in }, twoClicks: stage.deck,
+                           pinch: stage.zooms.map { z in { pinched($0, z) } })
                     .frame(width: pad.width, height: pad.height)
                     .position(x: pad.midX, y: pad.midY)
                     // No pointer, no click while the type box is open, nor, upright, while a dialog is up over the game.
                     .allowsHitTesting(typist == nil && !(stage.deck && dialogUp))
-                if stage.deck { deckChrome(stage) } else if stage.framed { framedChrome(stage) } else { hud(gutter: stage.gutter, top: stage.picture.minY) }
-                if let notice {
+                if stage.deck { deckChrome(stage) } else if stage.framed { framedChrome(stage, buttons: buttons(m)) } else { hud(stage, buttons: buttons(m)) }
+                if pinchHint, stage.zooms != nil, m == 0, morph == nil, dialog == nil, typist == nil {
+                    PinchHint(stage: stage).transition(.opacity)
+                }
+                if let notice, m < 1 {
                     PixelVStack {
                         PixelToast(message: notice.text, icon: notice.icon, color: notice.good ? theme.amber : theme.red)
                             .pad(.top, Space.panel)
@@ -146,6 +174,7 @@ struct PlayView: View {
                 if let typist, !stage.deck {
                     Overlay { TypeBox(title: "Type into the game", field: typist.field, busy: typist.sending, press: typist.press) }
                 }
+                if dip { PlayVeil(amount: 1).transition(.opacity) }
                 if !booted { BootScreen(game: game) { cardDone = true; booted = cardDone && engineUp && !continuing } }
                 // On a big screen NudgeAI sits beside the running game: Menu still pauses with it open.
                 // One dialog at a time (`dialog`): what's up decides, never two stacked.
@@ -177,6 +206,7 @@ struct PlayView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(stage.framed ? .easeOut(duration: 0.25) : nil, value: stage.assisted)
+            .onChange(of: booted && stage.zooms != nil, initial: true) { _, framed in teachPinch(framed) }
         }
         .background(theme.ink)
         .environment(\.theme, theme)
@@ -194,6 +224,7 @@ struct PlayView: View {
         // replace the save you came to load); leaving the app saves first.
         .sensoryFeedback(.impact(flexibility: .soft), trigger: session.paused)
         .sensoryFeedback(trigger: outcome) { _, o in o.ok ? .success : .error }
+        .sensoryFeedback(.impact(weight: .light), trigger: immersive)
         // Rewind's Close goes back to the pause menu, the game still paused (rewindToMenu).
         .onChange(of: rewinding) { _, r in
             if r { session.pause() } else if rewindToMenu { rewindToMenu = false } else { session.resume() }
@@ -208,6 +239,8 @@ struct PlayView: View {
         // The own-menu rule changes on a game's first run, once its engine has said whether it
         // saves during play (library.remember): the game's own buttons follow it from then.
         .onChange(of: library.savesInOwnMenu(game)) { _, _ in answerGameAsked() }
+        // The pinch's hint goes at once when a dialog or the type box opens over the game.
+        .onChange(of: dialogUp || typist != nil) { _, up in if up { pinchHint = false } }
         .onChange(of: showHints) { _, h in
             guard h else { return }
             // The phone's hint sheet covers the game, so the game waits; on a big screen it runs on beside it.
@@ -450,15 +483,24 @@ struct PlayView: View {
     /// game, not hugging the screen edges. `gutter` is that space's width; `top`, the
     /// picture's distance from the top (a picture stepped down beside its buttons: they
     /// stand level with it).
-    private func hud(gutter: CGFloat, top: CGFloat) -> some View {
-        let tint = theme.amber, b = playButtons()
+    /// Where the pinch exists (the closed Duo's cover) the corners slide out and in with it as the
+    /// border's buttons do (PlayPinch), in the same order: Menu, Actions, Controls, Hint.
+    /// Always there (off their edges in Immersive), so coming back they slide in, never appear.
+    private func hud(_ stage: PlayStage, buttons: PlayPinch.Buttons) -> some View {
+        corners(stage, buttons: buttons).allowsHitTesting(buttons.shown >= 1)
+    }
+
+    private func corners(_ stage: PlayStage, buttons: PlayPinch.Buttons) -> some View {
+        let tint = theme.amber, b = playButtons(), gutter = stage.gutter, top = stage.chromePicture.minY
         return PixelVStack {
             PixelHStack(alignment: .top) {
                 HUDButton(b.menu, tint: tint)
                     .gutterInset(.leading, gutter)
+                    .pinchSlide(buttons, order: 0, edge: -1, window: stage.window, fades: reduceMotion)
                 Spacer()
                 actionsTray(b, tint: tint)
                     .gutterInset(.trailing, gutter)
+                    .pinchSlide(buttons, order: 1, edge: 1, window: stage.window, fades: reduceMotion)
             }
             Spacer()
             PixelHStack {
@@ -466,6 +508,7 @@ struct PlayView: View {
                 if let controls = b.controls {
                     HUDButton(controls, tint: tint)
                         .gutterInset(.leading, gutter)
+                        .pinchSlide(buttons, order: 2, edge: -1, window: stage.window, fades: reduceMotion)
                 }
                 Spacer()
                 // Hints get their own corner: it's where PointyClicky+ is offered (7 Nov 2026).
@@ -476,6 +519,7 @@ struct PlayView: View {
                         HUDButton(hint, tint: tint, active: lit)
                     } animation: { _ in .linear(duration: 0.8) }
                         .gutterInset(.trailing, gutter)
+                        .pinchSlide(buttons, order: 3, edge: 1, window: stage.window, fades: reduceMotion)
                 }
             }
         }
@@ -488,11 +532,11 @@ struct PlayView: View {
     /// Framed (a big screen on its side, docs/ipad/PLAN.md step 8): the same buttons as the
     /// corners', doing the same things, in the border round the game (FramedPlayChrome); with
     /// NudgeAI open, its panel beside the game, which runs on.
-    private func framedChrome(_ stage: PlayStage) -> some View {
+    private func framedChrome(_ stage: PlayStage, buttons: PlayPinch.Buttons) -> some View {
         let b = playButtons()
         return FramedPlayChrome(
             stage: stage, menu: b.menu, controls: b.controls, type: b.type, actions: b.actions, hint: b.hint,
-            tray: b.tray, trayOpen: showActions
+            tray: b.tray, trayOpen: showActions, buttons: buttons, fades: reduceMotion
         ) {
             if let hints {
                 HintSheet(matcher: hints, nudgeAI: session.nudgeAI, game: game, beside: true) { closeHints() }
@@ -773,6 +817,85 @@ struct PlayView: View {
     private var currentLocation: String {
         guard !library.savesInOwnMenu(game), let s = library.latestSave(for: game) else { return "In progress" }
         return "\(SaveFiles.label(s.kind)) · \(Format.date(s.date))"
+    }
+
+    /// A pinch where there are two layouts (TouchLayer.pinch; PlayPinch): the picture follows the fingers, the
+    /// buttons and the glow with it, and as they lift it springs to the nearer layout (or the one
+    /// it was flicked to) and lands crisp. Reduce Motion: nothing moves with the fingers; a pinch
+    /// out or in dips to black and comes up in the other layout.
+    private func pinched(_ pinch: TouchLayer.Pinch, _ zooms: PlayPinch.Zooms) {
+        switch pinch {
+        case .began:
+            pinchRun += 1
+            showActions = false
+            pinchHint = false
+            pinchFrom = morph ?? (immersive ? 1 : 0)
+            // From Immersive the buttons stay out until the game is back and settled; from Framed
+            // (or a follow-on still running) they go with the picture.
+            followOn = immersive && morph == nil ? 0 : nil
+        case .changed(let ratio):
+            guard !reduceMotion else { return }
+            morph = PlayPinch.morph(from: pinchFrom, ratio: ratio, zooms)
+            #if DEBUG
+            NSLog("pinch: ratio %.3f progress %.3f", ratio, morph ?? 0)
+            #endif
+        case .ended(let ratio, let velocity):
+            let run = pinchRun
+            if reduceMotion {
+                followOn = nil                                  // the dip is the whole change
+                let to = ratio > 1
+                guard to != immersive else { return }
+                Task {
+                    withAnimation(.easeIn(duration: Wide.pinchDip)) { dip = true }
+                    try? await Task.sleep(for: .seconds(Wide.pinchDip))
+                    immersive = to; morph = nil; pinchLearnt = true
+                    withAnimation(.easeOut(duration: Wide.pinchDip)) { dip = false }
+                }
+                return
+            }
+            let to = PlayPinch.lands(from: pinchFrom >= 0.5, morph: morph ?? pinchFrom, velocity: velocity)
+            #if DEBUG
+            NSLog("pinch: released ratio %.3f progress %.3f velocity %.2f/s -> %@", ratio, morph ?? pinchFrom, velocity, to ? "Immersive" : "Framed")
+            #endif
+            withAnimation(.spring(duration: Wide.pinchSnap, bounce: Wide.pinchBounce), completionCriteria: .removed) {
+                morph = to ? 1 : 0
+            } completion: {
+                guard run == pinchRun else { return }
+                if to != immersive { pinchLearnt = true }      // a pinch that worked: the hint is done
+                immersive = to; morph = nil
+                if to { followOn = nil }
+            }
+            // Back to Framed: the buttons set off while the game is still landing, so they arrive
+            // as it does (11 Dec 2026: the wait for a full settle felt slow).
+            guard !to, followOn != nil else { return }
+            Task {
+                try? await Task.sleep(for: .seconds(Wide.pinchSnap * Wide.pinchFollowAt))
+                guard run == pinchRun, followOn != nil else { return }
+                withAnimation(.linear(duration: Wide.pinchFollow)) { followOn = 1 } completion: {
+                    if run == pinchRun { followOn = nil }
+                }
+            }
+        }
+    }
+
+    /// The buttons at `morph`: with the picture, or following on once it has settled (`followOn`).
+    private func buttons(_ morph: CGFloat) -> PlayPinch.Buttons {
+        if let followOn { return PlayPinch.Buttons(shown: followOn, staggered: true) }
+        return PlayPinch.Buttons(shown: PlayPinch.presence(morph))
+    }
+
+    /// Each time a game starts Framed where play can pinch (PixelScale.canImmerse), until the
+    /// player's first pinch that works: the hint in the band under the game (PinchHint), a beat
+    /// after the game is on screen, for `Wide.pinchHintStays`.
+    private func teachPinch(_ framed: Bool) {
+        guard framed, !pinchLearnt, !immersive else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(Wide.pinchHintAfter))
+            guard !pinchLearnt, !immersive else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: Wide.pinchHintFade)) { pinchHint = true }
+            try? await Task.sleep(for: .seconds(Wide.pinchHintStays))
+            withAnimation(reduceMotion ? nil : .easeIn(duration: Wide.pinchHintFade)) { pinchHint = false }
+        }
     }
 
     /// A word over the game, with the matching haptic: the player should never

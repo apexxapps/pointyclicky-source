@@ -8,6 +8,10 @@ import SwiftUI
 // crisp size down on the left, Menu, Controls, Type and Actions in a row under it, NudgeAI's
 // panel beside it. Everything else (what each button does, the trackpad, the hints) is the
 // iPhone's PlayView, which asks PlayStage where things go.
+// Pinch to immersive (11 Dec 2026): wherever play shows the game smaller than it could be
+// (PixelScale.canImmerse: framed with NudgeAI shut, the closed Duo's cover) there are two layouts,
+// Framed (as it is) and Immersive (the game at the biggest crisp size that fits, nothing else on
+// screen), and a pinch on the play surface is the only way between them (PlayPinch, TouchLayer.pinch).
 
 /// Where play's pieces go in a window: the picture's scale and frame, and whether this is the
 /// framed play (an iPad on its side) or the phone's (the game filling the height, PixelScale.fill).
@@ -31,8 +35,16 @@ struct PlayStage {
     var panel: CGRect = .zero
     /// Assisted: the row of buttons under the game.
     var row: CGRect = .zero
+    /// Where the pinch exists (PixelScale.canImmerse; framed with NudgeAI shut, or the phone's
+    /// play on a squarer screen): the two zooms it moves between (PlayPinch). `scale` and `picture`
+    /// are the layout at rest; `framedPicture` is where the game sits Framed, which the buttons go
+    /// by in either (`chromePicture`).
+    var zooms: PlayPinch.Zooms? = nil
+    var framedPicture: CGRect = .zero
+    /// Where the buttons go by: the Framed picture, whichever layout is at rest.
+    var chromePicture: CGRect { zooms == nil ? picture : framedPicture }
     /// The space either side of the picture (the phone's corner buttons sit centred in it).
-    var gutter: CGFloat { (window.width - picture.width) / 2 }
+    var gutter: CGFloat { (window.width - chromePicture.width) / 2 }
     /// A big screen's play, framed or over the deck: NudgeAI is a companion beside the running
     /// game (it never pauses it), and the trackpad has the phone's speed (TouchLayer.speed).
     var bigScreen: Bool { framed || deck }
@@ -48,6 +60,8 @@ struct PlayStageReader<Content: View>: View {
     let native: CGSize
     /// NudgeAI is open: beside the game when framed.
     let assisted: Bool
+    /// Where the pinch exists (PixelScale.canImmerse), Immersive at rest (PlayPinch).
+    var immersive = false
     /// Told whether play is a big screen's (PlayStage.bigScreen), as it starts and whenever that
     /// changes (turning the iPad).
     var bigScreen: (Bool) -> Void = { _ in }
@@ -72,11 +86,23 @@ struct PlayStageReader<Content: View>: View {
             // for the corner buttons (PixelScale.besideButtons).
             let s = PixelScale.besideButtons(PixelScale.fill(native: native, in: window), native: native, in: window,
                                              room: px * (Space.hudButton + 2 * Space.tight), displayScale: displayScale)
-            return PlayStage(window: window, scale: s, picture: centred(sized(s)), framed: false, assisted: false)
+            guard PixelScale.canImmerse(s, native: native, in: window, displayScale: displayScale) else {
+                return PlayStage(window: window, scale: s, picture: centred(sized(s)), framed: false, assisted: false)
+            }
+            let full = PixelScale.immersive(native: native, in: window, displayScale: displayScale), rest = immersive ? full : s
+            return PlayStage(window: window, scale: rest, picture: centred(sized(rest)), framed: false, assisted: false,
+                             zooms: PlayPinch.Zooms(framed: s, immersive: full), framedPicture: centred(sized(s)))
         }
         let s = PixelScale.framed(native: native, in: window, displayScale: displayScale, stepsDown: assisted ? 1 : 0)
         let size = sized(s)
-        guard assisted else { return PlayStage(window: window, scale: s, picture: centred(size), framed: true, assisted: false) }
+        guard assisted else {
+            guard PixelScale.canImmerse(s, native: native, in: window, displayScale: displayScale) else {
+                return PlayStage(window: window, scale: s, picture: centred(size), framed: true, assisted: false)
+            }
+            let full = PixelScale.immersive(native: native, in: window, displayScale: displayScale), rest = immersive ? full : s
+            return PlayStage(window: window, scale: rest, picture: centred(sized(rest)), framed: true, assisted: false,
+                             zooms: PlayPinch.Zooms(framed: s, immersive: full), framedPicture: centred(size))
+        }
         let margin = px * Wide.playMargin
         let rowHeight = px * Wide.playButton
         let block = size.height + px * Wide.playRowGap + rowHeight
@@ -163,6 +189,10 @@ struct FramedPlayChrome<Panel: View>: View {
     /// button: the tray's last immersive, in the row assisted.
     let tray: [PlayButton]
     let trayOpen: Bool
+    /// The buttons' way in or out (PlayPinch.Buttons): they slide from their own edges, or fade
+    /// (Reduce Motion: `fades`).
+    var buttons = PlayPinch.Buttons()
+    var fades = false
     @ViewBuilder let panel: Panel
 
     var body: some View {
@@ -180,24 +210,151 @@ struct FramedPlayChrome<Panel: View>: View {
                     .offset(x: stage.panel.minX, y: stage.panel.minY)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
-                column(top: [menu], bottom: controls)
-                    .frame(width: p.minX, height: p.height)
-                    .offset(x: 0, y: p.minY)
-                column(top: [actions] + (trayOpen ? tray + [type] : []), bottom: hint)
-                    .frame(width: stage.window.width - p.maxX, height: p.height)
-                    .offset(x: p.maxX, y: p.minY)
+                // Always there, at rest off their edges in Immersive: coming back they slide in,
+                // never appear or fade (11 Dec 2026).
+                let f = stage.chromePicture
+                column(top: [menu], bottom: controls, edge: -1, order: (0, 2), width: f.minX)
+                    .frame(width: f.minX, height: f.height)
+                    .offset(x: 0, y: f.minY)
+                column(top: [actions] + (trayOpen ? tray + [type] : []), bottom: hint, edge: 1, order: (1, 3), width: stage.window.width - f.maxX)
+                    .frame(width: stage.window.width - f.maxX, height: f.height)
+                    .offset(x: f.maxX, y: f.minY)
             }
         }
         .frame(width: stage.window.width, height: stage.window.height, alignment: .topLeading)
         .animation(.easeOut(duration: 0.18), value: trayOpen)
+        .allowsHitTesting(buttons.shown >= 1)
+        .accessibilityHidden(buttons.shown < 1)
     }
 
     /// One side's buttons: from the picture's top down, and one standing on its bottom edge.
-    private func column(top: [PlayButton], bottom: PlayButton?) -> some View {
+    /// `edge`: the side they slide out to (-1 left, 1 right); `order`: the top's and the
+    /// bottom's place in the stagger.
+    private func column(top: [PlayButton], bottom: PlayButton?, edge: CGFloat, order: (Int, Int), width: CGFloat) -> some View {
         PixelVStack(spacing: Space.row) {
             ForEach(top) { PlayKey(button: $0).transition(.move(edge: .top).combined(with: .opacity)) }
+                .modifier(slide(edge: edge, order: order.0, width: width))
             Spacer(minLength: 0)
-            if let bottom { PlayKey(button: bottom) }
+            if let bottom { PlayKey(button: bottom).modifier(slide(edge: edge, order: order.1, width: width)) }
+        }
+    }
+
+    private func slide(edge: CGFloat, order: Int, width: CGFloat) -> PinchSlide {
+        PinchSlide(shown: buttons.at(order), distance: edge * (width + px * Wide.playKey), fades: fades)
+    }
+}
+
+/// A button in the border on its way in or out (PlayPinch): `shown` 1 in place, 0 off its edge.
+struct PinchSlide: ViewModifier {
+    let shown: CGFloat
+    let distance: CGFloat
+    let fades: Bool
+    func body(content: Content) -> some View {
+        content
+            .offset(x: fades ? 0 : distance * (1 - shown))
+            .opacity(fades ? Double(shown) : 1)
+    }
+}
+
+extension View {
+    /// The phone's corner buttons on their way in or out (PlayPinch): the `order`th to move, off
+    /// its `edge` (-1 left, 1 right) by half the window, which takes any corner button clear.
+    func pinchSlide(_ buttons: PlayPinch.Buttons, order: Int, edge: CGFloat, window: CGSize, fades: Bool) -> some View {
+        modifier(PinchSlide(shown: buttons.at(order), distance: edge * window.width / 2, fades: fades))
+    }
+}
+
+/// Where play can pinch (PixelScale.canImmerse), until the player first has: the pinch out icon
+/// and a line, centred in the band under the Framed game (never on the picture or the buttons).
+struct PinchHint: View {
+    @Environment(\.theme) private var theme
+    let stage: PlayStage
+    var body: some View {
+        let p = stage.chromePicture
+        PixelHStack(spacing: Space.gap) {
+            PixelIcon("pinch-out", color: theme.amber)
+            PixelText("Pinch out to fill the screen", face: .small, color: theme.cream)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .position(x: p.midX, y: (p.maxY + stage.window.height) / 2)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Immersive's black: over the scene's glow behind the game, `amount` 0 (the glow as Behind the
+/// game has it) to 1 (black).
+struct PlayVeil: View {
+    @Environment(\.theme) private var theme
+    let amount: CGFloat
+    var body: some View {
+        theme.black.opacity(Double(min(max(amount, 0), 1))).ignoresSafeArea().allowsHitTesting(false)
+    }
+}
+
+/// Pinch to immersive (11 Dec 2026): where PixelScale.canImmerse says so there are two
+/// layouts, Framed and Immersive, and a pinch on the play surface is the only way between them (no button, not even
+/// in the pause menu). `morph` runs 0 (Framed) to 1 (Immersive), a little past either while the
+/// fingers push on; the picture scales live with it round the screen's centre, the buttons slide
+/// and the glow fades with it, and on release it springs to a layout and lands crisp. The tunables
+/// are `Wide.pinch…`.
+enum PlayPinch {
+    struct Zooms { let framed: CGFloat; let immersive: CGFloat }
+    /// UserDefaults: the player's last layout on this device (Framed until they pinch out).
+    static let immersiveKey = "playImmersive"
+    /// UserDefaults: the player has pinched to the other layout once; the hint (PinchHint) is done.
+    static let learntKey = "pinchLanded"
+
+    /// The picture's scale at `morph`.
+    static func scale(_ z: Zooms, morph: CGFloat) -> CGFloat { z.framed + (z.immersive - z.framed) * morph }
+
+    /// Where a pinch that began at `from` has got to, its span now `ratio` of what it was as the
+    /// pinch was recognised: the game's live size is its size then times `ratio`, so it stays
+    /// under the fingers and reaches Immersive only when it really is that big; a little past
+    /// either layout it stiffens.
+    static func morph(from: CGFloat, ratio: CGFloat, _ z: Zooms) -> CGFloat {
+        let reach = z.immersive - z.framed
+        guard reach > 0 else { return from }
+        let m = (scale(z, morph: from) * ratio - z.framed) / reach
+        let k = Wide.pinchStretch
+        if m > 1 { return 1 + k * tanh((m - 1) / k) }
+        if m < 0 { return -k * tanh(-m / k) }
+        return m
+    }
+
+    /// Where it lands as the fingers lift: the other layout once past `Wide.pinchCommit` of the
+    /// way, or on a flick toward it; otherwise back where it began.
+    static func lands(from immersive: Bool, morph: CGFloat, velocity: CGFloat) -> Bool {
+        let toward = immersive ? 1 - morph : morph
+        let flick = immersive ? -velocity : velocity
+        if flick <= -Wide.pinchFlick { return immersive }
+        if toward >= Wide.pinchCommit || (flick >= Wide.pinchFlick && toward >= Wide.pinchFlickLeast) { return !immersive }
+        return immersive
+    }
+
+    /// How framed it is: 1 at Framed, 0 at Immersive.
+    static func presence(_ morph: CGFloat) -> CGFloat { min(max(1 - morph, 0), 1) }
+
+    /// The glow's black over the scene: eased at both ends, so it never starts or stops sharply.
+    static func veil(_ morph: CGFloat) -> CGFloat {
+        let t = min(max(morph, 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+
+    /// The buttons (11 Dec 2026). Out to Immersive they go with the game, tied to the
+    /// fingers: `shown` is how framed the picture is, all four at its pace, gone as it reaches
+    /// full size. Back to Framed they wait until the game has settled, then follow on: `shown`
+    /// runs 0 to 1 over `Wide.pinchFollow`, each a step after the last and eased out.
+    struct Buttons {
+        var shown: CGFloat = 1
+        var staggered = false
+        /// The `order`th button's share of its way in (Menu, Actions, Controls, Hint).
+        func at(_ order: Int) -> CGFloat {
+            guard staggered else { return min(max(shown, 0), 1) }
+            let lead = Wide.pinchStagger * CGFloat(order), span = 1 - Wide.pinchStagger * 3
+            let t = min(max((shown - lead) / span, 0), 1)
+            return 1 - (1 - t) * (1 - t) * (1 - t)
         }
     }
 }

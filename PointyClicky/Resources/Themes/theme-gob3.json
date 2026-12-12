@@ -1,0 +1,20 @@
+{
+  "game": "gob3",
+  "mood": "Goblins Quest 3: a ship's timber cabin, the sky through the porthole, a lantern's yellow.",
+  "background": "#140D08",
+  "panel": "#2E1E12",
+  "raised": "#462E1E",
+  "edgeLight": "#7F5639",
+  "edgeDark": "#070503",
+  "text": "#F2E6DE",
+  "textOnAccent": "#0A1D29",
+  "muted": "#C2A48E",
+  "dim": "#866750",
+  "accent": "#62B8F0",
+  "accentDark": "#106DAA",
+  "info": "#ECC048",
+  "infoDark": "#8C6A0E",
+  "good": "#A8D860",
+  "bad": "#E5483A",
+  "extra": "#D87AC0"
+}

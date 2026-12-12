@@ -1,0 +1,20 @@
+{
+  "game": "gob2",
+  "mood": "Gobliins 2: storybook ochre, the goblins' lilac grey, a yellow straight off the box.",
+  "background": "#110B0D",
+  "panel": "#27191E",
+  "raised": "#3C282E",
+  "edgeLight": "#6D4B56",
+  "edgeDark": "#060405",
+  "text": "#F2DEE5",
+  "textOnAccent": "#29220A",
+  "muted": "#BD94A2",
+  "dim": "#805764",
+  "accent": "#F0D060",
+  "accentDark": "#A98710",
+  "info": "#A8A0E8",
+  "infoDark": "#33269E",
+  "good": "#A0D868",
+  "bad": "#E85A50",
+  "extra": "#E07AB0"
+}

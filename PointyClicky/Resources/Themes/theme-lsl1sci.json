@@ -1,0 +1,20 @@
+{
+  "game": "lsl1sci",
+  "mood": "Larry 1: Lost Wages at night, the Lounge Lizards' neon pink.",
+  "background": "#0E0913",
+  "panel": "#1F152A",
+  "raised": "#312241",
+  "edgeLight": "#5A4077",
+  "edgeDark": "#050307",
+  "text": "#E7DEF2",
+  "textOnAccent": "#290A17",
+  "muted": "#A78EC2",
+  "dim": "#695086",
+  "accent": "#FF5FA0",
+  "accentDark": "#C1004E",
+  "info": "#5CD4F0",
+  "infoDark": "#0E7E98",
+  "good": "#A0E06A",
+  "bad": "#F05848",
+  "extra": "#B080F8"
+}

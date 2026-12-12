@@ -1,0 +1,20 @@
+{
+  "game": "indy3",
+  "mood": "Indiana Jones and the Last Crusade: leather and old blood-red, the logo's yellow, a Venetian sky.",
+  "background": "#140908",
+  "panel": "#2E1612",
+  "raised": "#46231E",
+  "edgeLight": "#7F4239",
+  "edgeDark": "#070303",
+  "text": "#F2E0DE",
+  "textOnAccent": "#29220A",
+  "muted": "#C2958E",
+  "dim": "#865750",
+  "accent": "#F4C41E",
+  "accentDark": "#907107",
+  "info": "#6CB4E8",
+  "infoDark": "#175F93",
+  "good": "#A8D460",
+  "bad": "#E8504A",
+  "extra": "#D07AB8"
+}

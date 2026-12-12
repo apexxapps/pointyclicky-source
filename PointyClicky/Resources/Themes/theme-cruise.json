@@ -1,0 +1,20 @@
+{
+  "game": "cruise",
+  "mood": "Cruise for a Corpse: a 1920s liner's green saloon, brass fittings, the sea through the portholes.",
+  "background": "#0A1310",
+  "panel": "#162A25",
+  "raised": "#234039",
+  "edgeLight": "#437568",
+  "edgeDark": "#030706",
+  "text": "#DEF2ED",
+  "textOnAccent": "#291E0A",
+  "muted": "#8EC2B5",
+  "dim": "#508678",
+  "accent": "#D9A84E",
+  "accentDark": "#86611D",
+  "info": "#6CB0E8",
+  "infoDark": "#175B93",
+  "good": "#A8D468",
+  "bad": "#E05A4A",
+  "extra": "#C87AB0"
+}

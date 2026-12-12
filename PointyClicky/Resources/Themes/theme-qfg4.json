@@ -1,0 +1,20 @@
+{
+  "game": "qfg4",
+  "mood": "Quest for Glory IV: Mordavia's gothic gloom, moonlit silver, a candle's warmth.",
+  "background": "#100B11",
+  "panel": "#231927",
+  "raised": "#37283C",
+  "edgeLight": "#644B6D",
+  "edgeDark": "#060406",
+  "text": "#EDDEF2",
+  "textOnAccent": "#0A1729",
+  "muted": "#B294BD",
+  "dim": "#755780",
+  "accent": "#9CC0F0",
+  "accentDark": "#1D61BD",
+  "info": "#E8C070",
+  "infoDark": "#946B18",
+  "good": "#A0D870",
+  "bad": "#E85A5A",
+  "extra": "#E070C0"
+}

@@ -20,11 +20,16 @@ object SubtitlesSetting {
     /** The engines that take a change mid-game (their syncSoundSettings rereads it,
      *  docs/SUBTITLES.md). Elsewhere Setup's tickbox takes effect at the game's next start, so the
      *  pause menu leaves it out. */
-    val liveEngines = setOf("scumm", "sword1", "sword2", "queen", "kyra", "saga", "tony", "bladerunner", "stark", "dreamweb")
+    val liveEngines = setOf("scumm", "sword1", "sword2", "queen", "kyra", "saga", "tony", "bladerunner", "stark", "dreamweb",
+        "sky", "agos", "tinsel", "sci")   // 1.6.2: ScummVMKit/patches/*_live_subtitles.patch
+    /** Games in those engines where the tickbox does nothing mid-game: Simon 1's English talkie has
+     *  no subtitles, KQ5 CD and GK2 none to switch, and LSL6 hires only shows or hides its text
+     *  window when a save is restored. */
+    val notLive = setOf("simon1", "kq5", "gk2", "lsl6hires")
 
     /** The pause menu's tickbox: a copy with speech (`voice`: the game's own flag or its files,
      *  Installer.Feature.Voice) in an engine that changes at once. */
-    fun inPauseMenu(game: Game, voice: Boolean): Boolean = voice && game.engineID in liveEngines
+    fun inPauseMenu(game: Game, voice: Boolean): Boolean = voice && game.engineID in liveEngines && game.id !in notLive
 }
 
 /** Behind the game (Setup and the pause menu; 6 Dec 2026): how much of the scene's glow

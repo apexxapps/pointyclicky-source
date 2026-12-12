@@ -1,0 +1,20 @@
+{
+  "game": "kyra3",
+  "mood": "Kyrandia 3: Malcolm's misty green woods, the box's sunset orange, a jester's gold.",
+  "background": "#10110B",
+  "panel": "#232719",
+  "raised": "#373C28",
+  "edgeLight": "#646D4B",
+  "edgeDark": "#060604",
+  "text": "#EDF2DE",
+  "textOnAccent": "#29180A",
+  "muted": "#B2BD94",
+  "dim": "#758057",
+  "accent": "#F08A3A",
+  "accentDark": "#98490C",
+  "info": "#E8D080",
+  "infoDark": "#987C1C",
+  "good": "#A8D868",
+  "bad": "#E84A5A",
+  "extra": "#C878C0"
+}

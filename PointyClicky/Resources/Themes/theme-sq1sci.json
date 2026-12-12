@@ -1,0 +1,20 @@
+{
+  "game": "sq1sci",
+  "mood": "Space Quest I: the Arcada's periwinkle corridors, a Red Alert sign, hazard-stripe yellow.",
+  "background": "#080814",
+  "panel": "#12132E",
+  "raised": "#1E1F46",
+  "edgeLight": "#393B7F",
+  "edgeDark": "#030307",
+  "text": "#DEDEF2",
+  "textOnAccent": "#0A0E29",
+  "muted": "#8E90C2",
+  "dim": "#505286",
+  "accent": "#8C9CFF",
+  "accentDark": "#001ED9",
+  "info": "#F0D040",
+  "infoDark": "#8D750B",
+  "good": "#8CDC6E",
+  "bad": "#F04848",
+  "extra": "#E070C8"
+}

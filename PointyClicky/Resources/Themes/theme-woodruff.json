@@ -1,0 +1,20 @@
+{
+  "game": "woodruff",
+  "mood": "Woodruff and the Schnibble: Bouzouk City's violet night, neon cyan, a flame-orange mane.",
+  "background": "#110913",
+  "panel": "#26142B",
+  "raised": "#3A2143",
+  "edgeLight": "#6B3E79",
+  "edgeDark": "#060307",
+  "text": "#EDDEF2",
+  "textOnAccent": "#0A2629",
+  "muted": "#B58EC2",
+  "dim": "#785086",
+  "accent": "#50D8E8",
+  "accentDark": "#148A98",
+  "info": "#F2704A",
+  "infoDark": "#932A0B",
+  "good": "#A8DC60",
+  "bad": "#E84860",
+  "extra": "#E070D0"
+}
