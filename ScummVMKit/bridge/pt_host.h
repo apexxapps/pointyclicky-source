@@ -250,10 +250,20 @@ std::string takeEngineMessage();
 /// supports saves, max slot, supports state; false while no engine object exists.
 bool features(bool &saves, int &maxSlot, bool &state);
 bool supportsSavesNow();
-/// Subtitles on or off while a game runs (Setup's and the pause menu's
+/// Subtitles on or off while a game runs (Setup's and the in-game Settings'
 /// Subtitles; 6 Dec 2026): ScummVM's own setting, then the engine told
-/// at once (syncSoundSettings), so the next line shows it. Speech stays on.
+/// at once (syncSoundSettings), so the next line shows it. Speech stays as the
+/// mixer has it (setVolumes).
 void setSubtitles(bool on);
+/// The sound mixer (the in-game Settings and Setup's While you play; 13 Dec 2026):
+/// music, speech and effects in ScummVM's own 0-256, set in ConfMan and on the mixer, then the
+/// engine told (syncSoundSettings) so its own players follow. Speech at 0 mutes it (speech_mute):
+/// the player's words then show (the app sends Subtitles on with it). The same at a game's start
+/// (the ini's music_volume, speech_volume, sfx_volume). Returns what the engine and its mixer
+/// now hold, for the log.
+std::string setVolumes(int music, int speech, int sfx);
+/// The mixer as ConfMan and the engine's mixer hold it now (engine thread), for the log.
+std::string soundReport();
 std::vector<Save> listRunning(bool &supports);
 /// No session: loads the plugins, asks the game's MetaEngine, tears them down (as scummvm_main does).
 std::vector<Save> listOffline(const std::string &gameId, const std::string &savePath, bool &supports, std::string &log);

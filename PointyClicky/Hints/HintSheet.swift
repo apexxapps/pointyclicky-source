@@ -75,9 +75,9 @@ struct HintSheet: View {
 
     var body: some View {
         Group {
-            if beside { dialog } else { Overlay(dismiss: close) { dialog } }
+            // Beside the game the panel's box does the moving (SidePanelBox); over a phone's game, the sheet fades.
+            if beside { dialog } else { Overlay(dismiss: close) { dialog }.transition(.opacity) }
         }
-        .transition(.opacity)
         .sensoryFeedback(.impact(flexibility: .soft), trigger: said.count) { old, new in new > old }
         .sensoryFeedback(.success, trigger: yours) { _, new in new != nil }
         .onChange(of: matcher.next?.id) { _, _ in
@@ -91,7 +91,7 @@ struct HintSheet: View {
 
     /// The sheet (over the game) or the panel (beside it): the same dialog.
     private var dialog: some View {
-        PixelDialog(title: "Need a hand?", width: beside ? .infinity : Space.wideDialog, note: corner.note, mark: corner.ticket ? AnyView(GoldTicket()) : nil,
+        PixelDialog(title: "Need a hand?", width: beside ? .infinity : Space.wideDialog, kind: .sheet, note: corner.note, mark: corner.ticket ? AnyView(GoldTicket()) : nil,
                     action: !paid && !offer && matcher.offRoute == nil ? (label: PassWords.unlock, run: { Sfx.play(.tap); asked = true }) : nil,
                     // One way out, where the thumb is after reading (tapping outside, or the bulb, also closes):
                     // fixed below, the rungs scroll above it.
@@ -110,7 +110,7 @@ struct HintSheet: View {
                             .transaction { $0.animation = nil }
                         }
                     }),
-                    close: beside ? { if asked { asked = false; open() } else { close() } } : nil, chromeless: chromeless) {
+                    close: beside ? { if asked { asked = false; open() } else { close() } } : nil, fills: beside && !chromeless, chromeless: chromeless) {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Room under the last rung, so its bevel never meets the bottom of the scrolling content

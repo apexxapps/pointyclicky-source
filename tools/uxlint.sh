@@ -23,7 +23,7 @@ for f in ${(f)screens}; do
   grep -nE 'Spacer\(minLength' "$f"                                      | while IFS=: read -r n _; do report "$f:$n" "use PixelSpacer(.space)"; done
   grep -nE 'Rectangle\(\)|Circle\(\)|Capsule\(\)|RoundedRectangle|cornerRadius|\.blur\(|\.shadow\(' "$f" | while IFS=: read -r n _; do report "$f:$n" "shapes are drawn in Design/ and Components/ (PixelRule, NotchedRect)"; done
   grep -nE 'Image\(systemName|\.font\(|Font\.|\bText\("' "$f"            | while IFS=: read -r n _; do report "$f:$n" "type goes through PixelText; icons through PixelIcon"; done
-  grep -nE 'Palette\.|Color\(hex|Color\.(black|white|gray|red|blue|green|yellow|orange)|\.opacity\(' "$f" | while IFS=: read -r n _; do report "$f:$n" "colour comes from theme.; dimming is Overlay or GlassLabel"; done
+  grep -nE 'Palette\.|Color\(hex|Color\.(black|white|gray|red|blue|green|yellow|orange)|\.opacity\(' "$f" | while IFS=: read -r n _; do report "$f:$n" "colour comes from theme.; dimming is Overlay or theme.shroud"; done
 done
 
 # Components draw at the pixel, but every length has a name: a Space token
@@ -54,6 +54,8 @@ for f in $(find PointyClicky -name '*.swift'); do
     grep -nE 'style: \.danger' "$f" | while IFS=: read -r n _; do report "$f:$n" ".danger is only a ConfirmDialog's deed; a door is .destructive"; done ;;
   esac
   [ "$f" = PointyClicky/App/PointyClickyApp.swift ] || grep -nE 'userInterfaceIdiom' "$f" | while IFS=: read -r n _; do report "$f:$n" "ask the window's width (Layout), never the device: one design, arranged per window"; done
+  # Tabs are always PixelTabs; PixelFilter is only for filters (STYLE.md: Tabs).
+  grep -nE 'PixelFilter\(.*(\bTab\.|\bPane\.|\$tab\b|\$pane\b)' "$f" | while IFS=: read -r n _; do report "$f:$n" "tabs are always PixelTabs; PixelFilter is only for filters (STYLE.md: Tabs)"; done
 done
 
 # Art is drawn one UI pixel per image pixel, so every file must be the size

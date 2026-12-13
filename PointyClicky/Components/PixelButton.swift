@@ -120,25 +120,27 @@ struct PixelKey: ButtonStyle {
     var shadow: Color? = nil
 
     func makeBody(configuration: Configuration) -> some View {
-        Key(label: configuration.label, pressed: configuration.isPressed, fill: fill, light: light, dark: dark, shadow: shadow)
+        PixelKeyFace(label: configuration.label, pressed: configuration.isPressed, fill: fill, light: light, dark: dark, shadow: shadow)
+            .keyFeel(configuration.isPressed)
     }
+}
 
-    private struct Key<Label: View>: View {
-        @Environment(\.px) private var px
-        let label: Label
-        let pressed: Bool
-        let fill: Color?, light: Color?, dark: Color?, shadow: Color?
+/// A key's face as PixelKey draws it, for a key whose press is tracked by its owner (PlayKey: the
+/// key and its name one button, only the key going down).
+struct PixelKeyFace<Label: View>: View {
+    @Environment(\.px) private var px
+    let label: Label
+    let pressed: Bool
+    var fill: Color? = nil, light: Color? = nil, dark: Color? = nil, shadow: Color? = nil
 
-        var body: some View {
-            label
-                .if(fill != nil) { $0.pixelPanel(fill: fill, light: light, dark: dark, pressed: pressed) }
-                .offset(y: pressed ? px : 0)
-                .padding(.bottom, px) // room for the shadow
-                .background(alignment: .bottom) {
-                    if let shadow { NotchedRect(notch: px).fill(shadow).padding(.top, px) }
-                }
-                .keyFeel(pressed)
-        }
+    var body: some View {
+        label
+            .if(fill != nil) { $0.pixelPanel(fill: fill, light: light, dark: dark, pressed: pressed) }
+            .offset(y: pressed ? px : 0)
+            .padding(.bottom, px) // room for the shadow
+            .background(alignment: .bottom) {
+                if let shadow { NotchedRect(notch: px).fill(shadow).padding(.top, px) }
+            }
     }
 }
 

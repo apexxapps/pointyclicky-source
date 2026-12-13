@@ -112,17 +112,13 @@ enum Wide {
     static let welcomeScenePhone: CGFloat = 44
     static let welcomeBoxBelowPhone: CGFloat = 40
 
-    // Play on its side (docs/ipad/wireframes, frames 7 and 8; PixelScale.framed, WidePlay).
+    // Play on its side (PixelScale.framed; the rules, PlayRules G1–G10).
     /// the studio's rule (23 Nov 2026): the game about this share of the window's width, at the
     /// nearest crisp size; never wider than `playWidest`, so the buttons keep their border.
     static let playShare: CGFloat = 0.75
     static let playWidest: CGFloat = 0.82
     /// Never taller than this share of the window's height.
     static let playTallest: CGFloat = 0.9
-    /// Assisted: round the game and NudgeAI's panel, and between them.
-    static let playMargin: CGFloat = 8
-    /// Assisted: between the game and its row of buttons.
-    static let playRowGap: CGFloat = 10
     /// A play button's key (its 14-pixel icon and 5 each side), and its label's line under it.
     static let playKey: CGFloat = 24
     static let playLabel: CGFloat = 9
@@ -200,9 +196,11 @@ enum Wide {
     static let deckDots: CGFloat = 7
     /// The deck's keyboard: rows as tall as the deck allows up to this (the TypeBox's are at most 26).
     static let deckKeyTallest: CGFloat = 40
+    /// The deck's Settings (wireframe 31, frame e): a row of steps, its cells stretched like faders.
+    static let deckStep: CGFloat = 16
 
     // The secondary screens (docs/ipad/PLAN.md, step 9b; docs/STYLE.md, "Big screens").
-    /// A dialog that teaches or explains (Controls, the pause menu, Why it's the best) on a big
+    /// A dialog that teaches or explains (Settings, the pause menu, Why it's the best) on a big
     /// screen (`readingSize`): drawn at `PixelScale.reading`, never wider than this (in its own
     /// pixels), with this much room inside.
     static let readingDialog: CGFloat = 260
@@ -229,11 +227,17 @@ extension EnvironmentValues {
     }
     /// The window is a big screen's (PixelScale.isBig), in play as on the shelf.
     @Entry var bigScreen = false
-    /// Inside the Adventure Deck's upper half (PlayView.upstairs): an Overlay's foot is the band
-    /// across the middle, not the screen's edge, so it keeps only a screen step from it.
-    @Entry var upstairs = false
     /// Inside a dialog drawn at the reading size (`readingSize`): its room and width are the big screen's.
     @Entry var readingDialog = false
+    /// The window and its safe area (PixelGrid): where every overlaid box keeps clear of (Overlay).
+    @Entry var screen = ScreenEdges()
+}
+
+/// The window, in points, and its safe area: the Dynamic Island or notch, the home bar, the
+/// rounded corners. Read by Overlay, so a box keeps clear of them even over play, which ignores them.
+struct ScreenEdges: Equatable {
+    var size: CGSize = UIScreen.main.bounds.size
+    var insets = EdgeInsets()
 }
 
 enum PixelScale {
@@ -279,13 +283,12 @@ enum PixelScale {
     /// Play on an iPad on its side (the studio's rule, 23 Nov 2026; docs/ipad/PLAN.md, step 8): the
     /// game about `Wide.playShare` of the window's width at the nearest whole number of screen
     /// pixels a game pixel (an 11-inch: 6, 960 points, 80%), never so wide the border loses its
-    /// buttons nor so tall it meets the edges. `stepsDown`: that many crisp sizes smaller
-    /// (NudgeAI open beside it: one).
-    static func framed(native: CGSize, in size: CGSize, displayScale: CGFloat, stepsDown: Int = 0) -> CGFloat {
+    /// buttons nor so tall it meets the edges (PlayRules G4; with the side panel open, G5 steps it down).
+    static func framed(native: CGSize, in size: CGSize, displayScale: CGFloat) -> CGFloat {
         var k = max((Wide.playShare * size.width * displayScale / native.width).rounded(), 1)
         while k > 1, native.width * k / displayScale > size.width * Wide.playWidest
                 || native.height * k / displayScale > size.height * Wide.playTallest { k -= 1 }
-        return max(k - CGFloat(stepsDown), 1) / displayScale
+        return k / displayScale
     }
 
     /// Immersive play (pinch out; PlayPinch): the game scaled to fit the window exactly, its
@@ -364,12 +367,15 @@ enum Space {
     static let row: CGFloat = 3       // inside a list row, and between rows
     static let gap: CGFloat = 3       // between things on a line: icon to word, button to button
     static let tight: CGFloat = 2     // between the lines of one thing: a title and its caption
-    static let dialog: CGFloat = 180  // a dialog's width, or the screen less its margins if narrower
-    static let dialogMargin: CGFloat = 16 // above and below every overlaid box: the wide margin (Overlay)
-    static let wideDialog: CGFloat = 340 // the in-play dialogs (hints, the pause menu, the controls guide, the Type box): most of a landscape phone, for the big type
+    static let dialog: CGFloat = 180  // a dialog's width, or the room the Overlay leaves if narrower
+    static let dialogMargin: CGFloat = 16 // beyond the safe area above and below every overlaid box, and the least from any side of the screen (Overlay)
+    static let wideDialog: CGFloat = 340 // every dialog in play on a phone, one width (hints, the pause menu, Settings, Rewind, the Type box): most of a landscape phone, for the big type
     static let line: CGFloat = 1      // one pixel: a rule, the inset of a highlight
     static let hud: CGFloat = 14      // the in-play corner buttons' distance from the top and bottom
-    static let hudButton: CGFloat = 22 // a HUDButton's width: the 14-pixel icon and 4 each side
+    static let step: CGFloat = 19     // a step's cell (PixelSteps): with its gap a 22-pixel pitch, 44 points on an iPhone
+    static let settingLabel: CGFloat = 36 // the settings' rows' names (SettingRows), small type: Behind the game on two lines
+    static let settingLabelLarge: CGFloat = 48 // the same in the reading type (Setup's card, the Adventure Deck)
+    static let sheet: CGFloat = 400   // a scrolling sheet's widest (OverlayKind.sheet): the in-game Settings' Sound and Screen side by side, full cells
 }
 
 // MARK: - Palette
@@ -695,12 +701,12 @@ struct PixelIcon: View {
     @Environment(\.theme) private var theme
     let name: String
     var color: Color? = nil
-    var scale: CGFloat = 1
 
-    init(_ name: String, color: Color? = nil, scale: CGFloat = 1) {
+    /// No scale (13 Dec 2026, the one pixel): an icon is always drawn one image pixel to one
+    /// UI pixel. A bigger button gets more room round its icon, never fatter pixels.
+    init(_ name: String, color: Color? = nil) {
         self.name = name
         self.color = color
-        self.scale = scale
     }
 
     var body: some View {
@@ -710,7 +716,7 @@ struct PixelIcon: View {
                 .interpolation(.none)
                 .resizable()
                 .foregroundStyle(color ?? theme.cream)
-                .frame(width: ui.size.width * scale * px, height: ui.size.height * scale * px)
+                .frame(width: ui.size.width * px, height: ui.size.height * px)
         }
     }
 }

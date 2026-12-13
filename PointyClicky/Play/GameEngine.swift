@@ -60,8 +60,11 @@ protocol GameEngine: AnyObject, Observable {
     var canSkip: Bool { get }
     func skip()
     func pause(_ paused: Bool)
-    /// Subtitles on or off from the game's next line (Subtitles, Setup and the pause menu).
+    /// Subtitles on or off from the game's next line (Subtitles, Setup and the in-game Settings).
     func setSubtitles(_ on: Bool)
+    /// The player's mixer (SoundSetting) to the running game at once, and Subtitles with it
+    /// (on while Speech is at Off: SubtitlesSetting.shown).
+    func applySound()
 
     /// The current frame (palette applied), for the ambient backdrop and save thumbnails.
     func screenshot() async -> UIImage?

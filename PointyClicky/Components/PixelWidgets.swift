@@ -335,45 +335,65 @@ struct PixelToast: View {
 
 /// Folder tabs on a rule, like a card index: small caps, the open one a
 /// panel bevelled on top and joined to the page below, the others recessed
-/// behind it. For splitting one pane or one dialog into two or three views;
-/// the tray is the only other tab row.
+/// behind it. Every set of tabs in the app is this (docs/STYLE.md, "Tabs"):
+/// a pane's, a dialog's, the in-game Settings' (Options | Controls) on every
+/// screen. For splitting one pane or one dialog into two or three views; the
+/// tray is the only other tab row.
 struct PixelTabs<T: Hashable>: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     let items: [(T, String)]
     @Binding var selection: T
-    var fill: Color? = nil          // the open tab's colour: the page's panel, or a dialog's raised
+    /// The open tab's colour: the page it opens onto (a pane's or a dialog's panel, the
+    /// Adventure Deck's surface).
+    var fill: Color? = nil
     /// The tab that wears the small gold star after its word (GoldStar):
     /// Library's PERFECTION once earned (13 Nov 2026).
     var star: T? = nil
+    /// The Adventure Deck's: the words in the display capitals, at the deck's own size.
+    var big = false
     @Environment(\.layout) private var layout
 
     /// One tab graphic on every screen (7 Dec 2026: "the tab graphics should be the same
     /// between iPhone and iPad"). The iPad's open tab says its word in amber; whether the
     /// iPhone's does too is a take-back to decide on its own (docs/ipad/PLAN.md, step 12).
-    var body: some View { tabs }
+    /// The tabs never wrap: where the roomy tabs don't fit the width they're given (a big
+    /// screen's side panel at its least, PlayRules.panelLeast), they draw at a phone's room.
+    var body: some View {
+        if layout == .compact {
+            tabs(roomy: false)
+        } else {
+            ViewThatFits(in: .horizontal) { tabs(roomy: true); tabs(roomy: false) }
+        }
+    }
 
-    @ViewBuilder private var tabs: some View {
+    private func tabs(roomy: Bool) -> some View {
         let open = fill ?? theme.panel
-        HStack(alignment: .bottom, spacing: px) {
+        return HStack(alignment: .bottom, spacing: px) {
             ForEach(items, id: \.0) { item in
                 let on = item.0 == selection
                 Button {
                     if !on { Sfx.play(.tap); selection = item.0 }
                 } label: {
                     HStack(spacing: px * Space.tight) {
-                        PixelText(item.1.uppercased(), face: .small, color: on ? (layout == .compact ? theme.cream : theme.amber) : theme.muted)
+                        PixelText(item.1.uppercased(), face: big ? .display : .small,
+                                  color: on ? (layout == .compact ? theme.cream : theme.amber) : theme.muted)
                         if star == item.0 { GoldStar(size: .small) }
                     }
+                        .lineLimit(1)
+                        .fixedSize()
                         // The iPad's tabs roomier than its filters, the word the same size
-                        // (7 Dec 2026: "somewhere between the two").
-                        .padding(.horizontal, px * (layout == .compact ? Space.header : Space.screen))
-                        .padding(.top, px * (layout == .compact ? Space.row : Space.panel))
-                        .padding(.bottom, (on ? px : 0) + px * (layout == .compact ? Space.row : Space.panel))
+                        // (7 Dec 2026: "somewhere between the two"). The display capitals
+                        // leave their font's bottom row empty, so they get that pixel more on top.
+                        .padding(.horizontal, px * (roomy ? Space.screen : Space.header))
+                        .padding(.top, px * ((roomy ? Space.panel : Space.row) + (big ? Space.line : 0)))
+                        .padding(.bottom, (on ? px : 0) + px * (roomy ? Space.panel : Space.row))
                         .background(TabShape(notch: px).fill(on ? open : theme.edgeDark))
                         .overlay(TabShape(notch: px).stroke(on ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
+                        .contentShape(TapArea())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
             Spacer(minLength: 0)
         }
@@ -413,7 +433,8 @@ struct PixelFilter<T: Hashable>: View {
 }
 
 /// One word in a notched box: the filters' (PixelFilter) and the steps' two ends
-/// (PixelSteps). On: raised, with a light edge; off: muted on the dark edge colour.
+/// (PixelSteps). On: raised, with a light edge; off: muted on the dark edge colour;
+/// lit: the accent, as a lit step is (a step's end when it's the chosen level).
 private struct FilterBox: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
@@ -421,47 +442,101 @@ private struct FilterBox: View {
     let on: Bool
     /// The iPad's filters (docs/ipad/wireframes): smaller chips under the tabs, the picked word amber.
     var small = false
+    var lit = false
+    /// The Adventure Deck's steps: roomier, as tall as they're given.
+    var big = false
 
     var body: some View {
-        PixelText(word.uppercased(), face: .small, color: on ? (small ? theme.amber : theme.cream) : theme.muted)
-            .padding(.horizontal, px * (small ? Space.panel : Space.header))
-            .padding(.vertical, px * (small ? Space.tight : Space.row))
-            .background(NotchedRect(notch: px).fill(on ? theme.raised : theme.edgeDark))
-            .overlay(NotchedRect(notch: px).stroke(on ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
+        let word = PixelText(word.uppercased(), face: .small,
+                             color: lit ? theme.ink : on ? (small ? theme.amber : theme.cream) : theme.muted)
+        let fill = lit ? theme.amber : on ? theme.raised : theme.edgeDark
+        let edge = lit || on ? theme.edgeLight : theme.raised
+        let vertical = big || small ? Space.tight : Space.row
+        word
+            .padding(.horizontal, px * (big ? Space.panel : small ? Space.panel : Space.header))
+            .padding(.vertical, px * vertical)
+            .frame(maxWidth: big ? .infinity : nil, maxHeight: big ? .infinity : nil)
+            .background(NotchedRect(notch: px).fill(fill))
+            .overlay(NotchedRect(notch: px).stroke(edge, lineWidth: px).padding(px / 2))
     }
 }
 
-/// A setting in steps between two words (Behind the game: Black ▮▮▮ Glow; Simon,
-/// 6 Dec 2026): the words are the two ends, the cells between them the steps,
-/// lit up to the pick. A tap picks; the ends are the filters' boxes (FilterBox), no slider.
+/// A touch area of at least 44 points each way round whatever it's on, centred: the steps and
+/// the tickboxes drawn small at a phone's pixel stay easy to hit (13 Dec 2026). Where
+/// neighbours sit closer than that their areas meet halfway (`Space.step` tiles them on an iPhone).
+struct TapArea: Shape {
+    static let least: CGFloat = 44
+    func path(in r: CGRect) -> Path {
+        let w = max(r.width, Self.least), h = max(r.height, Self.least)
+        return Path(CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h))
+    }
+}
+
+/// A setting in steps between two words (Behind the game: Black ▮▮▮ Glow; the mixer's
+/// Off ▮▮▮ Full; Simon, 6 and 13 Dec 2026): the words are the two ends, the cells between
+/// them the steps, lit up to the pick, and an end lit when it is the pick, so the top reads
+/// as the top of the scale and the bottom as the bottom. A tap picks; the ends are the
+/// filters' boxes (FilterBox), no slider. Every cell and end is a 44-point target (TapArea).
+/// Every stepped control has exactly `middle` steps between its ends (13 Dec 2026: five
+/// levels, 0, 25, 50, 75 and 100%, so the half is always there); a two-way switch (Subtitles'
+/// Off | On) is the same ends with none between (`pair`).
 struct PixelSteps: View {
+    /// The steps between the ends of every stepped control, the one number for all of them.
+    static let middle = 3
+    /// The top of every stepped control's range: low is 0, high is `top`.
+    static let top = middle + 1
+
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     let low: String
     let high: String
-    let steps: Int                 // the top of the range: low is 0, high is `steps`
     @Binding var level: Int
+    /// Dimmed and untappable (Speech in a game without voices).
+    var enabled = true
+    /// The Adventure Deck's: the cells stretched across the width like a mixer's faders, the
+    /// row `Wide.deckStep` tall, the words in the display capitals.
+    var big = false
+    /// A two-way switch: the two ends alone (`pair`).
+    private var steps = Self.top
+
+    init(low: String, high: String, level: Binding<Int>, enabled: Bool = true, big: Bool = false) {
+        self.low = low; self.high = high; self._level = level; self.enabled = enabled; self.big = big
+    }
+
+    /// A two-way switch in the steps' family: the two ends, no steps between (Subtitles: Off | On).
+    static func pair(low: String, high: String, on: Binding<Int>, enabled: Bool = true, big: Bool = false) -> PixelSteps {
+        var s = PixelSteps(low: low, high: high, level: on, enabled: enabled, big: big)
+        s.steps = 1
+        return s
+    }
 
     var body: some View {
-        HStack(spacing: px * Space.gap) {
+        HStack(spacing: px * (big ? Space.header : Space.gap)) {
             end(low, at: 0)
             ForEach(1..<steps, id: \.self) { i in
                 Button { pick(i) } label: {
                     NotchedRect(notch: px).fill(i <= level ? theme.amber : theme.edgeDark)
                         .overlay(NotchedRect(notch: px).stroke(i <= level ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
-                        .frame(width: px * Space.screen * 2)
-                        .frame(maxHeight: .infinity)
+                        // Narrower where a column is short of room (a big screen's Setup), never past Space.step.
+                        .frame(minWidth: big ? nil : px * Space.screen, idealWidth: big ? nil : px * Space.step,
+                               maxWidth: big ? .infinity : px * Space.step, maxHeight: .infinity)
+                        .contentShape(TapArea())
                 }
                 .buttonStyle(.plain)
             }
             end(high, at: steps)
-            Spacer(minLength: 0)
+            if !big { Spacer(minLength: 0) }
         }
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(height: big ? px * Wide.deckStep : nil)
+        .fixedSize(horizontal: false, vertical: !big)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : Self.dimmed)
+        .saturation(enabled ? 1 : 0)
         .sensoryFeedback(.selection, trigger: level)
         .accessibilityElement(children: .ignore)
         .accessibilityValue(level == 0 ? low : level == steps ? high : "\(level) of \(steps)")
         .accessibilityAdjustableAction { d in
+            guard enabled else { return }
             switch d {
             case .increment: pick(min(steps, level + 1))
             case .decrement: pick(max(0, level - 1))
@@ -470,13 +545,21 @@ struct PixelSteps: View {
         }
     }
 
+    /// A control that can't be used here, drawn faded (and grey): the steps, the tickboxes
+    /// (PixelCheckbox), the settings' names (SettingName). The one dimming of a control.
+    static let dimmed = 0.35
+
     private func end(_ word: String, at value: Int) -> some View {
-        Button { pick(value) } label: { FilterBox(word: word, on: level == value) }
-            .buttonStyle(.plain)
+        Button { pick(value) } label: {
+            FilterBox(word: word, on: false, lit: level == value, big: big)
+                .fixedSize(horizontal: true, vertical: false)
+                .contentShape(TapArea())
+        }
+        .buttonStyle(.plain)
     }
 
     private func pick(_ value: Int) {
-        guard value != level else { return }
+        guard enabled, value != level else { return }
         Sfx.play(.tap); level = value
     }
 }
@@ -508,45 +591,61 @@ struct ScreenTitle: View {
     var body: some View { PixelText(title.uppercased(), face: .display, color: theme.cream) }
 }
 
-/// A word on the game's picture: small cream type on dark glass, the one
-/// way text ever sits over the art.
-struct GlassLabel: View {
-    @Environment(\.px) private var px
-    @Environment(\.theme) private var theme
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
-        PixelText(text, face: .small, color: theme.cream)
-            .padding(.horizontal, px * Space.tight).padding(.vertical, px)
-            .background(Color.black.opacity(0.5))
-    }
-}
-
 /// The dimmed backdrop every dialog sits on. A tap outside dismisses when
 /// the dialog can be walked away from.
 ///
-/// A box never goes past the screen, and never near its top or bottom
-/// (15 Nov 2026, a cast-iron rule for every overlaid box): it keeps a
-/// wide margin above and below. A dialog too tall for what's left scrolls its
-/// content inside that space, its buttons fixed below (PixelDialog's footer).
+/// The Overlay law (15 Nov 2026; all four sides, 13 Dec 2026): a box never goes past the
+/// screen and never comes near its edges. It keeps clear of the safe area on every side (the
+/// Dynamic Island or notch, the home bar, the rounded corners: `ScreenEdges`, read from the
+/// window, so it holds over play too, which ignores the safe area) by `dialogMargin` above and
+/// below and `screen` at the sides, and never nearer a side of the screen than `dialogMargin`.
+/// Upright over the Adventure Deck (`upstairs`) its foot is the band, a `screen` step from it.
+/// What's in the room left is one of the two kinds (`OverlayKind`, PixelDialog's `kind`).
 struct Overlay<Content: View>: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
-    @Environment(\.upstairs) private var upstairs
+    @Environment(\.screen) private var screen
     var dismiss: (() -> Void)? = nil
     @ViewBuilder var content: Content
     var body: some View {
         ZStack {
             theme.ink.opacity(0.7).ignoresSafeArea()
                 .onTapGesture { dismiss?() }
-            content
-            .safeAreaPadding()
-            .padding(.horizontal, px * Space.screen)
-            .padding(.top, px * Space.dialogMargin)
-            .padding(.bottom, px * (upstairs ? Space.screen : Space.dialogMargin))
+            GeometryReader { g in
+                content
+                    .padding(Self.clear(of: g.frame(in: .global), screen: screen, px: px))
+                    .frame(width: g.size.width, height: g.size.height)
+            }
+            .ignoresSafeArea(.container)
         }
         .transition(.opacity)
     }
+
+    /// How far in from each side of `frame` (the overlay, in the window) a box must keep: the safe
+    /// area and its margin where the frame reaches the screen's edge, a `screen` step from the
+    /// frame's own edge where it doesn't (upstairs: the band across the middle).
+    static func clear(of frame: CGRect, screen: ScreenEdges, px: CGFloat) -> EdgeInsets {
+        let s = screen.insets, end = px * Space.dialogMargin, side = px * Space.screen
+        func edge(_ safe: CGFloat, _ margin: CGFloat, _ reach: CGFloat) -> CGFloat { max(safe + margin, end) - reach }
+        return EdgeInsets(
+            top: max(edge(s.top, end, frame.minY), side),
+            leading: max(edge(s.leading, side, frame.minX), side),
+            bottom: max(edge(s.bottom, end, screen.size.height - frame.maxY), side),
+            trailing: max(edge(s.trailing, side, screen.size.width - frame.maxX), side))
+    }
+}
+
+/// The two kinds of box an Overlay holds (13 Dec 2026), one rule each, both inside the
+/// Overlay law's room. PixelDialog draws both.
+enum OverlayKind {
+    /// A fixed card (the pause menu, a yes/no, the type box): a fixed layout, as wide as its
+    /// measure (`width`) and as tall as its content. Its buttons are its footer. On a screen too
+    /// short for it (the law's net, never its design) its content scrolls as a sheet's does.
+    case card
+    /// A scrolling sheet, for content that can grow (the in-game Settings, the hint sheet, a
+    /// readme, a list, a long message): never wider than `Space.sheet`, its body scrolling with our
+    /// scroll bar, and a fixed button bar at its foot (its footer: Done, Close) that never scrolls away.
+    case sheet
 }
 
 /// A yes/no: the question in the tab, one line on what it means, Keep on
@@ -625,7 +724,7 @@ extension View {
 }
 
 /// The modal sizing rule (docs/STYLE.md, "Big screens"; Simon's review, 9 Dec 2026): a dialog
-/// that teaches or explains (Controls, the pause menu, Why it's the best) is drawn a size up on a
+/// that teaches or explains (Settings, the pause menu, Why it's the best) is drawn a size up on a
 /// big screen, at `PixelScale.reading`, with more room inside (`Wide.dialogPad`) and a reading
 /// width (`Wide.readingDialog`): never the iPhone's dimensions floating on the canvas. On a phone
 /// it is the phone's dialog, untouched. Short ones (a yes/no, the rating sheet) stay as they are.
@@ -709,8 +808,11 @@ struct PixelDialog<Content: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.readingDialog) private var reading
     let title: String
-    /// Every dialog is this wide (the screen less its margins, if narrower); the hint screen is wider.
+    /// Every dialog is this wide (the room the Overlay leaves, if narrower); the hint screen is
+    /// wider. A sheet's is capped at `Space.sheet`.
     var width: CGFloat = Space.dialog
+    /// A fixed card or a scrolling sheet (OverlayKind: the two kinds, one rule each).
+    var kind = OverlayKind.card
     /// A short note at the right of the title bar, always in view (the hint screen's free count).
     var note: String? = nil
     /// A mark before the note (the hint screen's gold ticket, its pass held).
@@ -723,6 +825,13 @@ struct PixelDialog<Content: View>: View {
     /// NudgeAI's panel beside the game (an iPad on its side): the bar in NudgeAI's purple with a
     /// close at its end, and the note and action on their own line under it (the bar is narrow).
     var close: (() -> Void)? = nil
+    /// With `close`: the bar in NudgeAI's purple (its panel), or false for the game's own accent
+    /// (the in-game Settings beside the game, wireframe 31).
+    var nudge = true
+    /// The side panel beside the framed game (PlayRules G5): as tall as it's given, whatever is in it,
+    /// so Hint and Settings are the same box; its content stacks from the top at its own spacing, never
+    /// spread to fill (room left at the foot stays empty).
+    var fills = false
     /// A mode in the Adventure Deck's surface (NudgeAI there), not a dialog: no title bar, no
     /// close, no frame of its own; as tall as it's given, the content's room growing.
     var chromeless = false
@@ -732,7 +841,7 @@ struct PixelDialog<Content: View>: View {
     @State private var visibleHeight: CGFloat = 0
 
     var body: some View {
-        let words = close == nil ? theme.ink : theme.cream
+        let words = nudgeBar ? theme.cream : theme.ink
         let inside = reading ? Wide.dialogPad : Space.panel
         VStack(alignment: .leading, spacing: 0) {
             if !chromeless { titleBar(words, inside: inside) }
@@ -755,7 +864,7 @@ struct PixelDialog<Content: View>: View {
                 content.padding(px * inside)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
-            .frame(maxHeight: chromeless ? .infinity : contentHeight, alignment: .top)
+            .frame(maxHeight: chromeless || fills ? .infinity : contentHeight, alignment: .top)
             .scrollBounceBehavior(.basedOnSize)
             .pixelScrollBar()
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
@@ -770,7 +879,7 @@ struct PixelDialog<Content: View>: View {
             }
         }
         .if(!chromeless) { $0.pixelPanel(fill: theme.panel).pixelShadow(depth: 2) }
-        .pixels(maxWidth: reading ? Wide.readingDialog : width)
+        .pixels(maxWidth: reading ? Wide.readingDialog : kind == .sheet ? min(width, Space.sheet) : width)
     }
 
     /// The title bar: the title, and the close (NudgeAI's purple) or the note and action (amber).
@@ -791,8 +900,11 @@ struct PixelDialog<Content: View>: View {
             .padding(.vertical, px * (reading ? Space.panel : Space.row))
             .frame(maxWidth: .infinity, alignment: .leading)
             // A bare Color background spills into safe-area insets; keep it to the bar.
-            .background(close == nil ? theme.amber : Palette.nudge, ignoresSafeAreaEdges: [])
+            .background(nudgeBar ? Palette.nudge : theme.amber, ignoresSafeAreaEdges: [])
     }
+
+    /// The title bar in NudgeAI's purple: its panel beside the game.
+    private var nudgeBar: Bool { close != nil && nudge }
 
     /// The bar's note and its action: in the title bar, or (the panel) on the line under it.
     @ViewBuilder private func bar(_ words: Color) -> some View {

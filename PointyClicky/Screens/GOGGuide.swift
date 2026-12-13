@@ -35,7 +35,7 @@ struct GOGGuide: View {
 
     var body: some View {
         Overlay(dismiss: close) {
-            PixelDialog(title: "From \(store) to here", footer: AnyView(buttons)) {
+            PixelDialog(title: "From \(store) to here", kind: .sheet, footer: AnyView(buttons)) {
                 PixelVStack(alignment: .leading, spacing: Space.header) {
                   if askToConnect {
                     PixelText("You'll need to sign in to GOG to buy it. Sign in here once and every game you buy installs itself: no downloading, no files.", color: theme.cream)

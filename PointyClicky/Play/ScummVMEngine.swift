@@ -66,8 +66,10 @@ final class ScummVMEngine: GameEngine {
             if DevArgs.has("-grimmousedebug") { vm.extraSettings?["grim_mouse_debug"] = "true" }
             #endif
         }
-        // Setup's Subtitles off: speech alone, where the game has it (SubtitlesSetting).
-        if !SubtitlesSetting.on { vm.extraSettings = (vm.extraSettings ?? [:]).merging(["subtitles": "false"]) { $1 } }
+        // Subtitles off: speech alone, where the game has it (SubtitlesSetting; on while Speech is at Off).
+        if !SubtitlesSetting.shown { vm.extraSettings = (vm.extraSettings ?? [:]).merging(["subtitles": "false"]) { $1 } }
+        // The player's mixer, from the first sound (SoundSetting).
+        vm.extraSettings = (vm.extraSettings ?? [:]).merging(SoundSetting.ini) { $1 }
         #if DEBUG
         // Silent dev launches (DevArgs.muted): ScummVM's own master mute, from the first sound, and its
         // mixer muted the moment the engine is up (an engine may never read `mute`; PTScummVM.muteWhenUp).
@@ -157,7 +159,7 @@ final class ScummVMEngine: GameEngine {
             case "load":
                 let ok = await withCheckedContinuation { c in vm.loadSlot(Int32(arg) ?? 20, force: true) { c.resume(returning: $0) } }
                 NSLog("mouse-steps: load %@ %@", arg, ok ? "ok" : "refused")
-            case "subs":    // subs:1 / subs:0, as the pause menu's Subtitles tickbox does
+            case "subs":    // subs:1 / subs:0, as the Settings' Subtitles Off | On does
                 UserDefaults.standard.set(arg == "1", forKey: SubtitlesSetting.key)
                 setSubtitles(arg == "1")
                 NSLog("mouse-steps: subtitles %@", arg)
@@ -225,6 +227,12 @@ final class ScummVMEngine: GameEngine {
     func pause(_ paused: Bool) { if ownsSession { vm.pause(paused) } }
 
     func setSubtitles(_ on: Bool) { if ownsSession { vm.setSubtitles(on) } }
+
+    func applySound() {
+        guard ownsSession else { return }
+        vm.setVolumesMusic(Int32(SoundSetting.volume(.music)), speech: Int32(SoundSetting.volume(.speech)), effects: Int32(SoundSetting.volume(.effects)))
+        vm.setSubtitles(SubtitlesSetting.shown)
+    }
 
     /// Asks the engine for the current frame (palette applied), e.g. for a save thumbnail.
     /// Nothing once retired: the session may be another game's by now (as `listSaves`).

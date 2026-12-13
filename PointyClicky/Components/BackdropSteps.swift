@@ -2,28 +2,16 @@
 import SwiftUI
 
 /// Behind the game's steps (BackdropSetting), Black to Glow: one control in
-/// two places, Setup's While you play card and the pause menu, where the
-/// change shows behind the menu as you tap (6 Dec 2026).
+/// two places, Setup's While you play card and the in-game Settings, where the
+/// change shows round the running game as you tap (Simon, 6 and 13 Dec 2026).
+/// Its title is its place's to draw (`title`).
 struct BackdropSteps: View {
-    @Environment(\.theme) private var theme
     @AppStorage(BackdropSetting.key) private var glow = BackdropSetting.steps
-    /// The pause menu's: the title beside the steps (PlayView centres the line).
-    /// Setup's card titles it itself (WhileYouPlay).
-    var titled = true
+    /// The Adventure Deck's: stretched across, as the mixer's steps there (PixelSteps.big).
+    var big = false
 
     var body: some View {
-        if titled {
-            PixelHStack(spacing: Space.header) {
-                PixelText(Self.title, face: .small, color: theme.muted)
-                steps.fixedSize()
-            }
-        } else {
-            steps
-        }
-    }
-
-    private var steps: some View {
-        PixelSteps(low: Self.blackWord, high: Self.glowWord, steps: BackdropSetting.steps, level: $glow)
+        PixelSteps(low: Self.blackWord, high: Self.glowWord, level: $glow, big: big)
             .accessibilityLabel(Self.title)
     }
 

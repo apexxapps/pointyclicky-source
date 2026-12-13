@@ -123,7 +123,7 @@ struct GutterInset: ViewModifier {
     let edge: Edge.Set
     let gutter: CGFloat
     func body(content: Content) -> some View {
-        content.padding(edge, max(px * Space.tight, (gutter - px * Space.hudButton) / 2))
+        content.padding(edge, max(px * Space.tight, (gutter - px * Wide.playKey) / 2))
     }
 }
 
@@ -136,6 +136,9 @@ struct GutterInset: ViewModifier {
 struct PixelGrid: ViewModifier {
     @Environment(\.displayScale) private var displayScale
     @State private var window = UIScreen.main.bounds.size
+    /// The window's safe area (the Dynamic Island, the home bar, rounded corners), for the
+    /// Overlay law, which keeps every box clear of it wherever the view under it ignores it (play).
+    @State private var insets = EdgeInsets()
     var play = false
     func body(content: Content) -> some View {
         content
@@ -143,11 +146,13 @@ struct PixelGrid: ViewModifier {
             .environment(\.layout, play && !PixelScale.isBig(window) ? .compact
                          : Layout(width: window.width / PixelScale.forScreen(window, displayScale: displayScale)))
             .environment(\.bigScreen, PixelScale.isBig(window))
-            .onGeometryChange(for: CGSize.self) { g in
-                CGSize(width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing,
-                       height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom)
-            } action: { size in
-                if size.width > 0, size.height > 0 { window = size }
+            .environment(\.screen, ScreenEdges(size: window, insets: insets))
+            .onGeometryChange(for: ScreenEdges.self) { g in
+                ScreenEdges(size: CGSize(width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing,
+                                         height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom),
+                            insets: g.safeAreaInsets)
+            } action: { now in
+                if now.size.width > 0, now.size.height > 0 { window = now.size; insets = now.insets }
             }
     }
 }

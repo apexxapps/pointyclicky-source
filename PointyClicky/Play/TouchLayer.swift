@@ -11,7 +11,7 @@ import SwiftUI
 ///   two fingers: tap, double tap, hold    the same with the right button
 ///
 /// Nothing else: no gestures of ours inside the picture; the rest is the
-/// corner buttons (pause, the actions tray with Skip, the controls guide,
+/// corner buttons (pause, the actions tray with Skip, Settings,
 /// hints). Two exceptions: Grim's coat, while open, goes by where the finger
 /// lands, not where the pointer is; and while a line is being said and the
 /// player can't act, a one-finger tap skips the line, with the game's own

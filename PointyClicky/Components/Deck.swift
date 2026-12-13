@@ -7,18 +7,19 @@ import SwiftUI
 // opened iPhone Duo's fold), and in the lower half one housing, the base of a laptop: the
 // toolbar, and under it the surface. Its language (frame 28): dialogs interrupt the adventure, so
 // they open upstairs over the game, dimmed, with a purple title bar and a way out (the pause
-// menu, Controls, confirmations, Rewind: PlayView.upstairs); modes help you play, so they take
+// menu, confirmations, Rewind: PlayView.upstairs); modes help you play, so they take
 // the surface's place downstairs with no window chrome, the game in full view: the trackpad
 // (the iPhone's two-button trackpad given its own place: TouchLayer covers the surface alone, the
 // only way to point and click; the game's half, the band and the toolbar's gaps take no touch,
-// Simon 11 Dec 2026; the surface only draws what the fingers do), the keyboard (Type), NudgeAI
-// (Hint) and the actions. The toolbar says which is which: Menu and Controls push buttons on the
-// left, a separator, Type, Actions and Hint toggles on the right, lit while on, tapped again
+// Simon 11 Dec 2026; the surface only draws what the fingers do), Settings (the cog: the mixer,
+// the screen and Controls, at the deck's own size; wireframe 31, frame e), the keyboard (Type),
+// NudgeAI (Hint) and the actions. The toolbar says which is which: Menu on the left (lit while
+// its menu is up, tapped again it resumes: it toggles as the rest do, Simon 13 Dec 2026), a separator, Settings, Type, Actions and Hint toggles on the right, lit while on, tapped again
 // back to the trackpad. The halves keep their own state: a dialog over a mode leaves the mode as
 // it was, though the deck takes no game input while the dialog is up. The game never moves.
 
 /// What the deck is for at the moment.
-enum DeckJob: Equatable { case pad, hint, type, actions }
+enum DeckJob: Equatable { case pad, settings, hint, type, actions, fight }
 
 /// The fingers on the deck, as the trackpad tells them (TouchLayer.contact), kept apart from
 /// PlayView so a moving finger redraws the deck alone. Places are in the pad's own space (the
@@ -209,13 +210,13 @@ struct DeckChrome<Mode: View>: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     let stage: PlayStage
-    /// The toolbar: the push buttons that open a dialog (Menu, Controls), then the mode toggles.
+    /// The toolbar: Menu, whose dialog opens upstairs (lit while it's up), then the mode toggles.
     let push: [PlayButton]
     let modes: [PlayButton]
     let job: DeckJob
     /// A dialog is up: the deck keeps its mode but takes no game input.
     let held: Bool
-    /// The toolbar takes no touch either: every dialog but the two its own buttons open (PlayView.toolbarHeld).
+    /// The toolbar takes no touch either: every dialog but the one its own button opens (PlayView.toolbarHeld).
     let toolbarHeld: Bool
     let feel: DeckFeel
     /// The mode's own view, in the surface's place, filling it (nothing for the trackpad).
@@ -223,32 +224,31 @@ struct DeckChrome<Mode: View>: View {
 
     var body: some View {
         let surface = stage.deckArea
-        let count = CGFloat(push.count + modes.count)
         ZStack(alignment: .topLeading) {
             RoundPanel(radius: Int(Wide.deckHousingCorner), fill: theme.panel, sunken: false)
                 .frame(width: stage.housing.width, height: stage.housing.height)
                 .offset(x: stage.housing.minX, y: stage.housing.minY)
                 .allowsHitTesting(false)
-            // Five across, evenly; one quiet rule between the push buttons and the toggles.
+            // The keys across, evenly; between the push buttons and the toggles one quiet rule with
+            // its own room each side (PlayRules.dividerRoom), like a Mac's Dock.
             HStack(alignment: .top, spacing: 0) {
-                ForEach(push + modes) { PlayKey(button: $0).frame(maxWidth: .infinity) }
-            }
-            .frame(width: stage.strip.width, height: stage.strip.height, alignment: .top)
-            .allowsHitTesting(!toolbarHeld)
-            .overlay(alignment: .topLeading) {
+                ForEach(push) { PlayKey(button: $0).frame(maxWidth: .infinity) }
                 if !push.isEmpty, !modes.isEmpty {
                     Rectangle().fill(theme.edgeLight)
                         .frame(width: px * Space.line, height: px * Wide.playKey)
-                        .offset(x: (stage.strip.width * CGFloat(push.count) / count).rounded(), y: 0)
+                        .padding(.horizontal, px * PlayRules.dividerRoom)
                 }
+                ForEach(modes) { PlayKey(button: $0).frame(maxWidth: .infinity) }
             }
+            .frame(width: stage.strip.width, height: stage.strip.height, alignment: .top)
+            .allowsHitTesting(!toolbarHeld)
             .offset(x: stage.strip.minX, y: stage.strip.minY)
             DeckSurface(feel: feel, busy: job != .pad)
                 .frame(width: surface.width, height: surface.height)
                 .offset(x: surface.minX, y: surface.minY)
             if job != .pad {
                 content
-                    .pad(job == .hint ? 0 : job == .type ? Space.row : Space.panel)
+                    .pad(job == .hint || job == .settings ? 0 : job == .type ? Space.row : Space.panel)
                     .frame(width: surface.width, height: surface.height)
                     .clipped()              // the surface's footprint: never over the band or the game
                     .offset(x: surface.minX, y: surface.minY)
@@ -286,42 +286,29 @@ struct DeckKeyboard: View {
     }
 }
 
-/// The deck as the tray's actions: three equal, substantial keys filling the surface
-/// (Quicksave, Quickload, Skip, where the game has them), each the app's own pixel icon in one
-/// colour over its name.
+/// The deck as the tray's actions (Quicksave, Quickload, Skip, where the game has them): equal
+/// tiles sharing the page's width, the row's gap apart (PlayRules G8), each a key with the icon at
+/// the one pixel over its name in the small face, as tall as that and the deck's rhythm round it,
+/// the row centred top to bottom. Made for the space, never stretched to fill it (13 Dec 2026).
 struct DeckActions: View {
-    @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     let actions: [PlayButton]
-    /// The longest name's width in the display capitals (measured), to choose one face for all three.
-    @State private var longest: CGFloat = 0
 
     var body: some View {
-        GeometryReader { geo in
-            let gap = px * Space.panel
-            let key = ((geo.size.width - gap * CGFloat(actions.count - 1)) / CGFloat(max(actions.count, 1)) / px).rounded(.down) * px
-            // The display capitals where every name fits with room either side, the small ones on all
-            // three where not (a mini, a Duo): one face across the row.
-            let face: PixelFace = longest + gap * 2 <= key ? .display : .ui
-            HStack(spacing: gap) {
-                ForEach(actions) { a in
-                    Button { Sfx.play(.tap); a.action() } label: {
-                        PixelVStack(spacing: Space.panel) {
-                            PixelIcon(a.icon, color: theme.cream, scale: 2)
-                            PixelText(a.label.uppercased(), face: face, color: theme.cream).fixedSize()
-                        }
-                        .frame(width: key, height: geo.size.height - px * Space.line)
+        PixelHStack(spacing: PlayRules.actionsGap) {
+            ForEach(actions) { a in
+                Button { Sfx.play(.tap); a.action() } label: {
+                    PixelVStack(spacing: Space.row) {
+                        PixelIcon(a.icon, color: theme.cream)
+                        PixelText(a.label, face: .small, color: theme.cream).lineLimit(1).fixedSize()
                     }
-                    .buttonStyle(PixelKey(fill: theme.raised, shadow: theme.edgeDark))
-                    .accessibilityLabel(a.spoken ?? a.label)
+                    .frame(maxWidth: .infinity)
+                    .pad(.vertical, Wide.deckRhythm)
                 }
+                .buttonStyle(PixelKey(fill: theme.raised, shadow: theme.edgeDark))
+                .accessibilityLabel(a.spoken ?? a.label)
             }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .background {
-            let name = actions.map(\.label).max { $0.count < $1.count } ?? ""
-            PixelText(name.uppercased(), face: .display).fixedSize().hidden()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { longest = $0 }
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

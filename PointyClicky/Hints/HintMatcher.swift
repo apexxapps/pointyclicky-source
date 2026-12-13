@@ -309,8 +309,7 @@ final class HintMatcher {
 
     /// The player isn't in control: a cutscene or the credits, or the game
     /// proper hasn't begun (a title or difficulty menu). Nothing to hint and
-    /// nobody is stuck (9 Nov 2026). The one rule: the hint screen and
-    /// the bulb's stuck timer both read it. (A game that can't say its room yet
+    /// nobody is stuck (9 Nov 2026). The hint screen reads it. (A game that can't say its room yet
     /// isn't watching: the hint screen says hints wake up once it's running.)
     var watching: Bool { state.inCutscene || (state.room >= 0 && !started) }
 

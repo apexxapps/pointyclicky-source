@@ -22,7 +22,8 @@ struct PixelCheckbox: View {
                 if on { PixelIcon("check", color: theme.ink) }
             }
             .frame(width: px * Self.box, height: px * Self.box)
-            .opacity(enabled ? 1 : 0.35)
+            .opacity(enabled ? 1 : PixelSteps.dimmed)
+            .contentShape(TapArea())     // drawn small, touched as 44 points (TapArea)
         }
         .buttonStyle(.plain)
         .sensoryFeedback(.selection, trigger: on)

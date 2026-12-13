@@ -4,10 +4,11 @@ import SwiftUI
 /// Typing into a game (28 Nov 2026; docs/DESIGN.md, "Typing into a
 /// game"): our own floating box over the picture, which stays where it is and
 /// at its size, and our own keyboard along the bottom. Put it on an `Overlay`
-/// (the dim, and the margins every overlaid box keeps); one box at the foot of
-/// what the Overlay leaves, the field directly above the keys, the game showing
-/// above it (the iPad's take-back, 9 Dec 2026: the keyboard and its field as one,
-/// on a phone as on a big screen; the Adventure Deck's keyboard is the same).
+/// (the dim, and the margins every overlaid box keeps); on a phone one box at the
+/// foot of what the Overlay leaves, the field directly above the keys, the game
+/// showing above it (the keyboard and its field as one; the Adventure Deck's
+/// keyboard is the same). Framed on a big screen on its side, a centred card over
+/// whatever is open, its keys `PlayRules.typeKey` (`centred`; PlayRules G9).
 ///
 /// The keyboard is a strict grid ("the alignment should either be
 /// perfect, or half, like bricks"): ten whole keys across, every key's edge on
@@ -30,13 +31,21 @@ struct TypeBox: View {
     let field: TypeField
     /// Send is on its way to the game: the keys wait.
     var busy = false
+    /// A centred card (framed play, PlayRules G9), not a box at the foot.
+    var centred = false
     let press: (TypeKey) -> Void
 
-    /// A key's width, in pixels: ten across are as wide as the in-play dialogs.
+    /// A key's width, in pixels: ten across are as wide as the in-play dialogs (the card's, PlayRules.typeKey).
     static let keysAcross: CGFloat = 10
     static let key = Space.wideDialog / keysAcross
+    /// Its key: the card's or the in-play dialogs', or less where the room the Overlay leaves is
+    /// narrower (the closed Duo's cover), whole pixels, so the box never runs off the screen.
+    private func key(in room: CGFloat) -> CGFloat {
+        min(centred ? PlayRules.typeKey : Self.key, ((room / px - 2 * Space.panel) / keysAcross).rounded(.down))
+    }
     /// The box and the keyboard, their panels' padding included.
-    static let width = Space.wideDialog + 2 * Space.panel
+    private func width(key: CGFloat) -> CGFloat { keysAcross * key + 2 * Space.panel }
+    private var keysAcross: CGFloat { Self.keysAcross }
     /// The field is over the first eight keys; Send over the rest.
     static let fieldKeys: CGFloat = 8
     /// A row's height: as tall as the screen allows between these, so the keys
@@ -54,15 +63,17 @@ struct TypeBox: View {
         GeometryReader { geo in
             // Whole pixels: six rows share what's left (the field's is one of them).
             let free = (geo.size.height / px).rounded(.down) - Self.boxChrome - Self.above - 2 * Space.tight
-            let row = min(max((free / CGFloat(TypeKeys.rowCount + 1)).rounded(.down), Self.row.lowerBound), Self.row.upperBound)
-            let keys = TypeKeys(field: field, busy: busy, key: Self.key, row: row, press: press)
-            PixelDialog(title: title, width: Self.width) {
+            let row = centred ? PlayRules.typeRow
+                : min(max((free / CGFloat(TypeKeys.rowCount + 1)).rounded(.down), Self.row.lowerBound), Self.row.upperBound)
+            let key = key(in: geo.size.width)
+            let keys = TypeKeys(field: field, busy: busy, key: key, row: row, press: press)
+            PixelDialog(title: title, width: width(key: key)) {
                 VStack(spacing: px * Space.row) {
                     keys.fieldRow
                     keys.keyRows
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: centred ? .center : .bottom)
         }
     }
 }

@@ -100,6 +100,7 @@ struct PointyClickyApp: App {
         Paths.emptyOldTrash()      // resets more than a week old
         _ = Plus.shared            // listen for App Store transactions from the first moment
         Sfx.preload()
+        SoundSetting.moveToFiveSteps()   // 1.6.5's six-level mixer to the five levels of every stepped control
         let library = Library()
         _library = State(initialValue: library)
         Downloader.shared.start(library: library)   // downloads iOS still holds from before a relaunch show again; finished ones are filed

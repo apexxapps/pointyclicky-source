@@ -27,7 +27,7 @@ final class PlaySession {
     // MARK: Play time
 
     /// Time played not yet banked in the library. Only playing counts: the clock
-    /// stops while paused (the pause menu, a sheet, the guide, the app away) and
+    /// stops while paused (the pause menu, a sheet, the app away) and
     /// starts again on resume (15 Nov 2026: paused and background time
     /// had been counted as played).
     @ObservationIgnored private var clock = Stopwatch()

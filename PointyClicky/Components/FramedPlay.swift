@@ -1,15 +1,15 @@
 // Android: components/PlayChrome.kt (PlayButton, PlayButtons alone; the framed chrome waits for the wide layouts through Twin, later: docs/ipad/PLAN.md, step 13)
 import SwiftUI
 
-// Play on an iPad on its side (docs/ipad/PLAN.md, step 8; docs/ipad/wireframes, frames 7 and 8):
-// the game framed at Simon's 75% (PixelScale.framed), nothing over it, the iPhone's glow round it
-// and its buttons in the border. Immersive: Menu and Controls down the left, Actions and Hint
-// down the right, level with the picture's top and bottom. Assisted (NudgeAI open): the game a
-// crisp size down on the left, Menu, Controls, Type and Actions in a row under it, NudgeAI's
-// panel beside it. Everything else (what each button does, the trackpad, the hints) is the
-// iPhone's PlayView, which asks PlayStage where things go.
+// Play on an iPad on its side (docs/ipad/PLAN.md, step 8): the game framed at Simon's 75%
+// (PixelScale.framed), nothing over it, the iPhone's glow round it and its four buttons always in
+// the corners beside it. With NudgeAI or Settings open, one side panel slides in from the right and
+// the game steps down and left once, the buttons riding on its corners. Every place and size comes
+// from the rules (PlayRules, G1–G10; docs/STYLE.md, "Play on its side: the rules"). Everything else
+// (what each button does, the trackpad, the hints) is the iPhone's PlayView, which asks PlayStage
+// where things go.
 // Pinch to immersive (11 Dec 2026): wherever play shows the game smaller than it could be
-// (PixelScale.canImmerse: framed with NudgeAI shut, the closed Duo's cover, the iPhone SE) there are two layouts,
+// (PixelScale.canImmerse: framed with the panel shut, the closed Duo's cover, the iPhone SE) there are two layouts,
 // Framed (as it is) and Immersive (the game scaled to fit the screen exactly, nothing else on
 // screen), and a pinch on the play surface is the only way between them (PlayPinch, TouchLayer.pinch).
 
@@ -21,21 +21,23 @@ struct PlayStage {
     let scale: CGFloat
     let picture: CGRect
     let framed: Bool
-    let assisted: Bool
+    /// The side panel (NudgeAI or Settings) is open: framed, the game beside it (PlayRules G5).
+    let panelOpen: Bool
     /// A big screen upright: the Adventure Deck (docs/ipad/wireframes, frame 10;
     /// Components/Deck.swift), the game in the upper half and the deck in the lower.
     var deck = false
-    /// The deck: the upper half (the game's, where Menu and Controls open), the housing in the
+    /// The deck: the upper half (the game's, where Menu's dialogs open), the housing in the
     /// lower, its strip of buttons, and the surface under them (the trackpad, or a job in its place).
     var upper: CGRect = .zero
     var housing: CGRect = .zero
     var strip: CGRect = .zero
     var deckArea: CGRect = .zero
-    /// Assisted: NudgeAI's panel, its top level with the picture's, as tall as the game and its row.
+    /// Framed: where the side panel (NudgeAI or Settings, the one panel; PlayRules G5) sits when
+    /// it's open (open or not: shut, it waits off the right edge), and whether its stepped controls
+    /// go under their names (PlayRules.namesBeside, G7).
     var panel: CGRect = .zero
-    /// Assisted: the row of buttons under the game.
-    var row: CGRect = .zero
-    /// Where the pinch exists (PixelScale.canImmerse; framed with NudgeAI shut, or the phone's
+    var panelStacked = false
+    /// Where the pinch exists (PixelScale.canImmerse; framed with the panel shut, or the phone's
     /// play on a squarer screen): the two zooms it moves between (PlayPinch). `scale` and `picture`
     /// are the layout at rest; `framedPicture` is where the game sits Framed, which the buttons go
     /// by in either (`chromePicture`).
@@ -57,9 +59,10 @@ struct PlayStageReader<Content: View>: View {
     @Environment(\.px) private var px
     @Environment(\.layout) private var layout
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.screen) private var screen
     let native: CGSize
-    /// NudgeAI is open: beside the game when framed.
-    let assisted: Bool
+    /// The side panel (NudgeAI or Settings) is open: beside the game when framed.
+    let panelOpen: Bool
     /// Where the pinch exists (PixelScale.canImmerse), Immersive at rest (PlayPinch).
     var immersive = false
     /// Told whether play is a big screen's (PlayStage.bigScreen), as it starts and whenever that
@@ -77,40 +80,42 @@ struct PlayStageReader<Content: View>: View {
     }
 
     private func stage(in window: CGSize) -> PlayStage {
-        func centred(_ size: CGSize) -> CGRect {
-            CGRect(origin: CGPoint(x: snap((window.width - size.width) / 2), y: snap((window.height - size.height) / 2)), size: size)
-        }
         if layout != .wide, PixelScale.isBig(window), window.height > window.width, let deck = deck(in: window) { return deck }
         guard layout == .wide, PixelScale.isBig(window) else {
             // The phone's: filling the height, a crisp step down where that leaves no room beside it
             // for the corner buttons (PixelScale.besideButtons).
             let s = PixelScale.besideButtons(PixelScale.fill(native: native, in: window), native: native, in: window,
-                                             room: px * (Space.hudButton + 2 * Space.tight), displayScale: displayScale)
-            guard PixelScale.canImmerse(s, native: native, in: window, displayScale: displayScale) else {
-                return PlayStage(window: window, scale: s, picture: centred(sized(s)), framed: false, assisted: false)
-            }
-            let full = PixelScale.immersive(native: native, in: window), rest = immersive ? full : s
-            return PlayStage(window: window, scale: rest, picture: centred(sized(rest)), framed: false, assisted: false,
-                             zooms: PlayPinch.Zooms(framed: s, immersive: full), framedPicture: centred(sized(s)))
+                                             room: px * (Wide.playKey + 2 * Space.tight), displayScale: displayScale)
+            return resting(s, framed: false, in: window)
         }
-        let s = PixelScale.framed(native: native, in: window, displayScale: displayScale, stepsDown: assisted ? 1 : 0)
-        let size = sized(s)
-        guard assisted else {
-            guard PixelScale.canImmerse(s, native: native, in: window, displayScale: displayScale) else {
-                return PlayStage(window: window, scale: s, picture: centred(size), framed: true, assisted: false)
-            }
-            let full = PixelScale.immersive(native: native, in: window), rest = immersive ? full : s
-            return PlayStage(window: window, scale: rest, picture: centred(sized(rest)), framed: true, assisted: false,
-                             zooms: PlayPinch.Zooms(framed: s, immersive: full), framedPicture: centred(size))
+        // Framed (PlayRules G3, G4), and the panel's place open (G5): the game kept as big as leaves
+        // the panel its least.
+        let open = PlayRules.panelOpen(native: native, in: window, insets: screen.insets, px: px, displayScale: displayScale)
+        let panel = CGRect(x: snap(open.panel.minX), y: snap(open.panel.minY), width: snap(open.panel.width), height: snap(open.panel.height))
+        let stacked = !PlayRules.namesBeside(panelWidth: open.panel.width / px)
+        guard panelOpen else {
+            return resting(PlayRules.framedZoom(native: native, in: window, displayScale: displayScale), framed: true, in: window,
+                           panel: panel, stacked: stacked)
         }
-        let margin = px * Wide.playMargin
-        let rowHeight = px * Wide.playButton
-        let block = size.height + px * Wide.playRowGap + rowHeight
-        let top = snap((window.height - block) / 2)
-        let picture = CGRect(origin: CGPoint(x: margin, y: top), size: size)
-        return PlayStage(window: window, scale: s, picture: picture, framed: true, assisted: true,
-                         panel: CGRect(x: picture.maxX + margin, y: top, width: window.width - picture.maxX - 2 * margin, height: block),
-                         row: CGRect(x: picture.minX, y: top + block - rowHeight, width: size.width, height: rowHeight))
+        let picture = CGRect(origin: CGPoint(x: snap(open.picture.minX), y: snap(open.picture.minY)), size: open.picture.size)
+        return PlayStage(window: window, scale: open.zoom, picture: picture, framed: true, panelOpen: true,
+                         panel: panel, panelStacked: stacked)
+    }
+
+    /// The game at `s`, centred, with nothing open: and where the pinch exists (PixelScale.canImmerse)
+    /// its two zooms, the picture at rest in whichever layout the player left it in (PlayPinch).
+    private func resting(_ s: CGFloat, framed: Bool, in window: CGSize, panel: CGRect = .zero, stacked: Bool = false) -> PlayStage {
+        let at = centred(sized(s), in: window)
+        guard PixelScale.canImmerse(s, native: native, in: window, displayScale: displayScale) else {
+            return PlayStage(window: window, scale: s, picture: at, framed: framed, panelOpen: false, panel: panel, panelStacked: stacked)
+        }
+        let full = PixelScale.immersive(native: native, in: window), rest = immersive ? full : s
+        return PlayStage(window: window, scale: rest, picture: centred(sized(rest), in: window), framed: framed, panelOpen: false,
+                         panel: panel, panelStacked: stacked, zooms: PlayPinch.Zooms(framed: s, immersive: full), framedPicture: at)
+    }
+
+    private func centred(_ size: CGSize, in window: CGSize) -> CGRect {
+        CGRect(origin: CGPoint(x: snap((window.width - size.width) / 2), y: snap((window.height - size.height) / 2)), size: size)
     }
 
     /// Upright: the Adventure Deck, a strict 50/50 split (9 Dec 2026). The upper half is
@@ -141,7 +146,7 @@ struct PlayStageReader<Content: View>: View {
         let inside = housing.insetBy(dx: step, dy: step)
         let strip = CGRect(x: inside.minX, y: inside.minY, width: inside.width, height: stripHeight)
         let surface = CGRect(x: inside.minX, y: strip.maxY + step, width: inside.width, height: inside.maxY - strip.maxY - step)
-        return PlayStage(window: window, scale: s, picture: picture, framed: false, assisted: false, deck: true,
+        return PlayStage(window: window, scale: s, picture: picture, framed: false, panelOpen: false, deck: true,
                          upper: CGRect(x: 0, y: 0, width: window.width, height: half), housing: housing, strip: strip, deckArea: surface)
     }
 
@@ -150,88 +155,140 @@ struct PlayStageReader<Content: View>: View {
     private func snap(_ v: CGFloat) -> CGFloat { (v * displayScale).rounded(.down) / displayScale }
 }
 
-/// One of play's buttons in the border: what it shows, what it's called, what it does.
 /// Play's buttons, as PlayView.playButtons lists them once for every screen.
 struct PlayButtons {
     let menu: PlayButton
-    let controls: PlayButton?
+    /// The cog: the in-game Settings (InGameSettings), in the Controls button's old place.
+    let settings: PlayButton
     let type: PlayButton
     let actions: PlayButton
     let hint: PlayButton?
+    /// Fight mode, in the games that fight on the keypad (Fight.games): beside Type in Actions.
+    let fight: PlayButton?
     /// The actions' tray: Quicksave, Quickload, Skip, where the game has them.
     let tray: [PlayButton]
+    /// The Actions row as it opens: the tray, Type, and Fight where the game has it.
+    var row: [PlayButton] { tray + [type] + [fight].compactMap { $0 } }
 }
 
+/// One of play's buttons: what it shows, what it's called, what it does.
 struct PlayButton: Identifiable {
     var id: String { label }
     let icon: String
     let label: String
-    /// Lit in the game's accent (the open tray's close; the bulb when you seem stuck).
+    /// Lit in the game's accent while what it opens is open.
     var active = false
-    /// Lit and blinking slowly, like a cursor (the bulb when you seem stuck; steady with Reduce Motion).
-    var blink = false
     /// Said out loud, when it's more than the label.
     var spoken: String? = nil
     let action: () -> Void
 }
 
-/// The buttons round the framed game, and NudgeAI's panel beside it when assisted. Lays itself
-/// out over the whole window; only the buttons and the panel take touches (the rest is the trackpad).
-struct FramedPlayChrome<Panel: View>: View {
+/// What the one side panel holds (PlayRules G5): NudgeAI or the in-game Settings. Framed it is the
+/// panel beside the game (SidePanelBox), upright the deck's mode, on a phone its own sheet; PlayView
+/// keeps one `panel` and opens, shuts and switches it in one place (PlayView.show).
+enum SidePanel: Equatable {
+    case hint, settings
+    /// Over a phone's game (not a big screen's companion) it waits for the player: the hint sheet
+    /// covers the game. The Settings never pause it.
+    var pausesOnPhone: Bool { self == .hint }
+    /// The panel's way in and out, and the game's step aside with it: the one transaction
+    /// PlayView.show runs every change in, so every key, the game and the box move as one.
+    static let motion = Animation.easeOut(duration: 0.25)
+}
+
+/// The one side panel's box beside the framed game (PlayRules G5): always there, off the right edge
+/// while shut; it slides in and out (Reduce Motion: fades in place), whatever is in it, and the
+/// box alone moves. Switching Hint and Settings swaps what's inside, nothing moving or changing
+/// size. Going, it keeps what it held until it's gone. What's inside stacks from the top at its
+/// own spacing; room left at the foot stays empty.
+private struct SidePanelBox<Content: View>: View {
+    let open: SidePanel?
+    let stage: PlayStage
+    let fades: Bool
+    @ViewBuilder let content: (SidePanel) -> Content
+    @State private var last: SidePanel?
+
+    var body: some View {
+        let shown = open ?? last
+        let out = open == nil
+        ZStack(alignment: .top) {
+            // What's inside never animates its own arrival or a swap (an identity transition): the
+            // box's move is the only one.
+            if let shown { content(shown).id(shown).transition(.identity) }
+        }
+            .frame(width: stage.panel.width, height: stage.panel.height, alignment: .top)
+            .offset(x: stage.panel.minX, y: stage.panel.minY)
+            .modifier(Aside(x: out && !fades ? stage.window.width - stage.panel.minX : 0))
+            .opacity(out && fades ? 0 : 1)
+            .allowsHitTesting(!out)
+            .accessibilityHidden(out)
+            .onChange(of: open) { _, now in if let now { last = now } }
+    }
+}
+
+/// The box's slide: a move of the drawn box as one piece. Not `.offset`, which SwiftUI animates view
+/// by view, so whatever is laid out inside mid-move (the panel's contents arriving with it, a line
+/// ViewThatFits settles a moment later) would appear where it ends, not ride in with the box.
+private struct Aside: GeometryEffect {
+    var x: CGFloat
+    var animatableData: CGFloat {
+        get { x }
+        set { x = newValue }
+    }
+    func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform(CGAffineTransform(translationX: x, y: 0)) }
+}
+
+/// The buttons round the framed game, and the side panel beside it (NudgeAI or Settings,
+/// SidePanelBox) when it's open. Lays itself out over the whole window; only the buttons and the panel take touches (the
+/// rest is the trackpad). The four buttons are always in their corners (PlayRules G6): with the panel
+/// open they ride on the game's new corners, one move; the Actions row runs left from Actions (G8).
+struct FramedPlayChrome<Content: View>: View {
     @Environment(\.px) private var px
     let stage: PlayStage
     let menu: PlayButton
-    let controls: PlayButton?
-    let type: PlayButton
+    let settings: PlayButton
     let actions: PlayButton
     let hint: PlayButton?
-    /// The actions' tray (Quicksave, Quickload, Skip), shown while it's open. Type is its own
-    /// button: the tray's last immersive, in the row assisted.
-    let tray: [PlayButton]
-    let trayOpen: Bool
+    /// The Actions row: Quicksave, Quickload, Skip (where the game has them) and Type, out while it's open.
+    let row: [PlayButton]
+    let rowOpen: Bool
     /// The buttons' way in or out (PlayPinch.Buttons): they slide from their own edges, or fade
     /// (Reduce Motion: `fades`).
     var buttons = PlayPinch.Buttons()
     var fades = false
-    @ViewBuilder let panel: Panel
+    /// What the side panel holds, if it's open.
+    let panel: SidePanel?
+    @ViewBuilder let content: (SidePanel) -> Content
 
     var body: some View {
+        // Always there, at rest off their edges in Immersive: coming back they slide in, never
+        // appear or fade (11 Dec 2026).
+        let c = PlayRules.columns(beside: stage.chromePicture)
         ZStack(alignment: .topLeading) {
-            if stage.assisted {
-                let row = [menu] + (controls.map { [$0] } ?? []) + [type, actions] + (trayOpen ? tray : [])
-                HStack(alignment: .top, spacing: 0) {
-                    ForEach(row) { PlayKey(button: $0).frame(maxWidth: .infinity) }
-                }
-                .frame(width: stage.row.width, height: stage.row.height, alignment: .top)
-                .offset(x: stage.row.minX, y: stage.row.minY)
-                panel
-                    .frame(width: stage.panel.width, height: stage.panel.height, alignment: .top)
-                    .offset(x: stage.panel.minX, y: stage.panel.minY)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else {
-                // Always there, at rest off their edges in Immersive: coming back they slide in,
-                // never appear or fade (11 Dec 2026).
-                let f = stage.chromePicture
-                column(top: [menu], bottom: controls, edge: -1, order: (0, 2), width: f.minX)
-                    .frame(width: f.minX, height: f.height)
-                    .offset(x: 0, y: f.minY)
-                column(top: [actions] + (trayOpen ? tray + [type] : []), bottom: hint, edge: 1, order: (1, 3), width: stage.window.width - f.maxX)
-                    .frame(width: stage.window.width - f.maxX, height: f.height)
-                    .offset(x: f.maxX, y: f.minY)
-            }
+            // The panel first, under the keys: the right-hand keys cross where it lands as the game
+            // makes room, and they stay in sight all the way (G5).
+            SidePanelBox(open: panel, stage: stage, fades: fades, content: content)
+            column(top: menu, bottom: settings, edge: -1, order: (0, 2), width: c.left.width)
+                .frame(width: c.left.width, height: c.left.height)
+                .offset(x: c.left.minX, y: c.left.minY)
+            column(top: actions, bottom: hint, edge: 1, order: (1, 3), width: stage.window.width - c.right.minX, row: true)
+                .frame(width: c.right.width, height: c.right.height)
+                .offset(x: c.right.minX, y: c.right.minY)
         }
         .frame(width: stage.window.width, height: stage.window.height, alignment: .topLeading)
-        .animation(.easeOut(duration: 0.18), value: trayOpen)
         .allowsHitTesting(buttons.shown >= 1)
         .accessibilityHidden(buttons.shown < 1)
     }
 
-    /// One side's buttons: from the picture's top down, and one standing on its bottom edge.
-    /// `edge`: the side they slide out to (-1 left, 1 right); `order`: the top's and the
-    /// bottom's place in the stagger.
-    private func column(top: [PlayButton], bottom: PlayButton?, edge: CGFloat, order: (Int, Int), width: CGFloat) -> some View {
-        PixelVStack(spacing: Space.row) {
-            ForEach(top) { PlayKey(button: $0).transition(.move(edge: .top).combined(with: .opacity)) }
+    /// One side's buttons: one on the picture's top line, one standing on its bottom edge. `edge`:
+    /// the side they slide out to (-1 left, 1 right); `order`: the top's and the bottom's place in
+    /// the stagger. `row`: the Actions row behind the top key (G8).
+    private func column(top: PlayButton, bottom: PlayButton?, edge: CGFloat, order: (Int, Int), width: CGFloat, row: Bool = false) -> some View {
+        PixelVStack(spacing: 0) {
+            PlayKey(button: top)
+                .background(alignment: .topTrailing) {
+                    if row { ActionsRow(keys: self.row, under: top, open: rowOpen ? 1 : 0) }
+                }
                 .modifier(slide(edge: edge, order: order.0, width: width))
             Spacer(minLength: 0)
             if let bottom { PlayKey(button: bottom).modifier(slide(edge: edge, order: order.1, width: width)) }
@@ -243,7 +300,116 @@ struct FramedPlayChrome<Panel: View>: View {
     }
 }
 
-/// A button in the border on its way in or out (PlayPinch): `shown` 1 in place, 0 off its edge.
+/// The Actions row (PlayRules G8): its play buttons running left from the Actions key, level with
+/// it, or down from it (a phone's, where the column clears its Hint key: `downBeside`, PlayRules.actionsDown),
+/// on a flat bubble that wraps them and Actions, PAD round them; every key named (under it across,
+/// all on one pitch, the widest name and `actionsGap`; at its left down, PAD apart), the stand-in
+/// as its corner key is. Drawn behind
+/// the Actions key, its place Actions' own (a stand-in the key's size); `open` 0 to 1 slides each
+/// key out from under Actions as the bubble grows.
+struct ActionsRow: View {
+    @Environment(\.px) private var px
+    @Environment(\.theme) private var theme
+    let keys: [PlayButton]
+    /// The Actions key, for its stand-in's size.
+    let under: PlayButton
+    /// 0 shut, 1 open: animated by the layout (RowLayout is Animatable), the row fading with it.
+    var open: CGFloat
+    /// A phone's (keys alone): the picture's height, in points, its corner keys stand within. The
+    /// row goes down where the column clears the Hint key (PlayRules.actionsDown), else across.
+    var downBeside: CGFloat? = nil
+
+    private var down: Bool {
+        guard let h = downBeside else { return false }
+        // From the Actions key's top to the Hint key's: the picture less the corners' margins and a key.
+        let room = h / px - 2 * Space.hud - (Wide.playKey + Space.line)
+        return PlayRules.actionsDown(keys: keys.count + 1, room: room)
+    }
+
+    var body: some View {
+        // The Actions stand-in as the corner key is (a phone's alone); the keys named, under them
+        // across, at their left down.
+        let corner = downBeside == nil
+        RowLayout(gap: px * (down ? PlayRules.pad : PlayRules.actionsGap), pad: px * PlayRules.pad, open: open, down: down) {
+            PixelRoundRect(radius: PlayRules.actionsCorner, px: px).fill(theme.edgeDark.opacity(PlayRules.actionsShade))
+            if down { PlayKey(button: under, named: corner).hidden() }
+            ForEach(keys) { PlayKey(button: $0, nameLeading: down) }
+            if !down { PlayKey(button: under, named: corner).hidden() }
+        }
+        .fixedSize()
+        .offset(x: px * PlayRules.pad, y: -px * PlayRules.pad)
+        .opacity(open)
+        .allowsHitTesting(open >= 1)
+        .accessibilityHidden(open < 1)
+    }
+
+    /// The bubble first, then the keys in order, Actions' stand-in at its end (last across, first
+    /// down). Open, each key at its place; on the way, each between Actions' place and its own, the
+    /// bubble growing from round Actions (leftward across, downward down).
+    private struct RowLayout: SwiftUI.Layout {
+        let gap: CGFloat
+        let pad: CGFloat
+        var open: CGFloat
+        let down: Bool
+        var animatableData: CGFloat {
+            get { open }
+            set { open = newValue }
+        }
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let sizes = subviews.dropFirst().map { $0.sizeThatFits(.unspecified) }
+            let along = gap * CGFloat(max(sizes.count - 1, 0)) + 2 * pad
+            if down {
+                return CGSize(width: (sizes.map(\.width).max() ?? 0) + 2 * pad, height: sizes.map(\.height).reduce(0, +) + along)
+            }
+            // Across, every key on one pitch (the widest name and the gap), Actions' centre the last.
+            guard let last = sizes.last else { return .zero }
+            let slot = sizes.dropLast().map(\.width).max() ?? last.width, n = CGFloat(sizes.count - 1)
+            return CGSize(width: n * (slot + gap) + slot / 2 + last.width / 2 + 2 * pad,
+                          height: (sizes.map(\.height).max() ?? 0) + 2 * pad)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            let keys = Array(subviews.dropFirst()), sizes = keys.map { $0.sizeThatFits(.unspecified) }
+            down ? placeDown(keys, sizes, in: bounds, subviews) : placeAcross(keys, sizes, in: bounds, subviews)
+        }
+
+        /// Across: Actions at the right, each other key centred a pitch (the widest name and the gap)
+        /// further left than the one after it, so the centres are evenly spaced whatever the names.
+        private func placeAcross(_ keys: [LayoutSubview], _ sizes: [CGSize], in bounds: CGRect, _ subviews: Subviews) {
+            guard let last = sizes.last else { return }
+            let home = bounds.maxX - pad - last.width / 2           // Actions' centre
+            let slot = sizes.dropLast().map(\.width).max() ?? last.width, pitch = slot + gap
+            let n = keys.count - 1
+            var left = home - last.width / 2
+            for (i, (k, size)) in zip(keys, sizes).enumerated() {
+                let centre = home - CGFloat(n - i) * pitch * open
+                left = min(left, centre - (i == n ? size.width : slot) / 2)
+                k.place(at: CGPoint(x: centre, y: bounds.minY + pad), anchor: .top, proposal: ProposedViewSize(size))
+            }
+            let from = left - pad
+            subviews.first?.place(at: CGPoint(x: from, y: bounds.minY), anchor: .topLeading,
+                                  proposal: ProposedViewSize(width: bounds.maxX - from, height: bounds.height))
+        }
+
+        private func placeDown(_ keys: [LayoutSubview], _ sizes: [CGSize], in bounds: CGRect, _ subviews: Subviews) {
+            let right = bounds.maxX - pad, home = bounds.minY + pad  // Actions' top, every key's right edge
+            var y = home, foot = home, wide: CGFloat = 0
+            for (k, size) in zip(keys, sizes) {
+                let top = home + (y - home) * open
+                foot = max(foot, top + size.height)
+                wide = max(wide, size.width)
+                k.place(at: CGPoint(x: right, y: top), anchor: .topTrailing, proposal: ProposedViewSize(size))
+                y += size.height + gap
+            }
+            let lead = right - (sizes.first?.width ?? 0) - (wide - (sizes.first?.width ?? 0)) * open
+            subviews.first?.place(at: CGPoint(x: lead - pad, y: bounds.minY), anchor: .topLeading,
+                                  proposal: ProposedViewSize(width: bounds.maxX - lead + pad, height: foot + pad - bounds.minY))
+        }
+    }
+}
+
+/// A framed corner button on its way in or out (PlayPinch): `shown` 1 in place, 0 off its edge.
 struct PinchSlide: ViewModifier {
     let shown: CGFloat
     let distance: CGFloat
@@ -280,6 +446,35 @@ struct PinchHint: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+}
+
+/// VoiceOver's way between the pinch's two layouts (13 Dec 2026; wireframe 31, frame d):
+/// where the pinch exists (PixelScale.canImmerse), a custom action on the game, "Fill the screen"
+/// in Framed and "Show the buttons" in Immersive; `to` lands the layout as a pinch would. The
+/// game is one element, named for the game, wherever it plays.
+struct PinchActions: ViewModifier {
+    let available: Bool
+    let immersive: Bool
+    var label = ""
+    let to: (Bool) -> Void
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityActions {
+                if available {
+                    if immersive {
+                        Button(Self.showButtonsWord) { to(false) }
+                    } else {
+                        Button(Self.fillWord) { to(true) }
+                    }
+                }
+            }
+    }
+
+    // The words (the wireframe's, signed off 13 Dec 2026).
+    static let fillWord = "Fill the screen"
+    static let showButtonsWord = "Show the buttons"
 }
 
 /// Immersive's black: over the scene's glow behind the game, `amount` 0 (the glow as Behind the
@@ -348,7 +543,7 @@ enum PlayPinch {
     struct Buttons {
         var shown: CGFloat = 1
         var staggered = false
-        /// The `order`th button's share of its way in (Menu, Actions, Controls, Hint).
+        /// The `order`th button's share of its way in (Menu, Actions, Settings, Hint).
         func at(_ order: Int) -> CGFloat {
             guard staggered else { return min(max(shown, 0), 1) }
             let lead = Wide.pinchStagger * CGFloat(order), span = 1 - Wide.pinchStagger * 3
@@ -358,33 +553,46 @@ enum PlayPinch {
     }
 }
 
-/// A play button as the wireframe draws it: a raised key, its icon, its name under it.
+/// A play button as the wireframe draws it: a raised key, its icon, its name under it, or at its
+/// left (`nameLeading`: a phone's Actions column), or none (`named` false: a phone's corners; Simon,
+/// 13 Dec 2026), its name still spoken. The key and its name are one button (one tap path, touched
+/// as at least 44 points); only the key goes down.
 struct PlayKey: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let button: PlayButton
+    var named = true
+    var nameLeading = false
+    @State private var pressed = false
 
     var body: some View {
-        PixelVStack(spacing: Space.row) {
-            PhaseAnimator(button.blink && !reduceMotion ? [true, false] : [button.active || button.blink]) { lit in
-                Button(action: { Sfx.play(.tap); button.action() }) {
-                    PixelIcon(button.icon, color: lit ? theme.ink : theme.cream)
-                        .pixels(width: Wide.playKey, height: Wide.playKey)
+        Button(action: { Sfx.play(.tap); button.action() }) {
+            Group {
+                if named && nameLeading {
+                    PixelHStack(spacing: Space.gap) { name; key }
+                } else {
+                    PixelVStack(spacing: Space.row) {
+                        key
+                        if named { name }
+                    }
                 }
-                .buttonStyle(PixelKey(fill: lit ? theme.amber : theme.raised, shadow: theme.edgeDark))
-            } animation: { _ in .linear(duration: 0.8) }
-            PixelText(button.label, face: .small, color: theme.cream)
-                .lineLimit(1)
-                .fixedSize()
-                .pixels(height: Wide.playLabel, alignment: .top)
+            }
+            .contentShape(Rectangle().inset(by: -px * Space.panel))
         }
-        // The key and its name are one button, touched as at least 44 points.
-        .contentShape(Rectangle().inset(by: -px * Space.panel))
-        .onTapGesture { Sfx.play(.tap); button.action() }
-        .accessibilityElement(children: .ignore)
+        .buttonStyle(PressTracking(pressed: $pressed))
         .accessibilityLabel(button.spoken ?? button.label)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { button.action() }
+    }
+
+    private var key: some View {
+        PixelKeyFace(label: PixelIcon(button.icon, color: button.active ? theme.ink : theme.cream)
+                        .pixels(width: Wide.playKey, height: Wide.playKey),
+                     pressed: pressed, fill: button.active ? theme.amber : theme.raised, shadow: theme.edgeDark)
+    }
+
+    private var name: some View {
+        PixelText(button.label, face: .small, color: theme.cream)
+            .lineLimit(1)
+            .fixedSize()
+            .pixels(height: Wide.playLabel, alignment: nameLeading ? .center : .top)
     }
 }

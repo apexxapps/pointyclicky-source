@@ -784,6 +784,7 @@ static void PTScummVMHostRun() {
             int maxSlot = 0;
             if (pt::engine::features(supports, maxSlot, state)) {
                 NSLog(@"PTScummVM: save_slot present=%d value=%d", ConfMan.hasKey("save_slot"), ConfMan.getInt("save_slot"));
+                NSLog(@"sound: at start %s", pt::engine::soundReport().c_str());   // the player's mixer, as the ini gave it
 #if DEBUG
                 if (self.muteWhenUp) NSLog(@"dev: muted (ini mute=true, mixer muted=%d)", pt::engine::muteAll() ? 1 : 0);
 #endif
@@ -893,6 +894,12 @@ static void PTScummVMHostRun() {
 
 - (void)setSubtitles:(BOOL)on {
     [self runOnEngine:^(BOOL alive) { if (alive) pt::engine::setSubtitles(on); }];
+}
+
+- (void)setVolumesMusic:(int)music speech:(int)speech effects:(int)effects {
+    [self runOnEngine:^(BOOL alive) {
+        if (alive) NSLog(@"sound: %s", pt::engine::setVolumes(music, speech, effects).c_str());
+    }];
 }
 
 - (void)pause:(BOOL)paused {

@@ -92,7 +92,7 @@ struct LanguageDialog: View {
             }
         } else {
             Overlay(dismiss: close) {
-                PixelDialog(title: LanguageWords.title,
+                PixelDialog(title: LanguageWords.title, kind: .sheet,
                             footer: AnyView(PixelButton(LanguageWords.close, style: .secondary, fullWidth: true, action: close))) {
                     PixelVStack(alignment: .leading, spacing: Space.header) {
                         PixelVStack(spacing: Space.tight) {
@@ -148,7 +148,7 @@ struct PreferredLanguageDialog: View {
     var body: some View {
         let gog = GOGAccount.shared
         Overlay(dismiss: close) {
-            PixelDialog(title: LanguageWords.preferred,
+            PixelDialog(title: LanguageWords.preferred, kind: .sheet,
                         footer: AnyView(PixelButton(LanguageWords.close, style: .secondary, fullWidth: true, action: close))) {
                 PixelVStack(alignment: .leading, spacing: Space.header) {
                     PixelVStack(spacing: Space.tight) {

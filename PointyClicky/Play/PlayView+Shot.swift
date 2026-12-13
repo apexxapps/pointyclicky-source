@@ -40,10 +40,10 @@ extension PlayView {
         }
         while true {
             while !kept() { try? await Task.sleep(for: .milliseconds(500)) }
-            showHints = true
+            show(.hint)
             try? await Task.sleep(for: .seconds(1))
             if kept() { break }
-            showHints = false; session.resume()
+            show(nil)
             try? await Task.sleep(for: .seconds(1))
         }
         Shot.reach(.hints)

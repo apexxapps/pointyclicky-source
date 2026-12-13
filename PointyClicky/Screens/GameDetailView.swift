@@ -232,7 +232,7 @@ struct GameDetailView: View {
         case .readme:
             if let readme {
                 Overlay {
-                    PixelDialog(title: "Readme", footer: AnyView(PixelButton("Close", style: .secondary, fullWidth: true, action: close))) {
+                    PixelDialog(title: "Readme", kind: .sheet, footer: AnyView(PixelButton("Close", style: .secondary, fullWidth: true, action: close))) {
                         PixelText(readme, face: .small, color: theme.cream)
                             .fixedSize(horizontal: false, vertical: true)
                     }

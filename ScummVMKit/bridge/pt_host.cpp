@@ -257,9 +257,10 @@ std::string iniText(const std::string &dataChroot, bool mt32, const std::map<std
         + std::string(extra.count("subtitles") ? "" : "subtitles=true\n") +   // speech plays where the CD has it; the text stays
                                         // too, unless the player turned it off (`extra`, Setup's Subtitles)
         "talkspeed=60\n"
-        "music_volume=192\n"
-        "sfx_volume=192\n"
-        "speech_volume=192\n"
+        // The player's mixer (the app's SoundSetting, in `extra`); these only before it sends one.
+        + std::string(extra.count("music_volume") ? "" : "music_volume=192\n")
+        + std::string(extra.count("sfx_volume") ? "" : "sfx_volume=192\n")
+        + std::string(extra.count("speech_volume") ? "" : "speech_volume=192\n") +
         "mute=false\n"
         "extrapath=" + dataChroot + "\n" + music;   // where the MT-32 ROMs live: beside the game
     for (const auto &kv : extra) ini += kv.first + "=" + kv.second + "\n";   // std::map: sorted, as iOS sorts the keys
@@ -461,6 +462,7 @@ void Host::probeEngineFeatures(int tries) {
         if (!alive) return;
         bool saves = false, state = false; int maxSlot = 0;
         if (engine::features(saves, maxSlot, state)) {
+            _p.log("sound: at start " + engine::soundReport());   // the player's mixer, as the ini gave it
             if (muteWhenUp) _p.log(std::string("dev: muted (ini mute=true, mixer muted=") + (engine::muteAll() ? "1" : "0") + ")");
             _p.toMain([=]() { supportsSaves = saves; maximumSaveSlot = maxSlot; supportsState = state; });
         } else if (tries + 1 < 80) {                         // 40 s, as long as play's boot card waits (PlayView's boot limit)
@@ -782,8 +784,43 @@ bool inPlay() { return g_engine && pt_engineInRun; }
 
 void setSubtitles(bool on) {
     ConfMan.setBool("subtitles", on);
-    ConfMan.setBool("speech_mute", false);   // never both off: no subtitles means the voices speak
+    // Never both off: no subtitles means the voices speak, unless the player's mixer has Speech at Off
+    // (the app then sends Subtitles on: SubtitlesSetting.shown).
+    ConfMan.setBool("speech_mute", ConfMan.getInt("speech_volume") <= 0);
     if (g_engine) g_engine->syncSoundSettings();
+}
+
+std::string setVolumes(int music, int speech, int sfx) {
+    auto clamp = [](int v) { return std::max(0, std::min(v, (int)Audio::Mixer::kMaxMixerVolume)); };
+    music = clamp(music); speech = clamp(speech); sfx = clamp(sfx);
+    ConfMan.setInt("music_volume", music);
+    ConfMan.setInt("speech_volume", speech);
+    ConfMan.setInt("sfx_volume", sfx);
+    ConfMan.setBool("speech_mute", speech == 0);
+    // The mixer first, for an engine whose syncSoundSettings never reaches the default one; then the
+    // engine, whose own players (iMuse, a MIDI driver) read ConfMan and may set the mixer their way.
+    Audio::Mixer *m = g_system ? g_system->getMixer() : nullptr;
+    if (m) {
+        m->setVolumeForSoundType(Audio::Mixer::kMusicSoundType, music);
+        m->setVolumeForSoundType(Audio::Mixer::kSpeechSoundType, speech);
+        m->setVolumeForSoundType(Audio::Mixer::kSFXSoundType, sfx);
+    }
+    if (g_engine) g_engine->syncSoundSettings();
+    return soundReport();
+}
+
+std::string soundReport() {
+    Audio::Mixer *m = g_system ? g_system->getMixer() : nullptr;
+    std::string out = "ini music=" + std::to_string(ConfMan.getInt("music_volume"))
+        + " speech=" + std::to_string(ConfMan.getInt("speech_volume"))
+        + " sfx=" + std::to_string(ConfMan.getInt("sfx_volume"))
+        + " speech_mute=" + std::to_string(ConfMan.getBool("speech_mute"))
+        + " subtitles=" + std::to_string(ConfMan.getBool("subtitles"));
+    if (m) out += " | mixer music=" + std::to_string(m->getVolumeForSoundType(Audio::Mixer::kMusicSoundType))
+        + " speech=" + std::to_string(m->getVolumeForSoundType(Audio::Mixer::kSpeechSoundType))
+        + (m->isSoundTypeMuted(Audio::Mixer::kSpeechSoundType) ? "(muted)" : "")
+        + " sfx=" + std::to_string(m->getVolumeForSoundType(Audio::Mixer::kSFXSoundType));
+    return out;
 }
 
 bool supportsSavesNow() {

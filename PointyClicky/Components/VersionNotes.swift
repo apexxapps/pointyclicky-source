@@ -332,7 +332,7 @@ struct WhatMakesItBest: View {
     let close: () -> Void
     var body: some View {
         Overlay(dismiss: close) {
-            PixelDialog(title: "Why it's the best", footer: AnyView(PixelButton("Close", style: .secondary, fullWidth: true, action: close))) {
+            PixelDialog(title: "Why it's the best", kind: .sheet, footer: AnyView(PixelButton("Close", style: .secondary, fullWidth: true, action: close))) {
                 if let why = game.why {
                     PixelText(why, color: theme.cream).fixedSize(horizontal: false, vertical: true)
                 }

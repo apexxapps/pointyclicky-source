@@ -4,8 +4,8 @@ import SwiftUI
 /// How to play this game, drawn rather than told (15 Nov 2026): a
 /// gesture icon or the game's own cursor, and a word or two. Designed per
 /// game: only what the game uses, all of it, always in the same order (Grim:
-/// walking, then the coat). Opened from the
-/// play screen's bottom-left button (which can be hidden) and the pause menu.
+/// walking, then the coat). The in-game Settings' Controls tab
+/// (InGameSettings), from the play screen's cog.
 enum ControlsGuide {
     /// A row's picture: one of the app's gesture icons (tools/art.py, tinted)
     /// or a picture in full colour (a game's cursor).
@@ -62,51 +62,22 @@ enum ControlsGuide {
         let out = text.replacing(/\{hero\|([^}]*)\}/) { hero ?? String($0.1) }
         return out.replacing("  ", with: " ")
     }
-
-    /// The play screen's bottom-left button, shown unless the player hid it (the guide's own switch).
-    static let buttonKey = "controlsButton"
 }
 
-/// The guide itself, over the game (the bottom-left button or the pause menu).
-/// One layout for every game (15 Nov 2026): a row per part of the game,
-/// its name, then its controls as chips (a picture and a word or two) that
-/// flow on across the screen; the box for the corner button and Done share
-/// the last line. A game with one part is one row; Grim is three.
-struct ControlsSheet: View {
+/// The guide itself, the Settings' Controls tab (InGameSettings). One layout for every game
+/// (15 Nov 2026): a column per part of the game, its name, then its controls (a picture
+/// and a word or two, and what it does). A game with one part is one column; Grim is three,
+/// side by side, sharing the width.
+struct ControlsGuideColumns: View {
     @Environment(\.theme) private var theme
-    /// A big screen: the guide at the reading size, its rows a little further apart.
+    /// A big screen: its rows a little further apart.
     @Environment(\.bigScreen) private var reading
     let game: Game
-    let done: () -> Void
-    @AppStorage(ControlsGuide.buttonKey) private var showButton = true
     /// The column a row's pictures sit in, so every row's words start at one line.
     static let pictureColumn: CGFloat = 30
 
     var body: some View {
-        Overlay(dismiss: done) { guide }
-    }
-
-    /// The guide's dialog: a size up over the game on a big screen (the modal sizing rule, `readingSize`).
-    private var guide: some View {
-        PixelDialog(title: "Controls", width: Space.wideDialog, footer: AnyView(
-            PixelHStack(alignment: .center, spacing: Space.gap) {
-                // The corner button, kept or hidden; the pause menu's Controls is always there.
-                Button { showButton.toggle() } label: {
-                    PixelHStack(alignment: .center, spacing: Space.gap) {
-                        PixelCheckbox(on: $showButton, enabled: true)
-                        PixelText("Show controls button during play", face: .small, color: theme.muted)
-                    }
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                PixelButton("Done", style: .primary, action: done)
-            })) {
-            // The parts side by side, sharing the width (a phone's play is on its side, a big
-            // screen's wide, the deck as wide as the window); on a short screen they scroll, Done stays put.
-            PixelHStack(alignment: .top, spacing: Space.panel) { columns }
-        }
-        // A size up over the game (upright, over the game in its half: PlayView.upstairs).
-        .readingSize()
+        PixelHStack(alignment: .top, spacing: Space.panel) { columns }
     }
 
     private var columns: some View {
