@@ -14,41 +14,58 @@ enum Fight {
     /// games read (Fate of Atlantis remaps the digits itself).
     static func keycode(_ k: Int) -> Int { 256 + k }
     static func ascii(_ k: Int) -> Int { Int(Character("0").asciiValue!) + k }
-    /// Over the game, how faintly the keys show while a thumb is down.
-    static let faint = 0.35
-    /// UserDefaults: the first-time line has been shown.
-    static let learntKey = "fightLearnt"
+    /// Over the game, how strongly the keys show while fight mode is on, by the player's level
+    /// (FightKeysLevel, OFF ■■■ FULL beside the game): OFF hides them (the flash still answers a tap).
+    static let levels: [Double] = [0, 0.1, 0.18, 0.3, 0.5]
+    static let levelKey = "fightKeysLevel"
+    static let levelStandard = 2
+    static let levelWord = "Fight keys"
+    /// A tapped key's flash over that: a light confirmation, gone in `flashFade`.
+    static let flash = 0.45
+    static let flashFade = 0.35
     // The words (through the copy editor with the wireframe's, 13 Dec 2026).
     static let word = "Fight"
-    static let firstTimeLine = "Hold a square to fight"
+    /// What VoiceOver says for the keys; Settings › Controls explains them (content/controls.json, "fight").
+    static let keysLabel = "Hold a square to fight"
 }
 
 /// The nine keys of the keypad as play keys, one component: over the game's picture they show
-/// faintly only while a thumb is down, the held one lit and pressed (`solid` false); on the
-/// Adventure Deck they fill the surface, always there (`solid`). Holding a key holds it in the
-/// game; sliding to another lets the first go.
+/// faintly, ethereal, while fight mode is on (`solid` false); on the Adventure Deck they fill the
+/// surface, solid. A tap pushes its key down and gives it a light flash and a haptic tick, not in
+/// your face; holding a key holds it in the game; sliding to another lets the first go.
 struct FightPad: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     let solid: Bool
+    /// Over the game, how strongly the keys show (Fight.levels).
+    var faint = Fight.levels[Fight.levelStandard]
     let press: (_ key: Int, _ down: Bool) -> Void
     @State private var held: Int?
+    /// The key flashing, and how brightly (Fight.flash, fading to 0).
+    @State private var flashed: Int?
+    @State private var glow = 0.0
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width / 3, h = geo.size.height / 3
             ZStack(alignment: .topLeading) {
                 ForEach(Array(Fight.keys.enumerated()), id: \.offset) { i, k in
-                    PixelKeyFace(label: PixelIcon("pad-\(k)", color: held == k ? theme.ink : theme.cream)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity),
-                                 pressed: held == k, fill: held == k ? theme.amber : theme.raised, shadow: theme.edgeDark)
+                    PixelKeyFace(label: PixelIcon("pad-\(k)", color: theme.cream).frame(maxWidth: .infinity, maxHeight: .infinity),
+                                 pressed: held == k, fill: theme.raised, shadow: theme.edgeDark)
+                        .opacity(solid ? 1 : faint)
+                        .overlay {
+                            // The flash: the key's face in the game's accent, light and brief.
+                            PixelKeyFace(label: Color.clear, pressed: held == k, fill: theme.amber)
+                                .opacity(flashed == k ? glow : 0)
+                        }
                         .padding(px * Space.row)
                         .frame(width: w, height: h)
                         .offset(x: CGFloat(i % 3) * w, y: CGFloat(i / 3) * h)
                 }
             }
-            .opacity(solid ? 1 : held == nil ? 0 : Fight.faint)
-            .animation(.easeOut(duration: 0.15), value: held)
+            // The whole surface takes the touch (the keys are placed by offset, which moves their
+            // drawing, not the stack's frame), and the touch's place says which key.
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in
@@ -58,6 +75,9 @@ struct FightPad: View {
                     if let old = held { press(old, false) }
                     held = k
                     press(k, true)
+                    flashed = k
+                    glow = Fight.flash
+                    withAnimation(.easeOut(duration: Fight.flashFade)) { glow = 0 }
                 }
                 .onEnded { _ in
                     if let old = held { press(old, false) }
@@ -66,6 +86,17 @@ struct FightPad: View {
             .sensoryFeedback(.impact(weight: .light), trigger: held) { _, now in now != nil }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Fight.firstTimeLine)
+        .accessibilityLabel(Fight.keysLabel)
+    }
+}
+
+/// Fight mode's level beside the game (13 Dec 2026): how strongly the nine keys show, in
+/// the column between Actions and Hint, the stepped control standing upright (OFF ■■■ FULL), to turn
+/// down or up mid-fight. Remembered for every fight.
+struct FightKeysLevel: View {
+    @AppStorage(Fight.levelKey) private var level = Fight.levelStandard
+    var body: some View {
+        PixelSteps(low: SoundRows.offWord, high: SoundRows.fullWord, level: $level, upright: true)
+            .accessibilityLabel(Fight.levelWord)
     }
 }

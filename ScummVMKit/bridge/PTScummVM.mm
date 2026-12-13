@@ -17,6 +17,7 @@
 #include "common/keyboard.h"
 #include "common/savefile.h"
 #include "common/system.h"
+#include "graphics/cursorman.h"
 #include "engines/engine.h"
 #include "engines/metaengine.h"
 #include "engines/savestate.h"
@@ -867,6 +868,15 @@ static void PTScummVMHostRun() {
     [self runOnEngine:^(BOOL alive) {
         PTTouchState state = alive && engineInPlay() ? (PTTouchState)pt::engine::touchState() : 0;
         dispatch_async(dispatch_get_main_queue(), ^{ done(state); });
+    }];
+}
+
+- (void)setCursorHidden:(BOOL)hidden {
+    [self runOnEngine:^(BOOL alive) {
+        // Hidden and locked so (the game's own cursor changes can't show it mid-fight); unlocked and shown after.
+        if (!alive || !engineInPlay()) return;
+        if (hidden) { CursorMan.showMouse(false); CursorMan.lock(true); }
+        else { CursorMan.lock(false); CursorMan.showMouse(true); }
     }];
 }
 

@@ -34,6 +34,9 @@ enum ControlsGuide {
     struct Book: Decodable, Sendable {
         let families: [String: [Group]]
         let games: [String: String]
+        /// Sections a game adds after its family's, by name from `families` (the fist fights'
+        /// "fight": Last Crusade and Fate of Atlantis). Older apps ignore it.
+        var extras: [String: [String]]? = nil
         /// Who you play (15 Nov 2026: "walk Indy there"): the name {hero|fallback} becomes.
         var heroes: [String: String]? = nil
     }
@@ -48,7 +51,8 @@ enum ControlsGuide {
     /// This game's groups: its family's, from the feed (content/controls.json).
     static func groups(for game: Game) -> [Group] {
         guard let book = Catalog.controls else { return fallback }
-        let groups = book.families[book.games[game.id] ?? "default"] ?? book.families["default"] ?? fallback
+        let groups = (book.families[book.games[game.id] ?? "default"] ?? book.families["default"] ?? fallback)
+            + (book.extras?[game.id] ?? []).flatMap { book.families[$0] ?? [] }
         let hero = book.heroes?[game.id]
         return groups.map { g in
             Group(title: named(g.title, hero), intro: g.intro.map { named($0, hero) },
@@ -67,7 +71,8 @@ enum ControlsGuide {
 /// The guide itself, the Settings' Controls tab (InGameSettings). One layout for every game
 /// (15 Nov 2026): a column per part of the game, its name, then its controls (a picture
 /// and a word or two, and what it does). A game with one part is one column; Grim is three,
-/// side by side, sharing the width.
+/// side by side, sharing the width. The rule (13 Dec 2026): parts sit side by side only while each
+/// gets `leastColumn`; where the room is narrower (an iPad's side panel) they stack, one under another.
 struct ControlsGuideColumns: View {
     @Environment(\.theme) private var theme
     /// A big screen: its rows a little further apart.
@@ -75,9 +80,11 @@ struct ControlsGuideColumns: View {
     let game: Game
     /// The column a row's pictures sit in, so every row's words start at one line.
     static let pictureColumn: CGFloat = 30
+    /// The least a part may have beside another, in pixels: its pictures' column and a line of words.
+    static let leastColumn: CGFloat = 100
 
     var body: some View {
-        PixelHStack(alignment: .top, spacing: Space.panel) { columns }
+        BesideOrStacked(parts: ControlsGuide.groups(for: game).count, least: Self.leastColumn) { columns }
     }
 
     private var columns: some View {
@@ -89,7 +96,7 @@ struct ControlsGuideColumns: View {
                 }
                 ForEach(group.rows, id: \.self) { row($0) }
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)   // one part: the whole width; two: half each
+            .frame(maxWidth: .infinity, alignment: .topLeading)   // one part: the whole width; beside: shared; stacked: each the whole
         }
     }
 

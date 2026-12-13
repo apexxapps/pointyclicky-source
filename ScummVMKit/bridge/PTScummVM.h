@@ -164,6 +164,8 @@ static const int PTScummVMNoGame = -3;
 /// click in the talk bubble, Grim the line's shut-up), asked again as it is
 /// sent: nothing happens when no line is up by then (docs/SKIPLINE.md).
 - (void)skipLine;
+/// Hides or shows the game's pointer (fight mode: every touch is the keypad's; Fight).
+- (void)setCursorHidden:(BOOL)hidden;
 
 /// Freezes the engine and its audio; NO resumes. Never once the session is quitting.
 - (void)pause:(BOOL)paused;

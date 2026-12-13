@@ -43,6 +43,7 @@ struct PlayView: View {
     @State private var showActions = false
     /// Fight mode (Fight): the keypad's nine keys over the game, or on the deck.
     @State private var fighting = false
+    @AppStorage(Fight.levelKey) private var fightLevel = Fight.levelStandard
     /// The type box is open (the tray's Type): our keyboard and field over the
     /// game, which runs on underneath and hears only what Send and Clear send.
     /// Not private: the DEBUG type steps (PlayView+TypeSteps.swift) open it.
@@ -156,12 +157,19 @@ struct PlayView: View {
                     // Where the pinch exists, VoiceOver's way between the layouts (no pinch needed).
                     .modifier(PinchActions(available: stage.zooms != nil, immersive: immersive, label: game.title) { toImmersive($0) })
                     // No pointer, no click while the type box is open, nor, upright, while a dialog is up over the game.
-                    .allowsHitTesting(typist == nil && !(stage.deck && dialogUp))
+                    // Nor in fight mode: every touch is the keypad's then (FightPad), never the pointer.
+                    .allowsHitTesting(typist == nil && !fighting && !(stage.deck && dialogUp))
                 // Fight mode over the game: the keypad's nine keys on the picture alone (FightPad).
                 if fighting, !stage.deck {
-                    FightPad(solid: false, press: fightKey)
+                    FightPad(solid: false, faint: Fight.levels[min(max(fightLevel, 0), Fight.levels.count - 1)], press: fightKey)
                         .frame(width: stage.picture.width, height: stage.picture.height)
                         .position(x: stage.picture.midX, y: stage.picture.midY)
+                    // Their level, standing in the right-hand column between Actions and Hint; not while a
+                    // side panel is open, which narrows that column (and has the Settings in it).
+                    if !stage.panelOpen {
+                        let p = stage.chromePicture
+                        FightKeysLevel().position(x: p.maxX + p.minX / 2, y: p.midY)
+                    }
                 }
                 if stage.deck { deckChrome(stage) } else if stage.framed { framedChrome(stage, buttons: buttons(m)) } else { hud(stage, buttons: buttons(m)) }
                 if pinchHint, stage.zooms != nil, m == 0, morph == nil, dialog == nil, typist == nil {
@@ -423,16 +431,13 @@ struct PlayView: View {
     /// The bulb and the cog: their own panel shuts, any other opens in its place.
     private func toggle(_ p: SidePanel) { show(panel == p ? nil : p) }
 
-    /// Fight mode on or off: the Actions row folds, the panel and the type box go; the first time,
-    /// one line says how.
+    /// Fight mode on or off: the Actions row folds, the panel and the type box go, the pointer
+    /// hides. Settings › Controls explains the keys (content/controls.json, "fight").
     private func toggleFight() {
         setActions(false)
         if !fighting { shutTypeBox(); show(nil) }
         fighting.toggle()
-        if fighting, !UserDefaults.standard.bool(forKey: Fight.learntKey) {
-            UserDefaults.standard.set(true, forKey: Fight.learntKey)
-            say(Fight.firstTimeLine, good: true)
-        }
+        engine.setCursorHidden(fighting)   // no pointer in a fight: every touch is the keypad's
     }
 
     /// A keypad key down or up, straight to the game (FightPad).
@@ -640,13 +645,15 @@ struct PlayView: View {
                 if job == .type { shutTypeBox() } else { show(nil); openTypeBox() }
             },
             // Actions keeps its bolt, lit while its row (its column on a phone) is out or, framed, its Type card open (PlayRules G8).
-            // While fighting it wears the fist (Fight), lit: the mode in sight, and the way to its off switch.
-            actions: PlayButton(icon: fighting ? "fist" : "bolt", label: "Actions",
-                                active: open || fighting || (framed && typist != nil),
-                                spoken: open ? "Close quick actions" : "Quick actions") {
-                if let job, job != .actions { shutTypeBox(); show(nil) }
-                setActions(!showActions)
-            },
+            // While fighting, where Fight is tucked inside Actions (not the deck's toolbar), the Actions
+            // corner becomes the Fight key: the fist, named Fight, lit, and a tap turns fight mode off.
+            actions: fighting && job == nil
+                ? PlayButton(icon: "fist", label: Fight.word, active: true, spoken: Fight.word) { toggleFight() }
+                : PlayButton(icon: "bolt", label: "Actions", active: open || (framed && typist != nil),
+                             spoken: open ? "Close quick actions" : "Quick actions") {
+                    if let job, job != .actions { shutTypeBox(); show(nil) }
+                    setActions(!showActions)
+                },
             // Lit while its own thing is open: the deck's mode, or framed the side panel's NudgeAI.
             hint: hints == nil ? nil : PlayButton(icon: "bulb", label: "Hint", active: job == .hint || (framed && panel == .hint)) {
                 toggle(.hint)

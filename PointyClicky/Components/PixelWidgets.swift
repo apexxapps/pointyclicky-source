@@ -496,11 +496,13 @@ struct PixelSteps: View {
     /// The Adventure Deck's: the cells stretched across the width like a mixer's faders, the
     /// row `Wide.deckStep` tall, the words in the display capitals.
     var big = false
+    /// Standing upright in a column, the high end at the top (fight mode's Fight keys beside the game).
+    var upright = false
     /// A two-way switch: the two ends alone (`pair`).
     private var steps = Self.top
 
-    init(low: String, high: String, level: Binding<Int>, enabled: Bool = true, big: Bool = false) {
-        self.low = low; self.high = high; self._level = level; self.enabled = enabled; self.big = big
+    init(low: String, high: String, level: Binding<Int>, enabled: Bool = true, big: Bool = false, upright: Bool = false) {
+        self.low = low; self.high = high; self._level = level; self.enabled = enabled; self.big = big; self.upright = upright
     }
 
     /// A two-way switch in the steps' family: the two ends, no steps between (Subtitles: Off | On).
@@ -511,24 +513,27 @@ struct PixelSteps: View {
     }
 
     var body: some View {
-        HStack(spacing: px * (big ? Space.header : Space.gap)) {
-            end(low, at: 0)
-            ForEach(1..<steps, id: \.self) { i in
+        let layout = upright ? AnyLayout(VStackLayout(spacing: px * Space.gap)) : AnyLayout(HStackLayout(spacing: px * (big ? Space.header : Space.gap)))
+        layout {
+            end(upright ? high : low, at: upright ? steps : 0)
+            ForEach(upright ? Array((1..<steps).reversed()) : Array(1..<steps), id: \.self) { i in
                 Button { pick(i) } label: {
                     NotchedRect(notch: px).fill(i <= level ? theme.amber : theme.edgeDark)
                         .overlay(NotchedRect(notch: px).stroke(i <= level ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
-                        // Narrower where a column is short of room (a big screen's Setup), never past Space.step.
-                        .frame(minWidth: big ? nil : px * Space.screen, idealWidth: big ? nil : px * Space.step,
-                               maxWidth: big ? .infinity : px * Space.step, maxHeight: .infinity)
+                        // Narrower where a column is short of room (a big screen's Setup), never past Space.step;
+                        // upright, as tall as a step is wide.
+                        .frame(minWidth: upright ? px * Space.step : big ? nil : px * Space.screen, idealWidth: big ? nil : px * Space.step,
+                               maxWidth: big ? .infinity : px * Space.step, minHeight: upright ? px * Space.step : nil,
+                               maxHeight: upright ? px * Space.step : .infinity)
                         .contentShape(TapArea())
                 }
                 .buttonStyle(.plain)
             }
-            end(high, at: steps)
-            if !big { Spacer(minLength: 0) }
+            end(upright ? low : high, at: upright ? 0 : steps)
+            if !big && !upright { Spacer(minLength: 0) }
         }
         .frame(height: big ? px * Wide.deckStep : nil)
-        .fixedSize(horizontal: false, vertical: !big)
+        .fixedSize(horizontal: upright, vertical: !big)
         .disabled(!enabled)
         .opacity(enabled ? 1 : Self.dimmed)
         .saturation(enabled ? 1 : 0)
@@ -998,5 +1003,25 @@ extension View {
     /// The chosen thing's outline (ChosenOutline): `dash` in UI pixels, none for a solid line.
     func chosenOutline(_ color: Color, on: Bool = true, dash: [CGFloat] = []) -> some View {
         modifier(ChosenOutline(color: color, on: on, dash: dash))
+    }
+}
+
+/// Parts side by side while each gets `least` pixels, else one under another (13 Dec 2026:
+/// rules, not screens): the controls guide's parts in a phone's sheet beside, in an iPad's side panel
+/// stacked. Beside, they share the width `Space.panel` apart; stacked, `Space.screen` apart.
+struct BesideOrStacked<Content: View>: View {
+    @Environment(\.px) private var px
+    let parts: Int
+    let least: CGFloat
+    @ViewBuilder let content: Content
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let n = CGFloat(max(parts, 1))
+        let beside = width == 0 || (width / px - Space.panel * (n - 1)) / n >= least
+        let layout = beside ? AnyLayout(HStackLayout(alignment: .top, spacing: px * Space.panel))
+                            : AnyLayout(VStackLayout(alignment: .leading, spacing: px * Space.screen))
+        layout { content }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }

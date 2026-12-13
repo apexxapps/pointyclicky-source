@@ -55,6 +55,8 @@ protocol GameEngine: AnyObject, Observable {
     /// The game's own skip-line input (by engine: pt::engine::lineSkip,
     /// docs/SKIPLINE.md); nothing if no line is up by then.
     func skipLine()
+    /// The game's pointer hidden (fight mode, Fight) or shown again.
+    func setCursorHidden(_ hidden: Bool)
     /// Grim Fandango: puts away what Manny holds (the 1998 game's P).
     func grimPutAway()
     var canSkip: Bool { get }

@@ -215,6 +215,8 @@ final class ScummVMEngine: GameEngine {
     }
 
     func skipLine() { vm.skipLine() }
+    /// The game's pointer hidden (fight mode) or shown again.
+    func setCursorHidden(_ hidden: Bool) { vm.setCursorHidden(hidden) }
 
     var hasCoat: Bool { game.engineID == "grim" }
 
