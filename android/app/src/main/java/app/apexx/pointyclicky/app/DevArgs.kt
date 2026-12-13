@@ -3,6 +3,7 @@ package app.apexx.pointyclicky.app
 
 import android.content.Intent
 import android.graphics.PointF
+import android.os.Build
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.models.Paths
 import java.io.File
@@ -41,6 +42,24 @@ object DevArgs {
         }
 
     internal val raw: List<String> get() = args
+
+    /** Silent dev launches (12 Dec 2026: the rigs and agents playing games at 4-8x filled
+     *  the Mac with thuds and bubbling): ScummVM's `mute` for the session, its mixer muted, no
+     *  menu sounds. The emulator is silent unless `-sound` (iOS: the Simulator); a phone only with
+     *  `-mute`. Never a store copy. */
+    val muted: Boolean
+        get() = when {
+            !BuildConfig.DEBUG -> false
+            emulator -> !has("-sound")
+            else -> has("-mute")
+        }
+
+    /** The Android emulator (iOS's `targetEnvironment(simulator)`): its own hardware name. */
+    private val emulator: Boolean by lazy {
+        // (`orEmpty`: a JVM test has no Build values at all.)
+        val hardware = Build.HARDWARE.orEmpty()
+        hardware == "ranchu" || hardware == "goldfish" || Build.FINGERPRINT.orEmpty().startsWith("generic") || Build.PRODUCT.orEmpty().startsWith("sdk")
+    }
 
     /** `-flag` is on the command line. */
     fun has(flag: String): Boolean = flag in all

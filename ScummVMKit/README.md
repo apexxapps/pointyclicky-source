@@ -310,18 +310,24 @@ built with sci32, so `ENABLE_SCI32` holds there too), signed off in android/engi
 (2026.4.0 copies, byte for byte the release tarball's: kyra_v1.h, engine/kyra_lok.h and what they include; the
 only patch near them, the room adapter's friend line, is in kyra_v2.h, which Book One doesn't need) plus
 `include/common/rendermode.h` and `formats/iff_container.h`; no patch, no rebuild. None of the copies' `#if`s
-(`RELEASE_BUILD`, `ENABLE_LOL`) touch a layout it reads. What it reads is walkthroughs/games/kyra1/probe.md,
-Book One (`KyraEngine_LoK`) only: the scene as `pt_room_kyra` gives it, Brandon's ten slots and the item in his
+(`RELEASE_BUILD`, `ENABLE_LOL`) touch a layout it reads. What it reads for Book One (`KyraEngine_LoK`) is walkthroughs/games/kyra1/probe.md: the scene as `pt_room_kyra` gives it, Brandon's ten slots and the item in his
 hand (the game's item numbers, named by kyra.dat's table), the game's own tables as `v0`-`v15` and the 800
 flags as `b<n>`, numbered as engine/kyra.py numbers them. The player's turn is `_isSaveAllowed` (set only while
 the main loop polls, the app's save rule too), the ending counted as the player's once Malcolm is beaten. Its
 layout check: Brandon is `&_characterList[0]`, the scene is `pt_room_kyra`'s, and all 800 flags agree with the
 library's own `queryGameFlag`. Android compiles the same file (the engine's CMakeLists.txt).
-Book Two and Three (`KyraEngine_v2`: Hand of Fate, Malcolm's Revenge) would be branches of their own: they share
-the flags, but the hero is `_mainCharacter` (a struct) with twenty int16 slots (0xFFFF empty), the item in hand an
-int, the scene `_currentScene` (pt_room_kyra reads it), the items are named from the game's own text files, and
-their tables are their own; they'd need `include/kyra/engine/kyra_v2.h` (the patched copy), `kyra_hof.h` and
-`kyra_mr.h`, and each a walkthrough's probe.md first.
+Book Two, The Hand of Fate (`KyraEngine_HoF`, 12 Dec 2026), is a branch of its own in the same file, from
+`include/kyra/engine/kyra_v2.h` (the patched copy: the room adapter's friend line, which moves nothing),
+`engine/kyra_hof.h` and what they include (graphics/wsamovie.h, screen_v2.h, screen_hof.h, script/script_tim.h,
+text/text.h, text_hof.h, gui/gui_v2.h, gui_hof.h; script_tim.h's `ENABLE_LOL` changes only TimAnimator, which HoF
+holds by pointer). What it reads is walkthroughs/games/kyra2/probe.md, once the scenes and the item list exist:
+the scene Zanthia is in (`_mainCharacter.sceneId`), her twenty slots and the item in her hand (the game's item
+numbers, 0-175, named by its own C_CODE text, string 54 + the item, through the library's `getTableString`), the
+chapter and the cauldron as `v0`-`v1` (engine/kyra2.py's VAR_FIELDS) and the same 800 flags. The player's turn is
+`_isSaveAllowed`, the ending (flag 493, the Hand beaten) counted as the player's so its last step ticks as the
+outro starts. Its layout check: the scene is `pt_room_kyra`'s, Zanthia's is in the scene list, and every flag
+agrees with `queryGameFlag`. Book Three (`KyraEngine_MR`, Malcolm's Revenge) would be another, with `kyra_mr.h`
+and its walkthrough's probe.md first.
 
 **Gobliiins' hint reader** (`bridge/PTGobProbe.cpp`, 1 Dec 2026), the same way, from `include/gob/` (copies of the
 tree the library is built from: gob.h, game.h, inter.h, goblin.h, map.h, variables.h and what they include, three of
@@ -341,10 +347,27 @@ v236 and v1140 are 0; the ending counts as the player's, so the last step ticks.
 outside the player's turn. Its layout check: the game type is `getGameType()`'s, the script is `pt_room_gob`'s, and
 once a level has loaded, Goblin's variable references are the ones `initVarPointers` set (456 and 420) into these
 variables. Android compiles the same file (the engine's CMakeLists.txt).
-Gobliins 2 and Goblins 3 would be branches of their own: they share the variables and the room adapter, but a script
-is a screen of a world, not a level (their saves are the game's own, `kPtRecipes`), their goblins and things are
-`Mult::_objects` (Goblin_v2/v3, which never touch `_itemIdInPocket`), what's carried is kept by their scripts in
-variables, and the player's turn is another test; each needs its walkthrough's probe.md first.
+**Gobliins 2** (11 Dec 2026) is the same file's other branch (`captureGob2`), from the same headers, no patch, no
+rebuild. A script is a screen of a world, not a level (MENU.TOT calls each GOBnn.TOT as a sub-script; its saves are
+the game's own, `kPtRecipes`). What it reads is what walkthroughs/engine/gob2.py and the walkthrough's probe table
+name: the room is the screen as `pt_room_gob` hashes it (GOBnn.TOT; the book's `room_hash`, so the book's rooms map
+as gob1's do), and while MENU.TOT runs, the screen it names in var8_14936 (the last shown or the next); what's carried
+is the screen's world's items (world from the room: 1-3 and 100 world 1, 4-8 2, 9-11 3, 12-13 4, 14-16 5, 17-20 6,
+21-23 7; each world's item count is MONDEn.CAT's), `world*100 + index`, while the item's byte var8_3172+40*index+39
+is 1 or Fingus (v6804) or Winkle (v6820) holds it (gob2_run.py's `carried`), named by the item's own name in the
+variables (var8_3172+40*index, the game's language, capitals said as "Bottle"). For both games the raw read gives
+every `v<n>` (32 bits at byte n) and every `b<n>` (the byte at n: Gobliins 2's flags are bytes), so a book needs no
+`probe` store. The player's turn: a screen's script waits at its hotspots (`GobEngine::_ptEvalWait`, gob_saves.patch's,
+the one patch member read) and v240 (a screen change asked for) is 0; the ending (FINAL.TOT) counts as the player's.
+The layout check is the game type and `pt_room_gob`.
+**Goblins 3** (12 Dec 2026) is the third branch (`captureGob3`), the same headers, no patch, no rebuild; it reads what
+walkthroughs/games/gob3/probe.md names. The room is the screen as `pt_room_gob` hashes it (EMAP10nn.TOT, EMAPBBnn.TOT,
+FINAL.TOT; the book's `room_hash`), and while MENU.TOT runs, the screen it names in var8_2320. What's carried is the
+screen's items (index k, 1-51): byte var8_29672+40*k+39 at 1, or v244 (the first goblin's hand, the only one that
+holds) at k; an item's number is the screen it was first listed in * 100 + k, the inventory carrying over between
+screens (`kG3Screens`, gob3.py's `item_id` printed from the game's lists: the coin is 101 from the ship to the end);
+its name is the screen's own, var8_29672+40*(k-1). The player's turn: `_ptEvalWait`, byte 3670 (the screen being
+left) 0, and neither goblin acting (v240, v4072 at 0); FINAL.TOT counts as the player's. Its saves are the game's own.
 
 **Lure of the Temptress' hint reader** (`bridge/PTLureProbe.cpp`, 8 Dec 2026), the same way, from `include/lure/`
 (copies of the tree the library is built from: lure.h, game.h, room.h, res.h, hotspots.h, fights.h, strings.h and

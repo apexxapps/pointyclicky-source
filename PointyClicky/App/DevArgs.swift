@@ -13,6 +13,17 @@ enum DevArgs {
         #endif
     }
 
+    /// Silent dev launches (12 Dec 2026: the rigs and agents playing games at 4-8x filled
+    /// the Mac with thuds and bubbling): ScummVM's `mute` for the session, its mixer muted, no
+    /// menu sounds. The Simulator is silent unless `-sound`; a phone only with `-mute`. Never a store copy.
+    static var muted: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        !has("-sound")
+        #else
+        has("-mute")
+        #endif
+    }
+
     /// `-flag` is on the command line.
     static func has(_ flag: String) -> Bool { all.contains(flag) }
 

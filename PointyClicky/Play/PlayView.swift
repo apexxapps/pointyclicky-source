@@ -14,8 +14,8 @@ import CoreImage
 /// upright, the game has the upper half and the Adventure Deck the lower (a clear band between),
 /// the deck the trackpad, NudgeAI, the Type keyboard or the actions (DeckChrome).
 /// Where the game shows smaller than it could (PixelScale.canImmerse: an iPad or the opened Duo on
-/// its side, the closed Duo's cover) a pinch moves between Framed and Immersive, the game alone at
-/// its biggest crisp size (PlayPinch; `pinched`).
+/// its side, the closed Duo's cover, the iPhone SE) a pinch moves between Framed and Immersive, the
+/// game alone scaled to fit the screen (PlayPinch; `pinched`).
 /// Saving (decided 8 Nov 2026, see SaveFiles): Quicksave and Quickload in the
 /// tray; Save this moment and Rewind in the pause menu; autosaves behind the
 /// scenes on entering a new room, on quitting and on leaving the app.
@@ -24,7 +24,6 @@ struct PlayView: View {
     /// A big screen's window (PixelScale.isBig): the pause menu's Resume is the big button there.
     @Environment(\.bigScreen) private var bigScreen
     @Environment(Library.self) var library
-    @Environment(Settings.self) private var settings
     /// The game's colours, for every bit of chrome drawn over it.
     private var theme: Theme { Theme.for(game) }
 
@@ -128,7 +127,11 @@ struct PlayView: View {
         PlayStageReader(native: engine.nativeSize, assisted: showHints && hints != nil, immersive: immersive, bigScreen: { companion = $0 }) { stage in
             let scale = stage.scale
             // Framed to Immersive (PlayPinch): the picture drawn at the layout at rest, scaled live
-            // with the pinch round the screen's centre, and exactly 1 again once it lands.
+            // with the pinch round the screen's centre, and exactly 1 again once it lands. A picture
+            // scaled to fit (a phone's, Immersive) is drawn sharp: the engine at the whole-pixel
+            // zoom under it, this scaling the rest of the way smoothly (PixelScale.sharp); a
+            // whole-pixel one (Framed, the deck) is drawn as it is.
+            let drawn = PixelScale.sharp(scale, displayScale: displayScale)
             let m = stage.zooms == nil ? 0 : morph ?? (immersive ? 1 : 0)
             let shown = stage.zooms.map { PlayPinch.scale($0, morph: m) } ?? scale
             // Everything drawn over the game is at the app's pixel (set by the
@@ -138,12 +141,12 @@ struct PlayView: View {
                 AmbientBackdrop(image: ambient, tint: theme.amber)
                 if stage.zooms != nil { PlayVeil(amount: PlayPinch.veil(m)) }
                 ZStack(alignment: .topLeading) {
-                    surface(scale: scale)
-                    CRTOverlay(lineHeight: scale)
+                    surface(scale: drawn)
+                    CRTOverlay(lineHeight: drawn)
                 }
-                .frame(width: stage.picture.width, height: stage.picture.height)
+                .frame(width: engine.nativeSize.width * drawn, height: engine.nativeSize.height * drawn)
                 .pixelGlow()
-                .scaleEffect(shown / scale)
+                .scaleEffect(shown / drawn)
                 .position(x: stage.picture.midX, y: stage.picture.midY)
                 .allowsHitTesting(false)
                 // The trackpad is the whole screen, glow and all, not only the picture
@@ -483,7 +486,7 @@ struct PlayView: View {
     /// game, not hugging the screen edges. `gutter` is that space's width; `top`, the
     /// picture's distance from the top (a picture stepped down beside its buttons: they
     /// stand level with it).
-    /// Where the pinch exists (the closed Duo's cover) the corners slide out and in with it as the
+    /// Where the pinch exists (the closed Duo's cover, the iPhone SE) the corners slide out and in with it as the
     /// border's buttons do (PlayPinch), in the same order: Menu, Actions, Controls, Hint.
     /// Always there (off their edges in Immersive), so coming back they slide in, never appear.
     private func hud(_ stage: PlayStage, buttons: PlayPinch.Buttons) -> some View {

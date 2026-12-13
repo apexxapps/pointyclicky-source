@@ -93,7 +93,6 @@ enum Orientation {
 struct PointyClickyApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var library: Library
-    @State private var settings = Settings()
 
     init() {
         Paths.prepare()            // first: older versions' Documents moved in, before anything reads it
@@ -110,7 +109,7 @@ struct PointyClickyApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .appEnvironment(library, settings)
+                .appEnvironment(library)
         }
     }
 }

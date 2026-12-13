@@ -22,6 +22,11 @@ class PixelTest {
         // A whole number that would waste more than a fifth of the screen fits exactly instead.
         // (200×100 in 700×280: the fit is 2.8, the whole 2 wastes too much.)
         assertEquals(2.8f, PixelScale.zoom(PixelScale.Size2(200f, 100f), PixelScale.Size2(700f, 280f), 1f), 0.0001f)
+        // Play's picture drawn sharp (PixelScale.sharp): the whole-pixel zoom under the fit, a whole one as it is.
+        assertEquals(5f, PixelScale.sharp(PixelScale.fill(PixelScale.vga, PixelScale.Size2(2424f, 1080f)), 1f), 0.0001f)   // a Pixel 10a's 5.4 drawn at 5
+        assertEquals(5f, PixelScale.sharp(5f, 1f), 0.0001f)
+        assertEquals(1f, PixelScale.sharp(0.6f, 1f), 0.0001f)                                                              // never under one
+        assertEquals(1.5f, PixelScale.sharp(1.9f, 2f), 0.0001f)
     }
 
     @Test fun theSlotLaw() {

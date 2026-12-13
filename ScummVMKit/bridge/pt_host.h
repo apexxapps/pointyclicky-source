@@ -155,6 +155,10 @@ public:
     bool supportsSaves = false, supportsState = false;
     int maximumSaveSlot = 0;
     std::string lastEngineMessage;
+    /// Debug builds' silent dev launches (the app's DevArgs.muted; set before a start): the
+    /// mixer is muted the moment the engine is up (the features probe's news, engine::muteAll),
+    /// over the ini's `mute=true` for an engine that never reads it. iOS's PTScummVM.muteWhenUp.
+    bool muteWhenUp = false;
 
     /// The game's own Save (true) or Restore (false) button was used
     /// (engine::setGameAskedHandler): `answer` runs on the main thread, and the
@@ -292,6 +296,8 @@ bool loadAllowed(bool force);
 bool speechPlaying();
 bool musicPlaying();
 std::string mixerStatus();
+/// Mutes every sound type (the dev launches' silence); true when all four then read muted.
+bool muteAll();
 
 } // namespace engine
 

@@ -137,10 +137,12 @@ struct GOGGuide: View {
         } else {
             PixelVStack(alignment: .leading, spacing: Space.tight) {
                 if let c = mine {
+                    // A file that doesn't say which game it is goes by its own name, never as this game.
+                    let file = c.game == nil ? c.name : nil
                     if c.growing || c.inCloud {
-                        DownloadWatch(game: c.game ?? game, stage: .arriving(c.arrivingLabel))
+                        DownloadWatch(game: c.game ?? game, stage: .arriving(c.arrivingLabel), file: file)
                     } else {
-                        DownloadWatch(game: c.game ?? game, stage: grabbing ? .grabbing(grabStage) : .found(c.sizeLabel)) { grab(c) }
+                        DownloadWatch(game: c.game ?? game, stage: grabbing ? .grabbing(grabStage) : .found(c.sizeLabel), file: file) { grab(c) }
                     }
                 } else {
                     DownloadWatch(game: game, stage: .watching)

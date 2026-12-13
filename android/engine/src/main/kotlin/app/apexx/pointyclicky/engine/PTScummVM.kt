@@ -133,6 +133,12 @@ object PTScummVM {
     val isSpeechPlaying: Boolean get() = Native.speechPlaying()
     val isMusicPlaying: Boolean get() = Native.musicPlaying()
     val mixerStatus: String get() = Native.mixerStatus()
+    /** Debug builds only (the app sets it from DevArgs, empty in a release): set before startGame,
+     *  the dev launches' silence (DevArgs.muted). The engine's mixer is muted the moment the engine
+     *  is up (the features probe's news, pt::engine::muteAll), over the ini's `mute=true` for an
+     *  engine that never reads it. */
+    var muteWhenUp: Boolean = false
+        set(v) { field = v; Native.setMuteWhenUp(v) }
 
     // MARK: Game state
 

@@ -86,7 +86,7 @@ void rawVarsOnly(Raw &r, int) {
     if (read(v)) r.vars = v;
 }
 
-/// The readers whose raw read is variables and flags (Blade Runner, Myst, Kyrandia).
+/// The readers whose raw read is variables and flags (Blade Runner, Myst, Kyrandia; gob's flags are the variables' bytes).
 template <bool (*read)(std::vector<int> &, std::vector<unsigned char> &)>
 void rawVarsAndBits(Raw &r, int) {
     std::vector<int> v; std::vector<unsigned char> b;
@@ -126,7 +126,7 @@ const Reader readers[] = {
     {PTMystProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTMystProbe::capture(st); }, rawVarsAndBits<PTMystProbe::rawFlags>},
     {PTSciProbe::available,         [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTSciProbe::capture(st, w); }, rawVarsOnly<PTSciProbe::rawVars>},
     {PTKyraProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTKyraProbe::capture(st); }, rawVarsAndBits<PTKyraProbe::rawFlags>},
-    {PTGobProbe::available,         [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTGobProbe::capture(st); }, rawVarsOnly<PTGobProbe::rawVars>},
+    {PTGobProbe::available,         [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTGobProbe::capture(st); }, rawVarsAndBits<PTGobProbe::rawVars>},
     {PTLureProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTLureProbe::capture(st); }, rawVarsOnly<PTLureProbe::rawVars>},
     {PTCruiseProbe::available,      [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTCruiseProbe::capture(st, w); }, nullptr},
 };
@@ -461,8 +461,9 @@ void Host::probeEngineFeatures(int tries) {
         if (!alive) return;
         bool saves = false, state = false; int maxSlot = 0;
         if (engine::features(saves, maxSlot, state)) {
+            if (muteWhenUp) _p.log(std::string("dev: muted (ini mute=true, mixer muted=") + (engine::muteAll() ? "1" : "0") + ")");
             _p.toMain([=]() { supportsSaves = saves; maximumSaveSlot = maxSlot; supportsState = state; });
-        } else if (tries + 1 < 40) {
+        } else if (tries + 1 < 80) {                         // 40 s, as long as play's boot card waits (PlayView's boot limit)
             _p.toMainAfter(500, [this, tries]() { probeEngineFeatures(tries + 1); });
         }
     });
@@ -1078,6 +1079,18 @@ std::string mixerStatus() {
         + " music=" + std::to_string(m->hasActiveChannelOfType(Audio::Mixer::kMusicSoundType))
         + " sfx=" + std::to_string(m->hasActiveChannelOfType(Audio::Mixer::kSFXSoundType))
         + " plain=" + std::to_string(m->hasActiveChannelOfType(Audio::Mixer::kPlainSoundType));
+}
+
+bool muteAll() {
+    Audio::Mixer *m = liveMixer();
+    if (!m) return false;
+    bool all = true;
+    for (auto t : { Audio::Mixer::kPlainSoundType, Audio::Mixer::kMusicSoundType,
+                    Audio::Mixer::kSFXSoundType, Audio::Mixer::kSpeechSoundType }) {
+        m->muteSoundType(t, true);
+        all = all && m->isSoundTypeMuted(t);
+    }
+    return all;
 }
 
 bool screenshot(Image &img) {

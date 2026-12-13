@@ -23,10 +23,11 @@ enum ScummVMDetection {
         return box.found.map { $0.map(DetectedCopy.init) }
     }
 
-    /// Whether ScummVM's detection finds `gameID` in `folder`, as a start would look for it
-    /// (`-p <folder> <id>`); nil when it can't be asked now (a game is running: the engine's
-    /// singletons are busy; or it didn't answer). Blocking: never on the main thread.
-    nonisolated static func recognises(_ gameID: String, in folder: URL) -> Bool? {
+    /// The copies of `gameID` ScummVM's detection finds in `folder`, as a start would look for it
+    /// (`-p <folder> <id>`): empty when it finds none, so the game could never start; nil when it
+    /// can't be asked now (a game is running: the engine's singletons are busy; or it didn't
+    /// answer). Blocking: never on the main thread.
+    nonisolated static func copies(of gameID: String, in folder: URL) -> [DetectedCopy]? {
         guard !Thread.isMainThread else { return nil }
         let box = Box(), done = DispatchSemaphore(value: 0)
         DispatchQueue.main.async {
@@ -37,6 +38,6 @@ enum ScummVMDetection {
         }
         guard done.wait(timeout: .now() + 60) == .success, box.asked, box.found.count == 1 else { return nil }
         let bare = gameID.split(separator: ":").last.map(String.init) ?? gameID
-        return box.found[0].contains { $0["game"] == bare }
+        return box.found[0].filter { $0["game"] == bare }.map(DetectedCopy.init)
     }
 }

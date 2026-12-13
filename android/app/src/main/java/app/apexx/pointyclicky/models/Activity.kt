@@ -2,6 +2,7 @@
 package app.apexx.pointyclicky.models
 
 import android.content.Context
+import android.util.Log
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -9,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.services.Downloader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -170,7 +172,10 @@ object Toast {
     /** The one game whose install the toast announces: its page clears the toast by this id. */
     var readyGame by mutableStateOf<String?>(null); private set
 
-    fun say(text: String, good: Boolean = true, arrived: String? = null) { this.good = good; message = text; readyGame = arrived }
+    fun say(text: String, good: Boolean = true, arrived: String? = null) {
+        this.good = good; message = text; readyGame = arrived
+        if (BuildConfig.DEBUG) Log.i("toast", text)    // the dev tools read what was said (a toast is gone in seconds)
+    }
     /** "Monkey Island 2 is ready": a download arrived, by any route. */
     fun ready(game: Game) = ready(game.id, game.title)
     fun ready(gameID: String, title: String) = say("$title is ready", arrived = gameID)

@@ -8,7 +8,10 @@ import android.util.Log
 import app.apexx.pointyclicky.app.AppWork
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.app.PlatformWords
+import app.apexx.pointyclicky.models.AskList
+import app.apexx.pointyclicky.models.Askable
 import app.apexx.pointyclicky.models.Catalog
+import app.apexx.pointyclicky.models.DetectedCopy
 import app.apexx.pointyclicky.models.Format
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.GameEdition
@@ -35,6 +38,12 @@ import java.util.concurrent.Executors
  *  <Title>/Game/, with its saves and journal beside it. */
 object Installer {
     sealed class InstallError(val text: String) : Exception(text) {
+        /** A game ScummVM knows that isn't on our list (its vote, AskList): its title. Never another game's name
+         *  (King's Quest VII, 12 Dec 2026). Its vote is cast before it's said (Installer.take), and the words
+         *  follow the vote's answer: `counted` only when it reached the server (Roadmap.ask). */
+        class NotYet(val game: Askable, val counted: Boolean) : InstallError(
+            if (counted) "PointyClicky doesn't play ${game.title} yet, so nothing was added. We've counted your vote for it. We add the games with the most votes first."
+            else "PointyClicky doesn't play ${game.title} yet, so nothing was added. We couldn't send your vote for it. You can vote in All games on the Add tab. Adding the files again when you're online sends it too. We add the games with the most votes first.")
         class NotRecognised(n: String) : InstallError("$n doesn't look like a game PointyClicky knows.")
         class MissingFiles(f: String) : InstallError("Some of the game is missing ($f). Download it again.")
         // A download that unpacked whole but holds another edition (GOG's Space Quest pack
@@ -57,6 +66,8 @@ object Installer {
         class OtherDiscs(g: String, n: Int) : InstallError("$g comes on $n discs, and PointyClicky needs them all. Nothing was added. Try again and pick the files from every disc in one go. Each .cue goes with its .bin.")
         /** In place, but ScummVM's own detection doesn't recognise the copy, so it could never start (verified). */
         class NotPlayable(g: String) : InstallError("PointyClicky found $g, but not every file it needs to play it. It wasn't added. Try again with the game's complete files.")
+        /** Recognised in place, but without a file its engine opens as it starts (`startNeeds`): the game, the file. */
+        class CantStart(g: String, f: String) : InstallError("PointyClicky found $g, but not $f, which the game needs to start. Nothing was added. Pick every file from the disc or folder and try again.")
         /** GOG kept refusing the download (fresh links and all), or the account has gone: what came down is kept. */
         class NotHandedOver(g: String) : InstallError("GOG didn't hand over $g. Try again.")
         /** The finished download failed its check twice (Downloader): thrown away, never installed. */
@@ -226,8 +237,13 @@ object Installer {
     /** The one "the game didn't come out of it" rule, for every route that brings a game's
      *  files in for one game: null when the game was found, else the import's own error or
      *  "not the copy". */
-    fun absent(gameID: String, found: List<Game>, error: InstallError?): InstallError? =
-        if (found.any { it.id == gameID }) null else error ?: InstallError.NotTheCopy(Catalog.game(gameID)?.shortTitle ?: "the game")
+    fun absent(gameID: String, found: List<Game>, error: InstallError?): InstallError? {
+        if (found.any { it.id == gameID }) return null
+        val notThis = InstallError.NotTheCopy(Catalog.game(gameID)?.shortTitle ?: "the game")
+        // Another game we don't play, where this one was meant to be: it isn't this game's copy.
+        if (error is InstallError.NotYet) return notThis
+        return error ?: notThis
+    }
 
     /** A downloaded archive, filed as its game and then removed (with its folder). */
     private suspend fun fileDownload(file: File, gameID: String, library: Library) {
@@ -242,7 +258,7 @@ object Installer {
             // ScummVM's own detection. Only while the install is still showing.
             // The language asked of GOG, for an installer that holds several (a zip of them, a setup with a choice).
             val language = expecting(gameID)?.language?.let(GameLanguage::of) ?: GameLanguage.english
-            val (found, error) = take(file, consume = true, parts = parts, language = language, library = library) { s ->
+            val (found, error) = take(file, consume = true, parts = parts, language = language, vote = false, library = library) { s ->
                 if (Installs.stage[gameID] != null) Installs.stage[gameID] = s
             }
             absent(gameID, found, error)?.let { throw it }
@@ -344,11 +360,16 @@ object Installer {
     /** The unpacking runs away from the screen (a GOG installer is gigabytes); only the library
      *  update comes back to it. `stage` hears the percentage as it climbs, then recognising. */
     /** `picked`: a disc image to read where it lies, with the files picked with it, in place of
-     *  `item` (which then only names it). */
-    suspend fun take(item: File, consume: Boolean, parts: List<File> = emptyList(), language: GameLanguage = GameLanguage.english, library: Library,
+     *  `item` (which then only names it). `vote`: a game we don't play, in what a player picked, is
+     *  their vote for it (not in a download for one of ours). */
+    suspend fun take(item: File, consume: Boolean, parts: List<File> = emptyList(), language: GameLanguage = GameLanguage.english, vote: Boolean = true, library: Library,
                      picked: Pair<DiscImage.Source, List<DiscImage.Source>>? = null, stage: (Installs.Stage) -> Unit = {}): Pair<List<Game>, InstallError?> {
         val result = withContext(unpacking) { unpack(item, consume, parts, language, picked) { s -> main { stage(s) } } }
         val games = result.ids.mapNotNull(Catalog::game)
+        // A game we don't play yet, picked by a player who has it: that's their vote for it (Roadmap),
+        // sent before it's said, so the words say whether it was counted.
+        var error = result.error
+        if (vote && error is InstallError.NotYet) error = InstallError.NotYet(error.game, counted = Roadmap.ask(error.game))
         for (game in games) library.markInstalled(game, game.folderName, takeExpected(game.id))
         for (game in games) warnIfFontsMissing(game)
         for (game in games) if (game.addons.isNotEmpty()) CoroutineScope(Dispatchers.Main).launch { Addons.fetch(game) }
@@ -357,8 +378,8 @@ object Installer {
         // A disc image that brought no music for a game that plays it from the disc.
         result.music?.let { music -> for (game in games) warnIfMusicMissing(game, music, library) }
         // MT-32 files that came with it, offered for every game (an install that went all the way only).
-        if (games.isNotEmpty() && result.error == null) MT32Harvest.look()
-        return games to result.error
+        if (games.isNotEmpty() && error == null) MT32Harvest.look()
+        return games to error
     }
 
     // MARK: Unpacking beside a game
@@ -601,7 +622,10 @@ object Installer {
             followPriority()
             tell(Installs.Stage.Recognising)
             var problem: InstallError? = null
-            val hits = identify(staging)
+            val found = identify(staging)
+            val hits = found.first
+            // One game, from a disc or a copy of one: its files kept in other folders come into its own.
+            if (hits.size == 1) gather(hits[0].first, hits[0].second, staging)
             // The games that take the disc's audio tracks: those that play them and came without.
             val takers = hits.filter { cdAudio[it.first.id] != null && !hasTracks(it.second) }.map { it.first.id }
             for ((game, folder) in hits) {
@@ -624,6 +648,8 @@ object Installer {
                     place(folder, game); ids += game.id
                 } catch (e: Throwable) { problem = explain(e, game.shortTitle) }
             }
+            // Nothing of ours, but ScummVM knows the game: which one, and that we don't play it yet.
+            if (ids.isEmpty() && problem == null) found.second.firstNotNullOfOrNull(AskList::asking)?.let { problem = InstallError.NotYet(it, counted = false) }   // take() casts the vote
             if (consume && isArchive && ids.isNotEmpty()) {
                 item.delete()
                 for (p in parts) if (p.parentFile == item.parentFile) p.delete()
@@ -805,11 +831,77 @@ object Installer {
     fun missingDisc(game: Game, folder: File): Int? {
         val discs = onDiscs[game.id] ?: return null
         val sizes = fileSizes(folder)
-        val i = discs.indexOfFirst { need -> need.split("|").none { (sizes[it] ?: 0) > 0 } }
+        val i = discs.indexOfFirst { lacks(it, sizes) }
         return if (i < 0) null else i + 1
     }
 
-    /** Every file under a folder, by its name in lower case, with its size (`missing`, `missingDisc`). */
+    /** Files an engine opens as the game starts, beyond what its detection checks, for the copies
+     *  that open them (an edition's kind of `match`, against what detection says of the copy):
+     *  without one, detection says yes and the start fails ("This game won't start"). `a|b` means
+     *  either, found anywhere in the game's folder. From the engines' own code (ScummVM 2026.4):
+     *  Discworld on DOS plays its music through Miles AdLib and stops with "timbre file not found"
+     *  without one of its timbre files (tinsel/music.cpp); its CD keeps them in DRIVERS\, beside
+     *  the game's DISCWLD\ (a player's ISO, 12 Dec 2026). The Mac, PlayStation and Saturn copies
+     *  have none and need none. */
+    val startNeeds: Map<String, List<Pair<Map<String, String>, String>>> = mapOf(
+        "dw" to listOf(mapOf("platform" to "pc") to "sample.ad|sample.opl|fat.opl|midpak.ad"),
+    )
+
+    /** The first start need (`startNeeds`) of a recognised copy that's absent or empty, if any. */
+    fun startNeed(game: Game, copies: List<DetectedCopy>, folder: File): String? {
+        val needs = (startNeeds[game.id] ?: emptyList()).filter { need -> copies.any { GameEdition.fits(need.first, it) } }
+        if (needs.isEmpty()) return null
+        val sizes = fileSizes(folder)
+        return needs.firstOrNull { lacks(it.second, sizes) }?.let { it.second.split("|").first().uppercase() }
+    }
+
+    /** A disc keeps a game's files in more than one folder: Discworld's CD has its game in
+     *  DISCWLD\ and the timbres its music needs in DRIVERS\ beside it, and a player's ISO of it
+     *  came in without them (12 Dec 2026). The game's folder is the one its identifying file is
+     *  in (`identify`), so for an import that holds one game, every file elsewhere in it that the
+     *  game plays (its `keep` list, as Trim reads it) and that the folder hasn't got, under any
+     *  name or folder, is moved in: where the folders part, as it sat beside the game's folder
+     *  (DRIVERS\FAT.OPL as drivers/fat.opl), or as near the top as the list allows (SAMPLE.AD).
+     *  Nothing in the game's folder is replaced, junk stays out, and a game without a keep list
+     *  takes nothing. Trim and the start's check (`place`) then see the game whole. */
+    fun gather(game: Game, folder: File, root: File) {
+        if (game.keep.isEmpty()) return
+        val base = folder.canonicalPath + "/"; val top = root.canonicalPath + "/"
+        if (base == top || !base.startsWith(top)) return
+        val have = fileSizes(folder).keys.toHashSet()
+        // The folders from the top down to the game's: a file beside any of them is placed from where they part.
+        val chain = base.drop(top.length).split("/").filter { it.isNotEmpty() }
+        val moves = ArrayList<Pair<File, String>>()
+        val walk = root.walkTopDown().onEnter { (it.canonicalPath + "/") != base }
+        for (f in walk) {
+            if (!f.isFile) continue
+            val rel = f.canonicalPath.drop(top.length)
+            val name = f.name.lowercase()
+            if (name in have || Trim.isJunk(rel)) continue
+            // Where the file's folders leave the game's: the rest is its place beside the game.
+            val parts = rel.split("/").filter { it.isNotEmpty() }
+            var shared = 0
+            while (shared < parts.size - 1 && shared < chain.size && parts[shared].lowercase() == chain[shared].lowercase()) shared++
+            val beside = parts.drop(shared)
+            // The longest tail of that the keep list names.
+            val place = beside.indices.asSequence().map { beside.drop(it).joinToString("/") }
+                .firstOrNull { tail -> game.keep.any { Trim.matches(tail, it) } } ?: continue
+            have += name
+            moves += f to place
+        }
+        for ((from, place) in moves) {
+            val to = File(folder, place)
+            if (to.exists()) continue
+            to.parentFile?.mkdirs()
+            if (from.renameTo(to)) Log.i("install", "${game.id} gathered $place")
+            else Log.w("install", "${game.id} couldn't gather $place")
+        }
+    }
+
+    /** Whether none of a need's names (`a|b`) is there with something in it. */
+    private fun lacks(need: String, sizes: Map<String, Long>): Boolean = need.split("|").none { (sizes[it] ?: 0) > 0 }
+
+    /** Every file under a folder, by its name in lower case, with its size (`missing`, `missingDisc`, `startNeed`). */
     private fun fileSizes(folder: File): Map<String, Long> =
         folder.walkTopDown().filter { it.isFile }.associate { it.name.lowercase() to it.length() }
 
@@ -822,12 +914,13 @@ object Installer {
             if (sig.endsWith(".000")) needs += sig.dropLast(3) + "001"
             if (sig.endsWith(".la0")) needs += sig.dropLast(1) + "1"
         }
-        return needs.firstOrNull { need -> need.split("|").none { (sizes[it] ?: 0) > 0 } }?.replace("|", " or ")
+        return needs.firstOrNull { lacks(it, sizes) }?.replace("|", " or ")
     }
 
     /** Every game inside an unpacked import: file names first, then ScummVM's own detection,
-     *  which reads the files themselves; where it recognises a folder, it wins. */
-    fun identify(folder: File): List<Pair<Game, File>> {
+     *  which reads the files themselves; where it recognises a folder, it wins. The second: the
+     *  games detection found that aren't on the list (ScummVM's ids), for saying so. */
+    fun identify(folder: File): Pair<List<Pair<Game, File>>, List<String>> {
         var hits = locate(folder)
         val dirs = candidateFolders(folder)
         val detected = ArrayList<Pair<String, File>>()
@@ -841,8 +934,12 @@ object Installer {
             val d = detected.firstOrNull { it.first == hit.first.id }
             if (d != null && hit.second.canonicalPath.startsWith(d.second.canonicalPath)) hit.first to d.second else hit
         }
-        for (d in detected) if (hits.none { it.first.id == d.first }) Catalog.game(d.first)?.let { hits = hits + (it to d.second) }
-        return hits
+        val notOurs = ArrayList<String>()
+        for (d in detected) if (hits.none { it.first.id == d.first }) {
+            val game = Catalog.game(d.first)
+            if (game != null) hits = hits + (game to d.second) else notOurs += d.first
+        }
+        return hits to notOurs
     }
 
     /** The folder and every folder under it, shallowest first, a few levels deep. */
@@ -878,9 +975,13 @@ object Installer {
     /** Moves a found Game folder into place, replacing any Game files already there and leaving
      *  Saves/ and Journal/ alone. A copy already there is set aside first and only deleted once
      *  the new one is in, so a failed re-import never leaves the game half gone. The copy, laid
-     *  out and trimmed, must be one ScummVM's detection recognises as the game (the one test of
-     *  "it can start": a start with any other opens no game). One it doesn't is taken out again,
-     *  the copy before it back, and NotPlayable thrown. */
+     *  out and trimmed, must be one ScummVM's detection recognises as the game (a start with any
+     *  other opens no game), with every file its engine opens as it starts (`startNeeds`): the one
+     *  test of "it can start", so "ready" is never said of a copy that can't. One that fails is
+     *  taken out again, the copy before it back, and NotPlayable (or CantStart, naming the file)
+     *  thrown. The one exception: `Library.rescan` adopts a folder put in by hand by its signature
+     *  and `missing` alone, without detection or `startNeeds`, so such a copy can be listed and
+     *  then not start (held.md, "rescan asks place's question"). */
     private fun place(folder: File, game: Game) {
         val dest = Paths.game(game)
         Paths.root(game).mkdirs()
@@ -896,11 +997,16 @@ object Installer {
         arrange(dest, game)
         // Only what the game plays stays on the phone, however it came (Trim).
         Trim.trim(dest, game)
-        if (ScummVMDetection.recognises(game.id, dest) == false) {
-            Log.w("install", "ScummVM doesn't recognise ${game.id} in its folder as placed; not filed")
+        val copies = ScummVMDetection.copies(game.id, dest)
+        val failure: InstallError? = if (copies?.isEmpty() == true) InstallError.NotPlayable(game.shortTitle)
+            else copies?.let { startNeed(game, it, dest) }?.let { InstallError.CantStart(game.shortTitle, it) }
+        if (failure != null) {
+            Log.w("install", "${game.id} can't start from its folder as placed (${failure.javaClass.simpleName}); not filed")
             forceRemove(dest)
             if (replacing) old.renameTo(dest)
-            throw InstallError.NotPlayable(game.shortTitle)
+            // A first copy that never went in leaves no empty folder behind (never one with saves in it).
+            else if (Paths.root(game).list()?.isEmpty() == true) Paths.root(game).delete()
+            throw failure
         }
         old.deleteRecursively()
         Trim.noteTrimmed(game)

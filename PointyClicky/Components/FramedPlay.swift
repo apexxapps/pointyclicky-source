@@ -9,8 +9,8 @@ import SwiftUI
 // panel beside it. Everything else (what each button does, the trackpad, the hints) is the
 // iPhone's PlayView, which asks PlayStage where things go.
 // Pinch to immersive (11 Dec 2026): wherever play shows the game smaller than it could be
-// (PixelScale.canImmerse: framed with NudgeAI shut, the closed Duo's cover) there are two layouts,
-// Framed (as it is) and Immersive (the game at the biggest crisp size that fits, nothing else on
+// (PixelScale.canImmerse: framed with NudgeAI shut, the closed Duo's cover, the iPhone SE) there are two layouts,
+// Framed (as it is) and Immersive (the game scaled to fit the screen exactly, nothing else on
 // screen), and a pinch on the play surface is the only way between them (PlayPinch, TouchLayer.pinch).
 
 /// Where play's pieces go in a window: the picture's scale and frame, and whether this is the
@@ -89,7 +89,7 @@ struct PlayStageReader<Content: View>: View {
             guard PixelScale.canImmerse(s, native: native, in: window, displayScale: displayScale) else {
                 return PlayStage(window: window, scale: s, picture: centred(sized(s)), framed: false, assisted: false)
             }
-            let full = PixelScale.immersive(native: native, in: window, displayScale: displayScale), rest = immersive ? full : s
+            let full = PixelScale.immersive(native: native, in: window), rest = immersive ? full : s
             return PlayStage(window: window, scale: rest, picture: centred(sized(rest)), framed: false, assisted: false,
                              zooms: PlayPinch.Zooms(framed: s, immersive: full), framedPicture: centred(sized(s)))
         }
@@ -99,7 +99,7 @@ struct PlayStageReader<Content: View>: View {
             guard PixelScale.canImmerse(s, native: native, in: window, displayScale: displayScale) else {
                 return PlayStage(window: window, scale: s, picture: centred(size), framed: true, assisted: false)
             }
-            let full = PixelScale.immersive(native: native, in: window, displayScale: displayScale), rest = immersive ? full : s
+            let full = PixelScale.immersive(native: native, in: window), rest = immersive ? full : s
             return PlayStage(window: window, scale: rest, picture: centred(sized(rest)), framed: true, assisted: false,
                              zooms: PlayPinch.Zooms(framed: s, immersive: full), framedPicture: centred(size))
         }
@@ -196,7 +196,6 @@ struct FramedPlayChrome<Panel: View>: View {
     @ViewBuilder let panel: Panel
 
     var body: some View {
-        let p = stage.picture
         ZStack(alignment: .topLeading) {
             if stage.assisted {
                 let row = [menu] + (controls.map { [$0] } ?? []) + [type, actions] + (trayOpen ? tray : [])

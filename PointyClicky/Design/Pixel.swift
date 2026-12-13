@@ -288,27 +288,34 @@ enum PixelScale {
         return max(k - CGFloat(stepsDown), 1) / displayScale
     }
 
-    /// Immersive play (pinch out; PlayPinch): the biggest whole number of screen pixels a game
-    /// pixel that fits the whole window, nothing cropped, nothing else on screen.
-    static func immersive(native: CGSize, in size: CGSize, displayScale: CGFloat) -> CGFloat {
-        max(min(size.width * displayScale / native.width, size.height * displayScale / native.height).rounded(.down), 1) / displayScale
+    /// Immersive play (pinch out; PlayPinch): the game scaled to fit the window exactly, its
+    /// aspect kept, touching its long edges, nothing cropped, nothing else on screen (    /// 12 Dec 2026: "immersive means scale to fit"; the biggest whole number left bars on all
+    /// four sides of the opened Duo). Drawn sharp, as the phone's `fill` is (`sharp`, PlayView).
+    static func immersive(native: CGSize, in size: CGSize) -> CGFloat {
+        min(size.width / native.width, size.height / native.height)
+    }
+    /// "Sharp" scaling for a play picture's zoom that isn't whole screen pixels (a phone's `fill`,
+    /// Immersive; a whole one comes back as it is): the biggest whole number of
+    /// screen pixels a game pixel at or under it (the engine draws there, every pixel a crisp
+    /// block), the rest a smooth step (the view's transform, linear), so the edges stay crisp and
+    /// no column is wider than its neighbours.
+    static func sharp(_ zoom: CGFloat, displayScale: CGFloat) -> CGFloat {
+        max((zoom * displayScale + 0.001).rounded(.down), 1) / displayScale
     }
     /// The one rule for where the pinch (and the Framed/Immersive pair) exists: wherever play's
     /// own layout on its side shows the game smaller than `immersive`. Squarer screens: an iPad,
-    /// the opened Duo (framed, `framed`), the closed Duo's cover (a crisp step down beside its
-    /// buttons, `besideButtons`). Never a wide phone: there the game already fills the height
-    /// (`fill`), as big as `immersive` or bigger, its buttons in the space beside it.
+    /// the opened Duo (framed, `framed`), the closed Duo's cover and the iPhone SE (a crisp step
+    /// down beside their buttons, `besideButtons`). Never another phone: there the game already
+    /// fills the height (`fill`), as big as `immersive`, its buttons in the space beside it.
     static func canImmerse(_ zoom: CGFloat, native: CGSize, in size: CGSize, displayScale: CGFloat) -> Bool {
-        (immersive(native: native, in: size, displayScale: displayScale) - zoom) * displayScale >= 0.5
+        (immersive(native: native, in: size) - zoom) * displayScale >= 0.5
     }
 
-    /// The zoom a picture of `native` size gets to fill `size` in landscape:
-    /// whole device pixels, so every game pixel is a crisp block, unless the
-    /// whole number would waste more than a fifth of the screen (a 640×480
-    /// title on a small phone), when it fits exactly instead.
-    /// The game picture: always as big as the screen allows (the full height
-    /// in landscape), whatever its resolution (11 Nov 2026: no small
-    /// box for 640x480 games). The UI's own pixel stays whole (`zoom`).
+    /// The zoom a picture of `native` size gets to fill `size` in landscape: the
+    /// game picture scaled to fit exactly, as big as the screen allows (the full
+    /// height in landscape), whatever its resolution (11 Nov 2026: no small
+    /// box for 640x480 games; 12 Dec 2026: scale to fit), drawn sharp (`sharp`).
+    /// The UI's own pixel stays whole (`zoom`).
     static func fill(native: CGSize, in size: CGSize) -> CGFloat {
         let long = max(size.width, size.height), short = min(size.width, size.height)
         return min(long / native.width, short / native.height)

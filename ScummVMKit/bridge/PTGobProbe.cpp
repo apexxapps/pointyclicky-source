@@ -3,24 +3,32 @@
 // The engine's members are read directly, the walkthrough rig's way: its
 // headers (ScummVMKit/include/gob, copies from the tree the library was built
 // from, ScummVM 2026.4.0 with every ScummVMKit/patches/*.patch: gob_saves.patch
-// adds members to the end of GobEngine and Game, which this file doesn't read)
+// adds members to the end of GobEngine and Game, of which this file reads one,
+// GobEngine::_ptEvalWait, for Gobliins 2's and Goblins 3's turn)
 // are compiled here with their members opened. `layoutHolds` checks what's read
 // against the library's own code (GobEngine::getGameType, the room adapter
 // pt_room_gob, which reads the running script's name, and the variable
 // references Goblin::initVarPointers sets as a level loads), so a stale copy of
 // the headers reads nothing rather than garbage. Reading never makes the engine
 // do anything. The app's saves (gob_saves.patch, docs/gob-saves.md) are not
-// touched: they keep a level only, so after a Continue a level's steps are
-// read again from its start, as the game plays it again.
+// touched: Gobliiins' keep a level only, so after a Continue a level's steps
+// are read again from its start, as the game plays it again (Gobliins 2's are
+// the game's own, its variables, so a Continue reads on where it was; so are
+// Goblins 3's).
 //
-// Gobliins 2 and Goblins 3 (kGameTypeGob2, kGameTypeGob3) share the variables
-// (v<n> by byte offset, rawVars as it is) and the room adapter, but not the
-// rest: they are not games of levels (a script is a screen of a world, and the
-// app's saves are the game's own), their goblins and things are Mult objects
-// (Goblin_v2/v3 over Mult::_objects, not Goblin::_objects), what's carried is
-// kept by the scripts in their variables, and the player's turn is another
-// test. Each is a `capture` branch of its own once its walkthrough's probe.md
-// says what it reads; until then `engine()` answers Gobliiins only.
+// Gobliins 2 (kGameTypeGob2) is a `capture` branch of its own (captureGob2):
+// it shares the variables (v<n> by byte offset, b<n> the byte there) and the
+// room adapter, but it is not a game of levels: one main script (MENU.TOT)
+// calls each screen (GOBnn.TOT) as a sub-script, what's carried is kept by the
+// scripts in their variables (walkthroughs/engine/gob2.py), and the player's
+// turn is the runthrough's (gob2_run.py `control`): the screen's script waits
+// at its hotspots (gob_saves.patch's _ptEvalWait, a member of the patched
+// GobEngine copy here) with no screen change asked for.
+//
+// Goblins 3 (kGameTypeGob3) is the third branch (captureGob3), built like
+// Gobliins 2 (MENU.TOT calls each EMAPnnnn.TOT screen) with its own variables
+// and its own numbering of items: what walkthroughs/games/gob3/probe.md says
+// to read (walkthroughs/engine/gob3.py, gob3_run.py `control` and `carried`).
 
 #define FORBIDDEN_SYMBOL_ALLOW_ALL
 
@@ -77,17 +85,77 @@ const uint32 kNameShownVar = 1164;      // the pocket's object the pocket box na
 const uint32 kNameVar = 1800;           // ...and its name (var8_1800, set by each level's switch on 456)
 const uint32 kNameLength = 40;
 
-/// The running Gobliiins, or null (the gob engine runs Coktel's other games too).
+// Gobliins 2 (walkthroughs/engine/gob2.py; the byte offsets its walkthrough numbers).
+const uint32 kG2Items = 3172;           // var8_3172: the world's items, 40 bytes each (the name, then byte 39: carried)
+const uint32 kG2ItemSize = 40;
+const uint32 kG2Held[] = {6804, 6820};  // what Fingus and Winkle hold (an item's index; -1 nothing)
+const uint32 kG2Leaving = 240;          // var32_240: a screen change asked for
+const uint32 kG2Screen = 14936;         // var8_14936: the screen MENU.TOT shows ("GOB01")
+const int kG2Final = 23;                // FINAL.TOT, the ending (GOB00.TOT is room 100)
+/// Each world's items, MONDEn.CAT's count (worlds 1-7), and each room's world (gob2.py's world_of, from
+/// the screens' ways out and the var32_5412 crossings: rooms 1-3 and 100 world 1 ... 21-23 world 7).
+const int kG2WorldItems[] = {0, 14, 26, 15, 12, 15, 17, 10};
+int g2WorldOf(int room) {
+	if (room == 100) return 1;
+	static const int upTo[] = {0, 3, 8, 11, 13, 16, 20, 23};   // the last room of each world
+	for (int w = 1; w <= 7; w++)
+		if (room >= 1 && room <= upTo[w]) return w;
+	return 0;
+}
+
+// Goblins 3 (walkthroughs/engine/gob3.py and games/gob3/probe.md; the byte offsets its walkthrough numbers).
+const uint32 kG3Items = 29672;          // var8_29672: the screen's items, 40 bytes each (index k's name in record k - 1,
+const uint32 kG3ItemSize = 40;          // ...its byte 39 in record k: in the inventory)
+const uint32 kG3NameLength = 36;
+const uint32 kG3Held = 244;             // var32_244: what the first goblin holds (an item's index; -1 nothing)
+const uint32 kG3Acting[] = {240, 4072}; // var32_240, var32_4072: the thing each goblin acts on (0: nothing)
+const uint32 kG3Leaving = 3670;         // byte 3670: the screen is being left
+const uint32 kG3Screen = 2320;          // var8_2320: the screen MENU.TOT shows ("EMAP1005")
+const int kG3Final = 120;               // FINAL.TOT, the ending
+/// Each screen's items: for index k, the screen (room) an item's id is numbered from, id = that * 100 + k; 0, no
+/// item at k. An item keeps its id across the screens the inventory carries over to (the coin on the ship is the
+/// coin at the idol, 101). This is gob3.py's Game.item_id, printed from the game's own lists (TOT.STK).
+const struct G3Screen { int16 room; int16 first[52]; } kG3Screens[] = {
+	{1, {0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}},
+	{2, {0, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1}},
+	{3, {0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}},
+	{4, {0, 1, 1, 1, 1, 4, 4, 1, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4}},
+	{5, {0, 1, 1, 1, 1, 4, 4, 1, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4}},
+	{6, {0, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 6}},
+	{7, {0, 1, 1, 7, 1, 4, 7, 1, 4, 7, 7, 7, 7, 7, 7, 4, 7, 7, 7, 7, 7, 7}},
+	{8, {0, 1, 1, 7, 1, 4, 7, 1, 4, 7, 8, 8, 7, 8, 7, 4, 7, 7, 7, 7, 7, 7}},
+	{9, {0, 1, 0, 7, 0, 4, 0, 0, 0, 7, 9, 9, 7, 0, 7, 4, 0, 7, 7, 9, 7, 7, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 0, 0, 9}},
+	{10, {0, 1, 1, 10, 1, 4, 7, 1, 10, 10, 10, 10, 10, 10, 10, 10, 10}},
+	{11, {0, 1, 1, 10, 1, 4, 7, 1, 11, 10, 11, 10, 10, 11, 11, 10, 10, 11, 0, 0, 0, 7}},
+	{12, {0, 12, 12}},
+	{13, {0, 1, 13, 13, 13, 13, 7, 1, 13, 10, 13, 13, 13, 13, 11, 10, 13, 0, 0, 0, 0, 7}},
+	{14, {0, 1, 13, 13, 13, 13, 7, 1, 13, 10, 13, 13, 13, 13, 11, 10, 13, 0, 0, 0, 0, 7}},
+	{15, {0, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 0, 0, 0, 0, 0, 0, 0, 15}},
+	{16, {0, 1, 13, 16, 16, 16, 7, 16, 16, 16, 16, 13, 16, 16, 11, 10, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16}},
+	{17, {0, 1, 13, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 0, 17}},
+	{18, {0, 1, 13, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 18, 18, 0, 18}},
+	{19, {0, 1, 13, 17, 17, 19, 19, 19, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 19, 16, 16, 16, 16, 16, 16}},
+	{108, {0, 1, 1, 7, 1, 4, 7, 1, 4, 7, 8, 8, 7, 8, 7, 4, 7, 7, 7, 7, 7, 7}},
+	{111, {0, 1, 1, 10, 1, 111, 7, 1, 11, 10, 111, 10, 10, 111, 11, 10, 10, 111, 111, 0, 0, 7}},
+	{115, {0, 15, 15, 15, 115, 15, 15, 15, 115, 15, 15, 115, 15, 15, 15, 15, 15, 15, 15, 15, 0, 0, 0, 0, 0, 0, 0, 15}}
+};
+
+/// The running Gobliiins, Gobliins 2 or Goblins 3, or null (the gob engine runs Coktel's other games too).
 GobEngine *engine() {
 	if (!pt_runningEngine("gob")) return nullptr;
 	GobEngine *e = static_cast<GobEngine *>(g_engine);
-	return e->getGameType() == kGameTypeGob1 ? e : nullptr;
+	const GameType type = e->getGameType();
+	return type == kGameTypeGob1 || type == kGameTypeGob2 || type == kGameTypeGob3 ? e : nullptr;
 }
+
+bool isGob2(GobEngine *e) { return e->getGameType() == kGameTypeGob2; }
+bool isGob3(GobEngine *e) { return e->getGameType() == kGameTypeGob3; }
 
 /// The running game once its first script and its variables are up, or null.
 GobEngine *vm() {
 	GobEngine *e = engine();
-	return e && e->_game && e->_inter && e->_inter->_variables && e->_inter->_variables->getSize() >= kNameVar + kNameLength
+	const uint32 need = !e ? 0 : isGob2(e) ? kG2Screen + kG2ItemSize : isGob3(e) ? kG3Screen + 8 : kNameVar + kNameLength;
+	return e && e->_game && e->_inter && e->_inter->_variables && e->_inter->_variables->getSize() >= need
 		&& !e->_game->_curTotFile.empty() ? e : nullptr;
 }
 
@@ -112,16 +180,16 @@ int roomHash(const Common::String &name) {
 }
 
 /// The library's own reads agree with this file's: the game type is
-/// getGameType's, the running script is the one pt_room_gob hashes, and once a
-/// level has loaded its things, Goblin's references into the variables are the
-/// ones initVarPointers set (the pocket's at 456, the last at 420), into these
-/// variables.
+/// getGameType's, the running script is the one pt_room_gob hashes, and (in
+/// Gobliiins) once a level has loaded its things, Goblin's references into the
+/// variables are the ones initVarPointers set (the pocket's at 456, the last at
+/// 420), into these variables.
 bool layoutHolds(GobEngine *e) {
 	static bool warned = false;
 	int room = pt_room_gob();
 	bool ok = e->_gameType == e->getGameType() && room == roomHash(scriptName(e));
 	Goblin *g = e->_goblin;
-	if (ok && g && g->_destItemMaxFrameVarPtr._vars)
+	if (ok && !isGob2(e) && !isGob3(e) && g && g->_destItemMaxFrameVarPtr._vars)
 		ok = g->_destItemMaxFrameVarPtr._vars == e->_inter->_variables && g->_destItemMaxFrameVarPtr._offset == 420
 			&& g->_itemInPocketVarPtr._vars == e->_inter->_variables && g->_itemInPocketVarPtr._offset == 456
 			&& g->_objCount >= 0 && g->_objCount <= 20 && g->_itemIndInPocket >= -1 && g->_itemIndInPocket < 20;
@@ -172,6 +240,114 @@ std::string pocketName(GobEngine *e) {
 	return Common::String(name).decode(Common::kDos850).encode(Common::kUtf8).c_str();
 }
 
+/// A string of the variables (DOS code page 850, the engine's own for its text) as UTF-8.
+std::string varString(GobEngine *e, uint32 offset, uint32 length) {
+	if (offset + length > e->_inter->_variables->getSize()) return "";
+	char text[64] = {};
+	memcpy(text, e->_inter->_variables->getAddressOff8(offset), length < 63 ? length : 63);
+	return Common::String(text).decode(Common::kDos850).encode(Common::kUtf8).c_str();
+}
+
+/// A name of the game's, in capitals ("BOTTLE"), said as the walkthrough says it ("Bottle"); any other as it is.
+std::string spoken(std::string name) {
+	for (char c : name) if (c >= 'a' && c <= 'z') return name;
+	for (size_t k = 1; k < name.size(); k++) if (name[k] >= 'A' && name[k] <= 'Z') name[k] = (char)(name[k] + 32);
+	return name;
+}
+
+/// Gobliins 2's room for a script's name: GOBnn.TOT room n (GOB00 100), FINAL.TOT 23; 0 for any other (MENU.TOT).
+int g2Room(Common::String name) {
+	name.toLowercase();
+	if (name.hasSuffix(".tot")) name = Common::String(name.c_str(), name.size() - 4);
+	if (name == "final") return kG2Final;
+	if (name.size() == 5 && name.hasPrefix("gob") && name[3] >= '0' && name[3] <= '9' && name[4] >= '0' && name[4] <= '9') {
+		int n = (name[3] - '0') * 10 + (name[4] - '0');
+		return n ? n : 100;
+	}
+	return 0;
+}
+
+/// Gobliins 2: the room is the screen whose script runs (as pt_room_gob hashes it, the book's room_hash), or,
+/// while MENU.TOT runs (the menu, the inventory, a load), the screen it names in var8_14936: the last one shown
+/// or the next. What's carried is the screen's world's items (world * 100 + index, named by the world's own
+/// names in the variables, the game's language): an item's byte 39 set, or Fingus or Winkle holding it.
+bool captureGob2(GobEngine *e, PTScummProbe::State &out) {
+	const Common::String script = scriptName(e);
+	int room = g2Room(script);
+	Common::String shown = script;
+	if (!room) {
+		shown = Common::String(varString(e, kG2Screen, 8).c_str());
+		room = g2Room(shown);
+		shown.toLowercase();
+		shown += ".tot";
+	}
+	out.room = room ? roomHash(shown) : -1;
+	const int world = g2WorldOf(room);
+	for (int i = 0; world && i < kG2WorldItems[world]; i++) {
+		const uint32 at = kG2Items + kG2ItemSize * i;
+		const bool carried = e->_inter->_variables->readOff8(at + kG2ItemSize - 1) == 1
+			|| var(e, kG2Held[0]) == i || var(e, kG2Held[1]) == i;
+		if (!carried) continue;
+		out.inventoryIds.push_back(world * 100 + i);
+		out.inventory.push_back(spoken(varString(e, at, kG2ItemSize - 1)));
+	}
+	// The player's turn: a screen's script waits at its hotspots and no screen change is asked for. The
+	// ending counts as the player's, so the last step can tick while it plays.
+	const int running = g2Room(script);
+	out.inCutscene = !((running && e->_ptEvalWait && var(e, kG2Leaving) == 0) || running == kG2Final);
+	return true;
+}
+
+/// Goblins 3's room for a script's name: EMAP10nn.TOT room nn (EMAP1000, the ship, 1), EMAPBBnn.TOT 100 + nn,
+/// FINAL.TOT 120; 0 for any other (MENU.TOT, the interludes, the intro).
+int g3Room(Common::String name) {
+	name.toLowercase();
+	if (name.hasSuffix(".tot")) name = Common::String(name.c_str(), name.size() - 4);
+	if (name == "final") return kG3Final;
+	if (name.size() != 8 || !name.hasPrefix("emap") || name[6] < '0' || name[6] > '9' || name[7] < '0' || name[7] > '9') return 0;
+	const int n = (name[6] - '0') * 10 + (name[7] - '0');
+	if (name[4] == '1' && name[5] == '0') return n ? n : 1;
+	if (name[4] == 'b' && name[5] == 'b') return 100 + n;
+	return 0;
+}
+
+/// The byte at an offset of the variables (0 past their end).
+byte varByte(GobEngine *e, uint32 offset) {
+	return offset < e->_inter->_variables->getSize() ? e->_inter->_variables->readOff8(offset) : 0;
+}
+
+/// Goblins 3: the room is the screen whose script runs (as pt_room_gob hashes it, the book's room_hash), or,
+/// while MENU.TOT runs (the inventory, the menus, the saves), the screen it names in var8_2320. What's carried is
+/// the screen's items whose byte 39 is set (the inventory) or that the first goblin holds (v244), numbered by
+/// kG3Screens and named by the screen's own list in the variables (the game's language).
+bool captureGob3(GobEngine *e, PTScummProbe::State &out) {
+	const Common::String script = scriptName(e);
+	const int running = g3Room(script);
+	int room = running;
+	Common::String shown = script;
+	if (!room && script == "menu.tot") {
+		shown = Common::String(varString(e, kG3Screen, 8).c_str());
+		room = g3Room(shown);
+		shown.toLowercase();
+		shown += ".tot";
+	}
+	out.room = room ? roomHash(shown) : -1;
+	const G3Screen *screen = nullptr;
+	for (const G3Screen &s : kG3Screens)
+		if (s.room == room) screen = &s;
+	for (int k = 1; screen && k < 52; k++) {
+		if (!screen->first[k]) continue;
+		if (varByte(e, kG3Items + kG3ItemSize * k + kG3ItemSize - 1) != 1 && var(e, kG3Held) != k) continue;
+		out.inventoryIds.push_back(screen->first[k] * 100 + k);
+		out.inventory.push_back(spoken(varString(e, kG3Items + kG3ItemSize * (k - 1), kG3NameLength)));
+	}
+	// The player's turn: a screen's script waits at its hotspots, the screen isn't being left and neither goblin
+	// is acting. The ending counts as the player's, so the last step can tick while it plays.
+	const bool idle = varByte(e, kG3Leaving) == 0 && var(e, kG3Acting[0]) == 0 && var(e, kG3Acting[1]) == 0;
+	out.inCutscene = !((running && running != kG3Final && e->_ptEvalWait && idle) || running == kG3Final);
+	return true;
+}
+
 } // namespace
 
 bool PTGobProbe::available() {
@@ -187,6 +363,8 @@ bool PTGobProbe::capture(PTScummProbe::State &out) {
 	if (!e) return false;
 	out = PTScummProbe::State();
 	out.gameId = ConfMan.get("gameid").c_str();
+	if (isGob2(e)) return captureGob2(e, out);
+	if (isGob3(e)) return captureGob3(e, out);
 	out.room = pt_room_gob();
 
 	// A level is read only while its own number is in v3012 and its own things
@@ -221,11 +399,15 @@ bool PTGobProbe::capture(PTScummProbe::State &out) {
 	return true;
 }
 
-bool PTGobProbe::rawVars(std::vector<int> &vars) {
+bool PTGobProbe::rawVars(std::vector<int> &vars, std::vector<unsigned char> &bytes) {
 	GobEngine *e = game();
 	if (!e) return false;
 	uint32 size = e->_inter->_variables->getSize();
 	vars.assign(size, 0);
-	for (uint32 n = 0; n + 4 <= size; n++) vars[n] = (int32)e->_inter->_variables->readOff32(n);
+	bytes.assign(size, 0);
+	for (uint32 n = 0; n < size; n++) {
+		if (n + 4 <= size) vars[n] = (int32)e->_inter->_variables->readOff32(n);
+		bytes[n] = e->_inter->_variables->readOff8(n);
+	}
 	return true;
 }

@@ -1,13 +1,18 @@
-// Twin: GameSearch.swift's rules (the search's cases are content/search-cases.json, shared with
+// Twin: GameSearch.swift's rules (the search's cases are content/search-cases.json, the download names' content/guess-cases.json, shared with
 // iOS's MatcherTest.swift and the site; the shelf's order and the type box's field and keys are
 // held here alone: android/DECISIONS.md), Typing.swift's field and keys.
 package app.apexx.pointyclicky
 
 import app.apexx.pointyclicky.models.AskList
+import app.apexx.pointyclicky.models.Catalog
+import app.apexx.pointyclicky.models.Paths
+import app.apexx.pointyclicky.services.Downloads
+import app.apexx.pointyclicky.services.Feed
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.GameSearch
 import app.apexx.pointyclicky.play.GameKey
 import app.apexx.pointyclicky.play.TypeField
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -36,6 +41,36 @@ class GameSearchTest {
         for (i in 0 until found.length()) {
             val c = found.getJSONObject(i); val q = c.getString("q"); val title = c.getString("title")
             assertEquals("\"$q\" finds $title", c.getBoolean("finds"), finds(q, title, c.optString("also")))
+        }
+    }
+
+    /** Download file names to games (Downloads.guess): content/guess-cases.json, the file iOS's
+     *  `-sync-test` (MatcherTest.swift's `guessCases`) answers to. A null game is "none of ours",
+     *  the answer for a game we don't play (never another game's name). The game list is the
+     *  checkout's (content/details.json, given to Catalog as the feed it would have read). */
+    @Test fun aDownloadsNameIsItsGame() {
+        val file = File("../../content/guess-cases.json")
+        assertTrue("the guess cases aren't at ${file.absolutePath}", file.exists())
+        val base = java.nio.file.Files.createTempDirectory("guess").toFile()
+        val before = runCatching { Paths.appSupport }.getOrNull()
+        try {
+            Paths.appSupport = base
+            val details = File("../../content/details.json")
+            Feed.catalogFile.parentFile!!.mkdirs()
+            Feed.catalogFile.writeText(JSONObject().put("wall", JSONArray()).put("games", JSONObject(details.readText()).getJSONArray("games")).toString())
+            Catalog.reload()
+            val cases = JSONObject(file.readText()).getJSONArray("cases")
+            assertTrue(cases.length() > 0)
+            val failed = (0 until cases.length()).map(cases::getJSONObject).mapNotNull { c ->
+                val name = c.getString("name"); val want = if (c.isNull("game")) null else c.getString("game")
+                val got = Downloads.guess(name)?.id
+                if (got == want) null else "$name is ${got ?: "none of ours"}, expected ${want ?: "none of ours"}"
+            }
+            assertTrue(failed.joinToString("\n"), failed.isEmpty())
+        } finally {
+            base.deleteRecursively()
+            before?.let { Paths.appSupport = it }
+            Catalog.reload()
         }
     }
 

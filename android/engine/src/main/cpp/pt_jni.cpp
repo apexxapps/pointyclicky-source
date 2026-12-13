@@ -278,6 +278,8 @@ FN(setNextStart)(JNIEnv *e, jclass, jobjectArray extraArgs, jobjectArray extraSe
 }
 
 FN(setBookValues)(JNIEnv *e, jclass, jobjectArray kv) { g_host->bookValues = pairs(e, kv); }
+// Debug builds' silent dev launches (Host::muteWhenUp; the app sets it only in a debug build, as iOS's #if DEBUG).
+FN(setMuteWhenUp)(JNIEnv *, jclass, jboolean on) { g_host->muteWhenUp = on; }
 
 FNR(jboolean, isRunning)(JNIEnv *, jclass) { return g_host && g_host->isRunning(); }
 FNR(jstring, sessionDescription)(JNIEnv *e, jclass) { return e->NewStringUTF(g_host ? g_host->describe().c_str() : "no host"); }

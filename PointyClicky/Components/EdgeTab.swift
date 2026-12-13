@@ -8,6 +8,8 @@ struct EdgeTab: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     let icon: String
+    /// What VoiceOver says.
+    let label: String
     let action: () -> Void
     @State private var pressed = false
 
@@ -26,7 +28,7 @@ struct EdgeTab: View {
         .buttonStyle(PressTracking(pressed: $pressed))
         // Out past the pane's margin, to the glass.
         .offset(x: px * Space.screen)
-        .accessibilityLabel(icon == "gear" ? "Settings" : icon)
+        .accessibilityLabel(label)
     }
 }
 

@@ -67,12 +67,22 @@ object PixelScale {
      *  device pixels with a scale of 1. */
     fun forScreen(size: Size2, displayScale: Float): Float = zoom(vga, size, displayScale)
 
-    /** The game picture: always as big as the screen allows (the full height in landscape),
-     *  whatever its resolution (11 Nov 2026: no small box for 640x480 games). */
+    /** The zoom a picture of `native` size gets to fill `size` in landscape: the game picture
+     *  scaled to fit exactly, as big as the screen allows (the full height in landscape),
+     *  whatever its resolution (11 Nov 2026: no small box for 640x480 games; 12 Dec 2026:
+     *  scale to fit), drawn sharp (`sharp`). The UI's own pixel stays whole (`zoom`). */
     fun fill(native: Size2, size: Size2): Float {
         val long = max(size.width, size.height); val short = min(size.width, size.height)
         return min(long / native.width, short / native.height)
     }
+
+    /** "Sharp" scaling for a play picture's zoom that isn't whole screen pixels (a phone's `fill`;
+     *  a whole one comes back as it is): the biggest whole number of screen pixels a game pixel
+     *  at or under it (the engine draws there, every pixel a crisp block), the rest a smooth step
+     *  (the system's scaling of the surface, linear), so the edges stay crisp and no column is
+     *  wider than its neighbours. Android passes device pixels with a scale of 1. */
+    fun sharp(zoom: Float, displayScale: Float): Float =
+        max(floor(zoom * displayScale + 0.001f), 1f) / displayScale
 
     /** The zoom a picture of `native` size gets to fill `size` in landscape: whole device
      *  pixels, so every game pixel is a crisp block, unless the whole number would waste more

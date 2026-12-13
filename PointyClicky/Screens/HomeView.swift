@@ -43,20 +43,21 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            if layout == .compact {
+            let compact = layout == .compact
+            if compact || !welcome.isEmpty {
+                // A phone under its header; on a big screen a first launch's welcome is the whole of
+                // Home (frames 14 to 16). The welcome is written once, so its type is in the body once.
                 PixelVStack(alignment: .leading, spacing: Space.screen) {
-                    header.pad(.horizontal, Space.screen)
+                    if compact { header.pad(.horizontal, Space.screen) }
                     if !welcome.isEmpty {
                         firstAdventure.pad(.horizontal, Space.screen)
                     } else {
                         phone
                     }
-                    PixelSpacer(Space.screen)
+                    if compact { PixelSpacer(Space.screen) }
                 }
                 .pad(.top, Space.screen)
-            } else if !welcome.isEmpty {
-                // A first launch: the welcome is the whole of Home (frames 14 to 16).
-                firstAdventure.pad(Space.screen)
+                .pad(.bottom, compact ? 0 : Space.screen)
             } else {
                 iPad
             }
@@ -234,11 +235,11 @@ struct HomeView: View {
 
     /// The iPhone edition's own: the big stacked wordmark, one pixel per pixel like
     /// everything else (the wide one is 220 pixels and a phone is ~200 across), with the
-    /// Settings tab poking out of the glass beside it.
+    /// Setup tab poking out of the glass beside it.
     private var header: some View {
         ZStack(alignment: .trailing) {
             Logo().frame(maxWidth: .infinity)
-            EdgeTab(icon: "gear") { openSettings() }
+            EdgeTab(icon: "gear", label: SettingsView.title) { openSettings() }
         }
     }
 }

@@ -82,6 +82,14 @@ while IFS= read -r f; do
   fi
 done < <(find "$src" -name '*.kt')
 
+# A setting iOS makes once for the app (its audio session) is made once on Android: the volume
+# buttons' stream in Sfx.volumeKeys, which every Activity calls (recce 12 Dec 2026, A4: the line
+# and its comment stood in two Activities).
+while IFS= read -r f; do
+  [ "$f" = "$src/services/Sfx.kt" ] && continue
+  check "$f" 'volumeControlStream[[:space:]]*=' "the volume buttons' stream is set in one place: call Sfx.volumeKeys(this)" || fail=1
+done < <(find "$src" -name '*.kt')
+
 # Over a game the keyboard is ours (docs/DESIGN.md, "Typing into a game", rule 2): nothing in the
 # play screen or the type box may be a text field or ask for the system keyboard.
 while IFS= read -r f; do

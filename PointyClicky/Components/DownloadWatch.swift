@@ -21,12 +21,19 @@ struct DownloadWatch: View {
     @Environment(\.theme) private var theme
     let game: Game
     let stage: Stage
+    /// A file in Downloads that doesn't say it's this game (nor any game of ours):
+    /// named as itself, with no box, never as the game the screen is for. What it
+    /// holds is decided when it goes in (Installer). King's Quest VII's download
+    /// read as Broken Sword II on its screen (12 Dec 2026).
+    var file: String? = nil
     var grab: () -> Void = {}
 
     var body: some View {
         PixelVStack(alignment: .leading, spacing: Space.header) {
             PixelHStack(alignment: .top, spacing: Space.gap) {
-                PixelImage(game.smallCover).endStamp(game, small: true).pixelShadow(depth: 1)
+                if file == nil {
+                    PixelImage(game.smallCover).endStamp(game, small: true).pixelShadow(depth: 1)
+                }
                 PixelVStack(alignment: .leading, spacing: Space.tight) {
                     PixelHStack(spacing: Space.tight) {
                         PixelIcon(icon, color: color)
@@ -78,12 +85,14 @@ struct DownloadWatch: View {
         case .watchingGOG: "Watching your GOG library"; case .fromGOG: "From your GOG library"
         }
     }
+    /// What's landing: the game, or the file that doesn't say it is.
+    private var named: String { file ?? game.shortTitle }
     private var detail: String {
         switch stage {
         case .watching: "\(game.shortTitle) appears here the moment it lands."
-        case .arriving(let sofar): "\(game.shortTitle) is landing… \(sofar)"
-        case .found(let size): "\(game.shortTitle), \(size), all here."
-        case .grabbing(let s): s?.caption() ?? "Installing \(game.shortTitle)…"
+        case .arriving(let sofar): "\(named) is landing… \(sofar)"
+        case .found(let size): "\(named), \(size), all here."
+        case .grabbing(let s): s?.caption() ?? "Installing \(named)…"
         case .ready: "\(game.shortTitle) is installed, every file checked."
         case .watchingGOG: "\(game.shortTitle) downloads the moment it's yours. GOG can take a minute to show a new purchase."
         case .fromGOG(let s): s.caption(size: game.downloadBytes(route: .gog).map(Format.bytes))

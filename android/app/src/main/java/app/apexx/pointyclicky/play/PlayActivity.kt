@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import app.apexx.pointyclicky.services.Sfx
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -81,6 +82,7 @@ object PlayHost {
 class PlayActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Sfx.volumeKeys(this)
         val session = PlayHost.session ?: run { finish(); return }
         PlayHost.shown(this, session)
         WindowCompat.setDecorFitsSystemWindows(window, false)

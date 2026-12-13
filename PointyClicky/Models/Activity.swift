@@ -186,6 +186,9 @@ final class Toast {
     /// `arrived`: the game this toast announces as installed.
     static func say(_ text: String, good: Bool = true, arrived gameID: String? = nil) {
         shared.good = good; shared.message = text; shared.readyGame = gameID
+        #if DEBUG
+        NSLog("toast: %@", text)    // the dev tools read what was said (a toast is gone in seconds)
+        #endif
     }
     /// "Monkey Island 2 is ready": a download arrived, by any route.
     static func ready(_ game: Game) { ready(game.id, title: game.title) }

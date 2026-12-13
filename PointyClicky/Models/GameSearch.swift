@@ -89,4 +89,9 @@ enum AskList {
     static func find(_ words: [String]) -> [Askable] {
         named.filter { GameSearch.matches($0.name, words) && Catalog.game($0.game.game) == nil }.map(\.game)
     }
+
+    /// The vote for a game by its ScummVM id (what detection names), for a game we don't play.
+    static func asking(_ game: String) -> Askable? {
+        Catalog.game(game) == nil ? file.games.first { $0.game == game } : nil
+    }
 }

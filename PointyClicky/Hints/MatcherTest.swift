@@ -3,7 +3,8 @@
 import Foundation
 
 /// `-matcher-test` (and `-sync-test`, beside the save sync's cases): the search
-/// rule against content/search-cases.json (`searchCases`, below), and the hint
+/// rule against content/search-cases.json (`searchCases`, below), download names
+/// against content/guess-cases.json (`guessCases`), and the hint
 /// matcher against walkthroughs/engine/matcher-cases.json, the cases its Python
 /// twin (walkthroughs/engine/matcher.py) runs too, so the two can't drift: the
 /// walkthrough engine proves books through the twin, and the app must decide the
@@ -62,6 +63,10 @@ enum MatcherTest {
         let search = searchCases()
         log += search.log
         ran += search.ran; failed += search.failed
+        // Download file names to games (Downloads.guess), from content/guess-cases.json.
+        let guesses = guessCases()
+        log += guesses.log
+        ran += guesses.ran; failed += guesses.failed
         // Where the SCUMM reader takes each game's flags from (pt::flagsInVariables), from the same file.
         for c in root["flags_in_variables"] as? [[String: Any]] ?? [] {
             let game = c["game"] as? String ?? "", version = c["version"] as? Int ?? 0, platform = c["platform"] as? String ?? ""
@@ -95,6 +100,25 @@ enum MatcherTest {
             else { failed += 1; log.append("FAIL search: \"\(q)\" \(got ? "finds" : "doesn't find") \(title)") }
         }
         return (log, words.count + finds.count, failed)
+    }
+
+    /// Downloads.guess against content/guess-cases.json: a null game is "none of ours",
+    /// the answer for a game we don't play (never another game's name).
+    private static func guessCases() -> (log: [String], ran: Int, failed: Int) {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("content/guess-cases.json")
+        guard let data = try? Data(contentsOf: file), let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cases = root["cases"] as? [[String: Any]] else {
+            return (["FAIL the guess cases aren't readable at \(file.path)"], 1, 1)
+        }
+        var log: [String] = [], failed = 0
+        for c in cases {
+            let name = c["name"] as? String ?? "", want = c["game"] as? String
+            let got = Downloads.guess(name)?.id
+            if got == want { log.append("ok   guess: \(name) is \(want ?? "none of ours")") }
+            else { failed += 1; log.append("FAIL guess: \(name) is \(got ?? "none of ours"), expected \(want ?? "none of ours")") }
+        }
+        return (log, cases.count, failed)
     }
 
     private static func state(_ r: [String: Any]) -> GameState {

@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -85,7 +86,7 @@ import app.apexx.pointyclicky.models.SaveFiles
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Full-screen play. The game surface fills the screen's height in the middle (PixelScale.fill,
+/** Full-screen play. The game surface fills the screen's height in the middle, scaled to fit and drawn sharp (PixelScale.fill, .sharp;
  *  any phone, any game resolution); around it the screen glows with the colours of the scene
  *  itself, so each game feels like it owns the phone rather than sitting in a window.
  *
@@ -504,7 +505,10 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
 
             AmbientBackdrop(ambient)
             Box(Modifier.align(Alignment.Center).devicePixels(pw, ph).pixelGlow()) {
-                EngineSurface(Modifier.fillMaxSize()) { engine.start() }
+                // Scaled to fit, drawn sharp (PixelScale.sharp; iOS's PlayView `drawn`): the engine at the
+                // whole-pixel zoom under the fit, the system scaling the rest of the way smoothly.
+                val drawn = PixelScale.sharp(scale, 1f)
+                EngineSurface(Modifier.fillMaxSize(), buffer = IntSize(Math.round(engine.nativeWidth * drawn), Math.round(engine.nativeHeight * drawn))) { engine.start() }
                 CRTOverlay(scale, Modifier.fillMaxSize())
             }
             // The trackpad is the whole screen, glow and all, not only the picture (14 Nov            // 2026). The HUD sits above it. The sides are kept from Android's back gesture. (No

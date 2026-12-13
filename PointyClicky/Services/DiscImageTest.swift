@@ -273,6 +273,38 @@ enum DiscImageTest {
         check("a track by any of ScummVM's names counts, a file that only starts the same way doesn't", Installer.hasTracks(has.appendingPathComponent("a"))
               && !Installer.hasTracks(has.appendingPathComponent("b")) && Installer.hasTracks(has.appendingPathComponent("c")) && !Installer.hasTracks(has.appendingPathComponent("d")))
 
+        // 10. A game kept in more than one of the disc's folders (Discworld's CD, as a player's ISO had
+        // it, 12 Dec 2026): the game in DISCWLD\, the timbres its music needs in DRIVERS\, the
+        // installer beside them. Read from the image, the game's folder gathers what it plays from
+        // the others (Installer.gather), and the start's check (Installer.startNeed) passes only then.
+        if let dw = Catalog.game("dw") {
+            var cd = Disc()
+            cd.add("DISCWLD/DW.SCN", bytes(5000, 90)); cd.add("DISCWLD/INDEX", bytes(300, 91)); cd.add("DISCWLD/ENGLISH.SMP", bytes(900, 92))
+            cd.add("DISCWLD/MIDI.DAT", bytes(400, 93))
+            cd.add("DRIVERS/SAMPLE.AD", bytes(320, 94)); cd.add("DRIVERS/SAMPLE.OPL", bytes(320, 95)); cd.add("DRIVERS/FAT.OPL", bytes(330, 96))
+            cd.add("DRIVERS/SBLASTER.MDI", bytes(150, 97)); cd.add("INSTALL.EXE", bytes(200, 98)); cd.add("README.TXT", bytes(100, 99))
+            cd.add("EXTRA/MIDI.DAT", bytes(410, 100))                                   // a name the game already has: never brought in
+            let staged = base.appendingPathComponent("dw-cd")
+            do { try DiscImage(url: put("dw-cd.iso", cd.image(.joliet))).extract(to: staged, audio: base.appendingPathComponent("dw-audio")) }
+            catch { check("Discworld's CD read without an error (\(error))", false) }
+            let game = staged.appendingPathComponent("DISCWLD")
+            let pc = DetectedCopy(["game": "dw", "platform": "pc"]), psx = DetectedCopy(["game": "dw", "platform": "psx"])
+            check("as the disc keeps it, the DOS copy can't start: its timbres are in another folder",
+                  Installer.startNeed(for: dw, copies: [pc], in: game) == "SAMPLE.AD" && Installer.startNeed(for: dw, copies: [psx], in: game) == nil)
+            Installer.gather(dw, into: game, from: staged)
+            check("gathered: the timbres in beside the game (FAT.OPL in drivers/, as the engine looks), nothing else, nothing replaced",
+                  tree(game) == ["DW.SCN": bytes(5000, 90), "INDEX": bytes(300, 91), "ENGLISH.SMP": bytes(900, 92), "MIDI.DAT": bytes(400, 93),
+                                 "SAMPLE.AD": bytes(320, 94), "SAMPLE.OPL": bytes(320, 95), "DRIVERS/FAT.OPL": bytes(330, 96)])
+            check("gathered, it can start", Installer.startNeed(for: dw, copies: [pc], in: game) == nil)
+            // The same disc copied into a folder of its own (a zip of the CD): where the folders part decides the place.
+            _ = put("dw-zip/Discworld CD/DISCWLD/DW.SCN", bytes(5000, 90)); _ = put("dw-zip/Discworld CD/DRIVERS/FAT.OPL", bytes(330, 96))
+            _ = put("dw-zip/Discworld CD/DRIVERS/SAMPLE.AD", bytes(320, 94))
+            let zipped = base.appendingPathComponent("dw-zip/Discworld CD/DISCWLD")
+            Installer.gather(dw, into: zipped, from: base.appendingPathComponent("dw-zip"))
+            check("a copy of the disc inside a folder gathers the same way",
+                  tree(zipped) == ["DW.SCN": bytes(5000, 90), "SAMPLE.AD": bytes(320, 94), "DRIVERS/FAT.OPL": bytes(330, 96)])
+        }
+
         log.append(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         try? log.joined(separator: "\n").write(to: Paths.documents.appendingPathComponent("disc-test.txt"), atomically: true, encoding: .utf8)
         NSLog("disc-test: %@", log.last ?? "-")

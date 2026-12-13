@@ -38,16 +38,16 @@ object ScummVMDetection {
         return found.map { list -> list.map(DetectedCopy::of) }
     }
 
-    /** Whether ScummVM's detection finds `gameId` in `folder`, as a start would look for it
-     *  (`-p <folder> <id>`); null when it can't be asked now (no engine, a game running, or no
-     *  answer). Off the main thread. */
-    fun recognises(gameId: String, folder: File): Boolean? {
+    /** The copies of `gameId` ScummVM's detection finds in `folder`, as a start would look for it
+     *  (`-p <folder> <id>`): empty when it finds none, so the game could never start; null when it
+     *  can't be asked now (no engine, a game running, or no answer). Off the main thread. */
+    fun copies(gameId: String, folder: File): List<DetectedCopy>? {
         val ask = detector ?: return null
         if (busy()) return null
         val asked = CoroutineScope(Dispatchers.Default).async { ask(listOf(folder.path)) }
         val found = runBlocking { withTimeoutOrNull(60_000) { asked.await() } } ?: return null
         if (found.size != 1 || busy()) return null
         val bare = gameId.substringAfterLast(':')
-        return found[0].any { it["game"] == bare }
+        return found[0].filter { it["game"] == bare }.map(DetectedCopy::of)
     }
 }

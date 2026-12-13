@@ -86,7 +86,11 @@ object Downloads {
     }
 
     /** Which game a file name is talking about: GOG names its downloads after the game. Sequels
-     *  share their other words, so numbers decide (see Downloads.swift). */
+     *  share their other words, so numbers decide (see Downloads.swift). Plain digits alone can be
+     *  a version ("_1_4_"), so they never rule a game out, and a dotted version ("2.00b") is no
+     *  number at all. A number is never a match on its own, nor is a little word ("the"): King's
+     *  Quest VII (2.00b) was Broken Sword II by its "the" and its version's 2 (12 Dec 2026). No game
+     *  is the answer for a game we don't play. The cases: content/guess-cases.json (GameSearchTest). */
     fun guess(name: String): Game? {
         val n = parse(name)
         var best: Pair<Game, Int>? = null
@@ -95,22 +99,28 @@ object Downloads {
             val titleNumber = t.second.firstOrNull()
             if (titleNumber != null && titleNumber !in n.second) continue
             if (titleNumber == null && n.third) continue
-            val words = t.first.filter { it.length > 2 }.toSet()
+            val words = t.first.filter { it.length > 2 && it !in little }.toSet()
+            val shared = n.first.intersect(words).size
+            if (shared == 0) continue
             // The number counts as a matching word ("Discworld 2" is Discworld II).
-            val hit = n.first.intersect(words).size + if (titleNumber != null) 1 else 0
-            if (!(hit >= 2 || (hit == 1 && words.size == 1))) continue
+            val hit = shared + if (titleNumber != null) 1 else 0
+            if (!(hit >= 2 || words.size == 1)) continue
             val score = hit * 10 + if (titleNumber != null) 5 else 0
             if (best == null || score > best.second) best = game to score
         }
         return best?.first
     }
 
+    /** Words in every other title, never a match. */
+    private val little = setOf("the", "and", "for", "with")
+
     /** A name's words (lowercased, split where letters meet digits), the sequel numbers among
-     *  them, and whether it spells a roman numeral. */
+     *  them, and whether it spells a roman numeral ("V" only on its own: "v2" is a version). */
     private fun parse(name: String): Triple<Set<String>, Set<Int>, Boolean> {
-        val romans = mapOf("ii" to 2, "iii" to 3, "iv" to 4, "vi" to 6, "vii" to 7)
+        val romans = mapOf("ii" to 2, "iii" to 3, "iv" to 4, "v" to 5, "vi" to 6, "vii" to 7)
         val words = HashSet<String>(); val numbers = LinkedHashSet<Int>(); var roman = false
-        for (chunk in name.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }) {
+        val unversioned = name.lowercase().replace(Regex("\\d+(\\.\\d+)+"), " ")
+        for (chunk in unversioned.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }) {
             val pieces = ArrayList<String>(); val piece = StringBuilder()
             for (ch in chunk) {
                 if (piece.isNotEmpty() && piece.last().isDigit() != ch.isDigit()) { pieces += piece.toString(); piece.clear() }
@@ -119,7 +129,7 @@ object Downloads {
             pieces += piece.toString()
             pieces.forEachIndexed { i, w ->
                 val r = romans[w]
-                if (r != null) { numbers += r; roman = true }
+                if (r != null && (w != "v" || pieces.size == 1)) { numbers += r; roman = true }
                 else if (w.all { it.isDigit() }) {
                     val d = w.toIntOrNull()
                     // "v2" is a version, not a sequel.

@@ -67,19 +67,7 @@ enum GOGContentTest {
         check(Installer.installerChoice(["GAMEPC", "SIMON.GME", "INSTALL.EXE"]) == nil && Installer.installerChoice(["readme.txt"]) == nil,
               "a zip of a game's own files is unpacked as it is")
 
-        // File names to games: sequels decided by their numbers, versions ignored.
-        let guesses: [(String, String)] = [
-            ("Simon the Sorcerer II (CD Windows).zip", "simon2"), ("Simon the Sorcerer 1 (CD Windows).zip", "simon1"),
-            ("simon_the_sorcerer_2_setup.exe", "simon2"), ("setup_monkey_island2_se_2.0.0.10.exe", "monkey2"),
-            ("setup_the_secret_of_monkey_islandtm_special_edition_1.0_(18587).exe", "monkey"),
-            ("day_of_the_tentacle_remastered_enUS_1_4__b__41078.pkg", "tentacle"), ("Discworld 2 (CD DOS).zip", "dw2"),
-            ("Discworld 1 (CD DOS v2).zip", "dw"), ("Broken Sword 2 The Smoking Mirror (CD Windows).zip", "sword2"),
-            ("Broken Sword 1 The Shadow of the Templar (CD Windows).zip", "sword1"),
-        ]
-        for (file, id) in guesses where Catalog.game(id) != nil {
-            let got = await Downloads.guess(file)?.id
-            check(got == id, "\(file) is \(id)\(got == id ? "" : " (got \(got ?? "nothing"))")")
-        }
+        // File names to games (Downloads.guess): content/guess-cases.json, in -sync-test (MatcherTest).
 
         check(GOGContent.galaxyPath("7d03a91a301adb15477c7870b84fbdcf") == "7d/03/7d03a91a301adb15477c7870b84fbdcf", "store path aa/bb/hash")
         check(GOGContent.normal("\\audio\\Speech.xwb") == "audio/Speech.xwb" && GOGContent.normal("/monkey2.pak") == "monkey2.pak", "paths: either slash, none leading")

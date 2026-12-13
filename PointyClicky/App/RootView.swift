@@ -19,8 +19,8 @@ extension EnvironmentValues {
 extension View {
     /// What every screen reads from the environment: the shelf and the
     /// play screen (presented outside this hierarchy) both get it here.
-    func appEnvironment(_ library: Library, _ settings: Settings) -> some View {
-        environment(library).environment(settings)
+    func appEnvironment(_ library: Library) -> some View {
+        environment(library)
     }
 }
 
@@ -49,7 +49,6 @@ private struct SquatStatusBar: ViewModifier {
 struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(Library.self) private var library
-    @Environment(Settings.self) private var settings
     @Environment(\.theme) private var theme
     @State private var tab = AppTab.home
     @State private var playing = false      // hides the shelf's home indicator while play is presented
@@ -103,6 +102,10 @@ struct RootView: View {
                     // A nearly square phone screen (the closed Duo's cover) or a big screen: the shelves
                     // take its full width; the cover's status bar hidden (PixelScale.isSquat; SquatShelves, above).
                     .modifier(SquatShelves(fullWidth: squat || big))
+                    // Back past Setup (a swipe, Back, a tab): it's no longer in the stack.
+                    .onChange(of: path.count) { _, depth in
+                        if let d = setupDepth, depth < d { setupDepth = nil }
+                    }
                     .onChange(of: geo.size, initial: true) {
                         let whole = CGSize(width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
                                            height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
@@ -111,7 +114,7 @@ struct RootView: View {
                     }
             }
 
-            .environment(\.pushRoute, PushRoute { path.append($0) })
+            .environment(\.pushRoute, PushRoute { push($0) })
             .tint(theme.amber)
             .background(theme.ink)
         }
@@ -231,7 +234,7 @@ struct RootView: View {
         Orientation.present(
             PlayView(game: game, slot: slot, copy: library.copy(of: game),
                      language: library.language(of: game), startLanguage: library.startLanguage(of: game))
-                .appEnvironment(library, settings)
+                .appEnvironment(library)
                 .pixelGrid(play: true),
             onDismissed: {
                 playing = false
@@ -289,13 +292,25 @@ struct RootView: View {
     /// The wide layout's header in place of the tab bar, over every page (docs/ipad/PLAN.md); a
     /// tab pressed there goes back to its screen.
     private var wideHeader: WideHeaderInset {
-        WideHeaderInset(tab: Binding(get: { tab }, set: { tab = $0; path = NavigationPath(); inSetup = false }),
+        WideHeaderInset(tab: Binding(get: { tab }, set: { tab = $0; path = NavigationPath() }),
                         inSetup: inSetup) {
-            if !inSetup { path.append(Route.setup); inSetup = true }
+            if !inSetup { push(.setup) }
         }
     }
     /// On an iPad Setup is the header's fourth tab (7 Dec 2026): its gear lit, no Back.
-    @State private var inSetup = false
+    /// Read from the stack itself, so it can't disagree with what's shown: Setup is lit while
+    /// its page, or a page opened from it (Licences), is up, however it was opened (Home's cog
+    /// on the phone, the header's gear, `-setup`), and across a fold or unfold of the Duo.
+    private var inSetup: Bool { setupDepth.map { path.count >= $0 } ?? false }
+    /// The stack's depth with Setup on top when it was pushed; nil when Setup isn't in the stack.
+    @State private var setupDepth: Int?
+
+    /// Every page pushed onto the stack by a route comes through here (value links push
+    /// Licences and MT-32 themselves; neither is Setup).
+    private func push(_ route: Route) {
+        path.append(route)
+        if route == .setup { setupDepth = path.count }
+    }
 
     /// Dev launch options (DevLaunch): it does the work; the screen it asks for is opened here.
     private func applyLaunchArguments() {
@@ -305,7 +320,7 @@ struct RootView: View {
         if DevArgs.has("-review") { ReviewAsk.shared.mode = .ask }          // the sheet, without the gates
         if DevArgs.has("-review-tell") { ReviewAsk.shared.mode = .tell }
         #endif
-        if let r = jump.route { path.append(r); if r == .setup { inSetup = true } }
+        if let r = jump.route { push(r) }
         if let g = jump.game { path.append(g) }
         #if DEBUG
         // `-rewind-page` (with `-game <id>`): that game's Rewind page over its page.
@@ -324,7 +339,7 @@ struct RootView: View {
     @ViewBuilder
     private var content: some View {
         switch tab {
-        case .home: HomeView(tab: $tab, play: start) { path.append(Route.setup) }
+        case .home: HomeView(tab: $tab, play: start) { push(.setup) }
         case .library: LibraryView(tab: $tab, play: start)
         case .add: AddGamesView(play: start)
         }

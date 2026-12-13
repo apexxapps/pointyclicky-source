@@ -263,6 +263,10 @@ static const int PTScummVMNoGame = -3;
 @property (readonly, nonatomic) BOOL isMusicPlaying;
 /// One line for the log: "speech=1 music=0 sfx=0 plain=0" (same source).
 @property (readonly, nonatomic, copy) NSString *mixerStatus;
+/// Debug builds only (ignored in Release): set before startGame:, the dev launches' silence
+/// (DevArgs.muted). The engine's mixer is muted the moment the engine is up (the features
+/// probe's news, pt::engine::muteAll), over the ini's `mute=true` for an engine that never reads it.
+@property (nonatomic) BOOL muteWhenUp;
 
 // MARK: Game state (every reader: a row of the `readers` table in pt_host.cpp;
 // ScummVMKit/README.md says what each reads)

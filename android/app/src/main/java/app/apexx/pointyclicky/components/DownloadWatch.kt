@@ -49,8 +49,11 @@ sealed class WatchStage {
     data class FromGOG(val stage: Installs.Stage) : WatchStage()
 }
 
+/** `file`: a picked file that doesn't say it's this game (nor any game of ours): named as itself,
+ *  with no box, never as the game the screen is for. What it holds is decided when it goes in
+ *  (Installer). King's Quest VII's download read as Broken Sword II on its screen (12 Dec 2026). */
 @Composable
-fun DownloadWatch(game: Game, stage: WatchStage, grab: () -> Unit = {}) {
+fun DownloadWatch(game: Game, stage: WatchStage, file: String? = null, grab: () -> Unit = {}) {
     val theme = LocalTheme.current
     val installing = stage is WatchStage.FromGOG && Installs.stage[game.id] != null
     val watching = stage == WatchStage.Watching || stage == WatchStage.WatchingGOG
@@ -65,11 +68,13 @@ fun DownloadWatch(game: Game, stage: WatchStage, grab: () -> Unit = {}) {
         is WatchStage.Grabbing -> "Installing"; WatchStage.Ready -> "Ready to play"
         WatchStage.WatchingGOG -> "Watching your GOG library"; is WatchStage.FromGOG -> "From your GOG library"
     }
+    // What's landing: the game, or the file that doesn't say it is.
+    val named = file ?: game.shortTitle
     val detail = when (stage) {
         WatchStage.Watching -> "${game.shortTitle} appears here the moment it lands."
-        is WatchStage.Arriving -> "${game.shortTitle} is landing… ${stage.sofar}"
-        is WatchStage.Found -> "${game.shortTitle}, ${stage.size}, all here."
-        is WatchStage.Grabbing -> stage.stage?.caption() ?: "Installing ${game.shortTitle}…"
+        is WatchStage.Arriving -> "$named is landing… ${stage.sofar}"
+        is WatchStage.Found -> "$named, ${stage.size}, all here."
+        is WatchStage.Grabbing -> stage.stage?.caption() ?: "Installing $named…"
         WatchStage.Ready -> "${game.shortTitle} is installed, every file checked."
         WatchStage.WatchingGOG -> "${game.shortTitle} downloads the moment it's yours. GOG can take a minute to show a new purchase."
         is WatchStage.FromGOG -> stage.stage.caption(game.downloadBytes(InstallOrigin.Route.Gog)?.let(Format::bytes))
@@ -78,7 +83,7 @@ fun DownloadWatch(game: Game, stage: WatchStage, grab: () -> Unit = {}) {
     val locked = stage is WatchStage.Found || stage == WatchStage.Ready
     PixelVStack(Modifier.fillMaxWidth().pixelCard(), alignment = Alignment.Start, spacing = Space.header) {
         PixelHStack(alignment = Alignment.Top, spacing = Space.gap) {
-            Box(Modifier.pixelShadow(depth = 1f)) { EndStamped(game, small = true) { PixelImage(game.smallCover) } }
+            if (file == null) Box(Modifier.pixelShadow(depth = 1f)) { EndStamped(game, small = true) { PixelImage(game.smallCover) } }
             PixelVStack(alignment = Alignment.Start, spacing = Space.tight) {
                 PixelHStack(spacing = Space.tight) { PixelIcon(icon, color = color); PixelText(heading, color = color) }
                 if (!installing) PixelText(detail, face = PixelFace.Small, color = theme.muted)

@@ -42,10 +42,12 @@ import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.services.AppLinks
+import app.apexx.pointyclicky.services.Downloads
 import app.apexx.pointyclicky.services.GOGAccount
 import app.apexx.pointyclicky.services.GOGInstallOutcome
 import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.services.Prefs
+import app.apexx.pointyclicky.services.Saf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -62,6 +64,8 @@ fun GOGGuide(game: Game, store: String, url: String, price: String?, playNow: ()
     val gog = GOGAccount
     var grabbing by remember { mutableStateOf(false) }
     var grabStage by remember { mutableStateOf<Installs.Stage?>(null) }
+    /** The picked file, when its name doesn't say which game it is: it goes by its own name, never as this game. */
+    var grabFile by remember { mutableStateOf<String?>(null) }
     var ready by remember { mutableStateOf(false) }
     var installing by remember { mutableStateOf(false) }
     var fellBack by remember { mutableStateOf(false) }
@@ -76,6 +80,7 @@ fun GOGGuide(game: Game, store: String, url: String, price: String?, playNow: ()
     val picker = rememberLauncherForActivityResult(OpenInDownloads()) { uri ->
         if (uri == null || grabbing) return@rememberLauncherForActivityResult
         grabbing = true; grabStage = null
+        grabFile = Saf.name(uri).takeIf { Downloads.guess(it) == null }
         AppWork.launch("GOG import") {
             val found = Installer.importItem(uri, library) { grabStage = it }
             grabbing = false
@@ -144,7 +149,7 @@ fun GOGGuide(game: Game, store: String, url: String, price: String?, playNow: ()
                     when {
                         ready -> DownloadWatch(game, WatchStage.Ready, grab = playNow)
                         viaGOG -> Installs.stage[game.id]?.let { DownloadWatch(game, WatchStage.FromGOG(it)) } ?: DownloadWatch(game, WatchStage.WatchingGOG)
-                        grabbing -> DownloadWatch(game, WatchStage.Grabbing(grabStage))
+                        grabbing -> DownloadWatch(game, WatchStage.Grabbing(grabStage), file = grabFile)
                         else -> DownloadedPanel { picker.launch(arrayOf("*/*")) }
                     }
                 }

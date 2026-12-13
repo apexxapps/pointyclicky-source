@@ -5,6 +5,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 
 /**
@@ -29,8 +30,14 @@ class GameSurfaceView(context: Context, private val onFirstLayout: () -> Unit = 
 }
 
 /** Puts the engine's view into Compose and starts the engine on its first layout
- *  (iOS: EngineSurface, which calls `engine.start()` from makeUIView). */
+ *  (iOS: EngineSurface, which calls `engine.start()` from makeUIView). `buffer`: the size the
+ *  engine draws at, in device pixels, when it isn't the view's (`SurfaceHolder.setFixedSize`):
+ *  the system scales it to the view linearly. Play's picture is drawn sharp this way (iOS's
+ *  PixelScale.sharp): the engine at the whole-pixel zoom under the fit, the rest a smooth step. */
 @Composable
-fun EngineSurface(modifier: Modifier = Modifier, onFirstLayout: () -> Unit) {
-    AndroidView(factory = { GameSurfaceView(it, onFirstLayout) }, modifier = modifier)
+fun EngineSurface(modifier: Modifier = Modifier, buffer: IntSize? = null, onFirstLayout: () -> Unit) {
+    AndroidView(factory = { GameSurfaceView(it, onFirstLayout) }, modifier = modifier, update = { v ->
+        if (buffer != null && buffer.width > 0 && buffer.height > 0) v.holder.setFixedSize(buffer.width, buffer.height)
+        else v.holder.setSizeFromLayout()
+    })
 }

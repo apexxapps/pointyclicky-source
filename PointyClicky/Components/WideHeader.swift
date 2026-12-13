@@ -30,14 +30,15 @@ struct WideHeader: View {
                 Spacer(minLength: 0)
                 ForEach(AppTab.allCases) { t in
                     let on = t == tab && !inSetup
-                    box(active: on) { if !on { Sfx.play(.tap); tab = t } } label: {
+                    // Set even when lit: it takes the tab back to its own screen from a page over it.
+                    box(active: on) { if !on { Sfx.play(.tap) }; tab = t } label: {
                         TabIcon(tab: t, active: on)
                         PixelText((t == .add && layout == .wide ? "Add games" : t.title).uppercased(), face: .small, color: on ? theme.amber : theme.muted)
                     }
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
                 box(active: inSetup, action: openSettings) { PixelIcon("gear", color: inSetup ? theme.amber : theme.dim) }
-                    .accessibilityLabel("Setup")
+                    .accessibilityLabel(SettingsView.title)
             }
             .pad(.horizontal, Space.screen)
             .pad(.vertical, Space.screen)            // the logo's room above and below (the wireframe's; 7 Dec 2026)

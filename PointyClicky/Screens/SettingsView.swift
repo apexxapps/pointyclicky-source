@@ -2,178 +2,394 @@
 import SwiftUI
 
 /// Setup: the small, plain screen behind the cog. GOG, the preferred game
-/// language, About and the links Apple
+/// language, While you play, Menu sounds, About and the links Apple
 /// wants, the version, MT-32 sound, a wipe, and the Apexx Apps mark at the
 /// bottom. Seven taps on the mark ask for a password, which the server checks (Extras).
+///
+/// Every card is its own small view, and so is each layout: one view nesting them all
+/// made a generic type so deep that Swift's runtime, building it on first use, ran out
+/// of the main thread's stack on a device (12 Dec 2026, the Sounds card the last straw).
+/// Keep each body shallow: a new card is a new struct here, never another property.
 struct SettingsView: View {
+    /// Its name, everywhere it's said: the screen's title, the cog's VoiceOver label on the
+    /// phone's Home and in the big screen's header.
+    static let title = "Setup"
     /// A section to open at (a game's page links to MT-32 sound).
     enum Focus: Hashable { case mt32, purchases }
     var focus: Focus? = nil
-    @Environment(\.theme) private var theme
-    @Environment(Library.self) private var library
-    @Environment(\.openURL) private var openURL
-    @State private var taps = 0
-    @State private var askingCode = false
-    @State private var code = ""
-    @State private var codeReply: String?
-    @State private var confirmWipe = false
-    @State private var resetCloud = false
-    @State private var signingIn = false
-    @State private var removingROM: MT32.Slot?
-    @State private var choosingLanguage = false
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.layout) private var layout
+    @State private var prompts = SetupPrompts()
 
     var body: some View {
         ZStack {
             ScrollViewReader { proxy in
-            ScrollView {
-                Group {
-                if layout == .compact {
-                    PixelVStack(alignment: .leading, spacing: Space.screen) {
-                        ScreenTitle("Setup")
-                        gog
-                        language
-                        backdrop
-                        plusIfOffered
-                        purchases
-                            .id(Focus.purchases)
+                ScrollView { SetupPage(focus: focus) }
+                    // Once the page is laid out (on appear it isn't yet, and the scroll goes nowhere).
+                    .task {
+                        var focus = focus
                         #if DEBUG
-                        devFree
+                        if DevArgs.has("-purchases") { focus = .purchases }   // dev: Setup, open at Your purchases
                         #endif
-                        mt32
-                        about
-                        startOver
-                        apexx
-                        PixelSpacer(Space.screen)
+                        guard let focus, layout == .compact else { return }
+                        try? await Task.sleep(for: .milliseconds(150))
+                        withAnimation { proxy.scrollTo(focus, anchor: .top) }
                     }
-                } else if let focus {
-                    // Opened at one card from elsewhere (a game's page: MT-32 sound): on a big
-                    // screen that card on its own, by the standalone pages rule, not Setup's
-                    // columns scrolled to it.
-                    PixelVStack(alignment: .leading, spacing: Space.screen) {
-                        SectionHeader(title: "Setup", accent: true)
-                        switch focus {
-                        case .mt32: mt32
-                        case .purchases: purchaseCards
-                        }
-                        PixelSpacer(Space.screen)
-                    }
-                    .standalonePage()
-                } else {
-                    // The iPad (docs/ipad/wireframes, frames 5 and 6): the same cards in three
-                    // groups, columns flowing on their own, never balanced or filled.
-                    PixelVStack(alignment: .leading, spacing: Space.screen) {
-                        SectionHeader(title: "Setup", accent: true)
-                        if layout == .wide {
-                            PixelHStack(alignment: .top, spacing: Wide.gutter) { groups }
-                        } else {
-                            // Upright, two columns: each group in turn goes to the shorter one
-                            // (Simon's review, 9 Dec 2026), so neither runs on alone.
-                            FlowColumns(spacing: Wide.gutter, rowSpacing: Space.screen) { groups }
-                        }
-                        PixelSpacer(Space.screen)
-                    }
-                }
-                }
-                .pad(.horizontal, Space.screen)
-                .pad(.top, Space.header)
             }
-            // Once the page is laid out (on appear it isn't yet, and the scroll goes nowhere).
-            .task {
-                var focus = focus
-                #if DEBUG
-                if DevArgs.has("-purchases") { focus = .purchases }   // dev: Setup, open at Your purchases
-                #endif
-                guard let focus, layout == .compact else { return }
-                try? await Task.sleep(for: .milliseconds(150))
-                withAnimation { proxy.scrollTo(focus, anchor: .top) }
-            }
-            }
-            if askingCode { codePrompt }
-            if let removingROM { removeROMPrompt(removingROM) }
-            if confirmWipe { wipePrompt }
-            if signingIn { GOGFlow { signingIn = false } }
-            if choosingLanguage { PreferredLanguageDialog { choosingLanguage = false } }
+            SetupPromptLayer()
         }
+        .environment(prompts)
         #if DEBUG
         .onAppear {                                       // dev: GOG's sign-in, or the preferred language's choice
-            if DevArgs.has("-gog-signin") { signingIn = true }
-            if DevArgs.has("-preferred-language") { choosingLanguage = true }
+            if DevArgs.has("-gog-signin") { prompts.signingIn = true }
+            if DevArgs.has("-preferred-language") { prompts.choosingLanguage = true }
         }
         #endif
     }
+}
 
+/// What Setup's cards open over the page: each card says so here, and the layer shows it.
+@MainActor @Observable private final class SetupPrompts {
+    var askingCode = false
+    var confirmWipe = false
+    var signingIn = false
+    var removingROM: MT32.Slot?
+    var choosingLanguage = false
+}
+
+// MARK: The page, in its three layouts
+
+private struct SetupPage: View {
+    let focus: SettingsView.Focus?
     @Environment(\.layout) private var layout
 
-    private var gog: some View { GOGPanel { signingIn = true }.pixelCard() }
-    private var mt32: some View { MT32Panel { removingROM = $0 }.pixelCard().id(Focus.mt32) }
-    // Always there outside Xcode: App Review's builds count as beta (sandbox
-    // receipt), and Amya's 2.3 rejection was a subscription the reviewer couldn't find.
-    @ViewBuilder private var plusIfOffered: some View {
-        if Plus.shared.product != nil || Plus.shared.active || !Plus.isDebug || previewPrice != nil { plus }
+    var body: some View {
+        Group {
+            if layout == .compact {
+                CompactSetup()
+            } else if let focus {
+                FocusedSetup(focus: focus)
+            } else {
+                WideSetup()
+            }
+        }
+        .pad(.horizontal, Space.screen)
+        .pad(.top, Space.header)
     }
-    @ViewBuilder private var appCards: some View {
-        backdrop
-        about
-        startOver
-        #if DEBUG
-        devFree
-        #endif
-        apexx
-    }
-    @ViewBuilder private var purchaseCards: some View {
-        plusIfOffered
-        purchases.id(Focus.purchases)
-    }
+}
 
-    /// One of the iPad's Setup groups: its word, then its cards.
-    /// A big screen's three groups, in order, however the columns hold them.
-    @ViewBuilder private var groups: some View {
-        group("Your games") { gog; language; mt32 }
-        group("The app") { appCards }
-        group("Purchases") { purchaseCards }
+/// The phone: every card in one column.
+private struct CompactSetup: View {
+    var body: some View {
+        PixelVStack(alignment: .leading, spacing: Space.screen) {
+            ScreenTitle(SettingsView.title)
+            GOGCard()
+            LanguageCard()
+            WhileYouPlayCard()
+            SoundsCard()
+            PlusIfOffered()
+            PurchasesCard()
+                .id(SettingsView.Focus.purchases)
+            #if DEBUG
+            DevFreeCard()
+            #endif
+            MT32Card()
+            AboutCard()
+            StartOverCard()
+            ApexxMark()
+            PixelSpacer(Space.screen)
+        }
     }
+}
 
-    private func group<C: View>(_ title: String, @ViewBuilder _ cards: () -> C) -> some View {
+/// Opened at one card from elsewhere (a game's page: MT-32 sound): on a big screen that
+/// card on its own, by the standalone pages rule, not Setup's columns scrolled to it.
+private struct FocusedSetup: View {
+    let focus: SettingsView.Focus
+
+    var body: some View {
+        PixelVStack(alignment: .leading, spacing: Space.screen) {
+            SectionHeader(title: SettingsView.title, accent: true)
+            switch focus {
+            case .mt32: MT32Card()
+            case .purchases: PurchaseCards()
+            }
+            PixelSpacer(Space.screen)
+        }
+        .standalonePage()
+    }
+}
+
+/// The iPad (docs/ipad/wireframes, frames 5 and 6): the same cards in three groups,
+/// columns flowing on their own, never balanced or filled.
+private struct WideSetup: View {
+    @Environment(\.layout) private var layout
+
+    var body: some View {
+        PixelVStack(alignment: .leading, spacing: Space.screen) {
+            SectionHeader(title: SettingsView.title, accent: true)
+            if layout == .wide {
+                PixelHStack(alignment: .top, spacing: Wide.gutter) { SetupGroups() }
+            } else {
+                // Upright, two columns: each group in turn goes to the shorter one
+                // (Simon's review, 9 Dec 2026), so neither runs on alone.
+                FlowColumns(spacing: Wide.gutter, rowSpacing: Space.screen) { SetupGroups() }
+            }
+            PixelSpacer(Space.screen)
+        }
+    }
+}
+
+/// A big screen's three groups, in order, however the columns hold them.
+private struct SetupGroups: View {
+    var body: some View {
+        SetupGroup(title: "Your games") { GOGCard(); LanguageCard(); MT32Card() }
+        SetupGroup(title: "The app") { AppCards() }
+        SetupGroup(title: "Purchases") { PurchaseCards() }
+    }
+}
+
+/// One of the iPad's Setup groups: its word, then its cards.
+private struct SetupGroup<Cards: View>: View {
+    let title: String
+    @ViewBuilder let cards: Cards
+    @Environment(\.theme) private var theme
+
+    var body: some View {
         PixelVStack(alignment: .leading, spacing: Space.screen) {
             PixelText(title.uppercased(), face: .small, color: theme.cream)
-            cards()
+            cards
         }
         .frame(maxWidth: .infinity, alignment: .top)
     }
+}
 
-    // MARK: The preferred game language (docs/LANGUAGES.md)
+private struct AppCards: View {
+    var body: some View {
+        WhileYouPlayCard()
+        SoundsCard()
+        AboutCard()
+        StartOverCard()
+        #if DEBUG
+        DevFreeCard()
+        #endif
+        ApexxMark()
+    }
+}
 
-    /// The one language setting: what games from GOG come in. Its words and its choice are LanguageChoice's.
-    private var language: some View {
+private struct PurchaseCards: View {
+    var body: some View {
+        PlusIfOffered()
+        PurchasesCard().id(SettingsView.Focus.purchases)
+    }
+}
+
+// MARK: Your games
+
+private struct GOGCard: View {
+    @Environment(SetupPrompts.self) private var prompts
+    var body: some View { GOGPanel { prompts.signingIn = true }.pixelCard() }
+}
+
+private struct MT32Card: View {
+    @Environment(SetupPrompts.self) private var prompts
+    var body: some View { MT32Panel { prompts.removingROM = $0 }.pixelCard().id(SettingsView.Focus.mt32) }
+}
+
+/// The preferred game language (docs/LANGUAGES.md): what games from GOG come in.
+/// Its words and its choice are LanguageChoice's.
+private struct LanguageCard: View {
+    @Environment(SetupPrompts.self) private var prompts
+    @Environment(\.theme) private var theme
+
+    var body: some View {
         PixelVStack(alignment: .leading, spacing: Space.header) {
             SectionHeader(title: LanguageWords.preferred)
-            PreferredLanguageButton(named: false) { choosingLanguage = true }
+            PreferredLanguageButton(named: false) { prompts.choosingLanguage = true }
             PixelText(LanguageWords.preferredNote, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
         }
         .pixelCard()
     }
+}
 
-    // MARK: While you play
+// MARK: The app
 
-    /// Behind the game (the glow around a game, in steps to black) and Subtitles.
-    private var backdrop: some View {
-        WhileYouPlay().pixelCard()
+/// While you play: behind the game (the glow around a game, in steps to black) and Subtitles.
+private struct WhileYouPlayCard: View {
+    var body: some View { WhileYouPlay().pixelCard() }
+}
+
+/// Menu sounds: the app's clicks and blips, on or off.
+private struct SoundsCard: View {
+    var body: some View { MenuSounds().pixelCard() }
+}
+
+private struct AboutCard: View {
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        PixelVStack(alignment: .leading, spacing: Space.header) {
+            SectionHeader(title: "About PointyClicky")
+            PixelRow(label: "Version", value: versionLabel)
+            // Both through the review sheet (16 Nov 2026): the stars, then the App Store or a note.
+            AboutRow(icon: "star", title: "Rate PointyClicky") { ReviewAsk.shared.mode = .rate }
+            AboutRow(icon: "mouth", title: "Something wrong? Tell us") { ReviewAsk.shared.mode = .tell }
+            AboutLink(icon: "info", title: "What's New", url: AppLinks.page("whatsnew"))
+            AboutLink(icon: "bulb", title: "Support", url: AppLinks.page("support"))
+            AboutLink(icon: "lock", title: "Privacy Policy", url: AppLinks.page("privacy"))
+            AboutLink(icon: "disk", title: "Terms of Use", url: AppLinks.page("terms"))
+            PixelRow(label: "Created by", value: "Apexx Apps")
+            // The engine under every game, credited, and the licences it all comes under.
+            PixelText("Built on ScummVM, free software by the ScummVM Team. PointyClicky is free software too, under the GNU GPL.",
+                      face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
+            NavigationLink(value: Route.licences) { AboutRowLabel(icon: "info", title: "Licences and source code", trailing: "chevron-right") }
+                .buttonStyle(.plain)
+        }
+        .pixelCard()
     }
 
-    // MARK: PointyClicky+
-
-    private var previewPrice: String? {
+    private var versionLabel: String {
         #if DEBUG
-        return Plus.previewPrice
+        return "\(AppLinks.version) (\(AppLinks.build)) · Xcode"
         #else
-        return nil
+        return AppLinks.version
         #endif
     }
+}
 
-    private var plus: some View {
+/// One About row: its icon, its words, and where it goes (out of the app, or on).
+private struct AboutRowLabel: View {
+    let icon: String
+    let title: String
+    let trailing: String
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        PixelHStack(spacing: Space.row) {
+            PixelIcon(icon, color: theme.amber)
+            PixelText(title, color: theme.cream)
+            Spacer()
+            PixelIcon(trailing, color: theme.dim)
+        }
+        .pad(.vertical, Space.line)
+    }
+}
+
+/// An About row that leaves the app for the site.
+private struct AboutLink: View {
+    let icon: String
+    let title: String
+    let url: URL
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button { Sfx.play(.tap); openURL(url) } label: { AboutRowLabel(icon: icon, title: title, trailing: "external") }
+            .buttonStyle(.plain)
+    }
+}
+
+/// An About row that opens a sheet in the app.
+private struct AboutRow: View {
+    let icon: String
+    let title: String
+    let open: () -> Void
+
+    var body: some View {
+        Button { Sfx.play(.tap); open() } label: { AboutRowLabel(icon: icon, title: title, trailing: "chevron-right") }
+            .buttonStyle(.plain)
+    }
+}
+
+private struct StartOverCard: View {
+    @Environment(SetupPrompts.self) private var prompts
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        PixelVStack(alignment: .leading, spacing: Space.header) {
+            SectionHeader(title: "Start over")
+            PixelText("Back to a fresh install: every game, save, journal and setting on this \(UIDevice.current.model) goes. Your PointyClicky+ subscription stays. Saves in iCloud come back, unless you choose to reset iCloud too.",
+                      color: theme.muted).fixedSize(horizontal: false, vertical: true)
+            PixelButton("Reset to a fresh install", icon: "trash", style: .destructive) { prompts.confirmWipe = true }
+        }
+        .pixelCard()
+    }
+}
+
+#if DEBUG
+/// Xcode builds only: try the free puzzles on a phone that has PointyClicky+.
+private struct DevFreeCard: View {
+    @State private var testingFree = Plus.testingFree
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        PixelVStack(alignment: .leading, spacing: Space.header) {
+            SectionHeader(title: "Developer")
+            PixelHStack(spacing: Space.row) {
+                PixelCheckbox(on: Binding(get: { testingFree }, set: { testingFree = $0; Plus.testingFree = $0 }))
+                PixelText("Test as a free player", color: theme.cream)
+            }
+            PixelText("Only in builds from Xcode. NudgeAI treats this phone as having bought nothing: three puzzles in each game, then the offer.",
+                      face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .pixelCard()
+    }
+}
+#endif
+
+/// The Apexx Apps mark; seven taps ask for the code.
+private struct ApexxMark: View {
+    @Environment(SetupPrompts.self) private var prompts
+    @Environment(\.theme) private var theme
+    @State private var taps = 0
+
+    var body: some View {
+        PixelVStack(spacing: Space.tight) {
+            PixelIcon("apexx", color: .white)
+                .pad(.vertical, Space.header)
+                .frame(maxWidth: .infinity)
+                .touchable()
+                .onTapGesture {
+                    taps += 1
+                    if taps >= 7 { taps = 0; Sfx.play(.pickup); prompts.askingCode = true }
+                }
+            PixelText("Made in the UK", face: .small, color: theme.dim)
+            if let grant = Extras.shared.grant {
+                // One line, on one baseline: the server's words and the way to lock it again.
+                PixelHStack(alignment: .firstTextBaseline, spacing: Space.row) {
+                    PixelText(grant.status, face: .small, color: theme.green)
+                    PixelButton("Lock", style: .ghost) { Extras.shared.lock(); Sfx.play(.back) }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: Purchases
+
+/// Xcode's price for the offer, when there's no product to show (DEBUG only).
+@MainActor private var previewPrice: String? {
+    #if DEBUG
+    return Plus.previewPrice
+    #else
+    return nil
+    #endif
+}
+
+/// Always there outside Xcode: App Review's builds count as beta (sandbox
+/// receipt), and Amya's 2.3 rejection was a subscription the reviewer couldn't find.
+private struct PlusIfOffered: View {
+    var body: some View {
+        if Plus.shared.product != nil || Plus.shared.active || !Plus.isDebug || previewPrice != nil { PlusCard() }
+    }
+}
+
+private struct PlusCard: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.layout) private var layout
+
+    var body: some View {
         let p = Plus.shared
-        return PixelVStack(alignment: .leading, spacing: Space.header) {
+        PixelVStack(alignment: .leading, spacing: Space.header) {
             SectionHeader(title: "PointyClicky+")
             if p.active {
                 PixelText(p.renews.map { "Subscribed. Renews \(Format.day($0))." } ?? "Subscribed.",
@@ -193,19 +409,21 @@ struct SettingsView: View {
         // The iPad's featured edge (the review, 7 Dec 2026; the iPhone's: a take-back).
         .overlay(alignment: .top) { if layout != .compact { PixelRule(theme.amber).pad(.horizontal, Space.line) } }
     }
+}
 
-    // MARK: What's been bought
-
+/// What this Apple Account holds (PointyClicky+, each game's Hint Pass), and Restore
+/// purchases, always in view: a pass bought on another iPhone arrives by itself, and
+/// this is the button for when it hasn't.
+private struct PurchasesCard: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.layout) private var layout
     /// What Restore purchases found, to say so (nil: not pressed).
     @State private var restored: Bool?
 
-    /// What this Apple Account holds (PointyClicky+, each game's Hint Pass), and Restore
-    /// purchases, always in view: a pass bought on another iPhone arrives by itself, and
-    /// this is the button for when it hasn't.
-    private var purchases: some View {
+    var body: some View {
         let p = Plus.shared
         let held = p.heldPasses.map { Catalog.game($0)?.title ?? $0 }.sorted()
-        return PixelVStack(alignment: .leading, spacing: Space.header) {
+        PixelVStack(alignment: .leading, spacing: Space.header) {
             SectionHeader(title: layout == .compact ? "Your purchases" : PassWords.restore)
             if p.active { PixelText("PointyClicky+", color: theme.cream) }
             ForEach(held, id: \.self) { title in
@@ -225,172 +443,104 @@ struct SettingsView: View {
         .task { if DevArgs.has("-restore") { restored = await p.restore() } }   // dev: Restore purchases, pressed
         #endif
     }
+}
 
-    #if DEBUG
-    /// Xcode builds only: try the free puzzles on a phone that has PointyClicky+.
-    @State private var testingFree = Plus.testingFree
-    private var devFree: some View {
-        PixelVStack(alignment: .leading, spacing: Space.header) {
-            SectionHeader(title: "Developer")
-            PixelHStack(spacing: Space.row) {
-                PixelCheckbox(on: Binding(get: { testingFree }, set: { testingFree = $0; Plus.testingFree = $0 }))
-                PixelText("Test as a free player", color: theme.cream)
-            }
-            PixelText("Only in builds from Xcode. NudgeAI treats this phone as having bought nothing: three puzzles in each game, then the offer.",
-                      face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
-        }
-        .pixelCard()
+// MARK: What the cards open
+
+/// Over the page: the code prompt, MT-32's removal, the wipe, GOG's sign-in, the language.
+private struct SetupPromptLayer: View {
+    @Environment(SetupPrompts.self) private var prompts
+
+    var body: some View {
+        if prompts.askingCode { CodePrompt() }
+        if let slot = prompts.removingROM { RemoveROMPrompt(slot: slot) }
+        if prompts.confirmWipe { WipePrompt() }
+        if prompts.signingIn { GOGFlow { prompts.signingIn = false } }
+        if prompts.choosingLanguage { PreferredLanguageDialog { prompts.choosingLanguage = false } }
     }
-    #endif
+}
 
-    // MARK: About
+private struct RemoveROMPrompt: View {
+    let slot: MT32.Slot
+    @Environment(SetupPrompts.self) private var prompts
 
-    private var about: some View {
-        PixelVStack(alignment: .leading, spacing: Space.header) {
-            SectionHeader(title: "About PointyClicky")
-            PixelRow(label: "Version", value: versionLabel)
-            // Both through the review sheet (16 Nov 2026): the stars, then the App Store or a note.
-            sheetRow("star", "Rate PointyClicky") { ReviewAsk.shared.mode = .rate }
-            sheetRow("mouth", "Something wrong? Tell us") { ReviewAsk.shared.mode = .tell }
-            link("info", "What's New", AppLinks.page("whatsnew"))
-            link("bulb", "Support", AppLinks.page("support"))
-            link("lock", "Privacy Policy", AppLinks.page("privacy"))
-            link("disk", "Terms of Use", AppLinks.page("terms"))
-            PixelRow(label: "Created by", value: "Apexx Apps")
-            // The engine under every game, credited, and the licences it all comes under.
-            PixelText("Built on ScummVM, free software by the ScummVM Team. PointyClicky is free software too, under the GNU GPL.",
-                      face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
-            NavigationLink(value: Route.licences) { rowLabel("info", "Licences and source code", trailing: "chevron-right") }
-                .buttonStyle(.plain)
-        }
-        .pixelCard()
+    var body: some View {
+        ConfirmDialog(title: "Remove the \(slot.file)?",
+                      message: "MT-32 sound stops until it's back. You can add it again from Files.",
+                      keep: "Keep it", deed: "Remove", icon: "trash",
+                      cancel: { prompts.removingROM = nil },
+                      confirm: { MT32.shared.remove(slot); Sfx.play(.confirm); prompts.removingROM = nil })
     }
+}
 
-    private var versionLabel: String {
-        #if DEBUG
-        return "\(AppLinks.version) (\(AppLinks.build)) · Xcode"
-        #else
-        return AppLinks.version
-        #endif
-    }
+private struct WipePrompt: View {
+    @Environment(SetupPrompts.self) private var prompts
+    @Environment(Library.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    /// Off unless ticked: a fresh start here never costs another device its saves by accident.
+    @State private var resetCloud = false
 
-    /// One About row: its icon, its words, and where it goes (out of the app, or on).
-    private func rowLabel(_ icon: String, _ title: String, trailing: String) -> some View {
-        PixelHStack(spacing: Space.row) {
-            PixelIcon(icon, color: theme.amber)
-            PixelText(title, color: theme.cream)
-            Spacer()
-            PixelIcon(trailing, color: theme.dim)
-        }
-        .pad(.vertical, Space.line)
-    }
-
-    private func link(_ icon: String, _ title: String, _ url: URL) -> some View {
-        Button { Sfx.play(.tap); openURL(url) } label: { rowLabel(icon, title, trailing: "external") }
-            .buttonStyle(.plain)
-    }
-
-    private func sheetRow(_ icon: String, _ title: String, open: @escaping () -> Void) -> some View {
-        Button { Sfx.play(.tap); open() } label: { rowLabel(icon, title, trailing: "chevron-right") }
-            .buttonStyle(.plain)
-    }
-
-    // MARK: MT-32 sound
-
-    private func removeROMPrompt(_ slot: MT32.Slot) -> some View {
-        let file = slot.file
-        return ConfirmDialog(title: "Remove the \(file)?",
-                             message: "MT-32 sound stops until it's back. You can add it again from Files.",
-                             keep: "Keep it", deed: "Remove", icon: "trash",
-                             cancel: { removingROM = nil },
-                             confirm: { MT32.shared.remove(slot); Sfx.play(.confirm); removingROM = nil })
-    }
-
-    // MARK: Start over
-
-    private var startOver: some View {
-        PixelVStack(alignment: .leading, spacing: Space.header) {
-            SectionHeader(title: "Start over")
-            PixelText("Back to a fresh install: every game, save, journal and setting on this \(UIDevice.current.model) goes. Your PointyClicky+ subscription stays. Saves in iCloud come back, unless you choose to reset iCloud too.",
-                      color: theme.muted).fixedSize(horizontal: false, vertical: true)
-            PixelButton("Reset to a fresh install", icon: "trash", style: .destructive) { confirmWipe = true }
-        }
-        .pixelCard()
-    }
-
-    private var wipePrompt: some View {
+    var body: some View {
         let here = "Deletes every game, save, journal and setting on this \(UIDevice.current.model), as if PointyClicky had just been installed."
         let cloud = CloudSaves.shared.available
-        return ConfirmDialog(title: "Reset to a fresh install?",
-                             message: here + (!cloud ? " There is no undo."
-                                 : resetCloud ? " Your saves in iCloud go too, on every device. There is no undo."
-                                 : " Saves in iCloud aren't touched. There is no undo."),
-                             keep: "Don't reset", deed: "Go ahead", icon: "trash",
-                             extra: cloud ? AnyView(cloudChoice) : nil,
-                             cancel: { confirmWipe = false; resetCloud = false },
-                             confirm: {
-                                 let alsoCloud = cloud && resetCloud
-                                 Task { await library.resetToFreshInstall(cloud: alsoCloud) }
-                                 Sfx.play(.confirm); confirmWipe = false; resetCloud = false; dismiss()
-                             })
+        ConfirmDialog(title: "Reset to a fresh install?",
+                      message: here + (!cloud ? " There is no undo."
+                          : resetCloud ? " Your saves in iCloud go too, on every device. There is no undo."
+                          : " Saves in iCloud aren't touched. There is no undo."),
+                      keep: "Don't reset", deed: "Go ahead", icon: "trash",
+                      extra: cloud ? AnyView(CloudChoice(on: $resetCloud)) : nil,
+                      cancel: { prompts.confirmWipe = false },
+                      confirm: {
+                          let alsoCloud = cloud && resetCloud
+                          Task { await library.resetToFreshInstall(cloud: alsoCloud) }
+                          Sfx.play(.confirm); prompts.confirmWipe = false; dismiss()
+                      })
     }
+}
 
-    /// Off unless ticked: a fresh start here never costs another device its saves by accident.
-    private var cloudChoice: some View {
+private struct CloudChoice: View {
+    @Binding var on: Bool
+    @Environment(\.theme) private var theme
+
+    var body: some View {
         PixelHStack(spacing: Space.row) {
-            PixelCheckbox(on: $resetCloud)
+            PixelCheckbox(on: $on)
             PixelText("Also reset iCloud: my saves on every device", color: theme.cream)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
+}
 
-    // MARK: Apexx
+/// The code prompt: a plain field in the dialog, in the monospaced face. Fresh, and so
+/// empty, each time the mark asks for it.
+private struct CodePrompt: View {
+    @Environment(SetupPrompts.self) private var prompts
+    @Environment(\.theme) private var theme
+    @State private var code = ""
+    @State private var reply: String?
 
-    private var apexx: some View {
-        PixelVStack(spacing: Space.tight) {
-            PixelIcon("apexx", color: .white)
-                .pad(.vertical, Space.header)
-                .frame(maxWidth: .infinity)
-                .touchable()
-                .onTapGesture {
-                    taps += 1
-                    if taps >= 7 { taps = 0; Sfx.play(.pickup); code = ""; codeReply = nil; askingCode = true }
-                }
-            PixelText("Made in the UK", face: .small, color: theme.dim)
-            if let grant = Extras.shared.grant {
-                // One line, on one baseline: the server's words and the way to lock it again.
-                PixelHStack(alignment: .firstTextBaseline, spacing: Space.row) {
-                    PixelText(grant.status, face: .small, color: theme.green)
-                    PixelButton("Lock", style: .ghost) { Extras.shared.lock(); Sfx.play(.back) }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    /// The code prompt: a plain field in the dialog, in the monospaced face.
-    private var codePrompt: some View {
-        Overlay(dismiss: { askingCode = false }) {
+    var body: some View {
+        Overlay(dismiss: { prompts.askingCode = false }) {
             PixelDialog(title: "Code?", footer: AnyView(PixelHStack(spacing: Space.gap) {
-                PixelButton("Never mind", style: .secondary, fullWidth: true) { askingCode = false }
-                PixelButton("Enter", style: .primary, fullWidth: true, action: submitCode)
+                PixelButton("Never mind", style: .secondary, fullWidth: true) { prompts.askingCode = false }
+                PixelButton("Enter", style: .primary, fullWidth: true, action: submit)
             })) {
                 PixelVStack(alignment: .leading, spacing: Space.header) {
-                    PixelTextField(text: $code, caps: true, onSubmit: submitCode)
-                    if let codeReply { PixelText(codeReply, face: .small, color: theme.red) }
+                    PixelTextField(text: $code, caps: true, onSubmit: submit)
+                    if let reply { PixelText(reply, face: .small, color: theme.red) }
                 }
             }
         }
     }
 
-    private func submitCode() {
+    private func submit() {
         let entered = code
         Task {
             switch await Extras.shared.unlock(entered) {
-            case .yes: Sfx.play(.confirm); askingCode = false; return
-            case .no: codeReply = "No."
-            case .busy: codeReply = "Too many tries. Wait a minute."
-            case .offline: codeReply = "Can't reach the server."
+            case .yes: Sfx.play(.confirm); prompts.askingCode = false; return
+            case .no: reply = "No."
+            case .busy: reply = "Too many tries. Wait a minute."
+            case .offline: reply = "Can't reach the server."
             }
             Sfx.play(.error)
         }

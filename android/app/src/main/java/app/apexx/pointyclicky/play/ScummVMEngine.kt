@@ -94,6 +94,11 @@ class ScummVMEngine(
         }
         // Setup's Subtitles off: speech alone, where the game has it (SubtitlesSetting).
         if (!SubtitlesSetting.on) vm.extraSettings = (vm.extraSettings ?: emptyMap()) + ("subtitles" to "false")
+        // Silent dev launches (DevArgs.muted; never in a release, whose DevArgs are empty): ScummVM's own
+        // master mute, from the first sound, and its mixer muted the moment the engine is up (an engine
+        // may never read `mute`; PTScummVM.muteWhenUp).
+        if (DevArgs.muted) vm.extraSettings = (vm.extraSettings ?: emptyMap()) + ("mute" to "true")
+        vm.muteWhenUp = DevArgs.muted
         // `-vm-set key=value[,key=value]` (DEBUG: DevArgs is empty in a release): ScummVM settings of
         // this start alone. The type box's proof on a Sierra game is `originalsaveload=true`: Sierra's
         // own save screen, which ScummVM otherwise swaps for its own dialog (and the host shows none).

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import app.apexx.pointyclicky.services.Sfx
 import androidx.activity.result.contract.ActivityResultContracts
 import app.apexx.pointyclicky.play.PlayHost
 import app.apexx.pointyclicky.services.NotificationAsk
@@ -32,6 +33,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Sfx.volumeKeys(this)
         // Opened again while a game is in play (the launcher's icon on a task another way started,
         // a download's notification): Android would stack a second shelf over the game, and a game
         // started there finds the first one's session still running (the studio's Pixel, 1 Dec 2026).

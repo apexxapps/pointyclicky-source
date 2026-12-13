@@ -784,13 +784,16 @@ static void PTScummVMHostRun() {
             int maxSlot = 0;
             if (pt::engine::features(supports, maxSlot, state)) {
                 NSLog(@"PTScummVM: save_slot present=%d value=%d", ConfMan.hasKey("save_slot"), ConfMan.getInt("save_slot"));
+#if DEBUG
+                if (self.muteWhenUp) NSLog(@"dev: muted (ini mute=true, mixer muted=%d)", pt::engine::muteAll() ? 1 : 0);
+#endif
                 dispatch_async(dispatch_get_main_queue(), ^{
                     self->_supportsSaves = supports;
                     self->_maximumSaveSlot = maxSlot;
                     self->_supportsState = state;
                     [probe release];
                 });
-            } else if (++tries < 40) {
+            } else if (++tries < 80) {                           // 40 s, as long as play's boot card waits (PlayView.bootLimit)
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), probe);
             } else {
                 dispatch_async(dispatch_get_main_queue(), ^{ [probe release]; });

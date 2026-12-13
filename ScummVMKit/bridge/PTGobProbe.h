@@ -1,19 +1,22 @@
 // PTGobProbe.h — the hint reader for Coktel Vision's goblin games (ScummVM's
-// gob engine; Gobliiins proved 1 Dec 2026).
+// gob engine; Gobliiins proved 1 Dec 2026, Gobliins 2 and Goblins 3 12 Dec 2026).
+// Android: shared C++ (already in the JNI shell's CMakeLists.txt); Twin signs Gobliins 2 and Goblins 3 off (docs/revamp/held.md).
 //
 // Read from the bridge without touching the engine's sources: its headers
 // (ScummVMKit/include/gob, copied from the patched tree the library is built
 // from) are compiled into PTGobProbe.cpp and the game's members read directly,
 // as the walkthrough rig does (walkthroughs/rig/src/pt_rig_gob.cpp). What it
-// reads is walkthroughs/games/gob1/probe.md: the level (the room, as
-// pt_room_gob gives it), the scripts' variables by byte offset, the level's
-// objects' states and the thing in Dwayne's pocket. Engine thread only. No
-// ScummVM types here.
+// reads is walkthroughs/games/gob1/probe.md for Gobliiins: the level (the room,
+// as pt_room_gob gives it), the scripts' variables by byte offset, the level's
+// objects' states and the thing in Dwayne's pocket; and for Gobliins 2 what its
+// walkthrough's probe table names (walkthroughs/engine/gob2.py): the screen,
+// the world's items carried, the variables; and for Goblins 3
+// walkthroughs/games/gob3/probe.md: the screen, the screen's items carried,
+// the variables. Engine thread only. No ScummVM types here.
 //
-// Gobliiins only for now (kGameTypeGob1). Gobliins 2 and Goblins 3 run on
-// other goblin and map classes with another layout and keep what's carried in
-// their variables; each is a branch of its own in the .cpp once its
-// walkthrough says what it needs (ScummVMKit/README.md says what differs).
+// Gobliiins (kGameTypeGob1), Gobliins 2 (kGameTypeGob2) and Goblins 3
+// (kGameTypeGob3), a branch each in the .cpp (ScummVMKit/README.md says what
+// differs).
 
 #ifndef PT_GOB_PROBE_H
 #define PT_GOB_PROBE_H
@@ -23,8 +26,8 @@
 
 namespace PTGobProbe {
 
-/// Gobliiins is running and, once its first script is up, the engine reads as
-/// this build expects.
+/// Gobliiins, Gobliins 2 or Goblins 3 is running and, once its first script is up, the
+/// engine reads as this build expects.
 bool available();
 
 /// The state, in PTScummProbe's shape: the room (the running script, as
@@ -39,12 +42,34 @@ bool available();
 /// goblin's action is under way
 /// (v236, v1140). The ending (FINAL.TOT) counts as the player's, so the last
 /// step, the ending reached, can tick while it plays.
+///
+/// Gobliins 2: the room is the screen (GOBnn.TOT, as pt_room_gob hashes it,
+/// the book's room_hash; while MENU.TOT runs, the screen it names in
+/// var8_14936); what's carried is the screen's world's items, numbered
+/// world * 100 + index as the walkthrough numbers them, an item's byte
+/// (var8_3172 + 40 * index + 39) at 1 or Fingus or Winkle holding it
+/// (v6804, v6820), named by the world's names in the variables ("BOTTLE"
+/// said "Bottle"); the player has the turn while a screen's script waits at
+/// its hotspots and no screen change is asked for (v240); the ending counts
+/// as the player's.
+///
+/// Goblins 3: the room is the screen (EMAPnnnn.TOT, FINAL.TOT, as
+/// pt_room_gob hashes it; while MENU.TOT runs, the screen it names in
+/// var8_2320); what's carried is the screen's items whose byte
+/// (var8_29672 + 40 * k + 39) is 1 or that the first goblin holds (v244),
+/// numbered as the walkthrough numbers them (the screen an item was first
+/// listed in * 100 + k) and named by the screen's list ("GOLF CLUB" said
+/// "Golf club"); the player has the turn while a screen's script waits at its
+/// hotspots, the screen isn't being left (b3670) and neither goblin acts
+/// (v240, v4072); the ending counts as the player's.
 bool capture(PTScummProbe::State &out);
 
-/// Every script variable as `v<n>`: element n is the 32-bit variable at byte
-/// offset n (degob's var32_n, the numbering the walkthrough and the app's saves
-/// use), for every n the variables reach.
-bool rawVars(std::vector<int> &vars);
+/// Every script variable as `v<n>`: element n of `vars` is the 32-bit variable
+/// at byte offset n (degob's var32_n, the numbering the walkthrough and the
+/// app's saves use), and as `b<n>` element n of `bytes` is the byte there
+/// (var8_n: Gobliins 2's and Goblins 3's scripts keep flags as bytes), for every n the
+/// variables reach.
+bool rawVars(std::vector<int> &vars, std::vector<unsigned char> &bytes);
 
 }
 

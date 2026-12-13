@@ -114,4 +114,8 @@ object AskList {
      *  this file was written is left out. */
     fun find(words: List<String>): List<Askable> =
         named.filter { GameSearch.matches(it.second, words) && Catalog.game(it.first.game) == null }.map { it.first }
+
+    /** The vote for a game by its ScummVM id (what detection names), for a game we don't play. */
+    fun asking(game: String): Askable? =
+        if (Catalog.game(game) == null) file.games.firstOrNull { it.game == game } else null
 }

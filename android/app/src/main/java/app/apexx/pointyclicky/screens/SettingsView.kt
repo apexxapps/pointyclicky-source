@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.app.PlatformWords
+import app.apexx.pointyclicky.components.MenuSounds
 import app.apexx.pointyclicky.components.WhileYouPlay
 import app.apexx.pointyclicky.components.ConfirmDialog
 import app.apexx.pointyclicky.components.LanguageWords
@@ -69,7 +70,7 @@ import app.apexx.pointyclicky.services.ReviewAsk
 import app.apexx.pointyclicky.services.Sfx
 import kotlinx.coroutines.launch
 
-/** Setup: the small, plain screen behind the cog. GOG, the preferred game language, About and the links the store wants, the
+/** Setup: the small, plain screen behind the cog. GOG, the preferred game language, While you play, Menu sounds, About and the links the store wants, the
  *  version, MT-32 sound, a wipe, and the Apexx Apps mark at the bottom. Seven taps on the mark ask
  *  for a password, which the server checks (Extras). `focusMT32`: opened at MT-32 sound (a game's
  *  page links to it); the dev flag `-purchases` opens it at Your purchases (iOS's Focus). */
@@ -105,6 +106,8 @@ fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
                 Language { choosingLanguage = true }
                 // While you play: Behind the game (the glow around a game, in steps to black) and Subtitles.
                 WhileYouPlay(Modifier.pixelCard())
+                // Menu sounds: the app's clicks and blips, on or off.
+                MenuSounds(Modifier.pixelCard())
                 // Always there outside a debug build: Amya's 2.3 rejection was a subscription the reviewer couldn't find.
                 if (Plus.price != null || Plus.active || !Plus.isDebug || previewPrice != null) PlusCard(previewPrice)
                 Box(Modifier.fillMaxWidth().onGloballyPositioned { purchasesTop = it.positionInParent().y.toInt() }) { Purchases() }

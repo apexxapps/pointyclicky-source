@@ -9,14 +9,15 @@
 // queryGameFlag, which reads the flags), so a stale copy of the headers reads
 // nothing rather than garbage. Reading never makes the engine do anything.
 //
-// Book Two and Three (KyraEngine_v2: KyraEngine_HoF, KyraEngine_MR) share the
-// flags (KyraEngine_v1::_flagsTable) and the engine's checks, not the rest:
-// the hero is `_mainCharacter` (a struct, not a pointer) with twenty int16
-// slots (`inventory`, 0xFFFF empty), the item in hand an int, the scene
-// `_currentScene`, items named from the game's own text files (no static
-// table), and each game's own tables (Hand of Fate's cauldron and chapter, Malcolm's
-// score and its flags). Each is a `capture` branch of its own when its walkthrough
-// is written; until then `engine()` answers Book One only.
+// Book Two, The Hand of Fate (KyraEngine_HoF, 12 Dec 2026: walkthroughs/games/
+// kyra2/probe.md), is a branch of its own below Book One's: it shares the flags
+// (KyraEngine_v1::_flagsTable) and the player's turn (`_isSaveAllowed`), not the
+// rest: Zanthia is `_mainCharacter` (a struct, not a pointer) with twenty int16
+// slots (`inventory`, -1 empty), the item in hand an int, the scene
+// `_mainCharacter.sceneId`, items named from the game's own C_CODE text (string
+// 54 + the item), and its own values (the chapter, the cauldron). Book Three
+// (KyraEngine_MR, Malcolm's Revenge) is unread until its walkthrough says what
+// it needs.
 
 #define FORBIDDEN_SYMBOL_ALLOW_ALL
 
@@ -30,6 +31,7 @@
 #define protected public
 #include "kyra/kyra_v1.h"
 #include "kyra/engine/kyra_lok.h"
+#include "kyra/engine/kyra_hof.h"
 #undef private
 #undef protected
 #pragma clang diagnostic pop
@@ -83,17 +85,107 @@ KyraEngine_LoK *game() {
 	return e && layoutHolds(e) ? e : nullptr;
 }
 
+// ---- Book Two: The Hand of Fate (KyraEngine_HoF) ----
+
+const int kHoFItems = 176;              // 0-175, the C_CODE text's item names (string 54 + the item)
+const int kHoFEndFlag = 493;            // the Hand beaten at the Wheels of Fate (GEARS.EMC), read live before the outro
+
+/// The running Book Two, or null.
+KyraEngine_HoF *engineHoF() {
+	if (!pt_runningEngine("kyra")) return nullptr;
+	KyraEngine_v1 *k = static_cast<KyraEngine_v1 *>(g_engine);
+	return k->game() == GI_KYRA2 ? static_cast<KyraEngine_HoF *>(k) : nullptr;
+}
+
+/// Book Two once the game has started (the opening and its menu run before
+/// startup() makes the scenes and the item list; the talk objects are freed
+/// as the outro starts, just when the end's flag is read, so they're no test).
+KyraEngine_HoF *vmHoF() {
+	KyraEngine_HoF *e = engineHoF();
+	return e && e->_sceneList && e->_itemList ? e : nullptr;
+}
+
+/// The library's own reads agree with this file's: the scene is the room
+/// adapter's (KyraEngine_v2::_currentScene), Zanthia's is a scene of the
+/// game's list, and every flag is queryGameFlag's.
+bool layoutHoldsHoF(KyraEngine_HoF *e) {
+	static bool warned = false;
+	int room = pt_room_kyra();
+	bool ok = room == (e->_currentScene >= 0xFFFF ? -1 : (int)e->_currentScene)
+		&& (int)e->_mainCharacter.sceneId < e->_sceneListSize;
+	for (int n = 0; ok && n < kFlags; n++)
+		ok = e->queryGameFlag(n) == ((e->_flagsTable[n >> 3] >> (n & 7)) & 1);
+	if (!ok && !warned) {
+		warned = true;
+		warning("PTKyraProbe: Book Two's layout isn't what this build expects; reading nothing (room %d/%d/%d)",
+			room, (int)e->_currentScene, (int)e->_mainCharacter.sceneId);
+	}
+	return ok;
+}
+
+KyraEngine_HoF *gameHoF() {
+	KyraEngine_HoF *e = vmHoF();
+	return e && layoutHoldsHoF(e) ? e : nullptr;
+}
+
+/// The item's name as the game shows it (its C_CODE text, string 54 + the
+/// item, as the cauldron's lines read it), or "".
+std::string itemNameHoF(KyraEngine_HoF *e, int item) {
+	if (!e->_cCodeBuffer || item < 0 || item >= kHoFItems) return "";
+	return e->getTableString(item + 54, e->_cCodeBuffer, true).c_str();
+}
+
+bool captureHoF(KyraEngine_HoF *e, PTScummProbe::State &out) {
+	out = PTScummProbe::State();
+	out.gameId = ConfMan.get("gameid").c_str();
+	out.room = e->_mainCharacter.sceneId;   // the scene she's in (the rig's room; _currentScene once it has loaded)
+
+	// What Zanthia carries: her twenty slots (the panel shows ten, its wheel
+	// turns the rest in), then the item in her hand (what she picks up comes
+	// to her hand first). The rig's reading (stateHoF), number for number.
+	auto carry = [&](int item) {
+		out.inventoryIds.push_back(item);
+		out.inventory.push_back(itemNameHoF(e, item));
+	};
+	for (int i = 0; i < 20; i++)
+		if ((int16)e->_mainCharacter.inventory[i] >= 0) carry(e->_mainCharacter.inventory[i]);
+	if (e->_itemInHand >= 0) carry(e->_itemInHand);
+
+	// The player's turn, as Book One's. Once the Hand is beaten (flag 493) the
+	// outro plays and the game closes, never back to the player: it counts as
+	// the player's, so the end's evidence (b493 = 1) is read.
+	out.inCutscene = !e->_isSaveAllowed && !e->queryGameFlag(kHoFEndFlag);
+	return true;
+}
+
+bool rawFlagsHoF(KyraEngine_HoF *e, std::vector<int> &vars, std::vector<unsigned char> &bits) {
+	vars.clear();
+	vars.push_back(e->_newChapterFile);                          // v0
+	vars.push_back(e->_cauldronState);                           // v1
+	bits.resize((size_t)kFlags);
+	for (int n = 0; n < kFlags; n++) bits[(size_t)n] = (e->_flagsTable[n >> 3] >> (n & 7)) & 1;
+	return true;
+}
+
 } // namespace
 
 bool PTKyraProbe::available() {
 	// Asked once as the engine comes up, before the characters exist: the
 	// engine is enough then; once they exist, the layout must hold too.
+	if (engineHoF()) {
+		KyraEngine_HoF *h = vmHoF();
+		return !h || layoutHoldsHoF(h);
+	}
 	if (!engine()) return false;
 	KyraEngine_LoK *e = vm();
 	return !e || layoutHolds(e);
 }
 
 bool PTKyraProbe::capture(PTScummProbe::State &out) {
+	if (engineHoF()) {
+		KyraEngine_HoF *h = gameHoF();
+		return h && captureHoF(h, out);
+	}
 	KyraEngine_LoK *e = game();
 	if (!e) return false;
 	out = PTScummProbe::State();
@@ -121,6 +213,10 @@ bool PTKyraProbe::capture(PTScummProbe::State &out) {
 }
 
 bool PTKyraProbe::rawFlags(std::vector<int> &vars, std::vector<unsigned char> &bits) {
+	if (engineHoF()) {
+		KyraEngine_HoF *h = gameHoF();
+		return h && rawFlagsHoF(h, vars, bits);
+	}
 	KyraEngine_LoK *e = game();
 	if (!e) return false;
 	vars.clear();

@@ -221,7 +221,11 @@ final class Downloads {
     /// "II" or "2") must be in the name, a name that spells out a numeral
     /// ("Simon the Sorcerer II") is never a title without one, and a matching
     /// number wins a tie. Plain digits alone can be a version ("_1_4_"), so
-    /// they never rule a game out.
+    /// they never rule a game out, and a dotted version ("2.00b") is no number
+    /// at all. A number is never a match on its own, nor is a little word
+    /// ("the"): King's Quest VII (2.00b) was Broken Sword II by its "the" and
+    /// its version's 2 (12 Dec 2026). No game is the answer for a game we don't
+    /// play. The cases: content/guess-cases.json (MatcherTest).
     static func guess(_ name: String) -> Game? {
         let n = parse(name)
         var best: (Game, Int)?
@@ -230,23 +234,29 @@ final class Downloads {
             let titleNumber = t.numbers.first
             if let tn = titleNumber, !n.numbers.contains(tn) { continue }
             if titleNumber == nil, n.roman { continue }
-            let words = t.words.filter { $0.count > 2 }
+            let words = t.words.filter { $0.count > 2 && !little.contains($0) }
+            let shared = n.words.intersection(words).count
+            guard shared > 0 else { continue }
             // The number counts as a matching word ("Discworld 2" is Discworld II: Missing Presumed).
-            let hit = n.words.intersection(words).count + (titleNumber != nil ? 1 : 0)
-            guard hit >= 2 || (hit == 1 && words.count == 1) else { continue }
+            let hit = shared + (titleNumber != nil ? 1 : 0)
+            guard hit >= 2 || words.count == 1 else { continue }
             let score = hit * 10 + (titleNumber != nil ? 5 : 0)
             if best == nil || score > best!.1 { best = (game, score) }
         }
         return best?.0
     }
 
+    /// Words in every other title, never a match.
+    private static let little: Set<String> = ["the", "and", "for", "with"]
+
     /// A name's words (lowercased, split where letters meet digits: GOG's
     /// "island2"), the sequel numbers among them, and whether it spells a
-    /// roman numeral.
+    /// roman numeral ("V" only on its own: "v2" is a version).
     private static func parse(_ name: String) -> (words: Set<String>, numbers: Set<Int>, roman: Bool) {
-        let romans = ["ii": 2, "iii": 3, "iv": 4, "vi": 6, "vii": 7]
+        let romans = ["ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7]
         var words: Set<String> = [], numbers: Set<Int> = [], roman = false
-        for chunk in name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
+        let unversioned = name.lowercased().replacingOccurrences(of: #"\d+(\.\d+)+"#, with: " ", options: .regularExpression)
+        for chunk in unversioned.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
             var piece = "", pieces: [String] = []
             for ch in chunk {
                 if let last = piece.last, last.isNumber != ch.isNumber { pieces.append(piece); piece = "" }
@@ -254,7 +264,7 @@ final class Downloads {
             }
             pieces.append(piece)
             for (i, w) in pieces.enumerated() {
-                if let r = romans[w] { numbers.insert(r); roman = true }
+                if let r = romans[w], w != "v" || pieces.count == 1 { numbers.insert(r); roman = true }
                 else if let d = Int(w) {
                     // "v2" is a version, not a sequel ("Discworld 1 (CD DOS v2)").
                     if (2...7).contains(d), !(i > 0 && pieces[i - 1] == "v") { numbers.insert(d) }
