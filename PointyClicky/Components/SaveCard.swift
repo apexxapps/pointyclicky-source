@@ -38,14 +38,14 @@ struct SaveCard: View {
             PixelHStack(alignment: .top, spacing: Space.gap) {
                 if showsPicture { SaveThumb(image: picture, icon: SaveFiles.icon(save.kind)) }
                 PixelVStack(alignment: .leading, spacing: Space.tight) {
-                    PixelHStack(alignment: .top, spacing: Space.gap) {
+                    // Beside the heading where both fit whole, else under it (PixelPair).
+                    PixelPair {
                         PixelText(heading, face: .small, color: headingAccent ? theme.amber : theme.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
+                    } value: {
                         // One measure everywhere (Format.percent): the save's own (weighted)
                         // progress, as the game page and Home show it; only for walkthrough games, never 0%.
                         if showsPercent, story?.walkthrough == true, save.progressPercent > 0 {
-                            PixelText("\(save.progressPercent)% COMPLETE", face: .small, color: theme.cyan).fixedSize()
+                            PixelText("\(save.progressPercent)% COMPLETE", face: .small, color: theme.cyan)
                         }
                     }
                     if let place = story?.placeLine {

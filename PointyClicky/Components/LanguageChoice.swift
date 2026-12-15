@@ -51,7 +51,6 @@ enum LanguageWords {
     static func ready(_ game: Game, in l: GameLanguage) -> String { "\(game.title) is ready in \(l.name)" }
     static let notNow = "Not now"
     static let download = "Download"
-    static let close = "Close"
     /// GOG's answer had no copy in the language asked for.
     static func fellBack(_ game: Game, wanted: GameLanguage, got: GameLanguage) -> String {
         "GOG has no \(wanted.name) copy of \(game.shortTitle) that PointyClicky can open, so this one is in \(got.name)."
@@ -80,7 +79,7 @@ struct LanguageDialog: View {
 
     var body: some View {
         if let other = asking {
-            Overlay(dismiss: close) {
+            Overlay {
                 PixelDialog(title: LanguageWords.otherTitle(other), footer: AnyView(
                     PixelHStack(spacing: Space.gap) {
                         PixelButton(LanguageWords.notNow, style: .secondary, fullWidth: true, action: close)
@@ -91,9 +90,8 @@ struct LanguageDialog: View {
                 }
             }
         } else {
-            Overlay(dismiss: close) {
-                PixelDialog(title: LanguageWords.title, kind: .sheet,
-                            footer: AnyView(PixelButton(LanguageWords.close, style: .secondary, fullWidth: true, action: close))) {
+            Overlay {
+                PixelDialog(title: LanguageWords.title, kind: .sheet, close: close) {
                     PixelVStack(alignment: .leading, spacing: Space.header) {
                         PixelVStack(spacing: Space.tight) {
                             ForEach(installed ? here : onGOG, id: \.code) { l in LanguageRow(language: l, current: current) { pick(l) } }
@@ -147,9 +145,8 @@ struct PreferredLanguageDialog: View {
 
     var body: some View {
         let gog = GOGAccount.shared
-        Overlay(dismiss: close) {
-            PixelDialog(title: LanguageWords.preferred, kind: .sheet,
-                        footer: AnyView(PixelButton(LanguageWords.close, style: .secondary, fullWidth: true, action: close))) {
+        Overlay {
+            PixelDialog(title: LanguageWords.preferred, kind: .sheet, close: close) {
                 PixelVStack(alignment: .leading, spacing: Space.header) {
                     PixelVStack(spacing: Space.tight) {
                         ForEach(GameLanguage.all, id: \.code) { l in

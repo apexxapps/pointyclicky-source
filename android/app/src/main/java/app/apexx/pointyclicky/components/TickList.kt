@@ -103,19 +103,14 @@ fun TickList(choice: TickChoice, extra: @Composable () -> Unit = {}) {
     }
 }
 
-/** A tick-list dialog's footer: Install and its size line (when there is a list), then Close. */
+/** A tick-list dialog's footer: Install and its size line. The dialog closes by its ✕. */
 @Composable
-fun TickFooter(choice: TickChoice?, close: () -> Unit) {
-    PixelVStack(Modifier.fillMaxWidth(), spacing = Space.header) {
-        if (choice != null && choice.tickable.isNotEmpty()) {
-            PixelVStack(Modifier.fillMaxWidth(), spacing = Space.tight) {
-                PixelButton(if (choice.busy) choice.busyLabel else TickChoice.installLabel(choice.chosen.size), icon = "download",
-                    style = if (choice.chosen.isEmpty()) PixelButtonStyle.Secondary else PixelButtonStyle.Primary, fullWidth = true,
-                    enabled = choice.chosen.isNotEmpty() && !choice.busy) { choice.start() }
-                // What the ticked games take, from the sizes we've measured (13 Nov 2026).
-                SizeLine(choice.chosenBytes, SizeWords.Install)
-            }
-        }
-        PixelButton("Close", style = PixelButtonStyle.Ghost, fullWidth = true, action = close)
+fun TickFooter(choice: TickChoice) {
+    PixelVStack(Modifier.fillMaxWidth(), spacing = Space.tight) {
+        PixelButton(if (choice.busy) choice.busyLabel else TickChoice.installLabel(choice.chosen.size), icon = "download",
+            style = if (choice.chosen.isEmpty()) PixelButtonStyle.Secondary else PixelButtonStyle.Primary, fullWidth = true,
+            enabled = choice.chosen.isNotEmpty() && !choice.busy) { choice.start() }
+        // What the ticked games take, from the sizes we've measured (13 Nov 2026).
+        SizeLine(choice.chosenBytes, SizeWords.Install)
     }
 }

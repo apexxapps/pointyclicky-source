@@ -1,0 +1,24 @@
+SCI: KQ7: no saves in its system rooms (below 1000).
+The logo, the title menu, the chapter cards, the death screen, the end film and the credits leave the
+player in control, so a quicksave or the app's resume point could be written there, but such a save
+doesn't restore: a Continue into one made at the title menu (room 30) stops with "Send to invalid
+selector 0x2f4 (screen_left)" in KQ7CD::replay (found by the 1.6.9 sign-off, 13 Dec 2026). Play rooms
+are 1000 and up; canSaveGameStateCurrently refuses the rest, so the last good save stays the one
+Continue loads.
+
+--- a/engines/sci/metaengine.cpp
++++ b/engines/sci/metaengine.cpp
+@@ -385,6 +385,13 @@
+ }
+ 
+ bool SciEngine::canSaveGameStateCurrently(Common::U32String *msg) {
++	// King's Quest VII: its system rooms (below 1000: the logo, the title menu, the
++	// chapter cards, the death screen, the end film and the credits) give the player
++	// control, but a save made in one doesn't restore (the title menu's KQ7CD::replay
++	// sends screen_left to an object without it). None is a place to come back to:
++	// saves are refused there, and only there.
++	if (getGameId() == GID_KQ7 && _gamestate->currentRoomNumber() < 1000)
++		return false;
+ 	return
+ 		_features->canSaveFromGMM() &&
+ 		!_gamestate->executionStackBase &&

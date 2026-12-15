@@ -183,6 +183,16 @@ enum DiscImageTest {
               && DiscImage.sniff(base.appendingPathComponent("sub.mdf")) == .disc(stride: 2448) && DiscImage.sniff(cue) == .cue)
         let part = put("setup_game-1.bin", Data("idska32\u{1A}".utf8) + bytes(60_000, 90))
         check("a Windows installer's .bin part is no disc", DiscImage.sniff(part) == .none && open(part).error == .notADisc)
+        // An .exe is a row of its own only if its bytes can be an installer (Inno Setup's loader table,
+        // here the pre-5.1.5 form: "Inno" at 0x30 pointing at the 4.1.6 magic): a game's own
+        // programs (King's Quest VII's SIERRA.EXE) are its files, so its folder is one row.
+        var setup = Data("MZ".utf8) + Data(count: 510)
+        func u32(_ v: UInt32, at i: Int) { for k in 0..<4 { setup[i + k] = UInt8(truncatingIfNeeded: v >> (8 * UInt32(k))) } }
+        setup.replaceSubrange(0x30..<0x34, with: Data("Inno".utf8)); u32(0x100, at: 0x34); u32(~UInt32(0x100), at: 0x38)
+        setup.replaceSubrange(0x100..<0x10C, with: Data("rDlPtS07".utf8) + Data([0x87, 0x65, 0x56, 0x78])); u32(0x140, at: 0x100 + 28); u32(0x180, at: 0x100 + 32)
+        check("an installer is one by its bytes; a game's own program, an empty .exe aren't; one that can't be read isn't ruled out",
+              !InnoSetup.ruledOut(put("setup_game.exe", setup)) && InnoSetup.ruledOut(put("SIERRA.EXE", Data("MZ".utf8) + bytes(4000, 94)))
+              && InnoSetup.ruledOut(put("empty.exe", Data())) && !InnoSetup.ruledOut(base.appendingPathComponent("nowhere.exe")))
         check("CHD and ECM are known by their first bytes and not read", DiscImage.sniff(put("game.chd", Data("MComprHD".utf8) + bytes(500, 91))) == .unread
               && open(put("game.bin.ecm", Data([0x45, 0x43, 0x4D, 0]) + bytes(500, 92))).error == .unread && open(put("x.nrg", bytes(70_000, 93))).error == .unread)
         check("raw sectors with no ISO 9660 in them (a Mac or console disc) are known and not read", open(put("mac.bin", Disc.raw(Data(count: 2048 * 20), mode: 1))).error == .unread)

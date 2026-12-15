@@ -73,7 +73,8 @@ import kotlinx.coroutines.launch
 /** Setup: the small, plain screen behind the cog. GOG, the preferred game language, While you play, Menu sounds, About and the links the store wants, the
  *  version, MT-32 sound, a wipe, and the Apexx Apps mark at the bottom. Seven taps on the mark ask
  *  for a password, which the server checks (Extras). `focusMT32`: opened at MT-32 sound (a game's
- *  page links to it); the dev flag `-purchases` opens it at Your purchases (iOS's Focus). */
+ *  page links to it); the dev flags `-purchases` and `-while-you-play` open it at Your purchases and
+ *  at While you play (iOS's Focus). */
 @Composable
 fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
     val library = LocalLibrary.current
@@ -86,8 +87,11 @@ fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
     val scroll = rememberScrollState()
     var mt32Top by remember { mutableIntStateOf(-1) }
     var purchasesTop by remember { mutableIntStateOf(-1) }
+    var playTop by remember { mutableIntStateOf(-1) }
     val focusPurchases = DevArgs.has("-purchases")          // dev: Setup, open at Your purchases
+    val focusPlay = DevArgs.has("-while-you-play")           // dev: Setup, open at While you play
     LaunchedEffect(purchasesTop) { if (focusPurchases && !focusMT32 && purchasesTop >= 0) scroll.animateScrollTo(purchasesTop) }
+    LaunchedEffect(playTop) { if (focusPlay && !focusMT32 && !focusPurchases && playTop >= 0) scroll.animateScrollTo(playTop) }
     // Once the page is laid out: to MT-32 sound (ScrollViewReader's scrollTo).
     LaunchedEffect(mt32Top) { if (focusMT32 && mt32Top >= 0) scroll.animateScrollTo(mt32Top) }
     LaunchedEffect(Unit) {                                       // dev: GOG's sign-in, or the preferred language's choice
@@ -101,11 +105,11 @@ fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
         Box(Modifier.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
             PixelVStack(Modifier.fillMaxWidth().verticalScroll(scroll).pad(Edges.Horizontal, Space.screen).pad(Edges.Top, Space.header),
                 alignment = Alignment.Start, spacing = Space.screen) {
-                ScreenTitle("Setup")
+                ScreenTitle(SetupWords.TITLE)
                 Box(Modifier.fillMaxWidth().pixelCard()) { GOGPanel { signingIn = true } }
                 Language { choosingLanguage = true }
                 // While you play: Behind the game (the glow around a game, in steps to black) and Subtitles.
-                WhileYouPlay(Modifier.pixelCard())
+                WhileYouPlay(Modifier.pixelCard().onGloballyPositioned { playTop = it.positionInParent().y.toInt() })
                 // Menu sounds: the app's clicks and blips, on or off.
                 MenuSounds(Modifier.pixelCard())
                 // Always there outside a debug build: Amya's 2.3 rejection was a subscription the reviewer couldn't find.
@@ -290,7 +294,7 @@ private fun CodePrompt(close: () -> Unit) {
         }
         Unit
     }
-    Overlay(dismiss = close) {
+    Overlay {
         PixelDialog("Code?", footer = {
             PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
                 PixelButton("Never mind", Modifier.weight(1f), style = PixelButtonStyle.Secondary, fullWidth = true, action = close)
@@ -303,4 +307,10 @@ private fun CodePrompt(close: () -> Unit) {
             }
         }
     }
+}
+
+/** Setup's name, everywhere it's said: the screen's title and the cog's TalkBack label on Home
+ *  (iOS's SettingsView.title). */
+object SetupWords {
+    const val TITLE = "Setup"
 }

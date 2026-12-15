@@ -197,7 +197,7 @@ enum Wide {
     /// The deck's keyboard: rows as tall as the deck allows up to this (the TypeBox's are at most 26).
     static let deckKeyTallest: CGFloat = 40
     /// The deck's Settings (wireframe 31, frame e): a row of steps, its cells stretched like faders.
-    static let deckStep: CGFloat = 16
+    static let deckStep: CGFloat = 12
 
     // The secondary screens (docs/ipad/PLAN.md, step 9b; docs/STYLE.md, "Big screens").
     /// A dialog that teaches or explains (Settings, the pause menu, Why it's the best) on a big
@@ -231,6 +231,8 @@ extension EnvironmentValues {
     @Entry var readingDialog = false
     /// The window and its safe area (PixelGrid): where every overlaid box keeps clear of (Overlay).
     @Entry var screen = ScreenEdges()
+    /// Where a row of tabs is drawn (PixelTabs): set by the box it sits in, nil on a screen's ink.
+    @Entry var tabsSurface: TabsSurface? = nil
 }
 
 /// The window, in points, and its safe area: the Dynamic Island or notch, the home bar, the
@@ -371,6 +373,8 @@ enum Space {
     static let dialogMargin: CGFloat = 16 // beyond the safe area above and below every overlaid box, and the least from any side of the screen (Overlay)
     static let wideDialog: CGFloat = 340 // every dialog in play on a phone, one width (hints, the pause menu, Settings, Rewind, the Type box): most of a landscape phone, for the big type
     static let line: CGFloat = 1      // one pixel: a rule, the inset of a highlight
+    static let barGap: CGFloat = screen - gap // a title bar's section gap, in its row of `gap` spacing: after the box's icon, before the ✕
+    static let half: CGFloat = 0.5    // half a pixel, One optical centre's only fraction (STYLE.md): a small word in a bar raised, a tab's word lowered
     static let hud: CGFloat = 14      // the in-play corner buttons' distance from the top and bottom
     static let step: CGFloat = 19     // a step's cell (PixelSteps): with its gap a 22-pixel pitch, 44 points on an iPhone
     static let settingLabel: CGFloat = 36 // the settings' rows' names (SettingRows), small type: Behind the game on two lines

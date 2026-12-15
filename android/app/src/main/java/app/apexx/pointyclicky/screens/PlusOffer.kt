@@ -53,9 +53,9 @@ fun PlusOffer(previewPrice: String? = null) {
             PixelText(PlatformWords.PLUS_NOT_LOADED, color = theme.muted)
             PixelButton("Try again", icon = "clock", style = PixelButtonStyle.Secondary, fullWidth = true) { AppWork.launch("PointyClicky+ refresh") { p.refresh() } }
         }
-        PixelHStack(spacing = Space.gap) {
-            PixelButton("Terms", style = PixelButtonStyle.Ghost) { AppLinks.open(context, AppLinks.page("terms")) }
-            PixelButton("Privacy", style = PixelButtonStyle.Ghost) { AppLinks.open(context, AppLinks.page("privacy")) }
+        PixelHStack(spacing = Space.screen) {
+            PixelButton("Terms", style = PixelButtonStyle.Link) { AppLinks.open(context, AppLinks.page("terms")) }
+            PixelButton("Privacy", style = PixelButtonStyle.Link) { AppLinks.open(context, AppLinks.page("privacy")) }
         }
     }
 }
@@ -127,10 +127,10 @@ fun hintOfferTrouble(game: Game): Pair<String, Boolean>? {
 @Composable
 fun HintOfferLinks(game: Game, unlocked: () -> Unit = {}) {
     val context = LocalContext.current
-    PixelHStack(spacing = Space.gap) {
-        PixelButton("Terms", style = PixelButtonStyle.Ghost) { AppLinks.open(context, AppLinks.page("terms")) }
-        PixelButton("Privacy", style = PixelButtonStyle.Ghost) { AppLinks.open(context, AppLinks.page("privacy")) }
-        PixelButton(PassWords.RESTORE, style = PixelButtonStyle.Ghost) {
+    PixelHStack(spacing = Space.screen) {
+        PixelButton("Terms", style = PixelButtonStyle.Link) { AppLinks.open(context, AppLinks.page("terms")) }
+        PixelButton("Privacy", style = PixelButtonStyle.Link) { AppLinks.open(context, AppLinks.page("privacy")) }
+        PixelButton(PassWords.RESTORE, style = PixelButtonStyle.Link) {
             AppWork.launch("restore purchases") { Plus.restore(); if (Plus.unlimited(game.id)) unlocked() }
         }
     }

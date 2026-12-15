@@ -16,7 +16,8 @@ import java.time.Instant
  *  a game is one row. Picked files are rows of their own; a game's loose files picked together
  *  are one row. A disc image is one row with the files it goes with (a cue sheet's .bin). Nothing
  *  is unpacked to build the list (a cue sheet is read for the files it names, a .bin's first
- *  bytes for what it is); the game's own files decide on import. */
+ *  bytes for what it is, an .exe's for whether it's an installer: a game's own programs leave its
+ *  folder one row); the game's own files decide on import. */
 object FolderCheck {
     /** What the picker offers: any file (a game's own files have no type of their own). */
     val pickable = arrayOf("*/*")
@@ -76,9 +77,14 @@ object FolderCheck {
 
     /** One picked folder's rows. */
     private fun inside(dir: DocumentFile): List<DownloadCandidate> {
-        // The folder is a game: one row for the lot.
-        game(dir, 0)?.let { g -> Downloads.describe(dir)?.let { return listOf(it.copy(game = g)) } }
         val kids = dir.listFiles().filter { !(it.name ?: ".").startsWith(".") }
+        // The folder is a game: one row for the lot. So is a folder already laid out the way its
+        // game expects, its signature in a folder the game's layout names (Toonstruck's MISC/LOCAL.PAK
+        // beside ACT1 and ACT2), as Installer.locate reads it: not MISC alone.
+        val laidOut = kids.asSequence().filter { it.isDirectory }.mapNotNull { kid ->
+            game(kid, 0)?.takeIf { g -> g.layout.any { it.into.lowercase() == (kid.name ?: "").lowercase() } }
+        }.firstOrNull()
+        (game(dir, 0) ?: laidOut)?.let { g -> Downloads.describe(dir)?.let { return listOf(it.copy(game = g)) } }
         val rows = ArrayList<DownloadCandidate>()
         val claimed = withImages(kids)
         for (kid in kids) {
@@ -92,6 +98,17 @@ object FolderCheck {
                 val parts = if (name.lowercase().endsWith(".exe")) kids.filter { Downloads.isPart(it.name ?: "", name) } else emptyList()
                 Downloads.describe(kid, parts)?.let { rows += with(it, claimed, kids) }
             }
+        }
+        // One game's folder with loose files beside it that the game keeps (Toonstruck's
+        // SUBTITLES.PAK next to its folder): one row for the lot, so they go in together and the
+        // files are gathered into the game (Installer.gather).
+        val gameRows = rows.filter { it.game != null }
+        val loose = kids.filter { !it.isDirectory && !Trim.isJunk(it.name ?: "") }
+        val looseUris = loose.map { it.uri }.toSet()
+        val g = gameRows.singleOrNull()?.game
+        if (g != null && rows.size == gameRows.size + rows.count { it.uri in looseUris } && g.keep.isNotEmpty() && loose.isNotEmpty() &&
+            loose.all { file -> g.keep.any { Trim.matches(file.name ?: "", it) } }) {
+            Downloads.describe(dir)?.let { return listOf(it.copy(game = g)) }
         }
         // Nothing we know by name, but there are files: the folder itself, to try.
         if (rows.isEmpty() && kids.any { !it.isDirectory }) Downloads.describe(dir)?.let { return listOf(it) }
@@ -119,7 +136,11 @@ object FolderCheck {
             for (folder in level) {
                 val items = folder.listFiles()
                 val names = items.mapNotNull { it.name?.lowercase() }.toSet()
-                Catalog.all.firstOrNull { it.signed(names) }?.let { found = it }
+                // Two games' signatures in one folder (Toonstruck's MISC holds ONETIME.PAK, Kyrandia 3's):
+                // the one whose layout puts its files in a folder of this name is the one laid out here.
+                val signed = Catalog.all.filter { it.signed(names) }
+                val here = (folder.name ?: "").lowercase()
+                (signed.firstOrNull { s -> s.layout.any { it.into.lowercase() == here } } ?: signed.firstOrNull())?.let { found = it }
                 if (found != null) break
                 if (d < depth) next += items.filter { it.isDirectory }
             }
@@ -171,7 +192,10 @@ object FolderCheck {
     suspend fun importAll(path: String, library: Library) {
         val f = if (path.startsWith("/")) java.io.File(path) else java.io.File(app.apexx.pointyclicky.models.Paths.documents, path)
         val rows = scan(listOf(Uri.fromFile(f)))
-        val chosen = rows.filter { startsTicked(it, library) || (it.game == null && it.kind != DownloadCandidate.Kind.Folder) }
+        // A zip, installer or folder the names don't give away is tried too, as a player's tick would:
+        // the files decide (King's Quest VII's own folder: its only signature is GOG's .info, so a copy
+        // without one is the "to try" row, never ticked to start with).
+        val chosen = rows.filter { startsTicked(it, library) || it.game == null }
         if (chosen.isEmpty()) { Toast.say("Nothing to add in ${f.name}", good = false); return }
         add(chosen, tidy = false, library = library)
     }

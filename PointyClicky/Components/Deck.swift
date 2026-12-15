@@ -224,6 +224,7 @@ struct DeckChrome<Mode: View>: View {
 
     var body: some View {
         let surface = stage.deckArea
+        let inside = surface.insetBy(dx: px * Space.line, dy: px * Space.line)     // within the surface's rim
         ZStack(alignment: .topLeading) {
             RoundPanel(radius: Int(Wide.deckHousingCorner), fill: theme.panel, sunken: false)
                 .frame(width: stage.housing.width, height: stage.housing.height)
@@ -247,11 +248,14 @@ struct DeckChrome<Mode: View>: View {
                 .frame(width: surface.width, height: surface.height)
                 .offset(x: surface.minX, y: surface.minY)
             if job != .pad {
+                // Every page inside the surface's rim (14 Dec 2026: Subtitles spilled over it):
+                // laid out in the room inside the rim and clipped to the rim's inner curve, so nothing,
+                // a page's foot or a scroll's, is ever drawn on the surround.
                 content
                     .pad(job == .hint || job == .settings ? 0 : job == .type ? Space.row : Space.panel)
-                    .frame(width: surface.width, height: surface.height)
-                    .clipped()              // the surface's footprint: never over the band or the game
-                    .offset(x: surface.minX, y: surface.minY)
+                    .frame(width: inside.width, height: inside.height)
+                    .clipShape(PixelRoundRect(radius: Int(Wide.deckCorner - Space.line), px: px))
+                    .offset(x: inside.minX, y: inside.minY)
                     .allowsHitTesting(!held)
                     .transition(.opacity)
             }

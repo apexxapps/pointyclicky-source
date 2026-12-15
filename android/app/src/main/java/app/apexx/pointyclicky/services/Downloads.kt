@@ -49,7 +49,7 @@ object Downloads {
 
     /** One picked file or folder, named in our terms: what it is, which game it sounds like,
      *  how big, whether it's still arriving. Unpacks nothing (a .bin's first bytes are read for
-     *  what it is). Null for a file of no kind we read (a Windows installer's .bin parts go
+     *  what it is, an .exe's for whether it's an installer). Null for a file of no kind we read (a Windows installer's .bin parts go
      *  with its .exe). */
     fun describe(d: DocumentFile, parts: List<DocumentFile> = emptyList()): DownloadCandidate? {
         val name = d.name ?: return null
@@ -58,12 +58,16 @@ object Downloads {
         // A disc image by its name. A .bin is one only if its bytes say so (two short reads),
         // since a Windows installer's .bin parts go with its .exe.
         val disc = !isDir && if (ext == "bin") DiscImage.sniff(Saf.source(d.uri)) != DiscImage.Kind.None else ext in DiscImage.read + DiscImage.unread
-        val kind = kind(name, isDir, disc)
-        if (kind == DownloadCandidate.Kind.Other) return null
-        val bytes = (if (isDir) Saf.size(d) else d.length()) + parts.sumOf { it.length() }
         // Written to in the last few seconds: it may still be landing.
         val modified = Instant.ofEpochMilli((listOf(d) + parts).maxOf { it.lastModified() })
         val growing = System.currentTimeMillis() - modified.toEpochMilli() < 4000
+        var kind = kind(name, isDir, disc)
+        // An .exe is an installer only if its bytes can be one (GOG's are Inno Setup's): a game's
+        // own programs (King's Quest VII's SIERRA.EXE and INSTALL.EXE) are its files, not rows, so
+        // the folder they sit in is offered whole. One still landing is taken at its name.
+        if (kind == DownloadCandidate.Kind.Windows && !growing && InnoSetup.ruledOut(Saf.source(d.uri))) kind = DownloadCandidate.Kind.Other
+        if (kind == DownloadCandidate.Kind.Other) return null
+        val bytes = (if (isDir) Saf.size(d) else d.length()) + parts.sumOf { it.length() }
         return DownloadCandidate(d.uri, name, bytes, kind, guess(name), growing, modified, parts = parts.map { it.uri })
     }
 

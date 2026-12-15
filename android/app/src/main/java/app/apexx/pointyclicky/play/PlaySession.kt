@@ -45,6 +45,9 @@ class PlaySession(
     val recorder: Recorder by lazy { Recorder.live(game.id, fresh = slot == null) }
     val hints: HintMatcher? by lazy { HintBook.load(game.id)?.let { HintMatcher(it, recorder, otherLanguage = language != GameLanguage.english) } }
     val nudgeAI by lazy { NudgeAI(language) }
+    /** Rewind's very beginning, confirmed in play (Start again): once the screen has gone, the shelf
+     *  starts the game from the top (iOS's PlayView `startAgain`, RootView's Flag). */
+    var startAgain = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     // MARK: Play time

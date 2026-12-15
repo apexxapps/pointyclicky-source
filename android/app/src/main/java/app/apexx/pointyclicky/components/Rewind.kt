@@ -22,6 +22,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.layout
@@ -69,6 +75,8 @@ object RewindWords {
     /** In play, a scene that refuses every load while you're in it (Monkey Island 2's coffin): no
      *  rewind, nothing kept (through the copy editor, 9 Dec 2026). From a game's page the game
      *  starts in the moment, which every scene allows, so the page never says it. */
+    /** In play, the very beginning chosen but the game wouldn't save where you are: no new game. */
+    const val CANT_START_AGAIN = "$CANT_SAVE, so we haven't started again. Try again in a moment."
     const val SCENE_HOLDS = "We can't rewind from this scene. Try again once you've moved on."
     /** In play or from a game's page, the player's own kept moments fill every kept slot (seams
      *  make room for themselves): no rewind (through the copy editor, 9 Dec 2026). */
@@ -76,6 +84,14 @@ object RewindWords {
     /** The button that keeps where you are (the pause menu, an empty Rewind), and how it's spoken. */
     const val SAVE_MOMENT = "Save this moment"
     const val SAVE_MOMENT_SPOKEN = "Save this moment, save game"
+    /** The timeline's first entry: a new game, from the game's opening (13 Dec 2026, from a
+     *  review: a game that boots into its autosave couldn't be started again). Its kind's line, and
+     *  how it's spoken (through the copy editor, 13 Dec 2026). */
+    const val BEGINNING = "The very beginning"
+    const val BEGINNING_KIND = "New game"
+    const val BEGINNING_SPOKEN = "The very beginning, new game"
+    /** Its picture's icon: home, where the game starts out from. */
+    const val BEGINNING_ICON = "home"
     /** The reassurance under Rewind to here (through the copy editor, 8 Dec 2026). */
     const val KEPT = "Your progress so far is saved before you rewind."
     /** Under the NOW picture. */
@@ -99,13 +115,20 @@ private const val TAG_SHADE = 0.8
  *  NOW (where you are: not a moment to rewind to); beside it (`beside`: a phone's game) or under it
  *  the moment's card, SaveCard without a box, Rewind to here and the line under it. The moments are
  *  quicksaves and kept moments, never autosaves; the place kept before a rewind ("Before you went
- *  back") stands apart in the timeline, a seam. Its colour is the theme's: gold from a game's page,
- *  the game's purple in play. Android is phones only: `beside` is the phone's tight sheet, else the
+ *  back") stands apart in the timeline, a seam. First of all, at the timeline's left end, the very
+ *  beginning (`beginning`): a new game, which asks Start again's confirm (StartAgainDialog) and does
+ *  what the page's Start a new game does. Every entry is exactly its tile's width, its words wrapping
+ *  inside (`entryWidth`); the strip opens at its right end, the newest and NOW in view. Its colour
+ *  is the theme's: gold from a game's page, the game's purple in play. Android is phones only: `beside` is the phone's tight sheet, else the
  *  board is stacked (iOS's big-screen side by side has no twin yet). */
 @Composable
 fun RewindBoard(
     moments: List<SaveSlot>, now: Bitmap?, showsNow: Boolean = true, busy: Boolean = false, saveMoment: (() -> Unit)? = null,
-    refused: String? = null, beside: Boolean = false, trailing: @Composable RowScope.() -> Unit, rewind: (SaveSlot) -> Unit,
+    refused: String? = null, beside: Boolean = false,
+    /** The very beginning, first in the timeline, chosen: null where there's no save to come back
+     *  from (the caller asks Start again's confirm). */
+    beginning: (() -> Unit)? = null,
+    trailing: @Composable RowScope.() -> Unit, rewind: (SaveSlot) -> Unit,
 ) {
     val theme = LocalTheme.current
     var picked by remember { mutableStateOf<Int?>(null) }
@@ -116,29 +139,36 @@ fun RewindBoard(
     val gap = if (tight) Space.screen else Wide.gutter
 
     PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = if (tight) Space.header else Space.screen) {
-        // The heading: REWIND, a dotted leader, and the way back with the count, or the count and Close.
-        PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Bottom, spacing = Space.gap) {
-            PixelText("REWIND", face = PixelFace.Display, color = theme.amber, softWrap = false)
-            DottedLeader(Modifier.weight(1f).pad(Edges.Bottom, Space.line))
+        // The heading: REWIND, a dotted leader, and the way back with the count, or the count and the ✕
+        // (CloseButton). One optical centre, as a title bar's (STYLE.md): the word and what trails it
+        // centred on one line, the leader on the word's baseline.
+        PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.CenterVertically, spacing = Space.gap) {
+            PixelHStack(Modifier.weight(1f), alignment = Alignment.Bottom, spacing = Space.gap) {
+                PixelText("REWIND", face = PixelFace.Display, color = theme.amber, softWrap = false)
+                DottedLeader(Modifier.weight(1f).pad(Edges.Bottom, Space.line))
+            }
             trailing()
         }
         if (moments.isEmpty()) {
-            // Nothing kept yet: the iPhone's own line, not an empty strip ending at NOW.
+            // Nothing kept yet: the iPhone's own line, not an empty strip ending at NOW; the very
+            // beginning, where there is one, still above it.
+            if (beginning != null) Timeline(moments, null, now, showsNow, tight, gap, busy, beginning) { picked = it }
             PixelText(RewindWords.NOTHING_YET, face = PixelFace.Small, color = theme.muted)
+            if (refused != null) PixelText(refused, face = PixelFace.Small, color = theme.red)
             if (saveMoment != null) PixelButton(RewindWords.SAVE_MOMENT, icon = "star", style = PixelButtonStyle.Primary, caps = true,
                 label = RewindWords.SAVE_MOMENT_SPOKEN, action = saveMoment)
         } else if (tight) {
             PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Top, spacing = gap) {
                 PixelVStack(Modifier.pixels(width = Wide.rewindPicturePhone), alignment = Alignment.Start, spacing = Space.header) {
                     Picture(chosen, true)
-                    Timeline(moments, chosen, now, showsNow, true, gap, busy) { picked = it }
+                    Timeline(moments, chosen, now, showsNow, true, gap, busy, beginning) { picked = it }
                 }
                 Card(chosen, true, busy, refused, Modifier.weight(1f), rewind)
             }
         } else {
             PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = gap) {
                 Picture(chosen, false)
-                Timeline(moments, chosen, now, showsNow, false, gap, busy) { picked = it }
+                Timeline(moments, chosen, now, showsNow, false, gap, busy, beginning) { picked = it }
                 Card(chosen, false, busy, refused, Modifier.fillMaxWidth(), rewind)
             }
         }
@@ -153,21 +183,35 @@ private fun Picture(chosen: SaveSlot?, tight: Boolean) {
     SceneImage(image, Modifier.pixelShadow(depth = 2f), banner = if (tight) Wide.rewindScenePhone else Wide.rewindScene)
 }
 
-/** The moments and NOW, scrolling sideways; opened at its right end. Older ones run off the
- *  column's own edge (the strip starts a margin left of it, for the outlines round a thumb). */
+/** The very beginning (oldest of all, so first), the moments and NOW, scrolling sideways; opened at
+ *  its right end, the newest and NOW in view, the beginning a scroll to the left. Older ones run off
+ *  the column's own edge (the strip starts a margin left of it, for the outlines round a thumb).
+ *  Where the strip runs on past an edge, that edge fades over a tile's width: a tile cut by the edge
+ *  shows no scraps of its words (a fade, not a snap). */
 @Composable
 private fun Timeline(moments: List<SaveSlot>, chosen: SaveSlot?, now: Bitmap?, showsNow: Boolean, tight: Boolean, gap: Float,
-                     busy: Boolean, pick: (Int) -> Unit) {
+                     busy: Boolean, beginning: (() -> Unit)?, pick: (Int) -> Unit) {
     val px = LocalPx.current
     val strip = rememberScrollState()
     LaunchedEffect(moments.size, strip.maxValue) { strip.scrollTo(strip.maxValue) }
+    val fade = px * (entryWidth(tight) + gap)
     Box(Modifier.fillMaxWidth().layout { m, c ->
         // `.padding(.leading, -row)`: as wide again by a margin, placed a margin to the left.
         val extra = (Space.row * px).toInt()
         val p = m.measure(c.copy(maxWidth = c.maxWidth + extra, minWidth = c.minWidth + extra))
         layout(c.maxWidth, p.height) { p.place(-extra, 0) }
+    }.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        // A timeline edge's fade, clear at the edge over half a tile, then in over the rest.
+        val w = size.width
+        if (strip.value > 0) drawRect(Brush.horizontalGradient(0f to Color.Transparent, 0.5f to Color.Transparent, 1f to Color.Black, startX = 0f, endX = fade),
+            size = Size(fade, size.height), blendMode = BlendMode.DstIn)
+        if (strip.value < strip.maxValue) drawRect(Brush.horizontalGradient(0f to Color.Black, 0.5f to Color.Transparent, 1f to Color.Transparent, startX = w - fade, endX = w),
+            topLeft = Offset(w - fade, 0f), size = Size(fade, size.height), blendMode = BlendMode.DstIn)
     }, contentAlignment = Alignment.TopEnd) {   // `.defaultScrollAnchor(.trailing)` also lays a strip shorter than its column at the trailing end
         PixelHStack(Modifier.horizontalScroll(strip).pad(Space.row), alignment = Alignment.Top, spacing = gap) {
+            if (beginning != null) Box(Modifier.clickable(enabled = !busy) { Sfx.play(Sfx.Tap); beginning() }
+                .clearAndSetSemantics { role = Role.Button; contentDescription = RewindWords.BEGINNING_SPOKEN }) { VeryBeginning(tight) }
             for (s in moments) {
                 val on = s.slot == chosen?.slot
                 Box(Modifier.pad(Edges.Horizontal, if (s.isSeam) Space.row else 0f)
@@ -183,24 +227,38 @@ private fun Timeline(moments: List<SaveSlot>, chosen: SaveSlot?, now: Bitmap?, s
     }
 }
 
-/** A moment's column: its thumb's width; on a phone's sheet the seam and NOW keep the big thumb's,
- *  so their words take two lines at most. */
-private fun labelWidth(tight: Boolean, seam: Boolean): Float = if (tight && !seam) SaveThumbSize.W else SaveThumbSize.LARGE_W
+/** Every entry's column, the rule for the whole timeline: exactly its tile's width (the gap between
+ *  them is the strip's), its words wrapping inside it, never into the next. Only the seam stands
+ *  further apart (a break either side). */
+private fun entryWidth(tight: Boolean): Float = if (tight) SaveThumbSize.W else SaveThumbSize.LARGE_W
 
+/** Every tile: its time, then its kind's short word (SaveFiles.tileLabel: the tile rule), the seam's
+ *  in the place's cyan. */
 @Composable
 private fun Moment(s: SaveSlot, on: Boolean, tight: Boolean) {
     val theme = LocalTheme.current
     val library = LocalLibrary.current
-    PixelVStack(Modifier.pixels(width = labelWidth(tight, s.isSeam)), alignment = Alignment.Start, spacing = Space.tight) {
+    PixelVStack(Modifier.pixels(width = entryWidth(tight)), alignment = Alignment.Start, spacing = Space.tight) {
         Box(Modifier.pixelShadow(depth = 2f).chosenOutline(theme.amber, on = on)) {
             SaveThumb(library.picture(s), icon = SaveFiles.icon(s.kind), accent = on, large = !tight)
         }
         PixelVStack(alignment = Alignment.Start, spacing = 0f) {
-            PixelText(Format.date(s.date), face = PixelFace.Small, color = if (on) theme.amber else theme.cream)
-            // The seam says what it is, in the place's cyan; on a phone's sheet the others leave
-            // their kind to the card (no room for the line).
-            if (s.isSeam) PixelText(SaveFiles.SEAM_NAME, face = PixelFace.Small, color = theme.cyan)
-            else if (!tight) PixelText(SaveFiles.label(s.kind), face = PixelFace.Small, color = theme.muted)
+            PixelText(Format.date(s.date), face = PixelFace.Small, color = if (on) theme.amber else theme.cream, maxLines = 1)
+            PixelText(SaveFiles.tileLabel(s), face = PixelFace.Small, color = if (s.isSeam) theme.cyan else theme.muted)
+        }
+    }
+}
+
+/** The very beginning: no save, so no picture; its icon in the thumb. On a phone's sheet its kind's
+ *  line goes, as the moments' do (its name already takes the column's two lines). */
+@Composable
+private fun VeryBeginning(tight: Boolean) {
+    val theme = LocalTheme.current
+    PixelVStack(Modifier.pixels(width = entryWidth(tight)), alignment = Alignment.Start, spacing = Space.tight) {
+        Box(Modifier.pixelShadow(depth = 2f)) { SaveThumb(null, icon = RewindWords.BEGINNING_ICON, accent = true, large = !tight) }
+        PixelVStack(alignment = Alignment.Start, spacing = 0f) {
+            PixelText(RewindWords.BEGINNING, face = PixelFace.Small, color = theme.cream)
+            if (!tight) PixelText(RewindWords.BEGINNING_KIND, face = PixelFace.Small, color = theme.muted)
         }
     }
 }
@@ -209,7 +267,7 @@ private fun Moment(s: SaveSlot, on: Boolean, tight: Boolean) {
 @Composable
 private fun NowMoment(image: Bitmap?, tight: Boolean) {
     val theme = LocalTheme.current
-    PixelVStack(Modifier.pixels(width = labelWidth(tight, true)).semantics(mergeDescendants = true) {}, alignment = Alignment.Start,
+    PixelVStack(Modifier.pixels(width = entryWidth(tight)).semantics(mergeDescendants = true) {}, alignment = Alignment.Start,
         spacing = Space.tight) {
         Box(Modifier.chosenOutline(theme.cyan, dash = DASH)) {
             SaveThumb(image, icon = "play", large = !tight)
@@ -240,18 +298,23 @@ private fun Card(chosen: SaveSlot?, tight: Boolean, busy: Boolean, refused: Stri
 /** A game's moments as a page of its own, opened from "Rewind · N moments" on its page (the
  *  iPhone's take-back, 9 Dec 2026); gold, the shelf's colours. The game's name in the heading goes
  *  back to its page. Rewinding starts the game from that moment, where you are kept first as the
- *  seam (Library.keepPlace). NOW is the save Continue loads, so the timeline holds the others. */
+ *  seam (Library.keepPlace). NOW is the save Continue loads, so the timeline holds the others; the
+ *  very beginning first, wherever there is such a save to come back from (Start again's confirm, as
+ *  the page's Start a new game). */
 @Composable
 fun RewindPage(game: Game, onClose: () -> Unit, play: (Game, Int?) -> Unit = LocalPlay.current) {
     val theme = LocalTheme.current
     val library = LocalLibrary.current
     var refused by remember { mutableStateOf<String?>(null) }
+    /** The very beginning chosen: Start again's confirm is up. */
+    var startingAgain by remember { mutableStateOf(false) }
     val here = library.continueSave(game)
     val moments = library.moments(game).filter { it.slot != here?.slot }.reversed()
+    Box(Modifier.fillMaxSize()) {
     PixelVStack(Modifier.fillMaxSize().background(theme.ink).verticalScroll(rememberScrollState()).pad(Space.screen),
         alignment = Alignment.Start, spacing = Space.screen) {
         RewindBoard(moments, now = here?.let { library.picture(it) }, showsNow = here != null,
-            refused = refused,
+            refused = refused, beginning = if (here == null) null else ({ startingAgain = true }),
             trailing = {
                 PixelHStack(Modifier.weight(1f, fill = false).clickable { Sfx.play(Sfx.Back); onClose() }
                     .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = "Back to ${game.title}" },
@@ -272,5 +335,7 @@ fun RewindPage(game: Game, onClose: () -> Unit, play: (Game, Int?) -> Unit = Loc
         // Saves from another copy of the game may not load (Edition).
         if (Edition.mismatch(game)) PixelText("These saves were made with a different copy of the game, so some may not load.",
             face = PixelFace.Small, color = theme.red)
+    }
+    if (startingAgain) StartAgainDialog(game, close = { startingAgain = false }, play = play)
     }
 }

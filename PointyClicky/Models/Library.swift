@@ -56,7 +56,8 @@ final class Library {
 
     /// The folders are the truth: every top-level folder with a Game/ inside
     /// is in the library, and nothing else is. A folder with the wrong name
-    /// is renamed to the game's own. Returns the games newly found.
+    /// is renamed to the game's own; one filed as a game the catalogue doesn't
+    /// know stays as it is. Returns the games newly found.
     @discardableResult
     func rescan() -> [Game] {
         // Without a catalogue nothing can be recognised; don't mistake that for games gone.
@@ -70,6 +71,10 @@ final class Library {
         let filed = Dictionary(owned.values.map { ($0.folder, $0.gameID) }, uniquingKeysWith: { a, _ in a })
         for root in Paths.gameRoots {
             let name = root.lastPathComponent, files = root.appendingPathComponent(Paths.gameFolder)
+            // Filed as a game this catalogue doesn't know (one not in this feed yet, or no longer):
+            // left exactly as it is, folder, record and saves, never guessed again by its file names
+            // (1.6.9's proof: Toonstruck's ONETIME.PAK filed it as Kyrandia 3 and renamed its folder).
+            if let id = filed[name], Catalog.game(id) == nil { present.insert(id); continue }
             let known = filed[name].flatMap(Catalog.game)
             // A folder games with the same short title were all filed in, up to 1.4.7 (the
             // three Kyrandias, the two Indiana Joneses: each install replaced the last one's
@@ -620,7 +625,7 @@ final class Library {
         return .kept(slot: slot)
     }
 
-    /// "Start a new game" (the game page, confirmed): nothing of the old run
+    /// "Start a new game" (the game page or Rewind's very beginning, confirmed): nothing of the old run
     /// is lost. The place you were, the save Continue would load, is copied
     /// into a kept moment, so it stays on the page and in Rewind however many
     /// autosaves and quicksaves the new game makes. Those take over the

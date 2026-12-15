@@ -9,6 +9,7 @@
 #include "common/system.h"
 #include "common/events.h"
 #include "common/keyboard.h"
+#include "graphics/cursorman.h"   // fight mode hides the pointer (setCursorHidden; the header copy in ScummVMKit/include)
 
 #include <jni.h>
 #include <android/log.h>
@@ -319,6 +320,23 @@ FN(pause)(JNIEnv *, jclass, jboolean paused) { g_host->pause(paused); }
 FN(setSubtitles)(JNIEnv *, jclass, jboolean on) {
     bool o = on;
     g_host->runOnEngine([o](bool alive) { if (alive) pt::engine::setSubtitles(o); });
+}
+/// The mixer in the running game, ScummVM's 0-256 (pt::engine::setVolumes; iOS: PTScummVM setVolumesMusic:speech:effects:).
+/// What the engine and its mixer then hold goes to the log.
+FN(setVolumes)(JNIEnv *, jclass, jint music, jint speech, jint effects) {
+    int m = music, s = speech, f = effects;
+    g_host->runOnEngine([m, s, f](bool alive) { if (alive) g_platform.log("sound: " + pt::engine::setVolumes(m, s, f)); });
+}
+/// The game's pointer hidden (fight mode: every touch is the keypad's; Fight) or shown again (iOS:
+/// PTScummVM setCursorHidden:). Hidden and locked so (the game's own cursor changes can't show it
+/// mid-fight); unlocked and shown after.
+FN(setCursorHidden)(JNIEnv *, jclass, jboolean hidden) {
+    bool h = hidden;
+    g_host->runOnEngine([h](bool alive) {
+        if (!alive || !pt::engine::inPlay()) return;
+        if (h) { CursorMan.showMouse(false); CursorMan.lock(true); }
+        else { CursorMan.lock(false); CursorMan.showMouse(true); }
+    });
 }
 FN(quit)(JNIEnv *, jclass) { g_host->quit(); }
 

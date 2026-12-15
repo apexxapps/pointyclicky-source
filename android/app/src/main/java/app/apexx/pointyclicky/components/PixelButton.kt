@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -46,6 +47,7 @@ enum class PixelButtonStyle {
     Download,   // green: getting a game from us
     Secondary,  // raised panel
     Ghost,      // text only, no chrome
+    Link,       // a ghost on its column's left edge, the words where the text above starts (its touch the same as a ghost's)
     Danger,     // red: the deed, only inside a ConfirmDialog
     Destructive, // muted red: the door to something that can't be undone (Reset progress, Remove game, Start over)
 }
@@ -64,11 +66,11 @@ fun PixelButton(
     val theme = LocalTheme.current
     val fill = when (style) {
         PixelButtonStyle.Primary -> theme.amber; PixelButtonStyle.Download -> theme.green; PixelButtonStyle.Secondary -> theme.raised
-        PixelButtonStyle.Ghost -> null; PixelButtonStyle.Danger -> theme.red; PixelButtonStyle.Destructive -> Palette.redMuted
+        PixelButtonStyle.Ghost, PixelButtonStyle.Link -> null; PixelButtonStyle.Danger -> theme.red; PixelButtonStyle.Destructive -> Palette.redMuted
     }
     val ink = when (style) {
         PixelButtonStyle.Primary, PixelButtonStyle.Download -> theme.ink; PixelButtonStyle.Secondary -> theme.cream
-        PixelButtonStyle.Ghost -> theme.muted; PixelButtonStyle.Danger -> theme.cream; PixelButtonStyle.Destructive -> Palette.redLight
+        PixelButtonStyle.Ghost, PixelButtonStyle.Link -> theme.muted; PixelButtonStyle.Danger -> theme.cream; PixelButtonStyle.Destructive -> Palette.redLight
     }
     val light = when (style) {
         PixelButtonStyle.Primary -> theme.amber.lifted(0.5f)   // follows a game's own accent
@@ -79,7 +81,7 @@ fun PixelButton(
         PixelButtonStyle.Primary -> theme.amberDark; PixelButtonStyle.Download -> Palette.greenDark; PixelButtonStyle.Danger -> Palette.redDark
         else -> theme.edgeDark
     }
-    val padH = if (title.isEmpty()) ButtonPad.ICON else if (big) ButtonPad.BIG_H else ButtonPad.H
+    val padH = if (style == PixelButtonStyle.Link) 0f else if (title.isEmpty()) ButtonPad.ICON else if (big) ButtonPad.BIG_H else ButtonPad.H
     val padV = if (big) ButtonPad.BIG_V else ButtonPad.V
     PixelKey(
         modifier = modifier.semantics { label?.let { contentDescription = it } },   // its words are its name (iOS), else its label
@@ -127,12 +129,33 @@ fun PixelKey(
             .drawBehind { if (shadow != null) pixelFill(NotchedRect.path(Size(size.width, size.height - px), px, Offset(0f, px)), shadow) }
             .padding(bottom = ui(1f)),   // room for the shadow
     ) {
-        Box(
-            Modifier.then(if (fullWidth) Modifier.fillMaxWidth() else Modifier).offset(y = if (pressed) ui(1f) else ui(0f))
-                .then(if (fill != null) Modifier.pixelPanel(fill, light, dark, pressed) else Modifier),
-            contentAlignment = Alignment.Center,
-        ) { content() }
+        KeyTop(pressed, fill, light, dark, if (fullWidth) Modifier.fillMaxWidth() else Modifier, content)
     }
+}
+
+/** The key's top: the panel, a pixel down while pressed. */
+@Composable
+private fun KeyTop(pressed: Boolean, fill: Color?, light: Color?, dark: Color?, modifier: Modifier, content: @Composable () -> Unit) {
+    Box(
+        modifier.offset(y = if (pressed) ui(1f) else ui(0f))
+            .then(if (fill != null) Modifier.pixelPanel(fill, light, dark, pressed) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+/** A key's face as PixelKey draws it, for a key whose press is tracked by its owner (iOS's
+ *  PixelKeyFace: PlayKey, the key and its name one button, only the key going down; FightPad's
+ *  keys). The panel, its shadow a pixel under it. `fills`: the key as big as it's given (FightPad's
+ *  cells), not its content's size. */
+@Composable
+fun PixelKeyFace(pressed: Boolean, modifier: Modifier = Modifier, fill: Color? = null, light: Color? = null, dark: Color? = null,
+                 shadow: Color? = null, fills: Boolean = false, content: @Composable () -> Unit) {
+    val px = LocalPx.current
+    Box(
+        modifier
+            .drawBehind { if (shadow != null) pixelFill(NotchedRect.path(Size(size.width, size.height - px), px, Offset(0f, px)), shadow) }
+            .padding(bottom = ui(1f)),   // room for the shadow
+    ) { KeyTop(pressed, fill, light, dark, if (fills) Modifier.fillMaxSize() else Modifier, content) }
 }
 
 /** The one feel of a press, worn by every key: a firm tick as it goes down, a soft one as it comes

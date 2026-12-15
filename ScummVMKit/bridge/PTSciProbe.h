@@ -35,9 +35,11 @@ bool available();
 ///                   Gabriel Knight's flag 116 is "g134&2048")
 ///   l<k>.<n>        script k's local n, likewise (and l<k>.<n>&<mask>); not
 ///                   given while the script isn't loaded
-/// Two keys say where the game keeps what every Sierra system script keeps in
+/// Three keys say where the game keeps what every Sierra system script keeps in
 /// the same place, for a game that doesn't: "inventory" (default "g9", the
-/// inventory's list) and "ego" (default "g0", the hero).
+/// inventory's list), "ego" (default "g0", the hero) and "owner" (a global whose
+/// value owns the hero's items, where the owner is a number and not the hero's
+/// object: King's Quest VII's "g104").
 typedef PTStarkProbe::Wanted Wanted;
 
 /// The state, in PTScummProbe's shape: the room (global 13, the room adapter's

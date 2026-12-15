@@ -166,6 +166,16 @@ struct InnoSetup {
         (Array("nS5W7dT".utf8) + [0x83, 0xaa, 0x1b, 0x0f, 0x6a], Version.v(5, 1, 5)),
     ]
 
+    /// Whether a file's bytes rule out an Inno Setup installer: a program a game
+    /// runs (King's Quest VII's SIERRA.EXE, its INSTALL.EXE), never a setup to open.
+    /// A file that can't be read isn't ruled out: the import's own reading decides.
+    static func ruledOut(_ url: URL) -> Bool {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        guard let size = try? h.seekToEnd() else { return false }
+        return (try? loaderTable(h, size: size)) == nil
+    }
+
     private static func loaderTable(_ h: FileHandle, size: UInt64) throws -> Table? {
         // Before 5.1.5: "Inno" at 0x30, then the table's offset and its complement.
         try h.seek(toOffset: 0x30)

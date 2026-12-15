@@ -1,3 +1,4 @@
+// Android: design/PlayRules.kt (the phone's share: the Actions column; android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
 // MARK: - Play on a big screen on its side: the rules (G1–G10)
@@ -75,10 +76,10 @@ enum PlayRules {
          CGRect(x: picture.maxX, y: picture.minY, width: picture.minX, height: picture.height))
     }
 
-    // G7 Steps: three middle steps (PixelSteps.middle). A name sits beside its steps only if every
-    // middle step still reaches STEP_MIN there; otherwise above them, the steps across the panel. A
-    // two-way switch (Subtitles: Off | On) always sits beside its name. What's in the panel stacks from
-    // the top at the app's spacing (Space), never spread to fill it (G5).
+    // G7 Steps: three middle steps (PixelSteps.middle). Names sit beside their controls only if every
+    // middle step still reaches STEP_MIN there; otherwise every name in the column sits over its
+    // control (SettingColumn, the column rule, decides for all its rows). What's in the panel stacks
+    // from the top at the app's spacing (Space), never spread to fill it (G5).
     static func namesBeside(panelWidth: CGFloat) -> Bool {
         let left = panelWidth - 2 * pad - Space.settingLabel - Space.gap - stepEnds - CGFloat(PixelSteps.top) * Space.gap
         return left / CGFloat(PixelSteps.middle) >= stepLeast

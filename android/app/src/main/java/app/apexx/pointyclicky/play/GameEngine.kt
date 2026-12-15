@@ -58,8 +58,13 @@ interface GameEngine {
     val canSkip: Boolean
     fun skip()
     fun pause(paused: Boolean)
-    /** Subtitles on or off from the game's next line (Subtitles, Setup and the pause menu). */
+    /** The game's pointer hidden (fight mode, Fight) or shown again. */
+    fun setCursorHidden(hidden: Boolean)
+    /** Subtitles on or off from the game's next line (Subtitles, Setup and the in-game Settings). */
     fun setSubtitles(on: Boolean)
+    /** The player's mixer (SoundSetting) to the running game at once, and Subtitles with it (on
+     *  while Speech is at Off: SubtitlesSetting.shown). */
+    fun applySound()
 
     /** The current frame (palette applied), for the ambient backdrop and save thumbnails. */
     suspend fun screenshot(): Bitmap?

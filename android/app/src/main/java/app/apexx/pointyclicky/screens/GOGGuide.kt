@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.app.PlatformWords
 import app.apexx.pointyclicky.components.DownloadWatch
+import app.apexx.pointyclicky.components.OverlayKind
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelBadge
 import app.apexx.pointyclicky.components.PixelButton
@@ -116,25 +117,23 @@ fun GOGGuide(game: Game, store: String, url: String, price: String?, playNow: ()
     LaunchedEffect(Unit) { snapshotFlow { library.isOnDevice(game) }.collect { if (it && viaGOG) ready = true } }
     LaunchedEffect(Unit) { if (DevArgs.has("-gog-ready")) ready = true }   // dev: screenshot the last stage
 
-    Overlay(dismiss = close) {
-        PixelDialog("From $store to here", footer = {
+    Overlay {
+        // The dialog's buttons, fixed below what it says: none once the game is ready (its Play now is
+        // in the strip); the ✕ in the bar closes it at every stage.
+        PixelDialog("From $store to here", kind = OverlayKind.Sheet, close = close, footer = if (ready && !askToConnect) null else ({
             PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
                 if (askToConnect) {
                     PixelButton("Sign in to GOG", icon = "external", style = PixelButtonStyle.Primary, fullWidth = true, big = true) { signingIn = true }
                     PixelButton("No thanks, I'll download it myself each time", style = PixelButtonStyle.Ghost, fullWidth = true) { Prefs.set(BY_HAND_KEY, true); byHand = true }
-                    PixelButton("Never mind", style = PixelButtonStyle.Ghost, fullWidth = true, action = close)
                 } else {
-                    if (!ready) {
-                        PixelButton("Buy ${game.shortTitle} on $store", icon = "external", detail = price,
-                            style = if (grabbing || Installs.stage[game.id] != null) PixelButtonStyle.Secondary else PixelButtonStyle.Primary,
-                            fullWidth = true) { AppLinks.open(context, url) }
-                        // An affiliate link says so, right beside it (UK ad rules; the feed turns it on).
-                        Catalog.disclosure(store)?.let { PixelText(it, face = PixelFace.Small, color = theme.muted) }
-                    }
-                    PixelButton(if (ready) "Later" else "Never mind", style = PixelButtonStyle.Ghost, fullWidth = true, action = close)
+                    PixelButton("Buy ${game.shortTitle} on $store", icon = "external", detail = price,
+                        style = if (grabbing || Installs.stage[game.id] != null) PixelButtonStyle.Secondary else PixelButtonStyle.Primary,
+                        fullWidth = true) { AppLinks.open(context, url) }
+                    // An affiliate link says so, right beside it (UK ad rules; the feed turns it on).
+                    Catalog.disclosure(store)?.let { PixelText(it, face = PixelFace.Small, color = theme.muted) }
                 }
             }
-        }) {
+        })) {
             PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
                 if (askToConnect) {
                     PixelText("You'll need to sign in to GOG to buy it. Sign in here once and every game you buy installs itself: no downloading, no files.", color = theme.cream)

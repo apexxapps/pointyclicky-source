@@ -1,4 +1,4 @@
-// Android: waits for /twin (docs/revamp/held.md, 13 Dec 2026).
+// Android: components/FightPad.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
 /// Fist fights (13 Dec 2026; wireframe 40). Last Crusade and Fate of Atlantis fight on the

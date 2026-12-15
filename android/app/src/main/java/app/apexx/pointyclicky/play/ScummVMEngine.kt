@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.apexx.pointyclicky.app.DevArgs
+import app.apexx.pointyclicky.models.SoundSetting
 import app.apexx.pointyclicky.models.SubtitlesSetting
 import app.apexx.pointyclicky.engine.Button
 import app.apexx.pointyclicky.engine.EngineState
@@ -92,8 +93,10 @@ class ScummVMEngine(
             if (DevArgs.has("-grimmousedebug")) s["grim_mouse_debug"] = "true"
             vm.extraSettings = s
         }
-        // Setup's Subtitles off: speech alone, where the game has it (SubtitlesSetting).
-        if (!SubtitlesSetting.on) vm.extraSettings = (vm.extraSettings ?: emptyMap()) + ("subtitles" to "false")
+        // Subtitles off: speech alone, where the game has it (SubtitlesSetting; on while Speech is at Off).
+        if (!SubtitlesSetting.shown) vm.extraSettings = (vm.extraSettings ?: emptyMap()) + ("subtitles" to "false")
+        // The player's mixer, from the first sound (SoundSetting).
+        vm.extraSettings = (vm.extraSettings ?: emptyMap()) + SoundSetting.ini
         // Silent dev launches (DevArgs.muted; never in a release, whose DevArgs are empty): ScummVM's own
         // master mute, from the first sound, and its mixer muted the moment the engine is up (an engine
         // may never read `mute`; PTScummVM.muteWhenUp).
@@ -157,7 +160,7 @@ class ScummVMEngine(
                 "key" -> arg.toIntOrNull()?.let { c -> vm.key(c, typed(c), true); delay(80); vm.key(c, typed(c), false) }
                 "save" -> Log.i("mouse-steps", "save $arg ${if (vm.saveToSlot(arg.toIntOrNull() ?: 20, "mouse-steps")) "ok" else "refused"}")
                 "load" -> Log.i("mouse-steps", "load $arg ${if (vm.loadSlot(arg.toIntOrNull() ?: 20, true)) "ok" else "refused"}")
-                // subs:1 / subs:0, as the pause menu's Subtitles tickbox does
+                // subs:1 / subs:0, as the Settings' Subtitles tickbox does
                 "subs" -> { SubtitlesSetting.on = arg == "1"; setSubtitles(arg == "1"); Log.i("mouse-steps", "subtitles $arg") }
                 else -> Log.i("mouse-steps", "unknown step $step")
             }
@@ -195,8 +198,16 @@ class ScummVMEngine(
     override val canSkip: Boolean get() = game.skipAllowed
     override fun skip() { if (canSkip) vm.keyEscape() }
     override fun pause(paused: Boolean) { if (ownsSession) vm.pause(paused) }
+    /** The game's pointer hidden (fight mode) or shown again. */
+    override fun setCursorHidden(hidden: Boolean) = vm.setCursorHidden(hidden)
 
     override fun setSubtitles(on: Boolean) { if (ownsSession) vm.setSubtitles(on) }
+
+    override fun applySound() {
+        if (!ownsSession) return
+        vm.setVolumes(SoundSetting.volume(SoundSetting.Channel.Music), SoundSetting.volume(SoundSetting.Channel.Speech), SoundSetting.volume(SoundSetting.Channel.Effects))
+        vm.setSubtitles(SubtitlesSetting.shown)
+    }
 
     /** The current frame (palette applied), e.g. for a save thumbnail. Nothing once retired: the
      *  session may be another game's by now (as `listSaves`). */

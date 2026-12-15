@@ -1,6 +1,6 @@
 // PTGobProbe.h — the hint reader for Coktel Vision's goblin games (ScummVM's
-// gob engine; Gobliiins proved 1 Dec 2026, Gobliins 2 and Goblins 3 12 Dec 2026).
-// Android: shared C++ (already in the JNI shell's CMakeLists.txt); Twin signs Gobliins 2 and Goblins 3 off (docs/revamp/held.md).
+// gob engine; Gobliiins proved 1 Dec 2026, Gobliins 2 and Goblins 3 12 Dec 2026, Woodruff 14 Dec 2026).
+// Android: shared C++ (already in the JNI shell's CMakeLists.txt); Twin signs Gobliins 2, Goblins 3 and Woodruff off (docs/revamp/held.md).
 //
 // Read from the bridge without touching the engine's sources: its headers
 // (ScummVMKit/include/gob, copied from the patched tree the library is built
@@ -12,11 +12,13 @@
 // walkthrough's probe table names (walkthroughs/engine/gob2.py): the screen,
 // the world's items carried, the variables; and for Goblins 3
 // walkthroughs/games/gob3/probe.md: the screen, the screen's items carried,
-// the variables. Engine thread only. No ScummVM types here.
+// the variables; and for Woodruff walkthroughs/games/woodruff/probe.md: the
+// screen, the items carried, the variables. Engine thread only. No ScummVM
+// types here.
 //
-// Gobliiins (kGameTypeGob1), Gobliins 2 (kGameTypeGob2) and Goblins 3
-// (kGameTypeGob3), a branch each in the .cpp (ScummVMKit/README.md says what
-// differs).
+// Gobliiins (kGameTypeGob1), Gobliins 2 (kGameTypeGob2), Goblins 3
+// (kGameTypeGob3) and Woodruff (kGameTypeWoodruff), a branch each in the .cpp
+// (ScummVMKit/README.md says what differs).
 
 #ifndef PT_GOB_PROBE_H
 #define PT_GOB_PROBE_H
@@ -26,7 +28,7 @@
 
 namespace PTGobProbe {
 
-/// Gobliiins, Gobliins 2 or Goblins 3 is running and, once its first script is up, the
+/// Gobliiins, Gobliins 2, Goblins 3 or Woodruff is running and, once its first script is up, the
 /// engine reads as this build expects.
 bool available();
 
@@ -62,6 +64,14 @@ bool available();
 /// "Golf club"); the player has the turn while a screen's script waits at its
 /// hotspots, the screen isn't being left (b3670) and neither goblin acts
 /// (v240, v4072); the ending counts as the player's.
+///
+/// Woodruff: the room is the screen (EMAP20nn.TOT, as pt_room_gob hashes it;
+/// while MENU.TOT runs, the screen it names in var8_356); what's carried is
+/// every item whose byte (var8_20336 + 40 * k + 39) is 1 or that Woodruff
+/// holds (v244), numbered 100 + k and named by its record ("MAGNETIC CARD"
+/// said "Magnetic card"); the player has the turn while a screen's script
+/// waits at its hotspots, the screen isn't being left (b3466) and Woodruff
+/// doesn't act (v240); the ending (EMAP2035) counts as the player's.
 bool capture(PTScummProbe::State &out);
 
 /// Every script variable as `v<n>`: element n of `vars` is the 32-bit variable

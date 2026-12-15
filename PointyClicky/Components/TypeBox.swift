@@ -19,7 +19,10 @@ import SwiftUI
 ///     Q W E R T Y U I O P
 ///      A S D F G H J K L          half a key in
 ///     < Z X C V B N M > ⌫         the cursor's arrows, backspace
-///     Close ' - [ Space ] . Clear
+///     ' . - [   Space   ] [ Clear ]   Space four keys, Clear three (14 Dec 2026)
+///
+/// It closes as every box does (STYLE.md, "One close"): the ✕ in its title bar, or a tap on the dim
+/// while its field is empty (with words not yet sent, a stray tap never loses them).
 ///
 /// No shift, no accents: capitals only, as the pixel face has them. The
 /// symbols are the few a game asks for: the apostrophe, the full stop, and the
@@ -33,6 +36,8 @@ struct TypeBox: View {
     var busy = false
     /// A centred card (framed play, PlayRules G9), not a box at the foot.
     var centred = false
+    /// Its ✕: the box goes, nothing sent (off while `busy`, as Rewind's is).
+    var close: (() -> Void)? = nil
     let press: (TypeKey) -> Void
 
     /// A key's width, in pixels: ten across are as wide as the in-play dialogs (the card's, PlayRules.typeKey).
@@ -67,12 +72,13 @@ struct TypeBox: View {
                 : min(max((free / CGFloat(TypeKeys.rowCount + 1)).rounded(.down), Self.row.lowerBound), Self.row.upperBound)
             let key = key(in: geo.size.width)
             let keys = TypeKeys(field: field, busy: busy, key: key, row: row, press: press)
-            PixelDialog(title: title, width: width(key: key)) {
+            PixelDialog(title: title, width: width(key: key), close: close, outsideCloses: field.text.isEmpty) {
                 VStack(spacing: px * Space.row) {
                     keys.fieldRow
                     keys.keyRows
                 }
             }
+            .disabled(busy)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: centred ? .center : .bottom)
         }
     }
@@ -96,7 +102,7 @@ struct TypeKeys {
         (0, chars("QWERTYUIOP")),
         (0.5, chars("ASDFGHJKL")),
         (0, [(.left, 1)] + chars("ZXCVBNM") + [(.right, 1), (.backspace, 1)]),
-        (0, [(.close, 2), (.char("'"), 1), (.char("-"), 1), (.char(" "), 3), (.char("."), 1), (.clear, 2)]),
+        (0, [(.char("'"), 1), (.char("."), 1), (.char("-"), 1), (.char(" "), 4), (.clear, 3)]),
     ]
     /// How many rows of keys (the field's row is one more).
     static var rowCount: Int { rows.count }
@@ -189,7 +195,6 @@ struct TypeKeys {
             case .left: PixelIcon("key-left", color: ink)
             case .right: PixelIcon("key-right", color: ink)
             case .backspace: PixelIcon("key-back", color: ink)
-            case .close: word("Close", ink)
             case .clear: word("Clear", ink)
             case .send: word("Send", ink)
             }

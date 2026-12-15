@@ -11,7 +11,7 @@ ScummVMKit/
   include/    the ScummVM headers the bridge and its hint readers include, plus config.h from the build
   bridge/     PTScummVM.h / PTScummVM.mm — the whole engine behind one object (Swift sees only the .h)
   data/       engine data ScummVM looks for in the app bundle root: sky.cpt, kyra.dat,
-              tony.dat, drascula.dat, queen.tbl, lure.dat, grim-patch.lab (ScummVM's fixes to Grim's
+              tony.dat, drascula.dat, queen.tbl, lure.dat, toon.dat, grim-patch.lab (ScummVM's fixes to Grim's
               scripts, dists/engine-data; Grim won't start without it); the GLSL shaders of the 3D engines
               (grim_*, stark_* .vertex/.fragment from engines/<engine>/shaders: on iOS
               ScummVM reads them from the bundle root, and without them Grim and The
@@ -48,6 +48,7 @@ The table below is the original ten.
 | `tinsel` | `dw`, `dw2` |
 | `queen` | `queen` |
 | `lure` | `lure` |
+| `toon` | `toon` (Toonstruck; since 13 Dec 2026) |
 | `drascula` | `drascula` |
 | `dreamweb` | `dreamweb` |
 | `parallaction` | `nippon` |
@@ -326,8 +327,9 @@ numbers, 0-175, named by its own C_CODE text, string 54 + the item, through the 
 chapter and the cauldron as `v0`-`v1` (engine/kyra2.py's VAR_FIELDS) and the same 800 flags. The player's turn is
 `_isSaveAllowed`, the ending (flag 493, the Hand beaten) counted as the player's so its last step ticks as the
 outro starts. Its layout check: the scene is `pt_room_kyra`'s, Zanthia's is in the scene list, and every flag
-agrees with `queryGameFlag`. Book Three (`KyraEngine_MR`, Malcolm's Revenge) would be another, with `kyra_mr.h`
-and its walkthrough's probe.md first.
+agrees with `queryGameFlag`. Book Three, Malcolm's Revenge (`KyraEngine_MR`), is a third branch
+(9b203a59): the scene, Malcolm's ten slots and his hand, the 800 flags, chapter, mood, score and costume
+(walkthroughs/games/kyra3/probe.md).
 
 **Gobliiins' hint reader** (`bridge/PTGobProbe.cpp`, 1 Dec 2026), the same way, from `include/gob/` (copies of the
 tree the library is built from: gob.h, game.h, inter.h, goblin.h, map.h, variables.h and what they include, three of
@@ -368,6 +370,12 @@ holds) at k; an item's number is the screen it was first listed in * 100 + k, th
 screens (`kG3Screens`, gob3.py's `item_id` printed from the game's lists: the coin is 101 from the ship to the end);
 its name is the screen's own, var8_29672+40*(k-1). The player's turn: `_ptEvalWait`, byte 3670 (the screen being
 left) 0, and neither goblin acting (v240, v4072 at 0); FINAL.TOT counts as the player's. Its saves are the game's own.
+**Woodruff** (14 Dec 2026) is the fourth branch (`captureWoodruff`), the same headers, no patch, no rebuild; it reads
+what walkthroughs/games/woodruff/probe.md names. The room is the screen as `pt_room_gob` hashes it (EMAP20nn.TOT; 35 the
+ending, 44 the transportozon's map), and while MENU.TOT runs, the screen it names in var8_356. What's carried is every
+item (index k, 0-119) whose byte var8_20336+40*k+39 is 1 (a box's contents too) or that Woodruff holds (v244 at k),
+numbered 100 + k and named by its own record, var8_20336+40*k. The player's turn: `_ptEvalWait`, byte 3466 (the screen
+being left) 0 and v240 (the thing he acts on) 0; EMAP2035 counts as the player's. Its saves are the game's own.
 
 **Lure of the Temptress' hint reader** (`bridge/PTLureProbe.cpp`, 8 Dec 2026), the same way, from `include/lure/`
 (copies of the tree the library is built from: lure.h, game.h, room.h, res.h, hotspots.h, fights.h, strings.h and
@@ -392,6 +400,20 @@ overlay list; and the book's stored values (`probe`: "SUPER:10:w" a word of an o
 "S01#5" an object's state), read while that overlay is loaded. The player's turn is the runthrough's (cruise_run.py's
 `control`) less Raoul's walk. Its layout check: SUPER's export table puts `salle` at the offset read, and every
 loaded overlay is one of the game's. Android compiles the same file (the engine's CMakeLists.txt, 12 Dec 2026).
+
+**Toonstruck's hint reader** (`bridge/PTToonProbe.cpp`, 14 Dec 2026), the same way, from `include/toon/` (copies of the
+tree the library is built from, the `toon_*.patch` fixes in it; `--check-headers` keeps them current) plus
+`include/video/smk_decoder.h`, `video_decoder.h`, `image/codec-options.h`, `common/bitarray.h`, `bitstream.h` and
+`audio/audiostream.h`, which toon's headers need; everything it reads is public (ToonEngine's accessors, `State`,
+`Location`, `HotspotData::getData`). What it reads is walkthroughs/games/toon/probe.md, all of it in `Toon::State`: the
+place as `pt_room_toon` gives it, the credits (place -1 entered from a place: `loadScene(-1)`, the end) as 256, so the
+app's journal, which records rooms 0 and up, sees them (the book carries 256: walkthroughs/engine/toon.py's
+`probe_room`); what Drew carries, the bag's slots and the item in hand (`_mouseState`), by the game's item numbers
+(no names: the inventory shows pictures); the 256 globals as `v<n>` and the 2048 flags as `b<n>`; and the book's
+stored values (`probe`: `"o24000": "rif"`), a hotspot's priority (word 7) by place * 1000 + index, live in the place
+Drew is in, else as its place was left. The player's turn is the game's own save rule with no event script running,
+the credits counted as the player's so the last step ticks. Its layout check: the place is `pt_room_toon`'s and all
+2048 flags agree with `State::getGameFlag`. Android compiles the same file (the engine's CMakeLists.txt).
 
 If you re-run the header dependency check after touching the bridge:
 `clang++ -MM PTScummVM.mm` with the flags from `project.yml` (plus `-I<build-dir>
@@ -714,6 +736,59 @@ If you re-run the header dependency check after touching the bridge:
   longer piles up dispatch actions until the engine stops with "NPC character got
   an excessive number of pending actions" (bugs.scummvm.org #17095, met on loading
   an autosave, which is what Continue loads). Drop it when we move past 2026.4.0.
+- `sci_kq7_pathing.patch` (12 Dec 2026): King's Quest VII leaves Rosella or Valanice a
+  pixel or two outside the room's walkable area in many places (where a room's entrance
+  walk ends: the lava bridge room, 2550, entered from the dragon's lair). AvoidPath drops
+  a contained access polygon that doesn't hold the start point, so with the room's one
+  walkable area gone the next walk was a straight line through rocks, lava and furniture
+  (bugs.scummvm.org #9787, #15136, #17377). For KQ7 only: when no contained access
+  polygon holds the start point and one is within 24 pixels, that one is kept and the
+  start point moved onto it, as is done for barred polygons. A walk left straight
+  (further than 24 pixels) is a warning in the log.
+  docs/excellent/kq7.md.
+- `sci_kq7_videos.patch` (12 Dec 2026): the DOS 2.00b release (GOG's) plays King's Quest
+  VII's opening and both endings as Robots 91, 911 and 912, a box a quarter of the
+  screen, where the Windows release plays the same films as AVIs doubled by its Full
+  Screen setting. With ScummVM's "Upscale videos" option on (its default), those three
+  Robots are drawn at twice their size, 320 x 140 in the middle of the screen.
+- `sci_kq7_randcycle.patch` (12 Dec 2026): a script patch (script 64941). King's Quest
+  VII's RandCycle picks a random cel until it differs from the current one, unless the loop
+  has exactly one cel; on a loop with no cels it asked kRandom(0, -1), always 0, forever. In
+  the finale, as the Extra Life brings Edgar back, the Troll King's talker mouth is drawn
+  from view 2214 loop 3, which has no cels, and the game hung for good (found by the
+  walkthrough's run; no ScummVM ticket). The patch makes the loop run only for more than one
+  cel. docs/excellent/kq7.md.
+- `sci_kq7_system_rooms.patch` (13 Dec 2026): King's Quest VII's system rooms (below 1000:
+  the logo, the title menu, the chapter cards, the death screen, the end film, the credits)
+  leave the player in control, so a quicksave or the app's resume point could be written
+  there, but such a save doesn't restore (a Continue into one made at the title menu, room 30,
+  stopped with "Send to invalid selector 0x2f4 (screen_left)" in KQ7CD::replay; found by the
+  1.6.9 sign-off). `canSaveGameStateCurrently` refuses saves there for KQ7, so the last good
+  save stays the one Continue loads. docs/excellent/kq7.md.
+- The `toon_*.patch` files (13 Dec 2026), Toonstruck (Project Excellence,
+  docs/excellent/toonstruck.md; our own patches, carried for good: ScummVM won't take them):
+  - `toon_vent_hang.patch` (#13250): a click made while a scene animation script
+    walks Drew (`sys_Cmd_Walk_Actor_To_Point` from a scene script's state) is held,
+    with where it was made, and made once that walk ends. Before, it started an event
+    script inside the walk, and the scene script, its walk over, undid what that script
+    set up: Act 2's bathroom vent clicked while Drew walks in from the stairs left the
+    game hung with the mouse hidden (the vent's script unfreezes scene script 9 to dress
+    Drew as a fly; the walk-in, ending, froze it again).
+  - `toon_flux_dance.patch` (#13544, #6867): `sys_Cmd_Play_Flux_Anim` with the talker
+    flag (8) and no line being said takes the channel of the sound effect
+    `sys_Cmd_Play_Sfx_Plus` started just before it (`ToonEngine::playSFX` now returns
+    it), and `Character::update` sends the animation to its end once that sound stops,
+    as a talking animation ends with its line. Flux's dance at the first cupboard looped
+    for good, Flux busy (flags 1|4), which could leave the game unclickable.
+  - `toon_idle_loops.patch` (#12929), written on top of `toon_flux_dance.patch`: an idle
+    animation (flag 40h) plays its loop segment (`_flags6`..`_flags7`) one to three
+    times (`randRange(1, 3)` in `updateIdle`) before running on to its end, instead of
+    skipping it.
+  - `toon_robot_maker.patch` (#16162): the Enigma book on Drew in scene 32 runs event
+    script 107 (the Robot Maker's defeat) only while game flag 133 (set by that defeat)
+    is clear; after it, Drew says the book's usual line.
+  - `toon_subtitle_typo.patch` (#16153): "repsonsible" in the original English text is
+    corrected to "responsible" as a text resource loads (same length, offsets kept).
 
 Every backend change is behind `bool iOS7_hosted` (declared in `ios7_common.h`,
 set to `true` by `PTScummVM`), so the stock standalone ScummVM app is unaffected.

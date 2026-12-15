@@ -1,0 +1,45 @@
+diff --git a/engines/sci/engine/script_patches.cpp b/engines/sci/engine/script_patches.cpp
+index 7d9fe3f0..329bfb0a 100644
+--- a/engines/sci/engine/script_patches.cpp
++++ b/engines/sci/engine/script_patches.cpp
+@@ -7994,6 +7994,32 @@ static const uint16 kq7PragmaFailSpinPatch[] = {
+ 	PATCH_END
+ };
+ 
++// RandCycle:nextCel picks a random cel of its client's loop until it differs
++//  from the current one, unless the loop has exactly one cel. A loop with no
++//  cels at all makes it pick kRandom(0, -1), which is always 0, forever: in
++//  the finale, as Edgar is brought back, the Troll King's talker mouth is drawn
++//  from view 2214 loop 3, which has no cels, and the game hangs. We make the
++//  loop run only when there is more than one cel to choose from.
++//
++// Applies to at least: KQ7 English 2.00b
++// Responsible method: RandCycle:nextCel in script 64941
++static const uint16 kq7RandCycleNoCelsSignature[] = {
++	SIG_MAGICDWORD,
++	0x36,                       // push [ NumCels ]
++	0x35, 0x01,                 // ldi 01
++	0x1c,                       // ne?
++	0x31, 0x22,                 // bnt [ return temp0 ]
++	0x7a,                       // push2
++	0x76,                       // push0
++	SIG_END
++};
++
++static const uint16 kq7RandCycleNoCelsPatch[] = {
++	PATCH_ADDTOOFFSET(+3),
++	0x1e,                       // gt? [ NumCels > 1 ]
++	PATCH_END
++};
++
+ // Room 6100 creates an extra ambrosia, usually floating in upper left of the
+ //  screen, due to an off by one error. The script's local arrays contain four
+ //  ambrosia coordinates but the loop that accesses them iterates five times.
+@@ -8352,6 +8378,7 @@ static const SciScriptPatcherEntry kq7Signatures[] = {
+ 	{  true,  5300, "fix snake oil salesman disposal",             1, kq7SnakeOilSalesmanSignature,             kq7SnakeOilSalesmanPatch },
+ 	{  true,  5301, "fix chicken cartoon",                         1, kq7ChickenCartoonSignature,               kq7ChickenCartoonPatch },
+ 	{  true,  6100, "fix extra ambrosia",                          1, kq7ExtraAmbrosiaSignature,                kq7ExtraAmbrosiaPatch },
++	{  true, 64941, "fix RandCycle on a loop with no cels",        1, kq7RandCycleNoCelsSignature,              kq7RandCycleNoCelsPatch },
+ 	{  true,    31, "enable subtitles (1/3)",                      1, kq7SubtitleFixSignature1,                 kq7SubtitleFixPatch1 },
+ 	{  true, 64928, "enable subtitles (2/3)",                      1, kq7SubtitleFixSignature2,                 kq7SubtitleFixPatch2 },
+ 	{  true, 64928, "enable subtitles (3/3)",                      1, kq7SubtitleFixSignature3,                 kq7SubtitleFixPatch3 },

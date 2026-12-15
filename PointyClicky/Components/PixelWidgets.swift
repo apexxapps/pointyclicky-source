@@ -330,77 +330,164 @@ struct PixelToast: View {
         .padding(.vertical, px * Space.header)
         .pixelPanel(fill: theme.raised)
         .pixelShadow()
+        .uiScanlines()
     }
 }
 
-/// Folder tabs on a rule, like a card index: small caps, the open one a
-/// panel bevelled on top and joined to the page below, the others recessed
-/// behind it. Every set of tabs in the app is this (docs/STYLE.md, "Tabs"):
-/// a pane's, a dialog's, the in-game Settings' (Options | Controls) on every
-/// screen. For splitting one pane or one dialog into two or three views; the
-/// tray is the only other tab row.
+/// Filing-cabinet tabs, the one look for every set of tabs in the app (docs/STYLE.md, "Tabs"; Simon,
+/// 14 Dec 2026, B with a 2 px gap): a `tight` step below the top of what they sit in, every tab the
+/// same height and the widest label's width, each word centred on its tab by cap height; the open tab
+/// is the page it opens onto come up into the row (the page's fill, a light edge on its top and sides,
+/// nothing at its foot: one piece with the page); the others sit back in the surface the row stands
+/// on (that surface a shade darker, no edge). A pane's, a dialog's (as its title, in its bar), the
+/// in-game Settings' (Options | Controls) on every screen; the tray (PixelTabBar) is the only other row of
+/// tabs, and it is not these. Where
+/// the row and the page are the same colour (a screen's, a panel's), a light rule along the row's
+/// foot, broken under the open tab, says where the page begins; in a title bar the bar's foot does.
 struct PixelTabs<T: Hashable>: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     let items: [(T, String)]
     @Binding var selection: T
-    /// The open tab's colour: the page it opens onto (a pane's or a dialog's panel, the
-    /// Adventure Deck's surface).
-    var fill: Color? = nil
     /// The tab that wears the small gold star after its word (GoldStar):
     /// Library's PERFECTION once earned (13 Nov 2026).
     var star: T? = nil
     /// The Adventure Deck's: the words in the display capitals, at the deck's own size.
     var big = false
     @Environment(\.layout) private var layout
+    /// Set by the box the tabs sit in (PixelDialog): the row's surface and the page below.
+    @Environment(\.tabsSurface) private var surface
 
-    /// One tab graphic on every screen (7 Dec 2026: "the tab graphics should be the same
-    /// between iPhone and iPad"). The iPad's open tab says its word in amber; whether the
-    /// iPhone's does too is a take-back to decide on its own (docs/ipad/PLAN.md, step 12).
-    /// The tabs never wrap: where the roomy tabs don't fit the width they're given (a big
-    /// screen's side panel at its least, PlayRules.panelLeast), they draw at a phone's room.
+    /// One tab graphic on every screen (7 Dec 2026). The tabs never wrap: where the roomy
+    /// tabs don't fit the width they're given (a big screen's side panel at its least,
+    /// PlayRules.panelLeast), they draw at a phone's room. In a title bar, as tall as its row.
     var body: some View {
-        if layout == .compact {
+        if surface?.bar == true {
+            tabs(roomy: false)
+        } else if layout == .compact {
             tabs(roomy: false)
         } else {
             ViewThatFits(in: .horizontal) { tabs(roomy: true); tabs(roomy: false) }
         }
     }
 
+    /// A tab's word (and Perfection's star), the colours of open or closed.
+    private func label(_ item: (T, String), on: Bool = false, inBar: Bool = false) -> some View {
+        HStack(spacing: px * Space.tight) {
+            PixelText(item.1.uppercased(), face: big || inBar ? .display : .small,
+                      color: on ? theme.amber : inBar ? theme.ink : theme.muted)
+            if star == item.0 { GoldStar(size: .small) }
+        }
+    }
+
+    /// How much darker than its surface a tab that isn't open is.
+    static var recess: Double { 0.25 }
+    /// In a title bar, the half pixel that puts the display capitals' centre on the tab's own centre
+    /// (One optical centre): a tab an odd number of pixels tall centres the eight-row line on a half
+    /// pixel, the seven-row capitals a half pixel above it; lowered, both are whole and centred.
+    private func capNudge(_ height: CGFloat) -> CGFloat {
+        Int((height / px).rounded()) % 2 == 1 ? Space.half : 0
+    }
+    @State private var tabHeight: CGFloat = 0
+
     private func tabs(roomy: Bool) -> some View {
-        let open = fill ?? theme.panel
+        let inBar = surface?.bar == true
+        // The page the open tab opens onto: the surface the tabs are drawn in says, else the screen's ink.
+        let page = surface?.page ?? theme.ink
+        let ground = surface?.ground ?? theme.ink
         return HStack(alignment: .bottom, spacing: px) {
             ForEach(items, id: \.0) { item in
                 let on = item.0 == selection
                 Button {
                     if !on { Sfx.play(.tap); selection = item.0 }
                 } label: {
-                    HStack(spacing: px * Space.tight) {
-                        PixelText(item.1.uppercased(), face: big ? .display : .small,
-                                  color: on ? (layout == .compact ? theme.cream : theme.amber) : theme.muted)
-                        if star == item.0 { GoldStar(size: .small) }
+                    // Every tab in a row the same width, the widest label's (14 Dec 2026: "I don't
+                    // like variation"): each label stands over the others, unseen, so each tab takes the widest.
+                    ZStack {
+                        ForEach(items, id: \.0) { other in label(other, inBar: inBar).hidden() }
+                        label(item, on: on, inBar: inBar)
                     }
                         .lineLimit(1)
                         .fixedSize()
-                        // The iPad's tabs roomier than its filters, the word the same size
-                        // (7 Dec 2026: "somewhere between the two"). The display capitals
-                        // leave their font's bottom row empty, so they get that pixel more on top.
+                        // Roomier on a big screen, the word the same size (7 Dec 2026). The display
+                        // capitals leave their font's bottom row empty, so they get that pixel more on top.
                         .padding(.horizontal, px * (roomy ? Space.screen : Space.header))
-                        .padding(.top, px * ((roomy ? Space.panel : Space.row) + (big ? Space.line : 0)))
-                        .padding(.bottom, (on ? px : 0) + px * (roomy ? Space.panel : Space.row))
-                        .background(TabShape(notch: px).fill(on ? open : theme.edgeDark))
-                        .overlay(TabShape(notch: px).stroke(on ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
+                        .padding(.top, inBar ? 0 : px * ((roomy ? Space.panel : Space.row) + (big ? Space.line : 0)))
+                        // In a bar, the label on the title's row (the bar's centre): the tab's reach into
+                        // the foot padding, and a closed tab's lower top, given back under it.
+                        .padding(.bottom, inBar ? 0 : px * (roomy ? Space.panel : Space.row))
+                        .frame(maxHeight: inBar ? .infinity : nil)
+                        .offset(y: inBar ? px * capNudge(tabHeight) : 0)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if inBar { tabHeight = $0 } }
+                        // One shape whose colours change, never one view swapped for another: nothing to
+                        // fade or slide when the open tab changes.
+                        // The open tab's edge is open at its foot (TabShape(open:), no line drawn there to be
+                        // covered), and its fill reaches a pixel past the row's foot over the row's rule: no
+                        // seam between tab and page at any pixel size (14 Dec 2026: a faint line at an
+                        // iPad's fractional pixel).
+                        .background {
+                            ZStack(alignment: .bottom) {
+                                TabShape(notch: px).fill(on ? page : ground)
+                                    .overlay(TabShape(notch: px).fill(Color.black.opacity(on ? 0 : Self.recess)))
+                                    .padding(.bottom, on ? -px : 0)
+                                TabShape(notch: px, open: true).stroke(theme.edgeLight.opacity(on ? 1 : 0), lineWidth: px)
+                                    .padding([.horizontal, .top], px / 2)
+                            }
+                        }
+
+                        // The row's rule runs on across a closed tab's foot.
+                        .overlay(alignment: .bottom) {
+                            Rectangle().fill(theme.edgeLight.opacity(!inBar && !on ? 1 : 0)).frame(height: px)
+                        }
                         .contentShape(TapArea())
                 }
-                .buttonStyle(.plain)
+                // No pressed dimming (the plain style's fades back in after the switch, and took the tab's
+                // fill with it, detached, while the box resized: 14 Dec 2026).
+                .buttonStyle(TabPress())
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
-            Spacer(minLength: 0)
+            if !inBar { Spacer(minLength: 0) }
         }
-        // The rule the tabs stand on; the open tab runs a pixel over it.
-        .background(alignment: .bottom) { Rectangle().fill(theme.edgeLight).frame(height: px) }
+        // Every row a `tight` step below the top of what it sits in (a title bar does it for its own).
+        .padding(.top, inBar ? 0 : px * Space.tight)
+        // The row's rule (the page's top edge), where the row and the page are one colour: the open
+        // tab, drawn over it, breaks it.
+        .background(alignment: .bottom) {
+            if !inBar { Rectangle().fill(theme.edgeLight).frame(height: px) }
+        }
+        // The open tab changes at once, in no animation of anyone else's (the box resizing round it).
+        .animation(nil, value: selection)
+        .transaction { $0.animation = nil }
         .sensoryFeedback(.selection, trigger: selection)
     }
+}
+
+/// A tab's press: the label as it is (no dimming, nothing to fade back); the row's own haptic says it.
+/// A button's release comes in an animation of its own, inside the button, which took the newly open
+/// tab's colours with it (a fade, the fill sliding as the box resized): stopped here, at the label.
+private struct TabPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.transaction { $0.animation = nil }
+    }
+}
+
+extension View {
+    /// The small face on a title bar's (or a heading's) optical centre: raised half a pixel
+    /// (`Space.half`), back on the grid with its capitals' centre on the display title's.
+    func smallOnBarCentre() -> some View { modifier(SmallLift()) }
+}
+
+private struct SmallLift: ViewModifier {
+    @Environment(\.px) private var px
+    func body(content: Content) -> some View { content.offset(y: -px * Space.half) }
+}
+
+/// Where a row of tabs is drawn (PixelTabs): the surface it stands on, the page its open tab opens
+/// onto, and whether it is a title bar (the tabs as tall as its row, the bar's foot the page's edge).
+struct TabsSurface {
+    var ground: Color
+    var page: Color
+    var bar = false
 }
 
 /// A row of small filters over a list (Add › All games: All · Free · Your GOG;
@@ -479,7 +566,8 @@ struct TapArea: Shape {
 /// filters' boxes (FilterBox), no slider. Every cell and end is a 44-point target (TapArea).
 /// Every stepped control has exactly `middle` steps between its ends (13 Dec 2026: five
 /// levels, 0, 25, 50, 75 and 100%, so the half is always there); a two-way switch (Subtitles'
-/// Off | On) is the same ends with none between (`pair`).
+/// Off | On) is the same ends with none between (`pair`), and a few named choices (Scanlines'
+/// Off | Game | Everywhere) are the ends' boxes in a row, one per word (`choice`).
 struct PixelSteps: View {
     /// The steps between the ends of every stepped control, the one number for all of them.
     static let middle = 3
@@ -500,6 +588,8 @@ struct PixelSteps: View {
     var upright = false
     /// A two-way switch: the two ends alone (`pair`).
     private var steps = Self.top
+    /// Named choices (`choice`): every level a word in an end's box, no cells.
+    private var words: [String]?
 
     init(low: String, high: String, level: Binding<Int>, enabled: Bool = true, big: Bool = false, upright: Bool = false) {
         self.low = low; self.high = high; self._level = level; self.enabled = enabled; self.big = big; self.upright = upright
@@ -507,29 +597,26 @@ struct PixelSteps: View {
 
     /// A two-way switch in the steps' family: the two ends, no steps between (Subtitles: Off | On).
     static func pair(low: String, high: String, on: Binding<Int>, enabled: Bool = true, big: Bool = false) -> PixelSteps {
-        var s = PixelSteps(low: low, high: high, level: on, enabled: enabled, big: big)
-        s.steps = 1
+        choice([low, high], pick: on, enabled: enabled, big: big)
+    }
+
+    /// Named choices in the steps' family, one box per word, the pick lit (Scanlines: Off | Game |
+    /// Everywhere); `pick` is the word's place, from 0.
+    static func choice(_ words: [String], pick: Binding<Int>, enabled: Bool = true, big: Bool = false) -> PixelSteps {
+        var s = PixelSteps(low: words.first ?? "", high: words.last ?? "", level: pick, enabled: enabled, big: big)
+        s.steps = max(words.count - 1, 1)
+        s.words = words
         return s
     }
 
     var body: some View {
         let layout = upright ? AnyLayout(VStackLayout(spacing: px * Space.gap)) : AnyLayout(HStackLayout(spacing: px * (big ? Space.header : Space.gap)))
         layout {
-            end(upright ? high : low, at: upright ? steps : 0)
-            ForEach(upright ? Array((1..<steps).reversed()) : Array(1..<steps), id: \.self) { i in
-                Button { pick(i) } label: {
-                    NotchedRect(notch: px).fill(i <= level ? theme.amber : theme.edgeDark)
-                        .overlay(NotchedRect(notch: px).stroke(i <= level ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
-                        // Narrower where a column is short of room (a big screen's Setup), never past Space.step;
-                        // upright, as tall as a step is wide.
-                        .frame(minWidth: upright ? px * Space.step : big ? nil : px * Space.screen, idealWidth: big ? nil : px * Space.step,
-                               maxWidth: big ? .infinity : px * Space.step, minHeight: upright ? px * Space.step : nil,
-                               maxHeight: upright ? px * Space.step : .infinity)
-                        .contentShape(TapArea())
-                }
-                .buttonStyle(.plain)
+            if let words {
+                ForEach(Array(words.enumerated()), id: \.offset) { i, word in end(word, at: i) }
+            } else {
+                cells
             }
-            end(upright ? low : high, at: upright ? 0 : steps)
             if !big && !upright { Spacer(minLength: 0) }
         }
         .frame(height: big ? px * Wide.deckStep : nil)
@@ -539,7 +626,7 @@ struct PixelSteps: View {
         .saturation(enabled ? 1 : 0)
         .sensoryFeedback(.selection, trigger: level)
         .accessibilityElement(children: .ignore)
-        .accessibilityValue(level == 0 ? low : level == steps ? high : "\(level) of \(steps)")
+        .accessibilityValue(words.map { $0[min(max(level, 0), $0.count - 1)] } ?? (level == 0 ? low : level == steps ? high : "\(level) of \(steps)"))
         .accessibilityAdjustableAction { d in
             guard enabled else { return }
             switch d {
@@ -548,6 +635,25 @@ struct PixelSteps: View {
             @unknown default: break
             }
         }
+    }
+
+    /// The ends and the cells between them, lit up to the level.
+    @ViewBuilder private var cells: some View {
+        end(upright ? high : low, at: upright ? steps : 0)
+        ForEach(upright ? Array((1..<steps).reversed()) : Array(1..<steps), id: \.self) { i in
+            Button { pick(i) } label: {
+                NotchedRect(notch: px).fill(i <= level ? theme.amber : theme.edgeDark)
+                    .overlay(NotchedRect(notch: px).stroke(i <= level ? theme.edgeLight : theme.raised, lineWidth: px).padding(px / 2))
+                    // Narrower where a column is short of room (a big screen's Setup), never past Space.step;
+                    // upright, as tall as a step is wide.
+                    .frame(minWidth: upright ? px * Space.step : big ? nil : px * Space.screen, idealWidth: big ? nil : px * Space.step,
+                           maxWidth: big ? .infinity : px * Space.step, minHeight: upright ? px * Space.step : nil,
+                           maxHeight: upright ? px * Space.step : .infinity)
+                    .contentShape(TapArea())
+            }
+            .buttonStyle(.plain)
+        }
+        end(upright ? low : high, at: upright ? 0 : steps)
     }
 
     /// A control that can't be used here, drawn faded (and grey): the steps, the tickboxes
@@ -572,6 +678,8 @@ struct PixelSteps: View {
 /// A tab: notched at the top two corners, square and open at the bottom.
 struct TabShape: Shape {
     var notch: CGFloat
+    /// Its outline without the foot (for an edge: a tab open into its page).
+    var open = false
     func path(in r: CGRect) -> Path {
         let n = notch
         var p = Path()
@@ -583,7 +691,7 @@ struct TabShape: Shape {
         p.addLine(to: CGPoint(x: r.maxX - n, y: r.minY + n))
         p.addLine(to: CGPoint(x: r.maxX, y: r.minY + n))
         p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-        p.closeSubpath()
+        if !open { p.closeSubpath() }
         return p
     }
 }
@@ -596,8 +704,9 @@ struct ScreenTitle: View {
     var body: some View { PixelText(title.uppercased(), face: .display, color: theme.cream) }
 }
 
-/// The dimmed backdrop every dialog sits on. A tap outside dismisses when
-/// the dialog can be walked away from.
+/// The dimmed backdrop every dialog sits on. A box with a ✕ (CloseButton) also closes by a tap
+/// on the dim, and by nothing else (no swipe: STYLE.md, "One close"); a box without one is asking something
+/// and waits for its answer. The ✕ is the one source: nothing passes the Overlay a dismiss of its own.
 ///
 /// The Overlay law (15 Nov 2026; all four sides, 13 Dec 2026): a box never goes past the
 /// screen and never comes near its edges. It keeps clear of the safe area on every side (the
@@ -610,19 +719,22 @@ struct Overlay<Content: View>: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     @Environment(\.screen) private var screen
-    var dismiss: (() -> Void)? = nil
     @ViewBuilder var content: Content
+
     var body: some View {
-        ZStack {
-            theme.ink.opacity(0.7).ignoresSafeArea()
-                .onTapGesture { dismiss?() }
-            GeometryReader { g in
-                content
-                    .padding(Self.clear(of: g.frame(in: .global), screen: screen, px: px))
-                    .frame(width: g.size.width, height: g.size.height)
-            }
-            .ignoresSafeArea(.container)
+        GeometryReader { g in
+            content
+                .padding(Self.clear(of: g.frame(in: .global), screen: screen, px: px))
+                .frame(width: g.size.width, height: g.size.height)
         }
+        .ignoresSafeArea(.container)
+        // The dim closes the box as its ✕ does: what the placed ✕ says (OverlayCloseKey), read here
+        // and stopped here, so an Overlay further out never hears it.
+        .backgroundPreferenceValue(OverlayCloseKey.self) { close in
+            theme.ink.opacity(0.7).ignoresSafeArea()
+                .onTapGesture { close?() }
+        }
+        .transformPreference(OverlayCloseKey.self) { $0 = nil }
         .transition(.opacity)
     }
 
@@ -649,7 +761,7 @@ enum OverlayKind {
     case card
     /// A scrolling sheet, for content that can grow (the in-game Settings, the hint sheet, a
     /// readme, a list, a long message): never wider than `Space.sheet`, its body scrolling with our
-    /// scroll bar, and a fixed button bar at its foot (its footer: Done, Close) that never scrolls away.
+    /// scroll bar, a ✕ in its title bar, and any buttons that act (Install) in a fixed bar at its foot that never scrolls away.
     case sheet
 }
 
@@ -669,7 +781,7 @@ struct ConfirmDialog: View {
     let confirm: () -> Void
 
     var body: some View {
-        Overlay(dismiss: cancel) {
+        Overlay {
             PixelDialog(title: title, footer: AnyView(
                 HStack(spacing: px * Space.gap) {
                     PixelButton(keep, style: .secondary, fullWidth: true, action: cancel)
@@ -822,17 +934,30 @@ struct PixelDialog<Content: View>: View {
     var note: String? = nil
     /// A mark before the note (the hint screen's gold ticket, its pass held).
     var mark: AnyView? = nil
-    /// A small action after the note, in the bar (the hint screen's "Unlock hints").
+    /// The header chip (STYLE.md, "The header chip"): at most one per title bar, the one deed about
+    /// the box's own subject, after the note; never a close (that is the ✕, the bar's section gap
+    /// after it). Today only the hint screen's "Unlock hints".
     var action: (label: String, run: () -> Void)? = nil
-    /// The buttons (Done, Keep / the deed): always in view below the content,
-    /// which scrolls on its own when the screen is short (15 Nov 2026).
+    /// The buttons (Install, Keep / the deed): always in view below the content, which scrolls on
+    /// its own when the screen is short (15 Nov 2026). Never one that only closes: that is `close`.
     var footer: AnyView? = nil
-    /// NudgeAI's panel beside the game (an iPad on its side): the bar in NudgeAI's purple with a
-    /// close at its end, and the note and action on their own line under it (the bar is narrow).
+    /// A box you opened: its one way to close, the ✕ at the right of the title bar (CloseButton;
+    /// STYLE.md, "Panels, dialogs, toasts"). The note and action stay in the bar beside it where
+    /// they fit, and take their own line under the bar where they don't (a narrow panel, a phone).
     var close: (() -> Void)? = nil
-    /// With `close`: the bar in NudgeAI's purple (its panel), or false for the game's own accent
-    /// (the in-game Settings beside the game, wireframe 31).
-    var nudge = true
+    /// With `close`: a tap on the dim closes it too (STYLE.md, "One close"); false while closing would
+    /// lose something typed and not yet sent (the type box with words in its field).
+    var outsideCloses = true
+    /// The bar in NudgeAI's purple (its panel beside the game), not the game's own accent.
+    var nudge = false
+    /// A box whose content switches between views (the in-game Settings: Options | Controls): its
+    /// PixelTabs are its title (14 Dec 2026): the box's icon, then the tabs in the bar, filing
+    /// cabinet, a `tight` step below the bar's top and standing on its foot, the open one running into
+    /// the page; the title's word goes. Where the bar has no room for them (a narrow panel), the title
+    /// stays and the tabs take their own line under the bar.
+    var tabs: AnyView? = nil
+    /// The box's icon, before its tabs when they are its title (the gear for Settings).
+    var icon: String? = nil
     /// The side panel beside the framed game (PlayRules G5): as tall as it's given, whatever is in it,
     /// so Hint and Settings are the same box; its content stacks from the top at its own spacing, never
     /// spread to fill (room left at the foot stays empty).
@@ -846,22 +971,10 @@ struct PixelDialog<Content: View>: View {
     @State private var visibleHeight: CGFloat = 0
 
     var body: some View {
-        let words = nudgeBar ? theme.cream : theme.ink
+        let words = nudge ? theme.cream : theme.ink
         let inside = reading ? Wide.dialogPad : Space.panel
         VStack(alignment: .leading, spacing: 0) {
-            if !chromeless { titleBar(words, inside: inside) }
-            if close != nil, note != nil || action != nil {
-                // The note on one line with the action beside it if they fit, the action under it if not.
-                ViewThatFits(in: .horizontal) {
-                    PixelHStack(alignment: .center) { bar(Palette.nudgeLight) }
-                    PixelVStack(alignment: .leading, spacing: Space.row) {
-                        if let mark { mark }
-                        if let note { PixelText(note, face: .small, color: Palette.nudgeLight).fixedSize(horizontal: false, vertical: true) }
-                        actionButton
-                    }
-                }
-                .padding([.horizontal, .top], px * Space.panel)
-            }
+            if !chromeless { header(words, inside: inside) }
             // The content at its own height while there's room, scrolling in the room there is when
             // there isn't (measured, not ViewThatFits: on a phone whose pixel is a fraction of a
             // point, an iPhone 16e's 5/3, that took content that fitted exactly for too tall).
@@ -883,41 +996,99 @@ struct PixelDialog<Content: View>: View {
                 footer.padding([.horizontal, .bottom], px * inside)
             }
         }
+        // Nothing inside is ever drawn outside the box (14 Dec 2026): its content scrolls in the
+        // room it's given, and whatever still overreaches is clipped to the box before its frame is drawn.
+        .clipped()
         .if(!chromeless) { $0.pixelPanel(fill: theme.panel).pixelShadow(depth: 2) }
         .pixels(maxWidth: reading ? Wide.readingDialog : kind == .sheet ? min(width, Space.sheet) : width)
+        .uiScanlines()
     }
 
-    /// The title bar: the title, and the close (NudgeAI's purple) or the note and action (amber).
-    private func titleBar(_ words: Color, inside: CGFloat) -> some View {
-        PixelHStack(alignment: .center) {
-            PixelText(title.uppercased(), face: .display, color: words)
-            Spacer(minLength: 0)
-            if let close {
-                Button(action: { Sfx.play(.tap); close() }) { PixelIcon("close", color: words) }
-                    .buttonStyle(.plain)
-                    .contentShape(Rectangle().inset(by: -px * Space.panel))
-                    .accessibilityLabel("Close")
-            } else {
-                bar(words)
+    /// The title bar, and with a close the line under it for the note and action where the bar
+    /// has no room for them beside the ✕.
+    @ViewBuilder private func header(_ words: Color, inside: CGFloat) -> some View {
+        if let tabs {
+            ViewThatFits(in: .horizontal) {
+                titleBar(words, inside: inside, notes: true, tabs: true)
+                VStack(alignment: .leading, spacing: 0) {
+                    titleBar(words, inside: inside, notes: true)
+                    tabs.environment(\.tabsSurface, TabsSurface(ground: theme.panel, page: theme.panel))
+                        .padding([.horizontal, .top], px * Space.panel)
+                }
+            }
+        } else if close != nil, mark != nil || note != nil || action != nil {
+            ViewThatFits(in: .horizontal) {
+                titleBar(words, inside: inside, notes: true)
+                VStack(alignment: .leading, spacing: 0) {
+                    titleBar(words, inside: inside, notes: false)
+                    underBar
+                }
+            }
+        } else {
+            titleBar(words, inside: inside, notes: true)
+        }
+    }
+
+    /// The note and action on their own line under the bar: on one line if they fit, the action under it if not.
+    private var underBar: some View {
+        let words = nudge ? Palette.nudgeLight : theme.amber
+        return ViewThatFits(in: .horizontal) {
+            PixelHStack(alignment: .center) { bar(words, under: true) }
+            PixelVStack(alignment: .leading, spacing: Space.row) {
+                if let mark { mark }
+                if let note { PixelText(note, face: .small, color: words).fixedSize(horizontal: false, vertical: true) }
+                actionButton
             }
         }
-            .padding(.horizontal, px * (reading ? inside : Space.header))
-            .padding(.vertical, px * (reading ? Space.panel : Space.row))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // A bare Color background spills into safe-area insets; keep it to the bar.
-            .background(nudgeBar ? Palette.nudge : theme.amber, ignoresSafeAreaEdges: [])
+        .padding([.horizontal, .top], px * Space.panel)
     }
 
-    /// The title bar in NudgeAI's purple: its panel beside the game.
-    private var nudgeBar: Bool { close != nil && nudge }
+    /// The title bar: the title, its tabs (`tabs`), the note and action (`notes`), and the ✕ of a box you opened.
+    private func titleBar(_ words: Color, inside: CGFloat, notes: Bool, tabs inBar: Bool = false) -> some View {
+        let down = reading ? Space.panel : Space.row
+        return PixelHStack(alignment: .center) {
+            if inBar, let tabs {
+                // The tabs are the title: the box's icon, then the tabs (PixelTabs' title-bar form), from a
+                // `tight` step below the bar's top (through its padding) to its foot, the open one joined
+                // to the page; the bar's section gap after the icon.
+                if let icon { PixelIcon(icon, color: words).padding(.trailing, px * Space.barGap) }
+                tabs.environment(\.tabsSurface, TabsSurface(ground: nudge ? Palette.nudge : theme.amber, page: theme.panel, bar: true))
+                    .fixedSize(horizontal: true, vertical: false)
+                    // As tall as the bar's row, never taller: the tabs never set the bar's height.
+                    .frame(minHeight: 0, idealHeight: 0, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, -px * down)
+                    .padding(.top, -px * (down + Space.line - Space.tight))
+            } else {
+                PixelText(title.uppercased(), face: .display, color: words)
+            }
+            Spacer(minLength: 0)
+            if notes { bar(words, under: false) }
+            if let close { CloseButton(color: words, outside: outsideCloses, action: close) }
+        }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, px * (reading ? inside : Space.header))
+            // One pixel more above than below: the display capitals fill the top seven rows of their
+            // eight, so this puts their cap height on the bar's centre (STYLE.md, "One optical centre").
+            .padding(.top, px * (down + Space.line))
+            .padding(.bottom, px * down)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // A bare Color background spills into safe-area insets; keep it to the bar.
+            .background(nudge ? Palette.nudge : theme.amber, ignoresSafeAreaEdges: [])
+    }
 
-    /// The bar's note and its action: in the title bar, or (the panel) on the line under it.
-    @ViewBuilder private func bar(_ words: Color) -> some View {
+    /// The bar's note and its action: in the title bar, or on the line under it (`under`). In the bar
+    /// the small face is raised half a pixel (One optical centre): its line is an odd number of
+    /// pixels, so centred in the bar's even row it lands on a half pixel, its capitals' centre half a
+    /// pixel below the title's; raised, it is back on the grid and on the bar's centre.
+    @ViewBuilder private func bar(_ words: Color, under: Bool) -> some View {
         if let mark { mark }
-        // The panel's line keeps the note whole, so ViewThatFits can tell when the action won't fit beside it.
-        if let note { PixelText(note, face: .small, color: words).if(close != nil) { $0.fixedSize() } }
-        if close != nil { Spacer(minLength: 0) }
-        actionButton
+        // Kept whole beside a ✕, so ViewThatFits can tell when it won't fit there.
+        if let note {
+            PixelText(note, face: .small, color: words).if(close != nil) { $0.fixedSize() }
+                .offset(y: under ? 0 : -px * Space.half)
+        }
+        if under { Spacer(minLength: 0) }
+        actionButton.offset(y: under ? 0 : -px * Space.half)
     }
 
     @ViewBuilder private var actionButton: some View {
@@ -931,6 +1102,45 @@ struct PixelDialog<Content: View>: View {
             .buttonStyle(.plain)
         }
     }
+}
+
+/// What closes the box an Overlay holds: its ✕'s action, said by the CloseButton as a preference
+/// (nothing written while drawing), for the tap on the dim. Only a ✕ that is placed says it: of a
+/// title bar's two forms (PixelDialog's `header`) only the one ViewThatFits shows; nil while the ✕
+/// is off or the dim mustn't close (`outside`).
+struct OverlayCloseKey: PreferenceKey {
+    static let defaultValue: (() -> Void)? = nil
+    static func reduce(value: inout (() -> Void)?, nextValue: () -> (() -> Void)?) {
+        value = value ?? nextValue()
+    }
+}
+
+/// The one way to close a box you opened (STYLE.md, "One close"): the ✕ at the right of its title
+/// bar, the side panel's look, everywhere, and the same everywhere: the 12-pixel icon at the one
+/// pixel, the bar's section gap (`Space.barGap`, with the row's own `Space.gap` a `Space.screen` in all)
+/// between it and whatever is beside it, a 44-point target (TapArea).
+/// Its colour follows the bar (ink on the accent, cream on a dark panel or NudgeAI's purple). The ✕
+/// means close and nothing else (leaving a game is the door). VoiceOver says "Close".
+struct CloseButton: View {
+    @Environment(\.px) private var px
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var enabled
+    /// The bar's own words' colour (ink on amber, cream on NudgeAI's purple or a panel).
+    var color: Color? = nil
+    /// A tap on the dim closes the box as this does (off while that would lose typed words).
+    var outside = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: press) { PixelIcon("close", color: color ?? theme.cream).contentShape(TapArea()) }
+            .buttonStyle(.plain)
+            .padding(.leading, px * Space.barGap)
+            .accessibilityLabel("Close")
+            // On an Overlay, a tap on the dim closes it too, as this does (and not while it can't).
+            .preference(key: OverlayCloseKey.self, value: enabled && outside ? press : nil)
+    }
+
+    private func press() { Sfx.play(.back); action() }
 }
 
 /// One way to buy on an offer (the hint sheet's: a game's Hint Pass, PointyClicky+): its
@@ -966,19 +1176,41 @@ struct OfferCard: View {
     }
 }
 
-/// Row with a label on the left and a value on the right.
+/// Row with a label on the left and a value on the right (PixelPair).
 struct PixelRow: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     let label: String
     let value: String
     var body: some View {
-        HStack {
+        PixelPair {
             PixelText(label, color: theme.muted)
-            Spacer()
+        } value: {
             PixelText(value, color: theme.cream)
         }
         .padding(.vertical, px)
+    }
+}
+
+/// Words and their value: on one row, the value at its end, only while both fit whole; where
+/// they don't, the value goes under the words. Never the words squeezed until they break
+/// mid-word (the closed Duo's Rewind card: "KEPT / MOMEN / T" beside "1% COMPLETE", 15 Dec 2026).
+/// Every label-and-value row is one: PixelRow, SaveCard's heading.
+struct PixelPair<Words: View, Value: View>: View {
+    @ViewBuilder var words: Words
+    @ViewBuilder var value: Value
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            PixelHStack(alignment: .top, spacing: 0) {
+                words.fixedSize()
+                PixelSpacer(Space.gap)
+                value.fixedSize()
+            }
+            PixelVStack(alignment: .leading, spacing: Space.tight) {
+                words.fixedSize(horizontal: false, vertical: true)
+                value.fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

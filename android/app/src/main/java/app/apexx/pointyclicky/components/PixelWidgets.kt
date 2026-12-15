@@ -19,14 +19,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.draw.clipToBounds
+import app.apexx.pointyclicky.design.Palette
+import app.apexx.pointyclicky.design.uiScanlines
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,11 +54,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlin.math.roundToInt
+import app.apexx.pointyclicky.models.PIXEL_STEPS_TOP
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -281,7 +294,7 @@ fun DottedLeader(modifier: Modifier = Modifier) {
 fun PixelToast(message: String, modifier: Modifier = Modifier, icon: String = "check", color: Color? = null) {
     val theme = LocalTheme.current
     Row(
-        modifier.pixelShadow().pixelPanel(fill = theme.raised).padding(horizontal = ui(Space.panel), vertical = ui(Space.header)),
+        modifier.uiScanlines().pixelShadow().pixelPanel(fill = theme.raised).padding(horizontal = ui(Space.panel), vertical = ui(Space.header)),
         Arrangement.spacedBy(ui(Space.gap)), Alignment.CenterVertically,
     ) {
         PixelIcon(icon, color = color ?: theme.amber)
@@ -289,105 +302,195 @@ fun PixelToast(message: String, modifier: Modifier = Modifier, icon: String = "c
     }
 }
 
-/** Folder tabs on a rule, like a card index: small caps, the open one a panel bevelled on top
- *  and joined to the page below, the others recessed behind it. `star`: the tab that wears the
- *  small gold star after its word (Library's PERFECTION once earned, 13 Nov 2026). */
+/** Filing-cabinet tabs, the one look for every set of tabs in the app (docs/STYLE.md, "Tabs"; Simon,
+ *  14 Dec 2026, B with a 2 px gap): a `tight` step below the top of what they sit in, every tab the
+ *  same height and the widest label's width, each word centred on its tab; the open tab is the page
+ *  it opens onto come up into the row (the page's fill, a light edge on its top and sides, nothing at
+ *  its foot: one piece with the page); the others sit back in the surface the row stands on (that
+ *  surface a shade darker, no edge). A pane's, a dialog's (as its title, in its bar), the in-game
+ *  Settings' (Options | Controls); the tray is the only other tab row. Where the row and the page are
+ *  the same colour (a screen's, a panel's), a light rule along the row's foot, broken under the open
+ *  tab, says where the page begins; in a title bar the bar's foot does. The tray (PixelTabBar) is the
+ *  only other row of tabs, and it is not these. `star`: the tab that wears the small gold star after its word (Library's PERFECTION once earned,
+ *  13 Nov 2026). The open tab changes at once: nothing fades or slides. */
 @Composable
-fun <T> PixelTabs(items: List<Pair<T, String>>, selection: T, onSelect: (T) -> Unit, fill: Color? = null, star: T? = null) {
+fun <T> PixelTabs(items: List<Pair<T, String>>, selection: T, onSelect: (T) -> Unit, star: T? = null) {
     val px = LocalPx.current; val theme = LocalTheme.current
-    val open = fill ?: theme.panel
+    val surface = LocalTabsSurface.current
+    val inBar = surface?.bar == true
+    // The page the open tab opens onto: the surface the tabs are drawn in says, else the screen's ink.
+    val page = surface?.page ?: theme.ink
+    val ground = surface?.ground ?: theme.ink
     SelectionFeel(selection)
+    @Composable fun label(item: Pair<T, String>, on: Boolean, modifier: Modifier = Modifier) =
+        Row(modifier, Arrangement.spacedBy(ui(Space.tight)), Alignment.CenterVertically) {
+            PixelText(item.second.uppercase(), face = if (inBar) PixelFace.Display else PixelFace.Small,
+                color = if (on) theme.amber else if (inBar) theme.ink else theme.muted, maxLines = 1, softWrap = false)
+            if (star == item.first) GoldStar(GoldStar.Size.Small)
+        }
     Row(
-        Modifier.fillMaxWidth().drawBehind { drawRect(theme.edgeLight, Offset(0f, size.height - px), Size(size.width, px)) },
+        (if (inBar) Modifier.fillMaxHeight() else Modifier.fillMaxWidth().pad(Edges.Top, Space.tight))
+            // The row's rule (the page's top edge), where the row and the page are one colour: the open
+            // tab, drawn over it, breaks it.
+            .drawBehind { if (!inBar) drawRect(theme.edgeLight, Offset(0f, size.height - px), Size(size.width, px)) },
         Arrangement.spacedBy(ui(1f)), Alignment.Bottom,
     ) {
-        for ((key, title) in items) {
-            val on = key == selection
-            Row(
+        for (item in items) {
+            val on = item.first == selection
+            Box(
                 Modifier
+                    .then(if (inBar) Modifier.fillMaxHeight() else Modifier)
                     .drawBehind {
-                        pixelFill(tabPath(size, px), if (on) open else theme.edgeDark)
-                        pixelOutline(tabPath(Size(size.width - px, size.height - px), px, Offset(px / 2, px / 2)), if (on) theme.edgeLight else theme.raised, px) // iOS pads it
-                        // The open tab joins the page: its foot is the page's colour over the rule.
-                        if (on) drawRect(open, Offset(px, size.height - px), Size(size.width - px * BOTH_ENDS, px))
+                        // The open tab's fill reaches a pixel past the row's foot, over the row's rule: no seam
+                        // between tab and page. A closed tab sits back: the surface a shade darker, no edge,
+                        // the row's rule running on across its foot.
+                        val body = Size(size.width, size.height + if (on) px else 0f)
+                        pixelFill(tabPath(body, px), if (on) page else ground)
+                        if (!on) pixelFill(tabPath(size, px), Palette.black.copy(alpha = TAB_RECESS))
+                        if (on) pixelOutline(tabPath(Size(size.width - px, size.height - px / 2), px, Offset(px / 2, px / 2)), theme.edgeLight, px) // iOS pads it
+                        else if (!inBar) drawRect(theme.edgeLight, Offset(0f, size.height - px), Size(size.width, px))
                     }
-                    .clickable(remember { MutableInteractionSource() }, null) { if (!on) { Sfx.play(Sfx.Tap); onSelect(key) } }
-                    .padding(start = ui(Space.header), end = ui(Space.header), top = ui(Space.row), bottom = ui(Space.row + if (on) 1f else 0f)),
-                Arrangement.spacedBy(ui(Space.tight)), Alignment.CenterVertically,
+                    .clickable(remember { MutableInteractionSource() }, null, role = Role.Tab) { if (!on) { Sfx.play(Sfx.Tap); onSelect(item.first) } }
+                    .semantics { selected = on }
+                    .padding(horizontal = ui(Space.header))
+                    .then(if (inBar) Modifier else Modifier.padding(vertical = ui(Space.row))),
+                contentAlignment = Alignment.Center,
             ) {
-                PixelText(title.uppercase(), face = PixelFace.Small, color = if (on) theme.cream else theme.muted, maxLines = 1, softWrap = false)
-                if (star == key) GoldStar(GoldStar.Size.Small)
+                // Every tab in a row the same width, the widest label's (14 Dec 2026: "I don't like
+                // variation"): each label stands over the others, unseen, so each tab takes the widest.
+                for (other in items) label(other, false, Modifier.alpha(0f).clearAndSetSemantics {})
+                label(item, on)
             }
         }
     }
 }
 
+/** How much darker than its surface a tab that isn't open is. */
+private const val TAB_RECESS = 0.25f
+
+/** Where a row of tabs is drawn (PixelTabs): the surface it stands on, the page its open tab opens
+ *  onto, and whether it is a title bar (the tabs as tall as its row, the bar's foot the page's edge). */
+data class TabsSurface(val ground: Color, val page: Color, val bar: Boolean = false)
+
+/** Set by the box the tabs sit in (PixelDialog); null on a screen's ink. */
+val LocalTabsSurface = staticCompositionLocalOf<TabsSurface?> { null }
+
 /** A row of small filters over a list (Add › Games: All · Hall of Fame · Free · Your GOG; Simon,
  *  4 Dec 2026). Lighter than the tabs above it, so it reads as a way of looking at the same list,
  *  not another page: each word in a notched box, the picked one raised with a light edge, the
- *  others muted on the dark edge colour. */
+ *  others muted on the dark edge colour. Only ever filters: tabs are always PixelTabs (STYLE.md,
+ *  "Tabs"; the app's uxlint holds it). */
 @Composable
 fun <T> PixelFilter(items: List<Pair<T, String>>, selection: T, onSelect: (T) -> Unit) {
     SelectionFeel(selection)
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(ui(Space.gap)), Alignment.CenterVertically) {
         for ((key, title) in items) {
             val on = key == selection
-            FilterBox(title, on, Modifier
+            FilterBox(title, on, modifier = Modifier
                 .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { if (!on) { Sfx.play(Sfx.Tap); onSelect(key) } }
                 .semantics { selected = on })
         }
     }
 }
 
-/** A setting in steps between two words (Behind the game: Black ▮▮▮ Glow; 6 Dec 2026): the
- *  words are the two ends, the cells between them the steps, lit up to the pick. A tap picks; the
- *  ends are the filters' boxes (FilterBox), no slider. Spoken as one adjustable control (iOS's
- *  `accessibilityAdjustableAction`): Compose's progress range with `setProgress`. */
+/** A setting in steps between two words (Behind the game: Black ▮▮▮ Glow; the mixer's Off ▮▮▮
+ *  Full; Simon, 6 and 13 Dec 2026): the words are the two ends, the cells between them the steps,
+ *  lit up to the pick, and an end lit when it is the pick, so the top reads as the top of the scale
+ *  and the bottom as the bottom. A tap picks; the ends are the filters' boxes (FilterBox), no slider.
+ *  Every stepped control has exactly `PIXEL_STEPS_MIDDLE` steps between its ends (13 Dec 2026:
+ *  five levels, 0, 25, 50, 75 and 100%, so the half is always there); a two-way switch (Subtitles'
+ *  Off | On) is the same ends with none between (`PixelStepsPair`), and a few named choices (Scanlines'
+ *  Off | Game | Everywhere) are the ends' boxes in a row, one per word (`PixelStepsChoice`). `upright`: standing in a column,
+ *  the high end at the top (fight mode's Fight keys beside the game).
+ *  Spoken as one adjustable control (iOS's `accessibilityAdjustableAction`): Compose's progress range
+ *  with `setProgress`. `enabled` false: dimmed and untappable (Speech in a game without voices).
+ *  Every cell and end is a 48 dp target: Compose widens a small pointer target's touch to the
+ *  platform's minimum (iOS's TapArea, 44 points: Android's own furniture, android/DECISIONS.md). */
 @Composable
-fun PixelSteps(low: String, high: String, steps: Int, level: Int, label: String, onPick: (Int) -> Unit) {
+fun PixelSteps(low: String, high: String, level: Int, label: String, enabled: Boolean = true, upright: Boolean = false, onPick: (Int) -> Unit) =
+    Steps(low, high, PIXEL_STEPS_TOP, level, label, enabled, upright, onPick = onPick)
+
+/** A two-way switch in the steps' family: the two ends, no steps between (Subtitles: Off | On). */
+@Composable
+fun PixelStepsPair(low: String, high: String, on: Boolean, label: String, enabled: Boolean = true, onPick: (Boolean) -> Unit) =
+    PixelStepsChoice(listOf(low, high), if (on) 1 else 0, label, enabled) { onPick(it == 1) }
+
+/** Named choices in the steps' family, one box per word, the pick lit (Scanlines: Off | Game |
+ *  Everywhere); `pick` is the word's place, from 0. */
+@Composable
+fun PixelStepsChoice(words: List<String>, pick: Int, label: String, enabled: Boolean = true, onPick: (Int) -> Unit) =
+    Steps(words.first(), words.last(), maxOf(words.size - 1, 1), pick, label, enabled, false, words, onPick)
+
+@Composable
+private fun Steps(low: String, high: String, steps: Int, level: Int, label: String, enabled: Boolean, upright: Boolean,
+                  words: List<String>? = null, onPick: (Int) -> Unit) {
     val px = LocalPx.current; val theme = LocalTheme.current
-    fun pick(v: Int) { if (v != level) { Sfx.play(Sfx.Tap); onPick(v) } }
+    fun pick(v: Int) { if (enabled && v != level) { Sfx.play(Sfx.Tap); onPick(v) } }
     SelectionFeel(level)
-    Row(
-        Modifier.height(IntrinsicSize.Min).clearAndSetSemantics {
-            contentDescription = label
-            stateDescription = if (level == 0) low else if (level == steps) high else "$level of $steps"
-            progressBarRangeInfo = ProgressBarRangeInfo(level.toFloat(), 0f..steps.toFloat(), steps - 1)
-            setProgress { v -> pick(v.roundToInt().coerceIn(0, steps)); true }
-        },
-        Arrangement.spacedBy(ui(Space.gap)), Alignment.CenterVertically,
-    ) {
-        FilterBox(low, level == 0, Modifier.clickable(remember { MutableInteractionSource() }, null) { pick(0) })
-        for (i in 1 until steps) {
-            val lit = i <= level
-            Box(
-                Modifier.width(ui(Space.screen * 2)).fillMaxHeight()
-                    .drawBehind {
-                        pixelFill(NotchedRect.path(size, px), if (lit) theme.amber else theme.edgeDark)
-                        pixelOutline(NotchedRect.path(Size(size.width - px, size.height - px), px, Offset(px / 2, px / 2)), if (lit) theme.edgeLight else theme.raised, px) // iOS pads it
-                    }
-                    .clickable(remember { MutableInteractionSource() }, null) { pick(i) },
-            )
+    val speech = Modifier.alpha(if (enabled) 1f else DIMMED).clearAndSetSemantics {
+        contentDescription = label
+        stateDescription = words?.let { it[level.coerceIn(0, it.size - 1)] } ?: if (level == 0) low else if (level == steps) high else "$level of $steps"
+        progressBarRangeInfo = ProgressBarRangeInfo(level.toFloat(), 0f..steps.toFloat(), steps - 1)
+        if (enabled) setProgress { v -> pick(v.roundToInt().coerceIn(0, steps)); true }
+    }
+    @Composable fun end(word: String, at: Int) =
+        FilterBox(word, false, lit = level == at, grey = !enabled, modifier = Modifier.clickable(remember { MutableInteractionSource() }, null, enabled = enabled) { pick(at) })
+    @Composable fun cell(i: Int, size: Modifier) {
+        val lit = i <= level && enabled
+        Box(
+            size.drawBehind {
+                pixelFill(NotchedRect.path(this.size, px), if (lit) theme.amber else theme.edgeDark)
+                pixelOutline(NotchedRect.path(Size(this.size.width - px, this.size.height - px), px, Offset(px / 2, px / 2)), if (lit) theme.edgeLight else theme.raised, px) // iOS pads it
+            }.clickable(remember { MutableInteractionSource() }, null, enabled = enabled) { pick(i) },
+        )
+    }
+    if (upright) {
+        // As tall as a step is wide, the high end at the top.
+        Column(speech, Arrangement.spacedBy(ui(Space.gap)), Alignment.CenterHorizontally) {
+            end(high, steps)
+            for (i in (1 until steps).reversed()) cell(i, Modifier.pixels(Space.step, Space.step))
+            end(low, 0)
         }
-        FilterBox(high, level == steps, Modifier.clickable(remember { MutableInteractionSource() }, null) { pick(steps) })
+    } else {
+        Row(Modifier.height(IntrinsicSize.Min).then(speech), Arrangement.spacedBy(ui(Space.gap)), Alignment.CenterVertically) {
+            if (words != null) {
+                // Named choices: every level a word in an end's box, no cells.
+                words.forEachIndexed { i, w -> end(w, i) }
+            } else {
+                end(low, 0)
+                for (i in 1 until steps) cell(i, Modifier.width(ui(Space.step)).fillMaxHeight())
+                end(high, steps)
+            }
+        }
     }
 }
 
+/** A control that can't be used here, drawn faded: the steps, the tickboxes (PixelCheckbox),
+ *  the settings' names (SettingName). The one dimming of a control (iOS's PixelSteps.dimmed). */
+const val DIMMED = 0.35f
+
 /** One word in a notched box: the filters' (PixelFilter) and the steps' two ends (PixelSteps). On:
- *  raised, with a light edge; off: muted on the dark edge colour. `modifier` carries the tap. */
+ *  raised, with a light edge; off: muted on the dark edge colour; lit: the accent, as a lit step is
+ *  (a step's end when it's the chosen level). `grey`: a dimmed control's (iOS's saturation 0): lit
+ *  draws as raised. `modifier` carries the tap. (iOS's `small`, the iPad's filters, and `big`, the
+ *  Adventure Deck's steps, are big screens' and wait for them.) */
 @Composable
-private fun FilterBox(word: String, on: Boolean, modifier: Modifier) {
+private fun FilterBox(word: String, on: Boolean, modifier: Modifier, lit: Boolean = false, grey: Boolean = false) {
     val px = LocalPx.current; val theme = LocalTheme.current
+    val accent = lit && !grey
+    val fill = if (accent) theme.amber else if (on || lit) theme.raised else theme.edgeDark
+    val edge = if (accent || on || lit) theme.edgeLight else theme.raised
     Box(
         Modifier
             .drawBehind {
-                pixelFill(NotchedRect.path(size, px), if (on) theme.raised else theme.edgeDark)
-                pixelOutline(NotchedRect.path(Size(size.width - px, size.height - px), px, Offset(px / 2, px / 2)), if (on) theme.edgeLight else theme.raised, px) // iOS pads it
+                pixelFill(NotchedRect.path(size, px), fill)
+                pixelOutline(NotchedRect.path(Size(size.width - px, size.height - px), px, Offset(px / 2, px / 2)), edge, px) // iOS pads it
             }
             .then(modifier)
             .padding(horizontal = ui(Space.header), vertical = ui(Space.row)),
     ) {
-        PixelText(word.uppercase(), face = PixelFace.Small, color = if (on) theme.cream else theme.muted, maxLines = 1, softWrap = false)
+        PixelText(word.uppercase(), face = PixelFace.Small, color = if (accent) theme.ink else if (on) theme.cream else theme.muted,
+            maxLines = 1, softWrap = false)
     }
 }
 
@@ -405,28 +508,101 @@ fun ScreenTitle(title: String) {
     PixelText(title.uppercase(), face = PixelFace.Display, color = LocalTheme.current.cream)
 }
 
-/** A word on the game's picture: small cream type on dark glass, the one way text ever sits over the art. */
+/** The dimmed backdrop every dialog sits on. A box with a ✕ (CloseButton) also closes by a tap on
+ *  the dim, and by nothing else (no swipe: STYLE.md, "One close"); a box without one is asking
+ *  something and waits for its answer. The ✕ is the one source: nothing passes the Overlay a dismiss
+ *  of its own. Everything beneath is hidden from TalkBack (Twin's mapping: a covering page).
+ *
+ *  The Overlay law (15 Nov 2026; all four sides, 13 Dec 2026): a box never goes past the
+ *  screen and never comes near its edges. It keeps clear of the safe area on every side (the
+ *  camera's cutout, the system bars, the gesture bar: `WindowInsets.safeDrawing`, so it holds over
+ *  play too, which draws under them) by `dialogMargin` above and below and `screen` at the sides,
+ *  and never nearer a side of the screen than `dialogMargin` (`overlayClear`). What's in the room
+ *  left is one of the two kinds (`OverlayKind`, PixelDialog's `kind`). Android's Overlay always
+ *  covers the whole window (iOS's upstairs, over the Adventure Deck, is a big screen's). */
 @Composable
-fun GlassLabel(text: String) {
-    val theme = LocalTheme.current
-    Box(Modifier.background(theme.glass).padding(horizontal = ui(Space.tight), vertical = ui(1f))) {
-        PixelText(text, face = PixelFace.Small, color = theme.cream)
+fun Overlay(content: @Composable () -> Unit) {
+    val theme = LocalTheme.current; val px = LocalPx.current
+    val density = LocalDensity.current; val dir = LocalLayoutDirection.current
+    val safe = WindowInsets.safeDrawing
+    val clear = overlayClear(
+        Edges4(safe.getTop(density) / px, safe.getLeft(density, dir) / px, safe.getBottom(density) / px, safe.getRight(density, dir) / px))
+    // What the box's ✕ does, as its CloseButton says it.
+    val close = remember { OverlayClose() }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().background(theme.scrim).clickable(remember { MutableInteractionSource() }, null) { close.run?.invoke() })
+        Box(Modifier.fillMaxSize().padding(start = ui(clear.leading), top = ui(clear.top), end = ui(clear.trailing), bottom = ui(clear.bottom)),
+            contentAlignment = Alignment.Center) {
+            CompositionLocalProvider(LocalOverlayClose provides close, content = content)
+        }
     }
 }
 
-/** The dimmed backdrop every dialog sits on. A tap outside dismisses when the dialog can be
- *  walked away from. A box never goes past the screen, and never near its top or bottom ( *  15 Nov 2026, a cast-iron rule): it keeps a wide margin above and below. Everything beneath is
- *  hidden from TalkBack (Twin's mapping: a covering page). */
+/** What closes the box an Overlay holds: its ✕'s action, said by the CloseButton once it is placed
+ *  (not state: saying it never redraws anything), for the tap on the dim. iOS says it as a preference
+ *  its own Overlay reads; here each Overlay hands its own down (LocalOverlayClose), so an Overlay
+ *  further out never hears it. */
+class OverlayClose {
+    var run: (() -> Unit)? = null
+    /** The ✕ that said it last (a box swapped for another: the old one's going never clears the new one's). */
+    var owner: Any? = null
+}
+
+/** The Overlay a box is on: where its ✕ (CloseButton) says how it closes. */
+val LocalOverlayClose = staticCompositionLocalOf<OverlayClose?> { null }
+
+/** The one way to close a box you opened (STYLE.md, "One close"): the ✕ at the right of its title
+ *  bar, the same everywhere: the 12-pixel icon at the one pixel, the bar's section gap (`Space.screen`)
+ *  between it and whatever is beside it (in a row whose own spacing is `Space.gap`), a 48 dp target.
+ *  Its colour follows the bar (ink on the accent, cream on a dark panel or NudgeAI's purple). The ✕
+ *  means close and nothing else (leaving a game is the door). TalkBack says "Close". `outside`: a tap
+ *  on the dim closes the box as this does (off while that would lose typed words). */
 @Composable
-fun Overlay(dismiss: (() -> Unit)? = null, content: @Composable () -> Unit) {
+fun CloseButton(color: Color? = null, outside: Boolean = true, enabled: Boolean = true, action: () -> Unit) {
     val theme = LocalTheme.current
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxSize().background(theme.scrim).clickable(remember { MutableInteractionSource() }, null) { dismiss?.invoke() })
-        Box(Modifier.safeDrawingPadding().padding(ui(Space.systemPadding))
-            .padding(horizontal = ui(Space.screen), vertical = ui(Space.dialogMargin)), contentAlignment = Alignment.Center) {
-            content()
-        }
+    val overlay = LocalOverlayClose.current
+    val id = remember { Any() }
+    val press = { Sfx.play(Sfx.Back); action() }
+    val now by rememberUpdatedState(Triple(enabled, outside, press))
+    DisposableEffect(overlay) { onDispose { if (overlay?.owner === id) overlay.run = null } }
+    // On an Overlay, a tap on the dim closes it too, as this does (and not while it can't). Said only by
+    // a ✕ that is placed: of a title bar's two forms (FirstThatFits' probe, or the form not shown) only
+    // the one on screen (iOS's preference, read by its own Overlay alone).
+    Box(Modifier.onPlaced {
+        overlay?.owner = id
+        overlay?.run = { val (on, dim, go) = now; if (on && dim) go() }
+    }.pad(Edges.Leading, Space.barGap)
+        .clickable(remember { MutableInteractionSource() }, null, enabled = enabled, role = Role.Button) { press() }
+        .semantics { contentDescription = "Close" }) {
+        PixelIcon("close", color = color ?: theme.cream)
     }
+}
+
+/** Four sides, in the app's pixels. */
+data class Edges4(val top: Float, val leading: Float, val bottom: Float, val trailing: Float)
+
+/** How far in from each side of the screen an overlaid box must keep (the Overlay law; iOS's
+ *  `Overlay.clear` for an overlay that covers the window): the safe area and its margin
+ *  (`dialogMargin` above and below, `screen` at the sides), never less than `dialogMargin` from
+ *  the screen's edge. In the app's pixels, as `safe` is. */
+fun overlayClear(safe: Edges4): Edges4 {
+    fun edge(s: Float, margin: Float) = maxOf(maxOf(s + margin, Space.dialogMargin), Space.screen)
+    return Edges4(edge(safe.top, Space.dialogMargin), edge(safe.leading, Space.screen),
+        edge(safe.bottom, Space.dialogMargin), edge(safe.trailing, Space.screen))
+}
+
+/** The two kinds of box an Overlay holds (13 Dec 2026), one rule each, both inside the
+ *  Overlay law's room. PixelDialog draws both. */
+enum class OverlayKind {
+    /** A fixed card (the pause menu, a yes/no, the type box): a fixed layout, as wide as its
+     *  measure (`width`) and as tall as its content. Its buttons are its footer. On a screen too
+     *  short for it (the law's net, never its design) its content scrolls as a sheet's does. */
+    Card,
+    /** A scrolling sheet, for content that can grow (the in-game Settings, the hint sheet, a readme,
+     *  a list, a long message): never wider than `Space.sheet`, its body scrolling with our scroll
+     *  bar, a ✕ in its title bar, and any buttons that act (Install) in a fixed bar at its foot that
+     *  never scrolls away. */
+    Sheet,
 }
 
 /** A yes/no: the question in the tab, one line on what it means, Keep on the left and the deed,
@@ -437,7 +613,7 @@ fun ConfirmDialog(
     extra: (@Composable () -> Unit)? = null, cancel: () -> Unit, confirm: () -> Unit,
 ) {
     val theme = LocalTheme.current
-    Overlay(dismiss = cancel) {
+    Overlay {
         PixelDialog(title, footer = {
             PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
                 PixelButton(keep, Modifier.weight(1f), style = PixelButtonStyle.Secondary, fullWidth = true, action = cancel)
@@ -472,30 +648,44 @@ fun Modifier.pixelScrollBar(state: ScrollState): Modifier {
     }
 }
 
-/** Classic dialogue-box style frame with a title tab. Every dialog is `width` wide (the screen
- *  less its margins, if narrower). `note`: a short note at the right of the title bar (`mark`
- *  before it: the hint screen's gold ticket, its pass held). `action`:
- *  a small action after the note. `footer`: the buttons, always in view below the content, which
- *  scrolls on its own when the screen is short (15 Nov 2026). */
+/** Classic dialogue-box style frame with a title tab. Every dialog is `width` wide (the room the
+ *  Overlay leaves, if narrower); a sheet's (`kind`, OverlayKind) is capped at `Space.sheet`. `note`:
+ *  a short note at the right of the title bar (`mark` before it: the hint screen's gold ticket, its
+ *  pass held). `action`: the header chip (STYLE.md, "The header chip"): at most one per title bar, the
+ *  one deed about the box's own subject, after the note; never a close. `footer`: the buttons
+ *  (Install, Keep / the deed), always in view below the content, which scrolls on its own when the
+ *  screen is short (15 Nov 2026); never one that only closes: that is `close`.
+ *  `close`: a box you opened: its one way to close, the ✕ at the right of the title bar (CloseButton);
+ *  the note and action stay in the bar beside it where they fit, and take their own line under the
+ *  bar where they don't. `outsideCloses`: with `close`, a tap on the dim closes it too (STYLE.md, "One
+ *  close"); false while closing would lose something typed and not yet sent (the type box with words
+ *  in its field). `tabs`: a box whose content switches between views (the in-game Settings: Options |
+ *  Controls): its PixelTabs are its title (14 Dec 2026): the box's `icon`, then the tabs in the
+ *  bar, filing cabinet, a `tight` step below the bar's top and standing on its foot, the open one
+ *  running into the page; the title's word goes. (iOS's fallback, the tabs on their own line where the
+ *  bar has no room, is a narrow side panel's: big screens only.) Nothing inside is ever drawn outside
+ *  the box (14 Dec 2026): clipped to it. */
 @Composable
 fun PixelDialog(
-    title: String, width: Float = Space.dialog, note: String? = null, mark: (@Composable () -> Unit)? = null, action: Pair<String, () -> Unit>? = null,
-    footer: (@Composable () -> Unit)? = null, content: @Composable () -> Unit,
+    title: String, width: Float = Space.dialog, kind: OverlayKind = OverlayKind.Card, note: String? = null, mark: (@Composable () -> Unit)? = null, action: Pair<String, () -> Unit>? = null,
+    footer: (@Composable () -> Unit)? = null, close: (() -> Unit)? = null, closeEnabled: Boolean = true, outsideCloses: Boolean = true,
+    tabs: (@Composable () -> Unit)? = null, icon: String? = null, content: @Composable () -> Unit,
 ) {
     val theme = LocalTheme.current
-    Column(Modifier.pixelShadow(depth = 2f).pixelPanel(fill = theme.panel).pixels(maxWidth = width)) {
-        Row(
-            Modifier.fillMaxWidth().background(theme.amber).padding(horizontal = ui(Space.header), vertical = ui(Space.row)),
-            Arrangement.spacedBy(ui(Space.gap)), Alignment.CenterVertically,
-        ) {
-            PixelText(title.uppercase(), face = PixelFace.Display, color = theme.ink)
-            Spacer(Modifier.weight(1f))
-            if (mark != null) mark()
-            if (note != null) PixelText(note, face = PixelFace.Small, color = theme.ink)
-            if (action != null) Box(Modifier.clickable(onClick = action.second).pixelPanel(fill = theme.cream).padding(horizontal = ui(Space.tight), vertical = ui(Space.line))) {
-                PixelText(action.first, face = PixelFace.Small, color = theme.ink)
-            }
-        }
+    Column(Modifier.uiScanlines().pixelShadow(depth = 2f).pixelPanel(fill = theme.panel).clipToBounds()
+        .pixels(maxWidth = if (kind == OverlayKind.Sheet) minOf(width, Space.sheet) else width)) {
+        val notes = mark != null || note != null || action != null
+        @Composable fun bar(withNotes: Boolean) = TitleBar(title, if (withNotes) note else null, if (withNotes) mark else null,
+            if (withNotes) action else null, close, closeEnabled, outsideCloses, tabs, icon)
+        if (close != null && notes) {
+            // The note and action beside the ✕ where they fit; else on their own line under the bar.
+            FirstThatFits(Modifier.fillMaxWidth(), probe = { bar(true) }, first = { bar(true) }, then = {
+                Column {
+                    bar(false)
+                    UnderBar(note, mark, action)
+                }
+            })
+        } else bar(true)
         // The content scrolls inside the room left (iOS's ViewThatFits: as it is, else in a ScrollView).
         val scroll = rememberScrollState()
         Box(Modifier.weight(1f, fill = false).pixelScrollBar(scroll).verticalScroll(scroll).padding(ui(Space.panel))) { content() }
@@ -506,6 +696,79 @@ fun PixelDialog(
         if (footer != null) Box(Modifier.padding(start = ui(Space.panel), end = ui(Space.panel), bottom = ui(Space.panel))) { footer() }
     }
 }
+
+/** The title bar: the title (or its icon and tabs), the note and action, and the ✕ of a box you
+ *  opened. One pixel more above than below: the display capitals fill the top seven rows of their
+ *  eight, so this puts their cap height on the bar's centre (STYLE.md, "One optical centre"). */
+@Composable
+private fun TitleBar(title: String, note: String?, mark: (@Composable () -> Unit)?, action: Pair<String, () -> Unit>?,
+                     close: (() -> Unit)?, closeEnabled: Boolean, outsideCloses: Boolean, tabs: (@Composable () -> Unit)?, icon: String?) {
+    val theme = LocalTheme.current
+    val words = theme.ink
+    val down = Space.row
+    // Everything but the tabs keeps the bar's padding; the tabs run from a `tight` step below its top to its foot.
+    val padded = Modifier.pad(Edges.Top, down + Space.line).pad(Edges.Bottom, down)
+    Row(
+        Modifier.fillMaxWidth().background(theme.amber).height(IntrinsicSize.Min).padding(horizontal = ui(Space.header)),
+        Arrangement.spacedBy(ui(Space.gap)), Alignment.CenterVertically,
+    ) {
+        if (tabs != null) {
+            if (icon != null) PixelIcon(icon, padded.pad(Edges.Trailing, Space.barGap), color = words)
+            Box(Modifier.fillMaxHeight().pad(Edges.Top, Space.tight), contentAlignment = Alignment.BottomStart) {
+                CompositionLocalProvider(LocalTabsSurface provides TabsSurface(ground = theme.amber, page = theme.panel, bar = true), content = tabs)
+            }
+        } else {
+            PixelText(title.uppercase(), padded, face = PixelFace.Display, color = words)
+        }
+        Spacer(Modifier.weight(1f))
+        if (mark != null) Box(padded) { mark() }
+        if (note != null) PixelText(note, padded.smallOnBarCentre(), face = PixelFace.Small, color = words, maxLines = 1, softWrap = false)
+        if (action != null) ChipButton(action, padded.smallOnBarCentre())
+        if (close != null) Box(padded) { CloseButton(color = words, outside = outsideCloses, enabled = closeEnabled, action = close) }
+    }
+}
+
+/** The note and action on their own line under the bar: on one line if they fit, the action under it if not. */
+@Composable
+private fun UnderBar(note: String?, mark: (@Composable () -> Unit)?, action: Pair<String, () -> Unit>?) {
+    val theme = LocalTheme.current
+    val words = theme.amber
+    Box(Modifier.pad(Edges.Horizontal, Space.panel).pad(Edges.Top, Space.panel)) {
+        FirstThatFits(Modifier.fillMaxWidth(), probe = {
+            PixelHStack(alignment = Alignment.CenterVertically) {
+                mark?.invoke(); if (note != null) PixelText(note, face = PixelFace.Small, maxLines = 1, softWrap = false); if (action != null) ChipButton(action)
+            }
+        }, first = {
+            PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.CenterVertically) {
+                mark?.invoke()
+                if (note != null) PixelText(note, face = PixelFace.Small, color = words, maxLines = 1, softWrap = false)
+                Spacer(Modifier.weight(1f))
+                if (action != null) ChipButton(action)
+            }
+        }, then = {
+            PixelVStack(alignment = Alignment.Start, spacing = Space.row) {
+                mark?.invoke()
+                if (note != null) PixelText(note, face = PixelFace.Small, color = words)
+                if (action != null) ChipButton(action)
+            }
+        })
+    }
+}
+
+/** The header chip's button (the hint screen's "Unlock hints"). */
+@Composable
+private fun ChipButton(action: Pair<String, () -> Unit>, modifier: Modifier = Modifier) {
+    val theme = LocalTheme.current
+    Box(modifier.clickable(onClick = action.second).pixelPanel(fill = theme.cream).padding(horizontal = ui(Space.tight), vertical = ui(Space.line))) {
+        PixelText(action.first, face = PixelFace.Small, color = theme.ink)
+    }
+}
+
+/** The small face on a title bar's (or a heading's) optical centre: raised half a pixel (One optical
+ *  centre): its line is an odd number of pixels, so centred in the bar's even row its capitals' centre
+ *  sits half a pixel below the title's; raised, it is on the bar's centre. */
+@Composable
+fun Modifier.smallOnBarCentre(): Modifier = offset(y = -ui(Space.half))
 
 /** One way to buy on an offer (the hint sheet's: a game's Hint Pass, PointyClicky+): its name and
  *  price, what it gives, how it's paid for, and its button at the foot. Two side by side
@@ -535,15 +798,31 @@ fun RowScope.OfferCard(label: String, what: String, how: String?, button: String
 fun OfferCards(content: @Composable RowScope.() -> Unit) =
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(ui(Space.header)), Alignment.Top, content)
 
-/** Row with a label on the left and a value on the right. */
+/** Row with a label on the left and a value on the right (PixelPair). */
 @Composable
 fun PixelRow(label: String, value: String) {
     val theme = LocalTheme.current
-    Row(Modifier.fillMaxWidth().padding(vertical = ui(1f)), verticalAlignment = Alignment.CenterVertically) {
-        PixelText(label, color = theme.muted)
-        Spacer(Modifier.weight(1f))
-        PixelText(value, color = theme.cream)
+    Box(Modifier.fillMaxWidth().padding(vertical = ui(1f))) {
+        PixelPair(words = { PixelText(label, color = theme.muted) }, value = { PixelText(value, color = theme.cream) })
     }
+}
+
+/** Words and their value: on one row, the value at its end, only while both fit whole; where they
+ *  don't, the value goes under the words. Never the words squeezed until they break mid-word (the
+ *  closed Duo's Rewind card: "KEPT / MOMEN / T" beside "1% COMPLETE", 15 Dec 2026). Every
+ *  label-and-value row is one: PixelRow, SaveCard's heading. */
+@Composable
+fun PixelPair(modifier: Modifier = Modifier, words: @Composable () -> Unit, value: @Composable () -> Unit) {
+    FirstThatFits(modifier.fillMaxWidth(),
+        probe = { Row(horizontalArrangement = Arrangement.spacedBy(ui(Space.gap))) { words(); value() } },
+        first = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                words()
+                Spacer(Modifier.weight(1f).widthIn(min = ui(Space.gap)))
+                value()
+            }
+        },
+        then = { Column(verticalArrangement = Arrangement.spacedBy(ui(Space.tight))) { words(); value() } })
 }
 
 /** "Remove animations" (Settings › Accessibility): Android's Reduce Motion (Twin's mapping). */
@@ -585,5 +864,34 @@ fun Modifier.chosenOutline(color: Color, on: Boolean = true, dash: FloatArray? =
         run(l, t, r - l, true); run(l, b - w, r - l, true)
         run(l, t, b - t, false); run(r - w, t, b - t, false)
         pixelFill(path, color)
+    }
+}
+
+/** Parts side by side while each gets `least` pixels, else one under another (13 Dec 2026:
+ *  rules, not screens): the controls guide's parts in a phone's sheet beside, in an iPad's side panel
+ *  stacked. Beside, they share the width `Space.panel` apart; stacked, `Space.screen` apart.
+ *  `content` draws the parts, each with the modifier it is given (its share of the row, or the
+ *  whole width). */
+@Composable
+fun BesideOrStacked(parts: Int, least: Float, content: @Composable (part: Modifier) -> Unit) {
+    val px = LocalPx.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val n = maxOf(parts, 1)
+        val beside = (constraints.maxWidth / px - Space.panel * (n - 1)) / n >= least
+        if (beside) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(ui(Space.panel)), Alignment.Top) { content(Modifier.weight(1f)) }
+        else Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(ui(Space.screen))) { content(Modifier.fillMaxWidth()) }
+    }
+}
+
+/** iOS's `ViewThatFits(in: .horizontal)` for one choice (Twin's mapping: `FirstThatFits`): `first`
+ *  where `probe` (the parts of it that can't wrap: a row of names and steps, never a paragraph,
+ *  whose one-line width would never fit) fits the width offered at its natural width, else `then`. */
+@Composable
+fun FirstThatFits(modifier: Modifier = Modifier, probe: @Composable () -> Unit, first: @Composable () -> Unit, then: @Composable () -> Unit) {
+    SubcomposeLayout(modifier) { c ->
+        val fits = subcompose("probe", probe).all { it.maxIntrinsicWidth(Constraints.Infinity) <= c.maxWidth }
+        val placeables = subcompose(if (fits) "first" else "then", if (fits) first else then).map { it.measure(c.copy(minWidth = 0, minHeight = 0)) }
+        val w = placeables.maxOfOrNull { it.width } ?: 0; val h = placeables.maxOfOrNull { it.height } ?: 0
+        layout(w, h) { placeables.forEach { it.place(0, 0) } }
     }
 }

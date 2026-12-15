@@ -24,7 +24,7 @@ import java.lang.ref.WeakReference
  *  Activity, which only lends them a surface. One game at a time. */
 object PlayHost {
     var session: PlaySession? = null; private set
-    private var onDismissed: () -> Unit = {}
+    private var onDismissed: (again: Boolean) -> Unit = {}
     /** The play screen showing `session`, while it lives. */
     private var screen: WeakReference<Activity>? = null
 
@@ -32,7 +32,7 @@ object PlayHost {
      *  (15 Nov 2026: "that would never have happened in the 90s"). One play screen at a
      *  time: one still open behind this shelf (the app opened over it again) goes first, its
      *  session ended, so two screens never steer one engine (the studio's Pixel, 1 Dec 2026). */
-    fun present(from: Activity, game: Game, slot: Int?, onDismissed: () -> Unit) {
+    fun present(from: Activity, game: Game, slot: Int?, onDismissed: (again: Boolean) -> Unit) {
         session?.let { old ->
             Log.i("play", "a play screen was left open behind the shelf (${old.game.id}); ending it first")
             old.engine.end()
@@ -44,7 +44,8 @@ object PlayHost {
         noTransition(from, opening = true)
     }
 
-    /** The play screen for `session` is showing. */
+    /** The play screen for `session` is showing. `onDismissed` hears whether Rewind's very beginning
+     *  was confirmed there (PlaySession.startAgain): the game is then started again from the top. */
     fun shown(activity: Activity, session: PlaySession) { if (session === this.session) screen = WeakReference(activity) }
 
     /** The play screen is done: the engine's session ends, the shelf is told. A screen whose session
@@ -54,7 +55,7 @@ object PlayHost {
             session.engine.end()
             this.session = null
             screen = null
-            onDismissed().also { onDismissed = {} }
+            onDismissed(session.startAgain).also { onDismissed = {} }
         }
         activity.finish()
         noTransition(activity, opening = false)

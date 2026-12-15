@@ -1,0 +1,93 @@
+SCI: KQ7: the hero no longer walks through rocks, lava and furniture (bugs.scummvm.org #9787, #15136).
+KQ7 leaves Rosella or Valanice a pixel or two outside the room's walkable area in many places (the lava
+bridge room entered from the dragon's lair; the desert statue; the forge's tongs; the Archduke's party).
+AvoidPath drops a contained access polygon that doesn't hold the start point, so with the room's one
+walkable area gone the next walk is a straight line. For KQ7 only: when no contained access polygon holds
+the start point and one is within 24 pixels, that one is kept and the start point moved onto it.
+
+diff --git a/engines/sci/engine/kpathing.cpp b/engines/sci/engine/kpathing.cpp
+--- a/engines/sci/engine/kpathing.cpp
++++ b/engines/sci/engine/kpathing.cpp
+@@ -968,10 +968,73 @@
+  * @param start			the start point
+  * @return a valid start point on success, NULL otherwise
+  */
++// The squared distance from a point to a polygon's nearest edge.
++static uint32 polygonSqrDist(const Common::Point &p, Polygon *polygon) {
++	Vertex *vertex;
++	uint32 dist = HUGE_DISTANCE;
++
++	CLIST_FOREACH(vertex, &polygon->vertices) {
++		const Common::Point &p1 = vertex->v;
++		const Common::Point &p2 = CLIST_NEXT(vertex)->v;
++		uint32 len = p1.sqrDist(p2);
++		float u = len ? ((p.x - p1.x) * (p2.x - p1.x) + (p.y - p1.y) * (p2.y - p1.y)) / (float)len : 0.0F;
++		if (u < 0.0F)
++			u = 0.0F;
++		if (u > 1.0F)
++			u = 1.0F;
++		FloatPoint q;
++		q.x = p1.x + u * (p2.x - p1.x);
++		q.y = p1.y + u * (p2.y - p1.y);
++		dist = MIN(dist, p.sqrDist(q.toPoint()));
++	}
++
++	return dist;
++}
++
+ static Common::Point *fixup_start_point(PathfindingState *s, const Common::Point &start) {
+ 	PolygonList::iterator it = s->polygons.begin();
+ 	Common::Point *new_start = new Common::Point(start);
+ 
++	// WORKAROUND: KQ7 leaves the hero standing a few pixels outside the room's
++	// walkable area in many places: where a room's entrance walk ends (the
++	// troll caves' lava bridge room, 2550, entered from the dragon's lair),
++	// where a scene puts her down (the statue in the desert, the forge's
++	// tongs, the Archduke's party table). The rule below drops a contained
++	// access polygon that doesn't hold the start point, and with the room's
++	// only walkable area gone the next walk is a straight line through
++	// rocks, lava and furniture (bugs #9787, #15136). When no contained
++	// access polygon holds the start point but one is close, keep that one
++	// and move the start point onto it, as is done for barred polygons: the
++	// hero steps back onto the floor and walks round the obstacles.
++	Polygon *keepContained = nullptr;
++	if (g_sci->getGameId() == GID_KQ7) {
++		bool held = false;
++		uint32 best = HUGE_DISTANCE;
++		for (PolygonList::iterator p = s->polygons.begin(); p != s->polygons.end(); ++p) {
++			if ((*p)->type != POLY_CONTAINED_ACCESS)
++				continue;
++			if (contained(start, *p) != CONT_INSIDE || nearbyPolygon(start, *p)) {
++				held = true;
++				break;
++			}
++			uint32 d = polygonSqrDist(start, *p);
++			if (d < best) {
++				best = d;
++				keepContained = *p;
++			}
++		}
++		// (further than this, the hero is somewhere the game put her on
++		// purpose, off the floor: the original's straight walk is kept)
++		const uint32 kq7Margin = 24;
++		if (held || best > kq7Margin * kq7Margin) {
++			if (!held && keepContained)
++				warning("AvoidPath: KQ7: start (%d, %d) is %u px from the walkable area: a straight walk", start.x, start.y, (uint)sqrt((float)best));
++			keepContained = nullptr;
++		}
++		if (keepContained)
++			debugC(kDebugLevelAvoidPath, "AvoidPath: KQ7: start (%d, %d) outside the walkable area, moved onto it", start.x, start.y);
++	}
++
+ 	while (it != s->polygons.end()) {
+ 		int cont = contained(start, *it);
+ 		int type = (*it)->type;
+@@ -990,7 +1053,7 @@
+ 			// the start point (containment test is inverted here).
+ 			// SSCI appears to be using a small margin of error here,
+ 			// so we do the same.
+-			if ((cont == CONT_INSIDE) && !nearbyPolygon(start, *it)) {
++			if ((cont == CONT_INSIDE) && !nearbyPolygon(start, *it) && *it != keepContained) {
+ 				delete *it;
+ 				it = s->polygons.erase(it);
+ 				continue;

@@ -49,8 +49,12 @@ struct PlayView: View {
     /// Not private: the DEBUG type steps (PlayView+TypeSteps.swift) open it.
     @State var typist: Typist?
     @State private var rewinding = false
-    /// Rewind closed with Close: back to the pause menu, not the game.
+    /// Rewind closed with its ✕: back to the pause menu, not the game.
     @State private var rewindToMenu = false
+    /// Rewind's very beginning chosen, where you are saved: Start again's confirm is up.
+    @State private var startingAgain = false
+    /// Start again confirmed in play: the screen goes and the game starts from the top (RootView).
+    let startAgain: () -> Void
     /// The one side panel, if open (SidePanel: NudgeAI or the in-game Settings): beside the game on a
     /// big screen on its side (SidePanelBox), the deck's mode upright, over the game on a phone (the
     /// Settings with its input held, the hint sheet pausing it). Opened, shut and switched only by `show`.
@@ -87,6 +91,9 @@ struct PlayView: View {
     /// Whether autosaves may be written. Off while a Continue hasn't been
     /// confirmed to load, so a failed load never rotates over the real resume point.
     @State var resumeOK = true
+    /// Leaving to start the game again (`again`): no autosave on the way out (it would be the old
+    /// run's, newest for Continue). Its own flag: `resumeOK` is about the save we resumed into.
+    @State private var leavingForNewGame = false
     /// A Continue whose save didn't open: the slot, so the player can choose.
     @State var failedSlot: Int?
     /// The engine stopped by itself: true if before the game ever drew (its
@@ -109,8 +116,10 @@ struct PlayView: View {
     @State private var quitting = false
     /// Leaving: the bar on the shutdown card, emptying from full (15 Nov 2026).
     @State private var unloading = 1.0
-    init(game: Game, slot: Int? = nil, copy: DetectedCopy? = nil, language: GameLanguage = .english, startLanguage: String? = nil) {
+    init(game: Game, slot: Int? = nil, copy: DetectedCopy? = nil, language: GameLanguage = .english, startLanguage: String? = nil,
+         startAgain: @escaping () -> Void = {}) {
         self.game = game
+        self.startAgain = startAgain
         // SwiftUI constructs this view on every re-render of its parent and keeps
         // only the first @State. The session box is cheap; the engine inside it
         // is made once, on first use, so no throwaway engine ever exists.
@@ -140,6 +149,8 @@ struct PlayView: View {
                     CRTOverlay(lineHeight: drawn)
                 }
                 .frame(width: engine.nativeSize.width * drawn, height: engine.nativeSize.height * drawn)
+                // Its own lines, never the UI's (the scanline law; not while the start or leaving card hides it).
+                .ownScanlines(booted && !quitting)
                 .pixelGlow()
                 .scaleEffect(shown / drawn)
                 .position(x: stage.picture.midX, y: stage.picture.midY)
@@ -186,7 +197,8 @@ struct PlayView: View {
                 }
                 if let typist, !stage.deck {
                     // Framed, a centred card over whatever is open (PlayRules G9); a phone's at the foot.
-                    Overlay { TypeBox(title: "Type into the game", field: typist.field, busy: typist.sending, centred: stage.framed, press: typist.press) }
+                    Overlay { TypeBox(title: "Type into the game", field: typist.field, busy: typist.sending, centred: stage.framed,
+                                            close: typist.close, press: typist.press) }
                 }
                 if dip { PlayVeil(amount: 1).transition(.opacity) }
                 if !booted { BootScreen(game: game) { cardDone = true; booted = cardDone && engineUp && !continuing } }
@@ -202,12 +214,15 @@ struct PlayView: View {
                         endDialog(title: "The game got stuck",
                                   text: "It never finished starting. Close PointyClicky completely and open it again. Your saves are kept.")
                     }
+                case .startAgain:
+                    upstairs(stage) { StartAgainDialog(game: game, close: { startingAgain = false }, play: { _, _ in again() }) }
                 case .rewind:
                     upstairs(stage) { RewindSheet(game: game, session: session,
                                 onLoaded: { loadedSave(); Task { await resetAmbient() } },
                                 big: stage.bigScreen, now: ambient,
                                 saveMoment: library.savesInOwnMenu(game) || !engine.supportsSaves ? nil : { await keepMoment() },
-                                back: { rewindToMenu = true; rewinding = false }, upstairs: stage.deck) { rewinding = false; session.resume() } }
+                                back: { rewindToMenu = true; rewinding = false }, upstairs: stage.deck,
+                                startAgain: library.latestSave(for: game) == nil ? nil : { startingAgain = true }) { rewinding = false; session.resume() } }
                 case nil: EmptyView()
                 }
                 if panel == .hint, let hints, !stage.bigScreen {
@@ -238,7 +253,7 @@ struct PlayView: View {
         .sensoryFeedback(.impact(flexibility: .soft), trigger: session.paused)
         .sensoryFeedback(trigger: outcome) { _, o in o.ok ? .success : .error }
         .sensoryFeedback(.impact(weight: .light), trigger: immersive)
-        // Rewind's Close goes back to the pause menu, the game still paused (rewindToMenu).
+        // Rewind's ✕ goes back to the pause menu, the game still paused (rewindToMenu).
         // Settings always open on Options.
         .onChange(of: rewinding) { _, r in
             if r { session.pause() } else if rewindToMenu { rewindToMenu = false } else { session.resume() }
@@ -286,7 +301,8 @@ struct PlayView: View {
             // `settings:controls` opens Settings on its Controls tab, `settings:close` shuts them, `hints:close` shuts NudgeAI,
             // `sound:<music|speech|effects>:<step>` sets a mixer step as its steps do,
             // `deck:dimple`, `deck:ripple` or `deck:rest` holds the Adventure Deck's look (DeckFeel.hold),
-            // `glow:N` sets Behind the game's step as the Settings' steps do.
+            // `glow:N` sets Behind the game's step as the Settings' steps do,
+            // `scanlines:off`, `scanlines:game` or `scanlines:everywhere` sets Scanlines as its Off | Game | Everywhere does.
             if DevArgs.has("-steps-live") {
                 Task {
                     await LiveSteps.follow("live-type.txt") { line in
@@ -316,6 +332,9 @@ struct PlayView: View {
                             }
                         case _ where line.hasPrefix("deck:"): deckFeel.hold(String(line.dropFirst(5)))
                         case _ where line.hasPrefix("glow:"): glow = Int(line.dropFirst(5)) ?? glow
+                        case "scanlines:off": UserDefaults.standard.set(ScanlinesSetting.off, forKey: ScanlinesSetting.key)
+                        case "scanlines:game": UserDefaults.standard.set(ScanlinesSetting.game, forKey: ScanlinesSetting.key)
+                        case "scanlines:everywhere": UserDefaults.standard.set(ScanlinesSetting.everywhere, forKey: ScanlinesSetting.key)
                         default: await runTypeSteps(line)
                         }
                     }
@@ -584,7 +603,7 @@ struct PlayView: View {
         ) { which in
             switch which {
             case .settings:
-                PixelDialog(title: InGameSettings.title, width: .infinity, close: { show(nil) }, nudge: false, fills: true) {
+                PixelDialog(title: InGameSettings.title, width: .infinity, close: { show(nil) }, tabs: AnyView(InGameSettings.tabs($settingsTab)), icon: InGameSettings.icon, fills: true) {
                     settingsPanel(.beside, stacked: stage.panelStacked)
                 }
             case .hint:
@@ -638,7 +657,7 @@ struct PlayView: View {
             menu: PlayButton(icon: "pause", label: "Menu", active: dialog == .paused, spoken: dialog == .paused ? "Resume" : "Pause") {
                 if dialog == .paused { session.resume() } else { session.pause() }
             },
-            settings: PlayButton(icon: "gear", label: InGameSettings.title, active: panel == .settings) { toggle(.settings) },
+            settings: PlayButton(icon: InGameSettings.icon, label: InGameSettings.title, active: panel == .settings) { toggle(.settings) },
             type: PlayButton(icon: "keys", label: "Type", active: job == .type) {
                 // Framed, Type opens over whatever is open, the panel left as it is (PlayRules G9).
                 guard let job else { if !companion { show(nil) }; openTypeBox(); return }
@@ -714,14 +733,15 @@ struct PlayView: View {
     // MARK: Overlays
 
     /// The dialog up over the game, the one the body shows and the deck is held for: the game's
-    /// end first (stopped, stuck), then a save that won't open, Rewind, the pause menu (on a phone
+    /// end first (stopped, stuck), then a save that won't open, Rewind's Start again confirm, Rewind, the pause menu (on a phone
     /// not while the hint sheet paused the game: that sheet is its own), the phone's Settings
     /// (a big screen's sit beside the game or on the deck: not a dialog there).
-    private enum PlayDialog: Equatable { case stopped(early: Bool), stuck, failedLoad, rewind, paused, settings }
+    private enum PlayDialog: Equatable { case stopped(early: Bool), stuck, failedLoad, startAgain, rewind, paused, settings }
     private var dialog: PlayDialog? {
         if let early = stoppedEarly { return .stopped(early: early) }
         if stuckAtBoot, !engineUp { return .stuck }
         if failedSlot != nil { return .failedLoad }
+        if rewinding, startingAgain { return .startAgain }
         if rewinding { return .rewind }
         if session.paused, panel != .hint || companion { return .paused }
         if panel == .settings, !companion { return .settings }
@@ -788,7 +808,7 @@ struct PlayView: View {
                         .accessibilityLabel(RewindWords.saveMomentSpoken)
                     PixelButton("Rewind", icon: "clock", fullWidth: true) { rewinding = true }
                         .accessibilityLabel("Rewind, load a saved game")
-                        .disabled(library.moments(for: game).isEmpty)
+                        .disabled(library.moments(for: game).isEmpty && library.latestSave(for: game) == nil)
                 }
             }
             leaveButton
@@ -812,14 +832,13 @@ struct PlayView: View {
     /// A phone's Settings: over the game like the pause menu (the Overlay law), as wide as every
     /// dialog in play (Space.wideDialog) and at play's own pixel, the side panel's two sections side
     /// by side inside (each stepped control under its name); the
-    /// game running under the dim, which holds its input; Done (or a tap on the dim) goes back to it.
+    /// game running under the dim, which holds its input; its ✕ (or a tap on the dim) goes back to it.
+    /// Every change applies as it's made, so there is nothing to confirm.
     private var settingsDialog: some View {
-        Overlay(dismiss: { show(nil) }) {
-            PixelDialog(title: InGameSettings.title, width: Space.wideDialog, kind: .sheet, footer: AnyView(
-                PixelHStack {
-                    PixelSpacer()
-                    PixelButton(InGameSettings.doneWord, style: .primary) { show(nil) }
-                })) {
+        Overlay {
+            // The title (SETTINGS) is drawn only where the tabs don't fit in the bar (PixelDialog `header`).
+            PixelDialog(title: InGameSettings.title, width: Space.wideDialog, kind: .sheet, close: { show(nil) },
+                        tabs: AnyView(InGameSettings.tabs($settingsTab)), icon: InGameSettings.icon) {
                 settingsPanel(.dialog, stacked: true)
             }
         }
@@ -835,7 +854,7 @@ struct PlayView: View {
 
     /// The way out of a game: the pause menu's, and a save that won't open's.
     private var leaveButton: some View {
-        PixelButton("Leave game", icon: "close", style: .ghost, fullWidth: true) { quit() }
+        PixelButton("Leave game", icon: "door", style: .ghost, fullWidth: true) { quit() }
     }
 
     /// The pause card's line: what the latest save is and when.
@@ -1047,7 +1066,7 @@ struct PlayView: View {
     private func endDialog(title: String, text: String) -> some View {
         Overlay {
             PixelDialog(title: title, footer: AnyView(
-                PixelButton("Back to menu", icon: "close", style: .primary, fullWidth: true) {
+                PixelButton("Back to menu", icon: "door", style: .primary, fullWidth: true) {
                     session.bankTime(library)
                     leave()
                 })) {
@@ -1055,6 +1074,15 @@ struct PlayView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// Start again, confirmed from Rewind's very beginning (Library.startNewGame has kept where you
+    /// were): no autosave on the way out (it would be the old run's, newest for Continue), then the
+    /// screen goes and RootView starts the game from the top.
+    private func again() {
+        leavingForNewGame = true
+        startAgain()
+        quit()
     }
 
     /// The play screen goes, once.
@@ -1080,7 +1108,7 @@ struct PlayView: View {
         Task {
             // The engine is paused under the menu; wake it for the last save and the listing.
             await session.running {
-                if resumeOK { await autosave(wait: 4) }
+                if resumeOK, !leavingForNewGame { await autosave(wait: 4) }
                 if engine.supportsSaves { library.syncSaves(game, with: await engine.listSaves()) }
             }
             CloudSaves.shared.sync(library, only: game)

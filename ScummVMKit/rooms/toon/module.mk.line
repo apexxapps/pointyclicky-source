@@ -1,0 +1,1 @@
+MODULE_OBJS += pt_room.o

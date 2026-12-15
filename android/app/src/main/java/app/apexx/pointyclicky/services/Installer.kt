@@ -620,6 +620,8 @@ object Installer {
                 return Unpacked(emptyList(), explain(e, name), null)
             }
             followPriority()
+            // What came read-only is made ours before anything moves it (unlock).
+            unlock(staging)
             tell(Installs.Stage.Recognising)
             var problem: InstallError? = null
             val found = identify(staging)
@@ -927,8 +929,13 @@ object Installer {
         for ((dir, copies) in dirs.zip(ScummVMDetection.detect(dirs))) {
             for (copy in copies) if (detected.none { it.first == copy.game }) detected += copy.game to dir
         }
-        // A name match in a folder ScummVM says holds a different game was a shared file name.
-        hits = hits.filterNot { hit -> detected.any { it.second == hit.second && it.first != hit.first.id } && detected.none { it.first == hit.first.id } }
+        // A name match in a folder ScummVM says holds a different game (or inside one: Toonstruck's
+        // MISC/ONETIME.PAK, Kyrandia 3's signature) was a shared file name.
+        hits = hits.filterNot { hit ->
+            val path = hit.second.absoluteFile.normalize().path + "/"
+            detected.any { it.first != hit.first.id && path.startsWith(it.second.absoluteFile.normalize().path + "/") } &&
+                detected.none { it.first == hit.first.id }
+        }
         // Where both agree, ScummVM's folder is the game's root.
         hits = hits.map { hit ->
             val d = detected.firstOrNull { it.first == hit.first.id }
@@ -1027,8 +1034,18 @@ object Installer {
      *  player's files. */
     fun forceRemove(f: File) {
         if (!f.exists()) return
-        f.walkBottomUp().forEach { it.setWritable(true); it.setReadable(true); it.setExecutable(true) }
+        if (f.deleteRecursively()) return
+        unlock(f)
         f.deleteRecursively()
+    }
+
+    /** Everything in a folder made the app's own to change (owner read, write and open): files that
+     *  came read-only (a copy off a disc, a locked folder moved in whole) can't be moved into the
+     *  game's place, arranged, trimmed or removed otherwise (1.6.9's proof: King's Quest VII's
+     *  read-only folder never went in on iOS). */
+    fun unlock(f: File) {
+        if (!f.exists()) return
+        f.walkBottomUp().forEach { it.setWritable(true, true); it.setReadable(true); it.setExecutable(true, true) }
     }
 
     /** Moves files into the folders the game expects (the game's layout rules). */

@@ -15,5 +15,7 @@
 # is off.
 # 4 Dec 2026: lure for Lure of the Temptress, the third free game (lure.dat in
 # ScummVMKit/data).
-ENGINES=${ENGINES:-sky,scumm,scumm_7_8,agos,agos2,tinsel,queen,drascula,dreamweb,sword1,sword2,sci,sci32,gob,kyra,mohawk,myst,mystme,cruise,tucker,saga,tony,groovie,bladerunner,grim,stark,lure}
+# 13 Dec 2026: toon for Toonstruck (Project Excellence; its fixes are the
+# toon_*.patch files).
+ENGINES=${ENGINES:-sky,scumm,scumm_7_8,agos,agos2,tinsel,queen,drascula,dreamweb,sword1,sword2,sci,sci32,gob,kyra,mohawk,myst,mystme,cruise,tucker,saga,tony,groovie,bladerunner,grim,stark,lure,toon}
 UNUSED=riven,cstime,lol,eob,ihnm,groovie2,monkey4

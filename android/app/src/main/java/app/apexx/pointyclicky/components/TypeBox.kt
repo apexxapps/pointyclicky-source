@@ -43,33 +43,40 @@ import kotlin.math.floor
  *      Q W E R T Y U I O P
  *       A S D F G H J K L          half a key in
  *      < Z X C V B N M > ⌫         the cursor's arrows, backspace
- *      Close ' - [ Space ] . Clear
+ *      ' . - [   Space   ] [ Clear ]   Space four keys, Clear three (14 Dec 2026)
+ *
+ *  It closes as every box does (STYLE.md, "One close"): the ✕ in its title bar, or a tap on the dim
+ *  while its field is empty (with words not yet sent, a stray tap never loses them).
  *
  *  No shift, no accents: capitals only, as the pixel face has them. The symbols are the few a game
  *  asks for: the apostrophe, the full stop, and the hyphen (Leisure Suit Larry 7's locker takes
- *  XX-XX-XX; a player, 6 Dec 2026). `busy`: Send is on its way to the game, the keys wait. */
+ *  XX-XX-XX; a player, 6 Dec 2026). `busy`: Send is on its way to the game, the keys wait. `close`:
+ *  its ✕: the box goes, nothing sent (off while `busy`, as Rewind's is). */
 @Composable
-fun TypeBox(title: String, field: TypeField, busy: Boolean = false, press: (TypeKey) -> Unit) {
+fun TypeBox(title: String, field: TypeField, busy: Boolean = false, close: (() -> Unit)? = null, press: (TypeKey) -> Unit) {
     val px = LocalPx.current; val theme = LocalTheme.current
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         // Whole pixels: six rows share what's left (the field's is one of them).
         val free = floor(constraints.maxHeight / px) - BOX_CHROME - ABOVE - Space.tight - Space.tight
         val row = floor(free / (ROWS.size + 1)).coerceIn(ROW_MIN, ROW_MAX)
-        PixelDialog(title, width = WIDTH) {
+        // Its key: the in-play dialogs', or less where the room the Overlay leaves is narrower (the
+        // closed Duo's cover on iOS), whole pixels, so the box never runs off the screen.
+        val key = minOf(KEY, floor((constraints.maxWidth / px - Space.panel - Space.panel) / KEYS_ACROSS))
+        PixelDialog(title, width = KEYS_ACROSS * key + Space.panel + Space.panel, close = close, closeEnabled = !busy, outsideCloses = field.text.isEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(ui(Space.row))) {
                 // The field over the first eight keys, Send over the rest.
-                Row(Modifier.width(ui(KEYS_ACROSS * KEY))) {
+                Row(Modifier.width(ui(KEYS_ACROSS * key))) {
                     Box(
-                        Modifier.padding(ui(Space.line)).size(ui(FIELD_KEYS * KEY - Space.line - Space.line), ui(row - Space.line - Space.line))
+                        Modifier.padding(ui(Space.line)).size(ui(FIELD_KEYS * key - Space.line - Space.line), ui(row - Space.line - Space.line))
                             .pixelPanel(fill = theme.ink, pressed = true),
                         contentAlignment = Alignment.CenterStart,
                     ) { Line(field, busy) }
-                    Cap(TypeKey.Send, KEYS_ACROSS - FIELD_KEYS, row, busy, press)
+                    Cap(TypeKey.Send, (KEYS_ACROSS - FIELD_KEYS) * key, row, busy, press)
                 }
                 // The five rows, every key's edge on a half-key line.
-                Column(Modifier.width(ui(KEYS_ACROSS * KEY))) {
-                    for (r in ROWS) Row(Modifier.padding(start = ui(r.inset * KEY))) {
-                        for ((key, wide) in r.keys) Cap(key, wide, row, busy, press)
+                Column(Modifier.width(ui(KEYS_ACROSS * key))) {
+                    for (r in ROWS) Row(Modifier.padding(start = ui(r.inset * key))) {
+                        for ((k, wide) in r.keys) Cap(k, wide * key, row, busy, press)
                     }
                 }
             }
@@ -89,11 +96,11 @@ private fun Line(field: TypeField, busy: Boolean) {
     }
 }
 
-/** One key, `wide` keys wide: a bevelled cap a pixel inside its cell on every side, so two caps
+/** One key, `width` pixels wide (its keys times the key's width): a bevelled cap a pixel inside its cell on every side, so two caps
  *  are two pixels apart and every cell's edge is on the grid. The whole cell is the touch, not
  *  only the cap. */
 @Composable
-private fun Cap(key: TypeKey, wide: Float, row: Float, busy: Boolean, press: (TypeKey) -> Unit) {
+private fun Cap(key: TypeKey, width: Float, row: Float, busy: Boolean, press: (TypeKey) -> Unit) {
     val theme = LocalTheme.current
     val send = key == TypeKey.Send
     val ink = if (send) theme.ink else theme.cream
@@ -104,13 +111,12 @@ private fun Cap(key: TypeKey, wide: Float, row: Float, busy: Boolean, press: (Ty
         onClick = { Sfx.play(if (send) Sfx.Confirm else Sfx.Tap); press(key) },
     ) {
         // The cap's face: the cell less its margin, and less the pixel its shadow takes below.
-        Box(Modifier.size(ui(wide * KEY - Space.line - Space.line), ui(row - Space.line - Space.line - Space.line)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(ui(width - Space.line - Space.line), ui(row - Space.line - Space.line - Space.line)), contentAlignment = Alignment.Center) {
             when (key) {
                 is TypeKey.Char -> if (key.c == ' ') Word("Space", ink) else PixelText(key.c.toString(), face = PixelFace.Display, color = ink)
                 TypeKey.Left -> PixelIcon("key-left", color = ink)
                 TypeKey.Right -> PixelIcon("key-right", color = ink)
                 TypeKey.Backspace -> PixelIcon("key-back", color = ink)
-                TypeKey.Close -> Word("Close", ink)
                 TypeKey.Clear -> Word("Clear", ink)
                 TypeKey.Send -> Word("Send", ink)
             }
@@ -124,10 +130,8 @@ private fun Word(text: String, ink: Color) = PixelText(text.uppercase(), face = 
 
 /** Ten whole keys across: as wide as the in-play dialogs. */
 private const val KEYS_ACROSS = 10f
-/** A key's width, in pixels. */
+/** A key's width, in pixels, where the room allows: ten across are as wide as the in-play dialogs. */
 private const val KEY = Space.wideDialog / KEYS_ACROSS
-/** The box and the keyboard, their panels' padding included. */
-private const val WIDTH = Space.wideDialog + Space.panel + Space.panel
 /** The field is over the first eight keys; Send over the rest. */
 private const val FIELD_KEYS = 8f
 /** A row's height: as tall as the screen allows between these, so the keys are a comfortable
@@ -148,7 +152,7 @@ private val ROWS = listOf(
     KeyRow(0f, chars("QWERTYUIOP")),
     KeyRow(0.5f, chars("ASDFGHJKL")),
     KeyRow(0f, listOf(TypeKey.Left to 1f) + chars("ZXCVBNM") + listOf(TypeKey.Right to 1f, TypeKey.Backspace to 1f)),
-    KeyRow(0f, listOf(TypeKey.Close to 2f, TypeKey.Char('\'') to 1f, TypeKey.Char('-') to 1f, TypeKey.Char(' ') to 3f, TypeKey.Char('.') to 1f, TypeKey.Clear to 2f)),
+    KeyRow(0f, listOf(TypeKey.Char('\'') to 1f, TypeKey.Char('.') to 1f, TypeKey.Char('-') to 1f, TypeKey.Char(' ') to 4f, TypeKey.Clear to 3f)),
 )
 /** Every character the keys type: each must make a GameKey (FoldersTest, `-sync-test`'s twin, holds
  *  the two lists together). */

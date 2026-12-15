@@ -34,8 +34,8 @@ struct GOGGuide: View {
     private var downloads: Downloads { Downloads.shared }
 
     var body: some View {
-        Overlay(dismiss: close) {
-            PixelDialog(title: "From \(store) to here", kind: .sheet, footer: AnyView(buttons)) {
+        Overlay {
+            PixelDialog(title: "From \(store) to here", kind: .sheet, footer: ready && !askToConnect ? nil : AnyView(buttons), close: close) {
                 PixelVStack(alignment: .leading, spacing: Space.header) {
                   if askToConnect {
                     PixelText("You'll need to sign in to GOG to buy it. Sign in here once and every game you buy installs itself: no downloading, no files.", color: theme.cream)
@@ -81,22 +81,19 @@ struct GOGGuide: View {
         #endif
     }
 
-    /// The dialog's buttons, fixed below what it says (PixelDialog's footer).
+    /// The dialog's buttons, fixed below what it says (PixelDialog's footer): none once the game is
+    /// ready (its Play now is in the strip); the ✕ in the bar closes it at every stage.
     private var buttons: some View {
         PixelVStack(alignment: .leading, spacing: Space.header) {
             if askToConnect {
                 PixelButton("Sign in to GOG", icon: "external", style: .primary, fullWidth: true, big: true) { signingIn = true }
                 PixelButton("No thanks, I'll download it myself each time", style: .ghost, fullWidth: true) { byHand = true }
-                PixelButton("Never mind", style: .ghost, fullWidth: true, action: close)
             } else {
-                if !ready {
-                    PixelButton("Buy \(game.shortTitle) on \(store)", icon: "external", detail: price, style: found || Installs.shared.stage[game.id] != nil ? .secondary : .primary, fullWidth: true) { openURL(url) }
-                    // An affiliate link says so, right beside it (UK ad rules; the feed turns it on).
-                    if let note = Catalog.disclosure(for: store) {
-                        PixelText(note, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
-                    }
+                PixelButton("Buy \(game.shortTitle) on \(store)", icon: "external", detail: price, style: found || Installs.shared.stage[game.id] != nil ? .secondary : .primary, fullWidth: true) { openURL(url) }
+                // An affiliate link says so, right beside it (UK ad rules; the feed turns it on).
+                if let note = Catalog.disclosure(for: store) {
+                    PixelText(note, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
-                PixelButton(ready ? "Later" : "Never mind", style: .ghost, fullWidth: true, action: close)
             }
         }
     }

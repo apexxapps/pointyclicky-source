@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import app.apexx.pointyclicky.components.BlinkCursor
+import app.apexx.pointyclicky.components.OverlayKind
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelButton
 import app.apexx.pointyclicky.components.PixelButtonStyle
@@ -99,8 +100,8 @@ fun GOGFlow(close: () -> Unit) {
             }
         }
     } else if (swapping || failed) {
-        Overlay(dismiss = if (swapping) null else close) {
-            PixelDialog("Sign in to GOG", footer = if (swapping) null else {
+        Overlay {
+            PixelDialog("Sign in to GOG", kind = OverlayKind.Sheet, footer = if (swapping) null else {
                 {
                     PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
                         PixelButton("Try again", icon = "external", style = PixelButtonStyle.Primary, fullWidth = true) { failed = false; pageOpen = true }

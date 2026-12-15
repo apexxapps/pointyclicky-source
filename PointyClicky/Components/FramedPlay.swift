@@ -1,4 +1,4 @@
-// Android: components/PlayChrome.kt (PlayButton, PlayButtons alone; the framed chrome waits for the wide layouts through Twin, later: docs/ipad/PLAN.md, step 13)
+// Android: components/PlayChrome.kt (PlayButton, PlayButtons, PlayKey, ActionsRow: the phone's; the framed chrome waits for the wide layouts through Twin, later: docs/ipad/PLAN.md, step 13)
 import SwiftUI
 
 // Play on an iPad on its side (docs/ipad/PLAN.md, step 8): the game framed at Simon's 75%
@@ -331,10 +331,13 @@ struct ActionsRow: View {
         // across, at their left down.
         let corner = downBeside == nil
         RowLayout(gap: px * (down ? PlayRules.pad : PlayRules.actionsGap), pad: px * PlayRules.pad, open: open, down: down) {
+            // The row is UI over the picture, marked once (STYLE.md, "Scanlines"): by its bubble, which
+            // wraps every key and grows with them, and only while it shows; its keys mark nothing.
             PixelRoundRect(radius: PlayRules.actionsCorner, px: px).fill(theme.edgeDark.opacity(PlayRules.actionsShade))
-            if down { PlayKey(button: under, named: corner).hidden() }
-            ForEach(keys) { PlayKey(button: $0, nameLeading: down) }
-            if !down { PlayKey(button: under, named: corner).hidden() }
+                .uiScanlines(open > 0)
+            if down { PlayKey(button: under, named: corner, marked: false).hidden() }
+            ForEach(keys) { PlayKey(button: $0, nameLeading: down, marked: false) }
+            if !down { PlayKey(button: under, named: corner, marked: false).hidden() }
         }
         .fixedSize()
         .offset(x: px * PlayRules.pad, y: -px * PlayRules.pad)
@@ -563,6 +566,8 @@ struct PlayKey: View {
     let button: PlayButton
     var named = true
     var nameLeading = false
+    /// Marked as UI over the picture (`uiScanlines`); not in the Actions row, whose bubble marks it.
+    var marked = true
     @State private var pressed = false
 
     var body: some View {
@@ -581,6 +586,7 @@ struct PlayKey: View {
         }
         .buttonStyle(PressTracking(pressed: $pressed))
         .accessibilityLabel(button.spoken ?? button.label)
+        .uiScanlines(marked)
     }
 
     private var key: some View {

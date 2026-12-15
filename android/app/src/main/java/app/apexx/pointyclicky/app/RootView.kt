@@ -137,10 +137,12 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
         // The play screen is its own landscape Activity (Twin's mapping R2).
         val activity = context as? android.app.Activity ?: return
         setPlaying(true)
-        PlayHost.present(activity, game, slot) {
+        PlayHost.present(activity, game, slot) { fromTop ->
             setPlaying(false)
             AppWork.launch("saves after play") {
                 library.refreshSaves()
+                // Rewind's very beginning, confirmed in play: once the screen has gone, the game from the top.
+                if (fromTop) { start(game, null); return@launch }
                 // DEBUG (DevArgs is empty in a release): `-again <seconds>`: Continue the same game once more, that
                 // long after leaving it (Leave then Continue at once, while the last session may still be winding down).
                 val again = DevArgs.value("-again")?.toDoubleOrNull()

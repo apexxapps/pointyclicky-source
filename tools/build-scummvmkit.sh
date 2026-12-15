@@ -41,7 +41,8 @@ DEPS_ROOT=${DEPS_ROOT:-$BUILD_ROOT/mi1wma/deps}
 # the alphabet already puts each after what it stands on. scumm_mise_subtitles.patch (6 Dec
 # 2026) is written on top of scumm_se_repeated_speech.patch, so it follows it; ios7_audio_route.patch
 # (11 Dec 2026) on the ios7_* patches and log_ceiling.patch, so it follows that. The four
-# *_live_subtitles.patch (11 Dec 2026, docs/SUBTITLES.md) each stand alone.
+# *_live_subtitles.patch (11 Dec 2026, docs/SUBTITLES.md) each stand alone. toon_idle_loops.patch (13 Dec 2026)
+# is written on top of toon_flux_dance.patch (the same Character members), so it follows it.
 # A patch in patches/ that is not listed, or listed and missing, stops the build: add a new one where it belongs.
 PATCHES=(
   grim_mouse.patch
@@ -84,6 +85,10 @@ PATCHES=(
   mt32_lcd_off.patch
   pt_state.patch
   saveload.cpp.patch
+  sci_kq7_pathing.patch
+  sci_kq7_videos.patch
+  sci_kq7_randcycle.patch
+  sci_kq7_system_rooms.patch
   sci_live_subtitles.patch
   script.cpp.patch
   scumm.cpp.patch
@@ -98,6 +103,11 @@ PATCHES=(
   string.cpp.patch
   tinsel_host_save.patch
   tinsel_live_subtitles.patch
+  toon_flux_dance.patch
+  toon_idle_loops.patch
+  toon_robot_maker.patch
+  toon_subtitle_typo.patch
+  toon_vent_hang.patch
 )
 
 die() { echo "build-scummvmkit: $*" >&2; exit 1; }

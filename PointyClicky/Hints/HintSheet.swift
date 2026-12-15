@@ -76,7 +76,7 @@ struct HintSheet: View {
     var body: some View {
         Group {
             // Beside the game the panel's box does the moving (SidePanelBox); over a phone's game, the sheet fades.
-            if beside { dialog } else { Overlay(dismiss: close) { dialog }.transition(.opacity) }
+            if beside { dialog } else { Overlay { dialog }.transition(.opacity) }
         }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: said.count) { old, new in new > old }
         .sensoryFeedback(.success, trigger: yours) { _, new in new != nil }
@@ -93,24 +93,15 @@ struct HintSheet: View {
     private var dialog: some View {
         PixelDialog(title: "Need a hand?", width: beside ? .infinity : Space.wideDialog, kind: .sheet, note: corner.note, mark: corner.ticket ? AnyView(GoldTicket()) : nil,
                     action: !paid && !offer && matcher.offRoute == nil ? (label: PassWords.unlock, run: { Sfx.play(.tap); asked = true }) : nil,
-                    // One way out, where the thumb is after reading (tapping outside, or the bulb, also closes):
-                    // fixed below, the rungs scroll above it.
+                    // The ✕ in the bar is the way out, over the game and beside it (tapping outside, or the bulb,
+                    // also closes; from an offer that was asked for, it goes back to the rungs).
                     footer: AnyView(PixelHStack(alignment: .center) {
                         // With the offer up: Terms, Privacy and Restore purchases, in view before any purchase.
                         if offer { HintOfferLinks(game: game, unlocked: bought, stacked: beside) } else { NudgeAILabel() }
                         Spacer()
-                        // The same way out from the rungs and from the offer (from an offer that was asked for: back to the rungs).
-                        // Beside the game the bar's close is the way out, and the game was never left.
-                        if !beside {
-                            PixelButton("Back to the game", icon: "play", style: offer ? .secondary : .primary) {
-                                if asked { asked = false; open() } else { close() }
-                            }
-                            // The offer's is the quiet one (its two ways in are the loud ones): swap, never morph.
-                            .id(offer)
-                            .transaction { $0.animation = nil }
-                        }
                     }),
-                    close: beside ? { if asked { asked = false; open() } else { close() } } : nil, fills: beside && !chromeless, chromeless: chromeless) {
+                    close: { if asked { asked = false; open() } else { close() } }, nudge: beside,
+                    fills: beside && !chromeless, chromeless: chromeless) {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Room under the last rung, so its bevel never meets the bottom of the scrolling content

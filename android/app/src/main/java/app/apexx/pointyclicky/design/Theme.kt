@@ -43,10 +43,8 @@ data class Theme(
     /** The gold standard: the star that means "the best there is". The same gold in every
      *  theme (12 Nov 2026). */
     val gold: Color get() = Palette.amber
-    /** The page dimmed behind a dialog (Overlay), and the dark glass under a word on the art
-     *  (GlassLabel): the only see-through colours. */
+    /** The page dimmed behind a dialog (Overlay): with the shroud, the only see-through colours. */
     val scrim: Color get() = ink.copy(alpha = 0.7f)
-    val glass: Color get() = Palette.black.copy(alpha = 0.5f)
 
     companion object {
         /** PointyClicky's own colours, as in `Palette`. */

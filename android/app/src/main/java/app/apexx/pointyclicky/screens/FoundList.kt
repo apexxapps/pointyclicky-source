@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import app.apexx.pointyclicky.components.ConfirmDialog
+import app.apexx.pointyclicky.components.OverlayKind
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelCheckbox
 import app.apexx.pointyclicky.components.PixelDialog
@@ -109,8 +110,9 @@ fun FoundList(picked: List<Uri>, folder: Boolean, close: () -> Unit) {
 
     Box(Modifier.fillMaxSize()) {
         Box(if (deleting != null) Modifier.clearAndSetSemantics {} else Modifier) {
-            Overlay(dismiss = close) {
-                PixelDialog(title, footer = { TickFooter(if (items.isEmpty()) null else choice, close) }) {
+            Overlay {
+                PixelDialog(title, kind = OverlayKind.Sheet,
+                    footer = if (items.isEmpty() || choice.tickable.isEmpty()) null else ({ TickFooter(choice) }), close = close) {
                     PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
                         if (items.isEmpty()) PixelText("No games, zips, installers or disc images in $place.", color = theme.muted)
                         else TickList(choice) {

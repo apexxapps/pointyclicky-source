@@ -28,9 +28,9 @@ struct PlusOffer: View {
                     .fixedSize(horizontal: false, vertical: true)
                 PixelButton("Try again", icon: "clock", style: .secondary, fullWidth: true) { Task { await p.refresh() } }
             }
-            PixelHStack(spacing: Space.gap) {
-                PixelButton("Terms", style: .ghost) { openURL(AppLinks.page("terms")) }
-                PixelButton("Privacy", style: .ghost) { openURL(AppLinks.page("privacy")) }
+            PixelHStack(spacing: Space.screen) {
+                PixelButton("Terms", style: .link) { openURL(AppLinks.page("terms")) }
+                PixelButton("Privacy", style: .link) { openURL(AppLinks.page("privacy")) }
             }
         }
     }
@@ -145,17 +145,17 @@ struct HintOfferLinks: View {
     var body: some View {
         if stacked {
             PixelVStack(alignment: .leading, spacing: Space.tight) {
-                PixelHStack(spacing: Space.gap) { terms; privacy }
+                PixelHStack(spacing: Space.screen) { terms; privacy }
                 restore
             }
         } else {
-            PixelHStack(spacing: Space.gap) { terms; privacy; restore }
+            PixelHStack(spacing: Space.screen) { terms; privacy; restore }
         }
     }
-    private var terms: some View { PixelButton("Terms", style: .ghost) { openURL(AppLinks.page("terms")) } }
-    private var privacy: some View { PixelButton("Privacy", style: .ghost) { openURL(AppLinks.page("privacy")) } }
+    private var terms: some View { PixelButton("Terms", style: .link) { openURL(AppLinks.page("terms")) } }
+    private var privacy: some View { PixelButton("Privacy", style: .link) { openURL(AppLinks.page("privacy")) } }
     private var restore: some View {
-        PixelButton(PassWords.restore, style: .ghost) {
+        PixelButton(PassWords.restore, style: .link) {
             Task { await Plus.shared.restore(); if Plus.shared.unlimited(in: game.id) { unlocked() } }
         }
     }

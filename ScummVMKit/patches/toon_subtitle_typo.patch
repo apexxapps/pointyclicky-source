@@ -1,0 +1,20 @@
+diff -ru a/engines/toon/text.cpp b/engines/toon/text.cpp
+--- a/engines/toon/text.cpp	2026-12-13 20:43:04
++++ b/engines/toon/text.cpp	2026-12-13 20:43:04
+@@ -54,6 +54,16 @@
+ 	memcpy(_textData, data, fileSize);
+ 	_numTexts = READ_LE_UINT16(data);
+ 
++	// A misspelling in the original English text, put right where it is shown: "repsonsible"
++	// for "responsible" (bug #16153). The same length, so the texts' offsets are unchanged.
++	static const char kTypo[] = "repsonsible";
++	static const char kFixed[] = "responsible";
++	const uint32 typoLength = sizeof(kTypo) - 1;
++	for (uint32 i = 0; i + typoLength <= fileSize; ++i) {
++		if (!memcmp(_textData + i, kTypo, typoLength))
++			memcpy(_textData + i, kFixed, typoLength);
++	}
++
+ 	return true;
+ }
+ 

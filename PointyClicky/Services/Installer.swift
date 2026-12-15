@@ -622,6 +622,8 @@ enum Installer {
             return ([], explain(error, name), nil)
         }
         followPriority()
+        // What came read-only is made ours before anything moves it (unlock).
+        unlock(staging)
         tell(.recognising)
         var problem: InstallError?
         let found = identify(in: staging)
@@ -954,8 +956,13 @@ enum Installer {
         for (dir, copies) in zip(dirs, ScummVMDetection.detect(dirs)) {
             for copy in copies where !detected.contains(where: { $0.id == copy.game }) { detected.append((copy.game, dir)) }
         }
-        // A name match in a folder ScummVM says holds a different game was a shared file name.
-        hits.removeAll { hit in detected.contains { $0.folder == hit.folder && $0.id != hit.game.id } && !detected.contains { $0.id == hit.game.id } }
+        // A name match in a folder ScummVM says holds a different game (or inside one: Toonstruck's
+        // MISC/ONETIME.PAK, Kyrandia 3's signature) was a shared file name.
+        hits.removeAll { hit in
+            let path = hit.folder.standardizedFileURL.path + "/"
+            return detected.contains { $0.id != hit.game.id && path.hasPrefix($0.folder.standardizedFileURL.path + "/") }
+                && !detected.contains { $0.id == hit.game.id }
+        }
         // Where both agree, ScummVM's folder is the game's root: it knows a game whose
         // data sits beside its identifying file's folder (Tony Tough: Roasted/ with Music/ and Voices/ beside it).
         hits = hits.map { hit in
@@ -1076,11 +1083,20 @@ enum Installer {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return }
         if (try? fm.removeItem(at: url)) != nil { return }
+        unlock(url)
+        try? fm.removeItem(at: url)
+    }
+
+    /// Everything in a folder made the app's own to change (owner read, write and open): files
+    /// that came read-only (a copy off a disc, a locked folder) can't be moved into the game's
+    /// place, arranged, trimmed or removed otherwise. A read-only folder can't even move to
+    /// another parent: King's Quest VII's folder never went in (1.6.9's proof).
+    nonisolated static func unlock(_ url: URL) {
+        let fm = FileManager.default
         try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         if let all = fm.enumerator(at: url, includingPropertiesForKeys: nil) {
             for case let sub as URL in all { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sub.path) }
         }
-        try? fm.removeItem(at: url)
     }
 
     /// Moves files into the folders the game expects (the game's layout rules).

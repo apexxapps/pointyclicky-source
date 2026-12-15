@@ -7,43 +7,43 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import app.apexx.pointyclicky.design.LocalTheme
 import app.apexx.pointyclicky.design.PixelFace
-import app.apexx.pointyclicky.design.PixelHStack
 import app.apexx.pointyclicky.design.PixelText
 import app.apexx.pointyclicky.design.PixelVStack
 import app.apexx.pointyclicky.design.Space
-import app.apexx.pointyclicky.models.SubtitlesSetting
 
-/** Setup's While you play card: Behind the game (BackdropSteps) and Subtitles (SubtitlesBox), each
- *  with its note. The pause menu shows the two controls without the card (PlayView). */
+/** Setup's While you play card: the settings' rows (SettingRows) as the in-game Settings have them,
+ *  Music, Speech and Effects (SoundRows), Behind the game (BackdropSteps), Scanlines (ScanlinesSteps)
+ *  and Subtitles (SubtitlesSteps), each part with its note across; the column rule (SettingColumn):
+ *  every name beside its control, or, where any row doesn't fit, every name above. */
 @Composable
 fun WhileYouPlay(modifier: Modifier = Modifier) {
     val theme = LocalTheme.current
     PixelVStack(modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
         SectionHeader(WhileYouPlayWords.CARD_TITLE)
-        PixelText(BackdropWords.TITLE, color = theme.cream)
-        BackdropSteps(titled = false)
-        PixelText(WhileYouPlayWords.BACKDROP_NOTE, face = PixelFace.Small, color = theme.muted)
-        SubtitlesBox(large = true)
-        PixelText(WhileYouPlayWords.SUBTITLES_NOTE, face = PixelFace.Small, color = theme.muted)
+        SettingColumn(stackedGap = Space.header, probe = { Rows(stacked = false, notes = false) }) { Rows(stacked = it) }
     }
 }
 
-/** Subtitles' tickbox (SubtitlesSetting): in Setup's While you play card, and in the pause menu's
- *  last line, apart from Behind the game, where the game has speech; `apply` tells the running
- *  game at once. */
+/** The rows, for the arrangement SettingColumn picks; `notes` false: the rows alone (what it measures). */
 @Composable
-fun SubtitlesBox(large: Boolean = false, apply: (Boolean) -> Unit = {}) {
+private fun Rows(stacked: Boolean, notes: Boolean = true) {
     val theme = LocalTheme.current
-    PixelHStack(spacing = Space.row) {
-        PixelCheckbox(SubtitlesSetting.on, { SubtitlesSetting.on = it; apply(it) })
-        PixelText(WhileYouPlayWords.SUBTITLES, face = if (large) PixelFace.Ui else PixelFace.Small, color = if (large) theme.cream else theme.muted)
-    }
+    @Composable fun note(text: String) { if (notes) PixelText(text, face = PixelFace.Small, color = theme.muted) }
+    SoundRows(large = true, stacked = stacked)
+    note(WhileYouPlayWords.SOUND_NOTE)
+    SettingRow(BackdropWords.TITLE, large = true, stacked = stacked) { BackdropSteps() }
+    note(WhileYouPlayWords.BACKDROP_NOTE)
+    SettingRow(ScanlinesWords.TITLE, large = true, stacked = stacked) { ScanlinesSteps() }
+    note(WhileYouPlayWords.SCANLINES_NOTE)
+    SettingRow(SubtitlesWords.TITLE, large = true, stacked = stacked) { SubtitlesSteps() }
+    note(WhileYouPlayWords.SUBTITLES_NOTE)
 }
 
-/** The words (through the copy editor, 6 Dec 2026). */
+/** The words (through the copy editor, 6, 13 and 14 Dec 2026). */
 object WhileYouPlayWords {
     const val CARD_TITLE = "While you play"
+    const val SOUND_NOTE = "Music, speech and effects are the same in every game. In a game, the cog's Settings change them as you listen."
     const val BACKDROP_NOTE = "While you play, the space around the game glows in the scene's own colours. Set how much, from plain black to the full glow."
-    const val SUBTITLES = "Subtitles"
-    const val SUBTITLES_NOTE = "Off hides them only in games with voices. In a game without voices, the words are the dialogue, so they stay."
+    const val SCANLINES_NOTE = "Game draws a faint dark line along each row of the game's pixels, like an old monitor. The picture's edges darken a little too. Everywhere adds the same lines to the app, but not the dark edges. Off shows everything plain."
+    const val SUBTITLES_NOTE = "Off hides them only while Speech is on in a game with voices. In a game without voices, the words are the dialogue, so they stay."
 }

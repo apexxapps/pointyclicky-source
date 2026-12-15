@@ -1,0 +1,43 @@
+SCI: KQ7: the DOS release's opening and endings fill the screen with "Upscale videos" on.
+The DOS 2.00b release (GOG's) plays its opening and both endings as Robots (91, 911, 912) at their own
+size, a box a quarter of the screen, where the Windows release plays the same films as AVIs doubled by its
+Full Screen setting (flag 538, which ScummVM's "Upscale videos" option sets). With the option on (its
+default), these three Robots are drawn at twice their size, across the screen.
+
+diff --git a/engines/sci/engine/kvideo.cpp b/engines/sci/engine/kvideo.cpp
+--- a/engines/sci/engine/kvideo.cpp
++++ b/engines/sci/engine/kvideo.cpp
+@@ -27,6 +27,7 @@
+ #include "sci/graphics/palette16.h"
+ #include "sci/graphics/screen.h"
+ #include "sci/util.h"
++#include "common/config-manager.h"
+ #include "common/events.h"
+ #include "common/keyboard.h"
+ #include "common/span.h"
+@@ -256,9 +257,22 @@
+ 	const GuiResourceId robotId = argv[0].toUint16();
+ 	const reg_t plane = argv[1];
+ 	const int16 priority = argv[2].toSint16();
+-	const int16 x = argv[3].toSint16();
+-	const int16 y = argv[4].toSint16();
+-	const int16 scale = argc > 5 ? argv[5].toSint16() : 128;
++	int16 x = argv[3].toSint16();
++	int16 y = argv[4].toSint16();
++	int16 scale = argc > 5 ? argv[5].toSint16() : 128;
++	// KQ7 DOS (the release GOG sells): the opening and the two endings are
++	// Robots drawn at their own size, a box a quarter of the screen; the Windows
++	// release plays them as AVIs, twice as large with its Full Screen setting
++	// (the game's flag 538, which ScummVM's "Upscale videos" sets). With that
++	// option on, these three are drawn twice as large too, across the screen
++	// (their position is scaled with them: 0, 15 puts the 320 x 140 film in
++	// the middle of the 320 x 200 screen).
++	if (g_sci->getGameId() == GID_KQ7 && (robotId == 91 || robotId == 911 || robotId == 912) && scale == 128 &&
++	    ConfMan.getBool("enable_video_upscale")) {
++		scale = 256;
++		x = 0;
++		y = 15;
++	}
+ 	g_sci->_video32->getRobotPlayer().open(robotId, plane, priority, x, y, scale);
+ 	return make_reg(0, 0);
+ }

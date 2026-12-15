@@ -61,7 +61,6 @@ object LanguageWords {
     fun ready(game: Game, l: GameLanguage) = "${game.title} is ready in ${l.name}"
     const val NOT_NOW = "Not now"
     const val DOWNLOAD = "Download"
-    const val CLOSE = "Close"
     /** GOG's answer had no copy in the language asked for. */
     fun fellBack(game: Game, wanted: GameLanguage, got: GameLanguage) =
         "GOG has no ${wanted.name} copy of ${game.shortTitle} that PointyClicky can open, so this one is in ${got.name}."
@@ -85,7 +84,7 @@ fun LanguageDialog(
     var asking by remember { mutableStateOf<GameLanguage?>(null) }
     val other = asking
     if (other != null) {
-        Overlay(dismiss = close) {
+        Overlay {
             PixelDialog(LanguageWords.otherTitle(other), footer = {
                 PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
                     PixelButton(LanguageWords.NOT_NOW, Modifier.weight(1f), style = PixelButtonStyle.Secondary, fullWidth = true, action = close)
@@ -96,8 +95,8 @@ fun LanguageDialog(
             }
         }
     } else {
-        Overlay(dismiss = close) {
-            PixelDialog(LanguageWords.TITLE, footer = { PixelButton(LanguageWords.CLOSE, style = PixelButtonStyle.Secondary, fullWidth = true, action = close) }) {
+        Overlay {
+            PixelDialog(LanguageWords.TITLE, kind = OverlayKind.Sheet, close = close) {
                 PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
                     PixelVStack(Modifier.fillMaxWidth(), spacing = Space.tight) {
                         (if (installed) here else onGOG).forEach { l -> LanguageRow(l, current) { pick(l) } }
@@ -140,8 +139,8 @@ fun PreferredLanguageButton(named: Boolean = true, action: () -> Unit) {
 fun PreferredLanguageDialog(explain: Boolean = false, close: () -> Unit) {
     val theme = LocalTheme.current
     val gog = GOGAccount
-    Overlay(dismiss = close) {
-        PixelDialog(LanguageWords.PREFERRED, footer = { PixelButton(LanguageWords.CLOSE, style = PixelButtonStyle.Secondary, fullWidth = true, action = close) }) {
+    Overlay {
+        PixelDialog(LanguageWords.PREFERRED, kind = OverlayKind.Sheet, close = close) {
             PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
                 PixelVStack(Modifier.fillMaxWidth(), spacing = Space.tight) {
                     GameLanguage.all.forEach { l -> LanguageRow(l, gog.preferred) { gog.preferred = l; close() } }

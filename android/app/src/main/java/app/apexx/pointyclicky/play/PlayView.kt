@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,14 +38,14 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.app.Shot
-import app.apexx.pointyclicky.components.BackdropSteps
-import app.apexx.pointyclicky.components.SubtitlesBox
-import app.apexx.pointyclicky.models.BackdropSetting
+import app.apexx.pointyclicky.components.InGameSettings
+import app.apexx.pointyclicky.components.InGameSettingsWords
+import app.apexx.pointyclicky.components.SettingsTab
+import app.apexx.pointyclicky.models.SoundSetting
 import app.apexx.pointyclicky.models.SubtitlesSetting
-import app.apexx.pointyclicky.components.HUDButton
+import app.apexx.pointyclicky.models.BackdropSetting
 import app.apexx.pointyclicky.components.PlayButton
 import app.apexx.pointyclicky.components.PlayButtons
-import app.apexx.pointyclicky.components.GlassLabel
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelButton
 import app.apexx.pointyclicky.components.TypeBox
@@ -59,6 +58,9 @@ import app.apexx.pointyclicky.components.ProgressStyle
 import app.apexx.pointyclicky.components.devicePixels
 import app.apexx.pointyclicky.components.reduceMotion
 import app.apexx.pointyclicky.design.CRTOverlay
+import app.apexx.pointyclicky.design.ownScanlines
+import app.apexx.pointyclicky.models.ScanlinesSetting
+import app.apexx.pointyclicky.components.StartAgainDialog
 import app.apexx.pointyclicky.design.Edges
 import app.apexx.pointyclicky.design.LocalTheme
 import app.apexx.pointyclicky.design.PixelFace
@@ -85,6 +87,18 @@ import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.models.SaveFiles
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.animation.core.EaseOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
+import app.apexx.pointyclicky.components.ActionsRow
+import app.apexx.pointyclicky.components.Fight
+import app.apexx.pointyclicky.components.FightKeysLevel
+import app.apexx.pointyclicky.components.FightPad
+import app.apexx.pointyclicky.components.PlayKey
+import app.apexx.pointyclicky.components.hangFromTopEnd
+import app.apexx.pointyclicky.design.PlayRules
 
 /** Full-screen play. The game surface fills the screen's height in the middle, scaled to fit and drawn sharp (PixelScale.fill, .sharp;
  *  any phone, any game resolution); around it the screen glows with the colours of the scene
@@ -114,17 +128,26 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     var engineUp by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<Notice?>(null) }
     var showActions by remember { mutableStateOf(false) }
+    /** Fight mode (Fight): the keypad's nine keys over the game. */
+    var fighting by remember { mutableStateOf(false) }
     // The type box is open (the tray's Type): our keyboard and field over the game, which runs on
     // underneath and hears only what Send and Clear send.
     var typist by remember { mutableStateOf<Typist?>(null) }
     var rewinding by remember { mutableStateOf(false) }
-    var showControls by remember { mutableStateOf(false) }
-    var guideResumes by remember { mutableStateOf(false) }
-    var controlsButton by remember { mutableStateOf(ControlsGuide.showButton) }
-    var stuckFor by remember { mutableIntStateOf(0) }
-    var progressMark by remember { mutableStateOf("") }
+    /** Rewind's very beginning chosen, where you are saved: Start again's confirm is up. */
+    var startingAgain by remember { mutableStateOf(false) }
+    /** Leaving to start the game again (`again`): no autosave on the way out (it would be the old
+     *  run's, newest for Continue). Its own flag: `resumeOK` is about the save we resumed into. */
+    var leavingForNewGame by remember { mutableStateOf(false) }
+    /** The one side panel, if open (SidePanel: NudgeAI or the in-game Settings): over the game on a
+     *  phone (the Settings with its input held, the hint sheet pausing it). Opened, shut and
+     *  switched only by `show`. */
+    var panel by remember { mutableStateOf<SidePanel?>(null) }
+    /** The panel paused the game as it opened (SidePanel.pausesOnPhone), so shutting it resumes. */
+    var panelPaused by remember { mutableStateOf(false) }
+    /** The Settings' tab: Options each time they open (13 Dec 2026). */
+    var settingsTab by remember { mutableStateOf(SettingsTab.Options) }
     var ambient by remember { mutableStateOf<Bitmap?>(null) }
-    var showHints by remember { mutableStateOf(false) }
     var resumeOK by remember { mutableStateOf(true) }
     var failedSlot by remember { mutableStateOf<Int?>(null) }
     var stoppedEarly by remember { mutableStateOf<Boolean?>(null) }
@@ -142,8 +165,6 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     var lastAutosave by remember { mutableStateOf(0L) }
     var roomSeen by remember { mutableStateOf<Int?>(null) }
     var roomCheckpointDue by remember { mutableStateOf(false) }
-    val stuckAfter = remember { DevArgs.value("-stuck-after")?.toIntOrNull() ?: 300 }
-    val stuck = hints != null && stuckFor >= stuckAfter
 
     fun say(text: String, good: Boolean) {
         Log.i("notice", text)
@@ -167,16 +188,14 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     }
 
     /** Keeps the backdrop in step with the scene: a sample every 10 seconds (AmbientBackdrop
-     *  crossfades it over 5). The player's Black stops the sampling and lets the last frame go, so
-     *  a step up never shows a scene from before it; the pause menu takes one frame as it opens
-     *  (`menuFrame`). */
-    suspend fun sampleAmbient() { if (!session.paused && !BackdropSetting.isBlack(BackdropSetting.glow)) engine.screenshot()?.let { ambient = it } }
-    /** Behind the pause menu, this scene's frame when the backdrop has none or is Black (its last
-     *  frame may be from long ago), so its steps change behind the menu as you tap: the engine
-     *  woken for it, as for the menu's listing. */
+     *  crossfades it over 5). It runs whatever Behind the game says (the setting is only the shroud,
+     *  AmbientBackdrop), so a step from Black shows this scene at once; the pause menu takes one as it
+     *  opens (`menuFrame`). */
+    suspend fun sampleAmbient() { if (!session.paused) engine.screenshot()?.let { ambient = it } }
+    /** Behind the pause menu, this scene's frame when the backdrop has none yet, so the glow round
+     *  the paused game is this scene's: the engine woken for it, as for the menu's listing. */
     suspend fun menuFrame() {
-        if (!session.paused || !(ambient == null || BackdropSetting.isBlack(BackdropSetting.glow)) ||
-            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (!session.paused || ambient != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         val frame = session.running { engine.screenshot() } ?: return
         if (session.paused) ambient = frame
     }
@@ -221,7 +240,40 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         typist = Typist(engine) { shutTypeBox() }
     }
 
-    fun openGuide() { if (!session.paused) { session.pause(); guideResumes = true }; showControls = true }
+    /** The one way the side panel opens, shuts and switches (every button, close and dev step comes
+     *  here; null shuts it). Opening one folds the Actions row and shuts the type box. A panel that
+     *  pauses a phone's game (SidePanel.pausesOnPhone) pauses it, and the game picks up again when it
+     *  goes. */
+    fun show(next: SidePanel?) {
+        if (next == panel || (next == SidePanel.Hint && hints == null)) return
+        if (next != null) { shutTypeBox(); showActions = false }
+        panel = next
+        if (panelPaused && next?.pausesOnPhone != true) { panelPaused = false; session.resume() }
+        if (next != null && next.pausesOnPhone && !session.paused) { session.pause(); panelPaused = true }
+        when (next) {
+            SidePanel.Settings -> settingsTab = SettingsTab.Options   // the Settings always open on Options (13 Dec 2026)
+            // A fresh reading as NudgeAI opens, so "Right here" is where you are now.
+            SidePanel.Hint -> if (hints != null && engine.supportsState) AppWork.launch("a reading for the hint sheet") {
+                engine.captureState()?.let { session.recorder.observe(it); hints.update(it) }
+            }
+            null -> {}
+        }
+    }
+
+    /** The bulb and the cog: their own panel shuts, any other opens in its place. */
+    fun toggle(p: SidePanel) = show(if (panel == p) null else p)
+
+    /** Fight mode on or off: the Actions row folds, the panel and the type box go, the pointer
+     *  hides. Settings › Controls explains the keys (content/controls.json, "fight"). */
+    fun toggleFight() {
+        showActions = false
+        if (!fighting) { shutTypeBox(); show(null) }
+        fighting = !fighting
+        engine.setCursorHidden(fighting)   // no pointer in a fight: every touch is the keypad's
+    }
+
+    /** A keypad key down or up, straight to the game (FightPad). */
+    fun fightKey(k: Int, down: Boolean) = engine.key(Fight.keycode(k), Fight.ascii(k), down)
 
     /** The play screen goes, once. */
     fun leave() {
@@ -247,7 +299,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         AppWork.launch("leave the game") {
             // The engine is paused under the menu; wake it for the last save and the listing.
             session.running {
-                if (resumeOK) autosave(wait = 4.0)
+                if (resumeOK && !leavingForNewGame) autosave(wait = 4.0)
                 if (engine.supportsSaves) library.syncSaves(game, engine.listSaves())
             }
             Progress.of(game.id, session.recorder.journal)?.let { if (it > 0) library.setHintProgress(game, it) }
@@ -257,6 +309,15 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
             delay(250)     // the empty bar on screen, then gone
             leave()
         }
+    }
+
+    /** Start again, confirmed from Rewind's very beginning (Library.startNewGame has kept where you
+     *  were): no autosave on the way out (it would be the old run's, newest for Continue), then the
+     *  screen goes and the shelf starts the game from the top (PlaySession.startAgain). */
+    fun again() {
+        leavingForNewGame = true
+        session.startAgain = true
+        quit()
     }
 
     /** Leaving the app (a call, the home screen, another app): an autosave, then pause. The save
@@ -278,7 +339,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
             noGame = true
         }
         stoppedEarly = !engineUp
-        booted = true; session.resume(); rewinding = false; showHints = false
+        booted = true; show(null); session.resume(); rewinding = false
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { leaveApp() }
@@ -291,10 +352,11 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     BackHandler(enabled = true) {
         when {
             quitting || !booted -> {}
-            typist != null -> shutTypeBox()      // Back shuts the type box, as its Close (android/DECISIONS.md)
-            showHints -> { showHints = false; session.resume() }
+            typist != null -> shutTypeBox()      // Back shuts the type box, as its ✕ (android/DECISIONS.md)
+            panel == SidePanel.Hint -> show(null)
+            rewinding && startingAgain -> startingAgain = false
             rewinding -> rewinding = false
-            showControls -> { showControls = false; if (guideResumes) { guideResumes = false; session.resume() } }
+            panel == SidePanel.Settings && !session.paused -> show(null)
             failedSlot != null || stoppedEarly != null -> {}
             session.paused -> session.resume()
             else -> session.pause()
@@ -307,15 +369,6 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     // A paused game takes no keys: the type box shuts with it (the app left the front),
     // and what it was still sending stops there.
     LaunchedEffect(session.paused) { if (session.paused) { shutTypeBox(); menuFrame() } }   // view-only: the menu's frame, for this screen's backdrop
-    // Black lets the frame go; a step up from it behind the pause menu takes a fresh one.
-    val glow = BackdropSetting.glow
-    LaunchedEffect(glow) { if (BackdropSetting.isBlack(glow)) ambient = null else if (ambient == null) menuFrame() }   // view-only: this screen's backdrop
-    LaunchedEffect(showHints) {
-        if (!showHints || hints == null) return@LaunchedEffect
-        session.pause()
-        // A fresh reading as the sheet opens, so "Right here" is where you are now.
-        if (engine.supportsState) AppWork.launch("a reading for the hint sheet") { engine.captureState()?.let { session.recorder.observe(it); hints.update(it) } }
-    }
     LaunchedEffect(notice) { if (notice != null) { delay(2200); notice = null } }
 
     // The game's own Save and Restore buttons (Sierra's, and any engine that would open a save
@@ -337,13 +390,16 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     LaunchedEffect(Unit) {
         if (DevArgs.has("-rewind")) rewinding = true
         if (DevArgs.has("-tray")) showActions = true
-        if (DevArgs.has("-hints")) showHints = true
+        if (DevArgs.has("-hints")) show(SidePanel.Hint)
         // `-typebox`: the type box open once the game is up; `-type-steps "…"`: its keys pressed (Typing.kt).
         if (DevArgs.has("-typebox")) scope.launch { delay(6000); openTypeBox() }   // view-only: opens this screen's own box
         DevArgs.value("-type-steps")?.let { steps -> AppWork.launch("dev -type-steps") { runTypeSteps(steps, { typist }, ::openTypeBox) } }
         // `-steps-live` (LiveSteps): the type box's steps as they are written to the dev mailbox's
-        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `skip`, `rewind`, `pause`, `resume`, `tray`, `hints`, `type` or `quit` presses that button,
-        // `glow:N` sets Behind the game's step as the pause menu's steps do.
+        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `skip`, `rewind`, `pause`, `resume`, `tray`, `fight`, `hints`, `type`, `settings`, `menu` or `quit` presses that button,
+        // `settings:controls` opens Settings on its Controls tab, `settings:close` shuts them, `hints:close` shuts NudgeAI,
+        // `sound:<music|speech|effects>:<step>` sets a mixer step as its steps do,
+        // `glow:N` sets Behind the game's step as the Settings' steps do,
+        // `scanlines:off`, `scanlines:game` or `scanlines:everywhere` sets Scanlines as its Off | Game | Everywhere does.
         if (DevArgs.has("-steps-live")) AppWork.launch("dev -steps-live") {
             LiveSteps.follow("live-type.txt") { line ->
                 when (line) {
@@ -357,8 +413,23 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                     "pause" -> session.pause()
                     "resume" -> session.resume()
                     "tray" -> showActions = !showActions
-                    "hints" -> showHints = true
-                    else -> if (line.startsWith("glow:")) BackdropSetting.glow = line.drop(5).toIntOrNull() ?: BackdropSetting.glow
+                    "fight" -> if (game.id in Fight.GAMES) toggleFight()
+                    "hints" -> if (panel != SidePanel.Hint) show(SidePanel.Hint)   // as the bulb opens them
+                    "hints:close" -> if (panel == SidePanel.Hint) show(null)
+                    "settings" -> if (panel != SidePanel.Settings) show(SidePanel.Settings)   // as the cog opens them
+                    "menu" -> if (session.paused && panel != SidePanel.Hint) session.resume() else session.pause()   // the Menu button itself (it toggles)
+                    "settings:controls" -> { show(SidePanel.Settings); scope.launch { delay(300); settingsTab = SettingsTab.Controls } }   // view-only: this screen's own tab
+                    "settings:close" -> if (panel == SidePanel.Settings) show(null)
+                    "scanlines:off" -> ScanlinesSetting.where = ScanlinesSetting.OFF
+                    "scanlines:game" -> ScanlinesSetting.where = ScanlinesSetting.GAME
+                    "scanlines:everywhere" -> ScanlinesSetting.where = ScanlinesSetting.EVERYWHERE
+                    else -> if (line.startsWith("sound:")) {
+                                val parts = line.split(":")
+                                val c = SoundSetting.Channel.entries.firstOrNull { it.raw == parts.getOrNull(1) }
+                                val n = parts.getOrNull(2)?.toIntOrNull()
+                                if (c != null && n != null) { SoundSetting.set(c, n); engine.applySound() }
+                            }
+                            else if (line.startsWith("glow:")) BackdropSetting.glow = line.drop(5).toIntOrNull() ?: BackdropSetting.glow
                             else runTypeSteps(line, { typist }, ::openTypeBox)
                 }
             }
@@ -366,7 +437,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         // Each `-x-after N` waits N seconds, then does it: one task each, as PlayView.swift's onAppear.
         fun secs(flag: String) = DevArgs.value(flag)?.toDoubleOrNull()?.let { (it * 1000).toLong() }
         secs("-quicksave-after")?.let { ms -> AppWork.launch("dev -quicksave-after") { delay(ms); quicksave() } }
-        if (DevArgs.has("-guide")) scope.launch { delay(3000); openGuide() }   // view-only: opens this screen's own guide
+        if (DevArgs.has("-settings")) scope.launch { delay(3000); show(SidePanel.Settings) }   // view-only: opens this screen's own Settings
         secs("-quickload-after")?.let { ms -> AppWork.launch("dev -quickload-after") { delay(ms); quickload() } }
         secs("-moment-after")?.let { ms -> AppWork.launch("dev -moment-after") { delay(ms); keepMoment() } }
         secs("-skip-after")?.let { ms -> AppWork.launch("dev -skip-after") { delay(ms); engine.skip() } }
@@ -378,7 +449,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 engine.hover(p); delay(400); engine.click(PointerButton.Left, p); delay(3000)
             }
         } }
-        secs("-hints-after")?.let { ms -> scope.launch { delay(ms); showHints = true } }   // view-only: this screen's own sheet
+        secs("-hints-after")?.let { ms -> scope.launch { delay(ms); show(SidePanel.Hint) } }   // view-only: this screen's own sheet
         // no twin: `-signoff` (PlayView+Signoff.swift: tools/signoff's iOS rig; the engine's sign-off on Android is android/engine's test screen)
         // no twin: `-signoff-continue`, the same rig's Continue half
         // no twin: `-rewind-fill`, every kept slot filled and the seams rotating (PlayView+Signoff.swift), runs on the simulator only.
@@ -415,9 +486,9 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
             }
             while (true) {
                 while (!kept()) delay(500)
-                showHints = true; delay(1000)
+                show(SidePanel.Hint); delay(1000)
                 if (kept()) break
-                showHints = false; session.resume(); delay(1000)
+                show(null); delay(1000)
             }
             Shot.reach(Shot.Mark.Hints)
         }
@@ -488,9 +559,6 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 if (engine.supportsSaves) session.noteCanSave(engine.canSaveNow())
                 if (engine.supportsSaves) session.noteOwnSaves(library)
                 if (roomCheckpointDue && booted && resumeOK && session.isCalm && autosave(minGap = 30)) roomCheckpointDue = false
-                // Progress is a new room or a finished step; play without either counts towards stuck.
-                val mark = "${j.visitedRooms.size}/${j.done.size}"
-                if (mark != progressMark) { progressMark = mark; stuckFor = 0 } else if (hints?.watching != true) stuckFor += 2
             }
             delay(2000)
         }
@@ -511,14 +579,23 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 EngineSurface(Modifier.fillMaxSize(), buffer = IntSize(Math.round(engine.nativeWidth * drawn), Math.round(engine.nativeHeight * drawn))) { engine.start() }
                 CRTOverlay(scale, Modifier.fillMaxSize())
             }
+            // Its own lines, never the UI's (the scanline law; not while the start or leaving card hides it).
+            Box(Modifier.align(Alignment.Center).devicePixels(pw, ph).ownScanlines(booted && !quitting))
             // The trackpad is the whole screen, glow and all, not only the picture (14 Nov            // 2026). The HUD sits above it. The sides are kept from Android's back gesture. (No
-            // pointer, no click while the type box is open: its Overlay's dim takes every touch.)
-            TouchLayer(engine, scale) { if (showActions) showActions = false }
+            // pointer, no click while the type box is open: its Overlay's dim takes every touch. Nor
+            // in fight mode: every touch is the keypad's then, FightPad, never the pointer.)
+            if (!fighting) TouchLayer(engine, scale) { if (showActions) showActions = false }
             Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().pixels(width = EDGE_STRIP).systemGestureExclusion())
             Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().pixels(width = EDGE_STRIP).systemGestureExclusion())
+            if (fighting) {
+                // Fight mode over the game: the keypad's nine keys on the picture alone (FightPad).
+                FightPad(Modifier.align(Alignment.Center).devicePixels(pw, ph), faint = Fight.faint, press = ::fightKey)
+                // Their level, standing in the right-hand column between Actions and Hint (centred in
+                // the gutter, level with the picture's middle). A phone's panel is a dialog over the
+                // game, never beside it, so the column is never narrowed (iOS's `panelOpen`).
+                FightKeysLevel(Modifier.align(Alignment.CenterEnd).gutterCentred(gutter))
+            }
 
-            // The HUD: corner buttons centred in the dead space either side of the game.
-            val tint = theme.amber
             // Play's buttons, once (iOS's PlayView.playButtons, a phone's form: each opens its own):
             // which there are, their icons, words and spoken names, and what each does.
             val tray = buildList {
@@ -530,47 +607,49 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 }
                 if (engine.canSkip) add(PlayButton("skip", "Skip") { engine.skip() })
             }
+            val menuUp = pauseMenuUp(session.paused, panel, rewinding, failedSlot != null, stoppedEarly != null, stuckAtBoot && !engineUp)
             val b = PlayButtons(
-                menu = PlayButton("pause", "Menu", spoken = "Pause") { session.pause() },
-                controls = if (!controlsButton) null else PlayButton("g-tap", "Controls") { openGuide() },
-                type = PlayButton("keys", "Type") { openTypeBox() },
-                actions = PlayButton(if (showActions) "close" else "bolt", "Actions", active = showActions,
-                    spoken = if (showActions) "Close quick actions" else "Quick actions") { showActions = !showActions },
-                hint = if (hints == null) null else PlayButton("bulb", "Hint", blink = stuck,
-                    spoken = if (stuck) "Hint. You might be stuck" else "Hint") { showActions = false; showHints = true; stuckFor = 0 },
+                // Menu toggles (13 Dec 2026): lit while its menu is up, tapped again it resumes;
+                // on a phone the menu's dim covers it, and Back resumes.
+                menu = PlayButton("pause", "Menu", active = menuUp, spoken = if (menuUp) "Resume" else "Pause") {
+                    if (menuUp) session.resume() else session.pause()
+                },
+                settings = PlayButton(InGameSettingsWords.ICON, InGameSettingsWords.TITLE, active = panel == SidePanel.Settings) { toggle(SidePanel.Settings) },
+                type = PlayButton("keys", "Type") { show(null); openTypeBox() },
+                // Actions keeps its bolt, lit while its column is out. While fighting the Actions corner
+                // becomes the Fight key: the fist, named Fight, lit, and a tap turns fight mode off.
+                actions = if (fighting) PlayButton("fist", Fight.WORD, active = true, spoken = Fight.WORD) { toggleFight() }
+                    else PlayButton("bolt", "Actions", active = showActions,
+                        spoken = if (showActions) "Close quick actions" else "Quick actions") { showActions = !showActions },
+                // Lit while NudgeAI is open (the stuck blink is gone: 13 Dec 2026).
+                hint = if (hints == null) null else PlayButton("bulb", "Hint", active = panel == SidePanel.Hint) { toggle(SidePanel.Hint) },
+                fight = if (game.id in Fight.GAMES) PlayButton("fist", Fight.WORD, active = fighting) { toggleFight() } else null,
                 tray = tray,
             )
+            // The Actions row's way out and back, in its one motion (PlayRules G8).
+            val open by animateFloatAsState(if (showActions) 1f else 0f, tween(if (still) 0 else PlayRules.actionsMotion, easing = EaseOut), label = "actions")
+            // The corner keys sit centred in the dead space either side of the game, not hugging the
+            // screen's edges, a `Space.hud` from the top and the foot (the picture fills the height).
             PixelVStack(Modifier.fillMaxSize().pad(Edges.Vertical, Space.hud), spacing = 0f) {
                 PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Top, spacing = 0f) {
-                    HUDButton(b.menu, tint, Modifier.gutterInset(Edges.Leading, gutter))
+                    PlayKey(b.menu, Modifier.gutterInset(Edges.Leading, gutter), named = false)
                     PixelSpacer()
-                    // Everything the keyboard used to be for, as a few buttons that fold out, and for
-                    // the odd thing a game wants typed, our own keyboard (Type).
-                    PixelVStack(Modifier.gutterInset(Edges.Trailing, gutter), alignment = Alignment.End, spacing = Space.row) {
-                        HUDButton(b.actions, tint)
-                        AnimatedVisibility(showActions, enter = slideInVertically() + fadeIn(), exit = slideOutVertically() + fadeOut()) {
-                            PixelVStack(alignment = Alignment.End, spacing = Space.row) {
-                                // Type last, in every game: one that asks for a name, a code or a save's title is never a dead end.
-                                for (t in b.tray + b.type) PixelHStack(spacing = Space.gap) { GlassLabel(t.label); HUDButton(t, tint) }
-                            }
-                        }
+                    // The Actions column: down from Actions, keys named at their left, where it clears
+                    // the Hint key; else across the top (PlayRules G8). Type, then Fight: one that asks
+                    // for a name, a code or a save's title is never a dead end.
+                    Box(Modifier.gutterInset(Edges.Trailing, gutter), contentAlignment = Alignment.TopEnd) {
+                        if (open > 0f) ActionsRow(b.row, b.actions, open, pictureHeight = ph,
+                            Modifier.hangFromTopEnd(PlayRules.pad, -PlayRules.pad))
+                        PlayKey(b.actions, named = false)
                     }
                 }
                 PixelSpacer()
                 PixelHStack(Modifier.fillMaxWidth(), spacing = 0f) {
-                    // How to play this game, bottom left, unless hidden in the guide.
-                    b.controls?.let { HUDButton(it, tint, Modifier.gutterInset(Edges.Leading, gutter)) }
+                    // Settings, bottom left, always (13 Dec 2026: the cog took the Controls button's place).
+                    PlayKey(b.settings, Modifier.gutterInset(Edges.Leading, gutter), named = false)
                     PixelSpacer()
-                    // Hints get their own corner: it's where PointyClicky+ is offered. Lit,
-                    // blinking slowly like a cursor, when the player seems stuck (steady with motion off).
-                    b.hint?.let { hint ->
-                        var lit by remember { mutableStateOf(false) }
-                        LaunchedEffect(hint.blink, still) {
-                            lit = hint.blink
-                            while (hint.blink && !still) { delay(800); lit = !lit }
-                        }
-                        HUDButton(hint, tint, Modifier.gutterInset(Edges.Trailing, gutter), active = lit)
-                    }
+                    // Hints get their own corner: it's where PointyClicky+ is offered (7 Nov 2026).
+                    b.hint?.let { PlayKey(it, Modifier.gutterInset(Edges.Trailing, gutter), named = false) }
                 }
             }
 
@@ -579,11 +658,11 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 val n = notice ?: return@AnimatedVisibility
                 PixelToast(n.text, icon = n.icon, color = if (n.good) theme.amber else theme.red)
             }
-            typist?.let { t -> Overlay { TypeBox("Type into the game", t.field, busy = t.sending, press = t::press) } }
+            typist?.let { t -> Overlay { TypeBox("Type into the game", t.field, busy = t.sending, close = t::close, press = t::press) } }
             if (!booted) BootScreen(game, portraitHeld) { cardDone = true; booted = cardDone && engineUp && !continuing }
             LaunchedEffect(cardDone, engineUp, continuing) { if (cardDone && engineUp && !continuing && !booted) booted = true }
 
-            if (session.paused && !rewinding && !showHints && !showControls && failedSlot == null && stoppedEarly == null && !quitting) {
+            if (menuUp && !quitting) {
                 // As wide as the other in-play dialogs, so "Save this moment" fits whole (10 Nov 2026).
                 Overlay {
                     PixelDialog("Paused", width = Space.wideDialog, footer = {
@@ -597,28 +676,14 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                                     PixelButton(RewindWords.SAVE_MOMENT, Modifier.weight(1f), icon = "star", fullWidth = true, label = RewindWords.SAVE_MOMENT_SPOKEN) {
                                         AppWork.launch("keep a moment") { keepMoment() }
                                     }
-                                    PixelButton("Rewind", Modifier.weight(1f), icon = "clock", fullWidth = true, enabled = library.moments(game).isNotEmpty(),
+                                    PixelButton("Rewind", Modifier.weight(1f), icon = "clock", fullWidth = true,
+                                        enabled = library.moments(game).isNotEmpty() || library.latestSave(game) != null,
                                         label = "Rewind, load a saved game") { rewinding = true }
                                 }
                             }
-                            // Here as well as Setup: the surround changes behind the menu as you tap.
-                            // Subtitles on the same line, set well apart so it reads as its own control
-                            // (6 Dec 2026); only where this copy has speech and its engine
-                            // takes the change at once (SubtitlesSetting.inPauseMenu).
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                PixelHStack(spacing = Space.screen * 2) {
-                                    BackdropSteps()
-                                    if (SubtitlesSetting.inPauseMenu(game, voice = game.hasVoice || Installer.Feature.Voice in library.features(game))) {
-                                        SubtitlesBox { engine.setSubtitles(it) }
-                                    }
-                                }
-                            }
-                            // Controls and Leave game on one line, so the card is no taller than before
-                            // Behind the game came (6 Dec 2026).
-                            PixelHStack(Modifier.fillMaxWidth(), spacing = Space.row) {
-                                PixelButton("Controls", Modifier.weight(1f), icon = "pointer", style = PixelButtonStyle.Ghost, fullWidth = true) { showControls = true }
-                                PixelButton("Leave game", Modifier.weight(1f), icon = "close", style = PixelButtonStyle.Ghost, fullWidth = true) { quit() }
-                            }
+                            // It only pauses (13 Dec 2026): Behind the game, Subtitles and Controls
+                            // moved to the cog's Settings.
+                            PixelButton("Leave game", icon = "door", style = PixelButtonStyle.Ghost, fullWidth = true) { quit() }
                         }
                     }) {
                         // A title and its caption, tight (STYLE.md: the grid), so the big Resume fits a phone whole.
@@ -632,10 +697,11 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                     }
                 }
             }
-            if (showControls) ControlsSheet(game) {
-                showControls = false
-                controlsButton = ControlsGuide.showButton
-                if (guideResumes) { guideResumes = false; session.resume() }
+            // A phone's Settings: over the game like the pause menu (the Overlay law), the game running
+            // under the dim, which holds its input; its ✕ (or a tap on the dim) goes back to it.
+            if (panel == SidePanel.Settings && !menuUp && !session.paused && !rewinding && failedSlot == null && stoppedEarly == null && !quitting) {
+                InGameSettings(settingsTab, { settingsTab = it }, game, voice = game.hasVoice || Installer.Feature.Voice in library.features(game),
+                    applySound = { engine.applySound() }, applySubtitles = { engine.setSubtitles(SubtitlesSetting.shown) }) { show(null) }
             }
             if (booted && failedSlot != null) {
                 // Saves older than the one that failed, newest first.
@@ -657,7 +723,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                                 session.recorder.reset(fromStart = true)
                                 resumeOK = true; failedSlot = null
                             }
-                            PixelButton("Leave game", icon = "close", style = PixelButtonStyle.Ghost, fullWidth = true) { quit() }
+                            PixelButton("Leave game", icon = "door", style = PixelButtonStyle.Ghost, fullWidth = true) { quit() }
                         }
                     }) { PixelText("Your saves are untouched. Pick what to do.", face = PixelFace.Small, color = theme.muted) }
                 }
@@ -665,7 +731,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
             /** The game can't go on: what happened, and the one way back. */
             @Composable fun endDialog(title: String, text: String) = Overlay {
                 PixelDialog(title, footer = {
-                    PixelButton("Back to menu", icon = "close", style = PixelButtonStyle.Primary, fullWidth = true) { session.bankTime(library); leave() }
+                    PixelButton("Back to menu", icon = "door", style = PixelButtonStyle.Primary, fullWidth = true) { session.bankTime(library); leave() }
                 }) { PixelText(text, face = PixelFace.Small, color = theme.muted) }
             }
             stoppedEarly?.let { early ->
@@ -678,16 +744,44 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 endDialog("The game got stuck",
                     "It never finished starting. Close PointyClicky completely and open it again. Your saves are kept.")
             }
-            // Close goes back to the pause menu, the game still paused; a rewind closes it and plays on.
-            if (rewinding) RewindSheet(game, session, library, onLoaded = { loadedSave(); AppWork.launch("backdrop after a rewind") { resetAmbient() } },
+            // Its ✕ goes back to the pause menu, the game still paused; a rewind closes it and plays on.
+            // The very beginning (where there's a save to come back from): where you are saved first,
+            // then Start again's confirm in its place.
+            if (rewinding && startingAgain) StartAgainDialog(game, close = { startingAgain = false }) { _, _ -> again() }
+            else if (rewinding) RewindSheet(game, session, library, onLoaded = { loadedSave(); AppWork.launch("backdrop after a rewind") { resetAmbient() } },
                 now = ambient,
                 saveMoment = if (library.savesInOwnMenu(game) || !engine.supportsSaves) null else suspend { keepMoment() },
-                back = { rewinding = false }) { rewinding = false; session.resume() }
-            if (showHints && hints != null) HintSheet(hints, session.nudgeAI, game) { showHints = false; session.resume() }
+                back = { rewinding = false },
+                startAgain = if (library.latestSave(game) == null) null else ({ startingAgain = true })) { rewinding = false; session.resume() }
+            if (panel == SidePanel.Hint && hints != null) HintSheet(hints, session.nudgeAI, game) { show(null) }
             // Leaving: the start card again, its bar emptying while the game saves and shuts down.
             if (quitting) Box(Modifier.fillMaxSize().background(theme.ink).clearAndSetSemantics {}, contentAlignment = Alignment.Center) { TitleCard(game, unloading) }
         }
     }
+}
+
+/** What the one side panel holds (FramedPlay.swift's SidePanel): NudgeAI or the in-game Settings;
+ *  on a phone each over the game. PlayView keeps one `panel` and opens, shuts and switches it in one
+ *  place (`show`). */
+enum class SidePanel {
+    Hint, Settings;
+    /** Over a phone's game it waits for the player: the hint sheet covers the game. The Settings
+     *  never pause it. */
+    val pausesOnPhone: Boolean get() = this == Hint
+}
+
+/** The pause menu is the dialog up over the game (iOS's PlayView `dialog` == .paused): the game
+ *  paused, not by the hint sheet (that sheet is its own), and nothing that goes before it (the
+ *  game's end, a stuck start, a save that won't open, Rewind). */
+internal fun pauseMenuUp(paused: Boolean, panel: SidePanel?, rewinding: Boolean, failedLoad: Boolean, stopped: Boolean, stuck: Boolean): Boolean =
+    paused && panel != SidePanel.Hint && !rewinding && !failedLoad && !stopped && !stuck
+
+/** Centred in the gutter beside the picture (`gutter` in device pixels), as iOS's FightKeysLevel's
+ *  `position(x: p.maxX + p.minX / 2)`: the content's own width taken from the gutter, half each side. */
+private fun Modifier.gutterCentred(gutter: Float): Modifier = layout { m, c ->
+    val p = m.measure(c.copy(minWidth = 0, minHeight = 0))
+    val g = gutter.roundToInt()
+    layout(g, p.height) { p.place((g - p.width) / 2, 0) }
 }
 
 private data class Notice(val text: String, val icon: String, val good: Boolean, val id: Long = System.nanoTime())

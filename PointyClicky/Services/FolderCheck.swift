@@ -9,7 +9,8 @@ import UniformTypeIdentifiers
 /// rows of their own; a game's loose files picked together are one row.
 /// A disc image is one row with the files it goes with (a cue sheet's .bin).
 /// Nothing is unpacked to build the list (a cue sheet is read for the files
-/// it names, a .bin's first bytes for what it is); the game's own files decide on import.
+/// it names, a .bin's first bytes for what it is, an .exe's for whether it's an
+/// installer: a game's own programs leave its folder one row); the game's own files decide on import.
 @MainActor
 enum FolderCheck {
     /// What the picker offers: a folder, or any file (a game's own files have no type of their own).
@@ -81,9 +82,14 @@ enum FolderCheck {
 
     /// One picked folder's rows.
     private static func inside(_ dir: URL) -> [Downloads.Candidate] {
-        // The folder is a game: one row for the lot.
-        if let g = game(in: dir, depth: 0), var c = Downloads.describe(dir) { c.game = g; return [c] }
         let kids = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        // The folder is a game: one row for the lot. So is a folder already laid out the way its
+        // game expects, its signature in a folder the game's layout names (Toonstruck's MISC/LOCAL.PAK
+        // beside ACT1 and ACT2), as Installer.locate reads it: not MISC alone.
+        let laidOut = kids.lazy.filter(isFolder).compactMap { kid in
+            game(in: kid, depth: 0).flatMap { g in g.layout.contains { $0.into.lowercased() == kid.lastPathComponent.lowercased() } ? g : nil }
+        }.first
+        if let g = game(in: dir, depth: 0) ?? laidOut, var c = Downloads.describe(dir) { c.game = g; return [c] }
         var rows: [Downloads.Candidate] = []
         let claimed = withImages(kids)
         for kid in kids where claimed[kid] == nil {
@@ -96,6 +102,18 @@ enum FolderCheck {
             } else if let c = Downloads.describe(kid) {
                 rows.append(with(c, parts: claimed))
             }
+        }
+        // One game's folder with loose files beside it that the game keeps (Toonstruck's
+        // SUBTITLES.PAK next to its folder): one row for the lot, so they go in together and the
+        // files are gathered into the game (Installer.gather).
+        let gameRows = rows.filter { $0.game != nil }
+        let loose = kids.filter { !isFolder($0) && !Trim.isJunk($0.lastPathComponent) }
+        if gameRows.count == 1, rows.count == gameRows.count + rows.filter({ r in loose.contains(r.url) }).count,
+           let g = gameRows[0].game, !g.keep.isEmpty, !loose.isEmpty,
+           loose.allSatisfy({ file in g.keep.contains { Trim.matches(file.lastPathComponent, $0) } }),
+           var c = Downloads.describe(dir) {
+            c.game = g
+            return [c]
         }
         // Nothing we know by name, but there are files: the folder itself, to try.
         if rows.isEmpty, kids.contains(where: { !isFolder($0) }), let c = Downloads.describe(dir) { return [c] }
@@ -129,7 +147,11 @@ enum FolderCheck {
             for folder in level {
                 let items = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
                 let names = Set(items.map { $0.lastPathComponent.lowercased() })
-                if let g = Catalog.all.first(where: { $0.signed(by: names) }) { found = g; break }
+                // Two games' signatures in one folder (Toonstruck's MISC holds ONETIME.PAK, Kyrandia 3's):
+                // the one whose layout puts its files in a folder of this name is the one laid out here.
+                let signed = Catalog.all.filter { $0.signed(by: names) }
+                let here = folder.lastPathComponent.lowercased()
+                if let g = signed.first(where: { $0.layout.contains { $0.into.lowercased() == here } }) ?? signed.first { found = g; break }
                 if d < depth { next += items.filter(isFolder) }
             }
             level = Array(next.prefix(60))
@@ -204,8 +226,10 @@ enum FolderCheck {
             try? await Task.sleep(for: .seconds(1))
             rows = scan([url])
         }
-        // A zip or installer the name doesn't give away is tried too: the files decide.
-        let chosen = rows.filter { startsTicked($0, in: library) || ($0.game == nil && $0.kind != .folder) }
+        // A zip, installer or folder the names don't give away is tried too, as a player's tick
+        // would: the files decide (King's Quest VII's own folder: its only signature is GOG's
+        // .info, so a copy without one is the "to try" row, never ticked to start with).
+        let chosen = rows.filter { startsTicked($0, in: library) || $0.game == nil }
         if chosen.isEmpty { Toast.say("Nothing to add in \(url.lastPathComponent)", good: false); return }
         _ = await add(chosen, tidy: false, into: library)
     }

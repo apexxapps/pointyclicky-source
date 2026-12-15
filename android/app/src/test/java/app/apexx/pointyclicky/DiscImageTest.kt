@@ -18,6 +18,7 @@ import app.apexx.pointyclicky.services.DiscImage.DiscError
 import app.apexx.pointyclicky.services.DiscImage.Kind
 import app.apexx.pointyclicky.services.DiscImage.Music
 import app.apexx.pointyclicky.services.Feed
+import app.apexx.pointyclicky.services.InnoSetup
 import app.apexx.pointyclicky.services.Installer
 import org.json.JSONArray
 import org.json.JSONObject
@@ -224,6 +225,16 @@ class DiscImageTest {
             && DiscImage.sniff(src(put("sub.mdf", Disc.raw(plain, 1, stride = 2448)))) == Kind.Disc(2448) && DiscImage.sniff(src(cue)) == Kind.Cue)
         val part = put("setup_game-1.bin", "idska32\u001A".toByteArray() + bytes(60_000, 90))
         check("a Windows installer's .bin part is no disc", DiscImage.sniff(src(part)) == Kind.None && open(part).error == DiscError.NotADisc)
+        // An .exe is a row of its own only if its bytes can be an installer (Inno Setup's loader table,
+        // here the pre-5.1.5 form: "Inno" at 0x30 pointing at the 4.1.6 magic): a game's own
+        // programs (King's Quest VII's SIERRA.EXE) are its files, so its folder is one row.
+        val setup = "MZ".toByteArray() + ByteArray(510)
+        fun u32(v: Long, at: Int) { for (k in 0 until 4) setup[at + k] = (v shr (8 * k)).toByte() }
+        "Inno".toByteArray().copyInto(setup, 0x30); u32(0x100, 0x34); u32(0x100L.inv() and 0xFFFFFFFFL, 0x38)
+        ("rDlPtS07".toByteArray() + byteArrayOf(0x87.toByte(), 0x65, 0x56, 0x78)).copyInto(setup, 0x100); u32(0x140, 0x100 + 28); u32(0x180, 0x100 + 32)
+        check("an installer is one by its bytes; a game's own program, an empty .exe aren't; one that can't be read isn't ruled out",
+            !InnoSetup.ruledOut(src(put("setup_game.exe", setup))) && InnoSetup.ruledOut(src(put("SIERRA.EXE", "MZ".toByteArray() + bytes(4000, 94))))
+                && InnoSetup.ruledOut(src(put("empty.exe", ByteArray(0)))) && !InnoSetup.ruledOut(src(File(base, "nowhere.exe"))))
         check("CHD and ECM are known by their first bytes and not read", DiscImage.sniff(src(put("game.chd", "MComprHD".toByteArray() + bytes(500, 91)))) == Kind.Unread
             && open(put("game.bin.ecm", byteArrayOf(0x45, 0x43, 0x4D, 0) + bytes(500, 92))).error == DiscError.Unread && open(put("x.nrg", bytes(70_000, 93))).error == DiscError.Unread)
         check("raw sectors with no ISO 9660 in them (a Mac or console disc) are known and not read", open(put("mac.bin", Disc.raw(zeros(2048 * 20), 1))).error == DiscError.Unread)

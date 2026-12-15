@@ -28,7 +28,9 @@ while IFS= read -r f; do
   check "$f" '(^|[^A-Za-z])Spacer\(' "use PixelSpacer(Space.x)" || fail=1
   check "$f" 'RectangleShape|RoundedCornerShape|CircleShape|drawRect|drawCircle|Canvas\(|\.blur\(|\.shadow\(|\.border\(' "shapes are drawn in design/ and components/ (PixelRule, NotchedRect)" || fail=1
   check "$f" '(^|[^A-Za-z])Text\(|BasicText\(|fontSize|FontFamily|MaterialTheme|Icons\.' "type goes through PixelText; icons through PixelIcon" || fail=1
-  check "$f" 'Palette\.|Color\(0x|Color\.(Black|White|Gray|Red|Blue|Green|Yellow)|\.copy\(alpha|\.alpha\(' "colour comes from theme.; dimming is Overlay or GlassLabel" || fail=1
+  check "$f" 'Palette\.|Color\(0x|Color\.(Black|White|Gray|Red|Blue|Green|Yellow)|\.copy\(alpha|\.alpha\(' "colour comes from theme.; dimming is Overlay or theme.shroud" || fail=1
+  # Tabs are always PixelTabs; PixelFilter is only for filters (STYLE.md: Tabs; iOS's uxlint the same).
+  check "$f" 'PixelFilter\(.*(Tab\.|Pane\.|\btab\b|\bpane\b)' "tabs are always PixelTabs; PixelFilter is only for filters (STYLE.md: Tabs)" || fail=1
 done < <(find "$src" -name '*.kt' -not -path '*/design/*' -not -path '*/components/*')
 
 # Components draw at the pixel, but every length has a name: a Space token or the
@@ -88,6 +90,13 @@ done < <(find "$src" -name '*.kt')
 while IFS= read -r f; do
   [ "$f" = "$src/services/Sfx.kt" ] && continue
   check "$f" 'volumeControlStream[[:space:]]*=' "the volume buttons' stream is set in one place: call Sfx.volumeKeys(this)" || fail=1
+done < <(find "$src" -name '*.kt')
+
+# One close (STYLE.md, "One close"; 1.6.9): a box you opened closes by its ✕ (PixelDialog `close`,
+# CloseButton), which also gives the dim its tap; the Overlay takes no dismiss of its own, and no footer
+# button only closes (the 1.6.9 sync found eleven: Close, Done, Never mind, Later, Back to the game).
+while IFS= read -r f; do
+  check "$f" 'Overlay\(dismiss|PixelButton\("(Close|Done)"|PixelButton\([A-Za-z]+Words\.(CLOSE|DONE)\b' "a box closes by its ✕: PixelDialog(close = …) or CloseButton, never a dismiss on the Overlay or a footer button that only closes" || fail=1
 done < <(find "$src" -name '*.kt')
 
 # Over a game the keyboard is ours (docs/DESIGN.md, "Typing into a game", rule 2): nothing in the

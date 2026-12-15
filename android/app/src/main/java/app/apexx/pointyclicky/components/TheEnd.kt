@@ -125,7 +125,7 @@ fun CompletedLine(game: Game, modifier: Modifier = Modifier) {
 
 /** The card for a finish (frame 27). `Finished`: right after play reaches the walkthrough's end flag (Completion), over the shelf
  *  (RootView), the stamp landing on the box unless motion is off, one button on to the game's page.
- *  `Look`: the same card, still, opened by the stamp on the game's page, with Close. */
+ *  `Look`: the same card, still, opened by the stamp on the game's page, a dialog titled THE END, with its ✕. */
 sealed interface TheEndMode {
     data class Finished(val finish: Completion.Finish) : TheEndMode
     data object Look : TheEndMode
@@ -152,10 +152,10 @@ fun TheEndCard(game: Game, mode: TheEndMode, done: () -> Unit) {
                 }
             }
         }
-        TheEndMode.Look -> Overlay(dismiss = done) {
-            PixelVStack(Modifier.pixels(width = Space.dialog).pixelPanel().pad(Space.screen), spacing = Space.screen) {
-                Words(game, mode, 1f)
-                PixelButton("Close", style = PixelButtonStyle.Secondary, fullWidth = true, action = done)
+        // A box you opened: its title bar says THE END and carries the ✕; the card's own words inside.
+        TheEndMode.Look -> Overlay {
+            PixelDialog(EndWords.STAMP, close = done) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { Words(game, mode, 1f) }
             }
         }
     }
@@ -218,7 +218,8 @@ fun Modifier.opensTheEnd(game: Game, open: (() -> Unit)?): Modifier {
 }
 
 /** Start again's confirm: the game from the top, every save kept, where you are kept as a moment
- *  (Library.startNewGame). The page's Start a new game and every Play again ask it. `close`: the
+ *  (Library.startNewGame). The page's Start a new game, every Play again and Rewind's very beginning
+ *  (the page's and play's) ask it. `close`: the
  *  dialog goes (Not now, or before the deed); the deed is the dialog's own (startNewGame, then `play`). */
 @Composable
 fun StartAgainDialog(game: Game, close: () -> Unit, play: (Game, Int?) -> Unit) {

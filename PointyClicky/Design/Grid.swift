@@ -129,7 +129,7 @@ struct GutterInset: ViewModifier {
 
 /// Sets the UI pixel for everything beneath: the VGA game's zoom on this
 /// screen. The shelf and the play screen both start here, so it is the same
-/// number on both.
+/// number on both, and the UI's scanlines are drawn here, once over each (UIScanlines).
 /// Measured from the window, safe areas included. `play`: the play screen's, where a phone is
 /// always `compact` (a phone on its side is as wide as the regular or wide layout, and every
 /// shared component over a game must draw its phone form there); a big screen's play as its width says.
@@ -154,6 +154,7 @@ struct PixelGrid: ViewModifier {
             } action: { now in
                 if now.size.width > 0, now.size.height > 0 { window = now.size; insets = now.insets }
             }
+            .uiScanlineLayer(px: PixelScale.forScreen(window, displayScale: displayScale), insets: insets)
     }
 }
 

@@ -101,7 +101,7 @@ struct CompletedLine: View {
 /// The card for a finish (frame 27). `.finished`: right after play reaches the walkthrough's end flag (Completion), over the
 /// shelf (RootView), the stamp landing on the box unless Reduce Motion is on, one button on to
 /// the game's page. `.look`: the same card, still, opened by the stamp on the game's page,
-/// with Close.
+/// a dialog titled THE END, with its ✕.
 struct TheEndCard: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
@@ -140,14 +140,11 @@ struct TheEndCard: View {
                 if still { landed = true } else { withAnimation(.easeIn(duration: 0.22).delay(0.5)) { landed = true } }
             }
         case .look:
-            Overlay(dismiss: done) {
-                PixelVStack(spacing: Space.screen) {
-                    words
-                    PixelButton("Close", style: .secondary, fullWidth: true, action: done)
+            // A box you opened: its title bar says THE END and carries the ✕; the card's own words inside.
+            Overlay {
+                PixelDialog(title: EndWords.stamp, close: done) {
+                    words.frame(maxWidth: .infinity)
                 }
-                .pad(Space.screen)
-                .pixels(width: Space.dialog)
-                .pixelPanel()
             }
         }
     }
@@ -193,7 +190,8 @@ struct TheEndCard: View {
 }
 
 /// Start again's confirm: the game from the top, every save kept, where you are kept as a
-/// moment (Library.startNewGame). The page's Start a new game and every Play again ask it.
+/// moment (Library.startNewGame). The page's Start a new game, every Play again and Rewind's
+/// very beginning (the page's and play's) ask it.
 struct StartAgainDialog: View {
     @Environment(Library.self) private var library
     let game: Game

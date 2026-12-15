@@ -26,7 +26,6 @@ sealed class TypeKey {
     data object Left : TypeKey()
     data object Right : TypeKey()
     data object Backspace : TypeKey()
-    data object Close : TypeKey()
     data object Clear : TypeKey()
     data object Send : TypeKey()
 }
@@ -122,6 +121,13 @@ class Typist(private val engine: GameEngine, private val shut: () -> Unit) {
     var sending by mutableStateOf(false); private set
     private var last: Job? = null
 
+    /** Its ✕ (and the dev steps' `close`): the box goes, nothing sent. Not while a Send is on its way
+     *  (the box shuts itself when it's all there; the ✕ is off meanwhile). */
+    fun close() {
+        if (sending) return
+        shut()
+    }
+
     fun press(key: TypeKey) {
         if (sending) return
         when (key) {
@@ -129,7 +135,6 @@ class Typist(private val engine: GameEngine, private val shut: () -> Unit) {
             TypeKey.Left -> field = field.left()
             TypeKey.Right -> field = field.right()
             TypeKey.Backspace -> field = field.backspace()
-            TypeKey.Close -> shut()
             TypeKey.Clear -> {
                 field = TypeField()
                 queue { it.wipeField() }
@@ -159,7 +164,7 @@ class Typist(private val engine: GameEngine, private val shut: () -> Unit) {
         last = job
     }
 
-    /** The box is shut (its Close, Back, a paused game, the app left the front, the game quit):
+    /** The box is shut (its ✕, Back, a paused game, the app left the front, the game quit):
      *  whatever hasn't reached the game yet never does, a Send's closing Enter included. */
     fun stop() { last?.cancel() }
 
@@ -191,11 +196,12 @@ suspend fun runTypeSteps(steps: String, typist: () -> Typist?, open: () -> Unit)
             "left" -> tap(TypeKey.Left, arg.toIntOrNull() ?: 1)
             "right" -> tap(TypeKey.Right, arg.toIntOrNull() ?: 1)
             "back" -> tap(TypeKey.Backspace, arg.toIntOrNull() ?: 1)
-            "clear", "send", "close" -> {
+            "clear", "send" -> {
                 val box = typist()
-                tap(if (parts[0] == "clear") TypeKey.Clear else if (parts[0] == "send") TypeKey.Send else TypeKey.Close)
+                tap(if (parts[0] == "clear") TypeKey.Clear else TypeKey.Send)
                 box?.settled()
             }
+            "close" -> typist()?.close()
             else -> Log.i("type-steps", "unknown step $step")
         }
         Log.i("type-steps", "$step -> field \"${typist()?.field?.text ?: "(shut)"}\"")

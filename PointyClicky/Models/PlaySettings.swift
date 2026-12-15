@@ -17,7 +17,8 @@ enum SubtitlesSetting {
     /// it, docs/SUBTITLES.md). Elsewhere Off | On takes effect at the game's
     /// next start, and the in-game Settings say so (`live`).
     static let liveEngines: Set<String> = ["scumm", "sword1", "sword2", "queen", "kyra", "saga", "tony", "bladerunner", "stark", "dreamweb",
-                                           "sky", "agos", "tinsel", "sci"]   // 1.6.2: ScummVMKit/patches/*_live_subtitles.patch
+                                           "sky", "agos", "tinsel", "sci",   // 1.6.2: ScummVMKit/patches/*_live_subtitles.patch
+                                           "toon"]   // its own syncSoundSettings rereads it, films included (a player's SUBTITLES.PAK)
     /// Games in those engines where Off | On does nothing mid-game: Simon 1's
     /// English talkie has no subtitles, KQ5 CD and GK2 none to switch, and LSL6
     /// hires only shows or hides its text window when a save is restored.
@@ -81,4 +82,18 @@ enum BackdropSetting {
     static let steps = PixelSteps.top
     /// The player's Black: plain black, no glow at all.
     static func isBlack(_ level: Int) -> Bool { level <= 0 }
+}
+
+/// Scanlines (the in-game Settings and Setup; 14 Dec 2026, after a player asked to turn
+/// them off in Sam & Max), three ways since the same day: Off | Game | Everywhere. Game, the
+/// standard: the CRT look over every game, a faint line per game row and a soft vignette
+/// (CRTOverlay). Everywhere: that, and a faint line per UI pixel row over the whole app
+/// (UIScanlines; the scanline law, docs/STYLE.md). One setting for every game, shown at once.
+enum ScanlinesSetting {
+    /// Where the lines are: `off`, `game` or `everywhere` (a level, as the steps count).
+    static let key = "play.scanlines.where"
+    static let off = 0, game = 1, everywhere = 2
+    /// The standard, read once by each view: the two-way switch's choice carried over (its On is
+    /// Game, its Off is Off), else Game, so nobody's look changes.
+    static var standard: Int { UserDefaults.standard.object(forKey: "play.scanlines") as? Bool == false ? off : game }
 }

@@ -73,7 +73,8 @@ import app.apexx.pointyclicky.services.Sfx
  *  corners that show, square where it meets the glass, the bevel on its open sides. Home uses it
  *  for the cog beside the wordmark. It sits out past the pane's margin, to the glass. */
 @Composable
-fun EdgeTab(icon: String, modifier: Modifier = Modifier, action: () -> Unit) {
+fun EdgeTab(icon: String, label: String, modifier: Modifier = Modifier, action: () -> Unit) {
+    // `label`: what TalkBack says.
     val px = LocalPx.current; val theme = LocalTheme.current
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
@@ -81,7 +82,7 @@ fun EdgeTab(icon: String, modifier: Modifier = Modifier, action: () -> Unit) {
     Box(
         modifier.offset(x = ui(Space.screen) + if (pressed) ui(1f) else ui(0f))
             .clickable(source, null, role = Role.Button) { Sfx.play(Sfx.Tap); action() }
-            .semantics { contentDescription = if (icon == "gear") "Settings" else icon }
+            .semantics { contentDescription = label }
             .drawBehind {
                 pixelFill(sideTab(size, px), theme.panel)
                 drawRect(theme.edgeLight, Offset(px, 0f), Size(size.width - px, px))
@@ -127,7 +128,7 @@ fun PixelCheckbox(on: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = t
     val px = LocalPx.current; val theme = LocalTheme.current
     SelectionFeel(on)
     Box(
-        Modifier.pixels(BOX, BOX).alpha(if (enabled) 1f else 0.35f)
+        Modifier.pixels(BOX, BOX).alpha(if (enabled) 1f else DIMMED)
             .clickable(remember { MutableInteractionSource() }, null) { if (enabled) { Sfx.play(Sfx.Tap); onChange(!on) } }
             .semantics { role = Role.Checkbox; toggleableState = ToggleableState(on) }
             .drawBehind {

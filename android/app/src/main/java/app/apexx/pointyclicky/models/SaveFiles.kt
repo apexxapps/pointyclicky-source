@@ -76,6 +76,9 @@ object SaveFiles {
     fun label(kind: Kind): String = when (kind) { Kind.Quick -> QUICK_NAME; Kind.Kept -> KEPT_NAME; Kind.Auto -> AUTO_NAME }
     /** A save's own name in a list: its kind's, or the seam's. */
     fun label(save: SaveSlot): String = if (save.isSeam) SEAM_NAME else label(save.kind)
+    /** A save's word on Rewind's timeline tile (through the copy editor, 14 Dec 2026). The tile rule:
+     *  the kind in one or two words, each at most 6 characters (a phone's tile is 32 pixels), never "you". */
+    fun tileLabel(save: SaveSlot): String = if (save.isSeam) "Before rewind" else when (save.kind) { Kind.Auto -> "Auto"; Kind.Quick -> "Quick"; Kind.Kept -> "Kept" }
     /** How each kind is drawn in a list: its icon. */
     fun icon(kind: Kind): String = if (kind == Kind.Kept) "star" else "disk"
 

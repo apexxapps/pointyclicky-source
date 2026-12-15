@@ -105,6 +105,7 @@ struct PanelScroll<Content: View>: View {
         .frame(maxHeight: height > 0 ? height : .infinity)
         .clipped()
         .pixelCard(pad: Wide.panelPad, raised: true)
+        .uiScanlines()
         .frame(maxHeight: .infinity, alignment: alignment)
     }
 }

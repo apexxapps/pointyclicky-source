@@ -5,11 +5,13 @@ import SwiftUI
 /// content, NOW the game's frame as it paused (`now`); purple, as everything in a game. On a
 /// phone (always on its side in play) the card stands beside the picture; on a big screen as its
 /// layout says. Before it loads a moment, where you are is saved as a kept moment (the seam,
-/// PlaySession.keepPlace); a game that won't save then (a cutscene) isn't rewound. Close goes
+/// PlaySession.keepPlace); a game that won't save then (a cutscene) isn't rewound. Its ✕ goes
 /// `back` to the pause menu (docs/ipad/wireframes, frames 13 and 22). Upright over the Adventure
 /// Deck (`upstairs`) it is a dialog like the pause menu's, in the game's half: the title bar
-/// says Rewind, the count and Close; the board as a phone's sheet, its picture column as wide as
+/// says Rewind, the count and the ✕; the board as a phone's sheet, its picture column as wide as
 /// the half leaves beside a readable card (`Wide.rewindCardLeast`), the timeline scrolling.
+/// The very beginning (`startAgain`, where there is a save to come back from): where you are is
+/// autosaved first, so the place Start a new game keeps is this one, then Start again's confirm.
 struct RewindSheet: View {
     @Environment(\.theme) private var theme
     @Environment(Library.self) private var library
@@ -25,6 +27,8 @@ struct RewindSheet: View {
     var back: () -> Void = {}
     /// Upright over the Adventure Deck: a dialog in the game's half (PlayView.upstairs).
     var upstairs = false
+    /// Where you are is saved: ask Start again's confirm (PlayView). nil, no very beginning.
+    var startAgain: (() -> Void)? = nil
     let close: () -> Void
 
     @State private var busy = false
@@ -36,18 +40,13 @@ struct RewindSheet: View {
 
     var body: some View {
         // Nothing leaves the sheet while a rewind is under way: its answer lands here.
-        Overlay(dismiss: leave) {
+        Overlay {
             if upstairs { dialog } else {
                 PanelScroll(alignment: .center) {
                     board(beside: big ? nil : true) {
-                        PixelText(RewindPage.count(moments.count) + " ·", face: .small, color: theme.muted).fixedSize()
-                        Button { Sfx.play(.back); leave() } label: {
-                            PixelHStack(spacing: Space.tight) {
-                                PixelText("Close", face: .small, color: theme.cream)
-                                PixelIcon("close", color: theme.cream)
-                            }
-                        }
-                        .disabled(busy)
+                        PixelText(RewindPage.count(moments.count), face: .small, color: theme.muted).fixedSize()
+                            .smallOnBarCentre()
+                        CloseButton(action: leave).disabled(busy)
                     }
                 }
             }
@@ -70,12 +69,22 @@ struct RewindSheet: View {
                                 @ViewBuilder trailing: () -> T) -> some View {
         RewindBoard(moments: moments, now: now ?? library.continueSave(for: game).flatMap(library.picture), busy: busy,
                     saveMoment: saveMoment.map { save in { Task { await save() } } },
-                    refused: refused, beside: beside, heading: heading, pictureColumn: column, trailing: trailing) { s in
+                    refused: refused, beside: beside, heading: heading, pictureColumn: column,
+                    beginning: startAgain.map { ask in { Task { await keepForStart(then: ask) } } }, trailing: trailing) { s in
             Task { await rewind(to: s) }
         }
     }
 
     private static let wontOpen = "That save wouldn't open. Your saves are untouched."
+
+    /// The very beginning: where you are saved first, as an autosave (the newest save, which Start a
+    /// new game keeps as a kept moment: Library.startNewGame), then the confirm asked.
+    private func keepForStart(then ask: () -> Void) async {
+        busy = true; refused = nil
+        let result = await session.running { await session.save(.auto, wait: 10, library: library) }
+        busy = false
+        if case .saved = result { ask() } else { outcome.report(false); refused = RewindWords.cantStartAgain }
+    }
 
     /// Where you are saved first (never lost to a rewind), then the moment loaded.
     private func rewind(to s: SaveSlot) async {

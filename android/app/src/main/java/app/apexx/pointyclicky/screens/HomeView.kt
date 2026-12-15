@@ -140,10 +140,10 @@ fun HomeView(setTab: (AppTab) -> Unit, play: (Game, Int?) -> Unit, open: (Game) 
     Box(Modifier.fillMaxSize()) {
     PixelVStack(Modifier.fillMaxWidth().verticalScroll(scroll).pad(Edges.Top, Space.screen), alignment = Alignment.Start, spacing = Space.screen) {
         // The phone edition's own: the big stacked wordmark, one pixel per pixel, with the
-        // Settings tab poking out of the glass beside it.
+        // Setup tab poking out of the glass beside it.
         Box(Modifier.fillMaxWidth().pad(Edges.Horizontal, Space.screen)) {
             Box(Modifier.align(Alignment.Center)) { Logo() }
-            EdgeTab("gear", Modifier.align(Alignment.CenterEnd)) { openSettings() }
+            EdgeTab("gear", SetupWords.TITLE, Modifier.align(Alignment.CenterEnd)) { openSettings() }
         }
         if (welcomeGames.isNotEmpty()) {
             Box(Modifier.pad(Edges.Horizontal, Space.screen)) {

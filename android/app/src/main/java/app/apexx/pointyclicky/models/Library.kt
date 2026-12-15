@@ -81,7 +81,12 @@ class Library {
         val filed = HashMap<String, String>().also { m -> owned.values.forEach { m.putIfAbsent(it.folder, it.gameID) } }
         for (root in Paths.gameRoots) {
             val name = root.name; val files = File(root, Paths.GAME_FOLDER)
-            val known = filed[name]?.let(Catalog::game)
+            // Filed as a game this catalogue doesn't know (one not in this feed yet, or no longer):
+            // left exactly as it is, folder, record and saves, never guessed again by its file names
+            // (1.6.9's proof: Toonstruck's ONETIME.PAK filed it as Kyrandia 3 and renamed its folder).
+            val filedAs = filed[name]
+            if (filedAs != null && Catalog.game(filedAs) == null) { present += filedAs; continue }
+            val known = filedAs?.let(Catalog::game)
             // A folder games with the same short title were all filed in, up to 1.4.7 (the three
             // Kyrandias, the two Indiana Joneses: each install replaced the last one's files, and
             // the record names any of them): its files say whose it is, and each game's saves go

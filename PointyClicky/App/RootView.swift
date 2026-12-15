@@ -31,6 +31,7 @@ extension View {
 /// iPad's header hides its own, WideHeader).
 /// A big screen's shelves too (an opened iPhone Duo's inner screen keeps an 84 pt strip down its
 /// right side, where an iPad has none): the panes take the width, as the wide layout is drawn for.
+/// Every page, the root's and each one pushed over it (RootView.shelves).
 private struct SquatShelves: ViewModifier {
     let fullWidth: Bool
     func body(content: Content) -> some View {
@@ -63,6 +64,11 @@ struct RootView: View {
     @State private var squat = false
     /// The window is a big screen's (PixelScale.isBig): its shelves take the full width too.
     @State private var big = false
+    /// The window has the wide layouts (the header in place of the tab bar): Setup is its fourth tab there.
+    @State private var wide = false
+    /// Setup is the tab showing (the wide layouts: it switches in place like Home, Library and Add).
+    @State private var setupTab = false
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         GeometryReader { geo in
@@ -86,22 +92,23 @@ struct RootView: View {
                     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
                     .navigationDestination(for: Route.self) { route in
                         switch route {
-                        case .setup: SettingsView().pixelNavigation(title: "", tabLike: true).modifier(wideHeader)
-                        case .mt32: SettingsView(focus: .mt32).pixelNavigation(title: "").modifier(wideHeader)
-                        case .licences: LicencesView().pixelNavigation(title: "").modifier(wideHeader)
+                        case .setup: SettingsView().pixelNavigation(title: "", tabLike: true).modifier(wideHeader).modifier(shelves)
+                        case .mt32: SettingsView(focus: .mt32).pixelNavigation(title: "").modifier(wideHeader).modifier(shelves)
+                        case .licences: LicencesView().pixelNavigation(title: "").modifier(wideHeader).modifier(shelves)
                         case .rewind(let id):
-                            if let game = Catalog.game(id) { RewindPage(game: game, play: start).modifier(wideHeader) }
+                            if let game = Catalog.game(id) { RewindPage(game: game, play: start).modifier(wideHeader).modifier(shelves) }
                         }
                     }
                     .navigationDestination(for: Game.self) { game in
                         GameDetailView(game: game, play: start)
                             .pixelNavigation(title: "", back: tab == .add ? AddGamesView.title : tab.title)
                             .modifier(wideHeader)
+                            .modifier(shelves)
                     }
                     .toolbar(.hidden, for: .navigationBar)
                     // A nearly square phone screen (the closed Duo's cover) or a big screen: the shelves
                     // take its full width; the cover's status bar hidden (PixelScale.isSquat; SquatShelves, above).
-                    .modifier(SquatShelves(fullWidth: squat || big))
+                    .modifier(shelves)
                     // Back past Setup (a swipe, Back, a tab): it's no longer in the stack.
                     .onChange(of: path.count) { _, depth in
                         if let d = setupDepth, depth < d { setupDepth = nil }
@@ -111,6 +118,14 @@ struct RootView: View {
                                            height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom)
                         squat = PixelScale.isSquat(whole)
                         big = PixelScale.isBig(whole)
+                        wide = Layout(width: whole.width / PixelScale.forScreen(whole, displayScale: displayScale)) != .compact
+                    }
+                    // Any way to another tab (a link on Home, an opened file) leaves the Setup tab.
+                    .onChange(of: tab) { _, _ in setupTab = false }
+                    // Setup kept across a fold or an unfold of the Duo: the tab on the wide layouts, pushed on a phone.
+                    .onChange(of: wide) { _, now in
+                        if now, let d = setupDepth, path.count == d { path = NavigationPath(); setupDepth = nil; setupTab = true }
+                        if !now, setupTab { setupTab = false; push(.setup) }
                     }
             }
 
@@ -207,7 +222,7 @@ struct RootView: View {
 
     /// Only a game whose files are here can start; otherwise say so. Every way
     /// to play comes through here (Home's card and rows, the page's Continue,
-    /// its saves and Start a new game, a ready game's Play now, `-play`).
+    /// its saves and Start a new game, a ready game's Play now, Rewind's very beginning in play, `-play`).
     /// The play screen is presented as a landscape-only controller (see
     /// Orientation). `slot` is the save to load as the game boots (Continue,
     /// or a chosen save); nil plays from the top with the game's own intro.
@@ -231,15 +246,19 @@ struct RootView: View {
         // The indicator belongs to the shelf until the play screen has fully
         // arrived, so it would flash along one edge mid-rotation: hide it first.
         playing = true
+        // Rewind's very beginning, confirmed in play: once the screen has gone, the game from the top.
+        let again = Flag()
         Orientation.present(
             PlayView(game: game, slot: slot, copy: library.copy(of: game),
-                     language: library.language(of: game), startLanguage: library.startLanguage(of: game))
+                     language: library.language(of: game), startLanguage: library.startLanguage(of: game),
+                     startAgain: { again.on = true })
                 .appEnvironment(library)
                 .pixelGrid(play: true),
             onDismissed: {
                 playing = false
                 Task {
                     await library.refreshSaves()
+                    if again.on { start(game); return }
                     #if DEBUG
                     // `-again <seconds>`: Continue the same game once more, that long after leaving it
                     // (Leave then Continue at once, while the last session may still be winding down).
@@ -292,24 +311,35 @@ struct RootView: View {
     /// The wide layout's header in place of the tab bar, over every page (docs/ipad/PLAN.md); a
     /// tab pressed there goes back to its screen.
     private var wideHeader: WideHeaderInset {
-        WideHeaderInset(tab: Binding(get: { tab }, set: { tab = $0; path = NavigationPath() }),
+        WideHeaderInset(tab: Binding(get: { tab }, set: { tab = $0; setupTab = false; path = NavigationPath() }),
                         inSetup: inSetup) {
-            if !inSetup { push(.setup) }
+            openSetup()
         }
     }
-    /// On an iPad Setup is the header's fourth tab (7 Dec 2026): its gear lit, no Back.
-    /// Read from the stack itself, so it can't disagree with what's shown: Setup is lit while
-    /// its page, or a page opened from it (Licences), is up, however it was opened (Home's cog
-    /// on the phone, the header's gear, `-setup`), and across a fold or unfold of the Duo.
-    private var inSetup: Bool { setupDepth.map { path.count >= $0 } ?? false }
+    /// Every page's width on a squat or big screen (SquatShelves): the root's and each page pushed over it.
+    private var shelves: SquatShelves { SquatShelves(fullWidth: squat || big) }
+    /// On an iPad Setup is the header's fourth tab (7 Dec 2026; switching in place since
+    /// 14 Dec, like the other three): its gear lit, no Back. Lit while Setup is the tab showing, or,
+    /// on a phone, while its pushed page (or a page opened from it, Licences) is in the stack.
+    private var inSetup: Bool { setupTab || (setupDepth.map { path.count >= $0 } ?? false) }
     /// The stack's depth with Setup on top when it was pushed; nil when Setup isn't in the stack.
     @State private var setupDepth: Int?
 
     /// Every page pushed onto the stack by a route comes through here (value links push
-    /// Licences and MT-32 themselves; neither is Setup).
+    /// Licences and MT-32 themselves); Setup goes to openSetup, a tab where the layout is wide.
     private func push(_ route: Route) {
+        if route == .setup { openSetup(); return }
         path.append(route)
-        if route == .setup { setupDepth = path.count }
+    }
+
+    /// Setup, however it's asked for (the header's gear, Home's cog, `-setup`): the tab, in place,
+    /// on the wide layouts; pushed over the shelf on a phone (its gear and Back).
+    private func openSetup() {
+        if wide {
+            path = NavigationPath(); setupDepth = nil; setupTab = true
+        } else if !inSetup {
+            path.append(Route.setup); setupDepth = path.count
+        }
     }
 
     /// Dev launch options (DevLaunch): it does the work; the screen it asks for is opened here.
@@ -338,6 +368,15 @@ struct RootView: View {
 
     @ViewBuilder
     private var content: some View {
+        if setupTab && wide {
+            SettingsView().pixelNavigation(title: "", tabLike: true)
+        } else {
+            tabContent
+        }
+    }
+
+    @ViewBuilder
+    private var tabContent: some View {
         switch tab {
         case .home: HomeView(tab: $tab, play: start) { push(.setup) }
         case .library: LibraryView(tab: $tab, play: start)
@@ -354,3 +393,6 @@ struct RootView: View {
         }
     }
 }
+
+/// A yes the play screen gives back to whoever presented it (Rewind's very beginning, confirmed).
+private final class Flag { var on = false }

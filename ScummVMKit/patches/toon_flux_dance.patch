@@ -1,0 +1,158 @@
+diff -ru a/engines/toon/audio.h b/engines/toon/audio.h
+--- a/engines/toon/audio.h	2026-12-13 20:02:52
++++ b/engines/toon/audio.h	2026-12-13 20:02:52
+@@ -140,6 +140,9 @@
+ 	int playMusic(const Common::String &dir, const Common::String &music);
+ 	void playVoice(int32 id, bool genericVoice);
+ 	int32 playSFX(int32 id, int volume, bool genericSFX);
++	bool sfxChannelPlaying(int32 channel) {
++		return channel >= 3 && channel < 16 && _channels[channel] && _channels[channel]->isPlaying();
++	}
+ 	void stopCurrentVoice();
+ 	void stopAllSfxs();
+ 	void setMusicVolume(uint8 volume);
+diff -ru a/engines/toon/character.cpp b/engines/toon/character.cpp
+--- a/engines/toon/character.cpp	2026-12-13 20:02:52
++++ b/engines/toon/character.cpp	2026-12-13 20:02:52
+@@ -71,6 +71,7 @@
+ 	_numPixelToWalk = 0;
+ 	_nextIdleTime = _vm->_system->getMillis() + (_vm->randRange(0, 600) + 300) * _vm->getTickLength();
+ 	_lineToSayId = 0;
++	_animSfxChannel = -1;
+ 	_time = 0;
+ }
+ 
+@@ -357,6 +358,7 @@
+ 	bool needStandingAnim = (_animFlags & 0x40) != 0;
+ 
+ 	_animSpecialId = -1;
++	_animSfxChannel = -1;
+ 	_time = 0;
+ 	_animFlags = 0;
+ 	_flags &= ~1;
+@@ -457,6 +459,13 @@
+ 
+ 	}
+ 
++	// An animation set to go with a sound effect (playAnimWithSfx) heads for its end once
++	// the sound has stopped, as a talking animation does when its line ends.
++	if (_animSfxChannel >= 0 && !_vm->getAudioManager()->sfxChannelPlaying(_animSfxChannel)) {
++		_animSfxChannel = -1;
++		_animFlags |= 1;
++	}
++
+ 	if (_time > _vm->getOldMilli())
+ 		return;
+ 
+@@ -1382,6 +1391,11 @@
+ 		_animationInstance->stopAnimation();
+ 		_animationInstance->setLooping(false);
+ 	}
++}
++
++void Character::playAnimWithSfx(int32 animId, int32 flags, int32 sfxChannel) {
++	playAnim(animId, 0, flags);
++	_animSfxChannel = sfxChannel;
+ }
+ 
+ int32 Character::getAnimFlag() {
+diff -ru a/engines/toon/character.h b/engines/toon/character.h
+--- a/engines/toon/character.h	2026-12-13 20:02:52
++++ b/engines/toon/character.h	2026-12-13 20:02:52
+@@ -92,6 +92,7 @@
+ 	virtual void playWalkAnim(int32 start, int32 end);
+ 	virtual void playTalkAnim();
+ 	virtual void playAnim(int32 animId, int32 unused, int32 flags);
++	void playAnimWithSfx(int32 animId, int32 flags, int32 sfxChannel);
+ 	virtual void update(int32 timeIncrement);
+ 	virtual int32 getScale();
+ 	virtual AnimationInstance *getAnimationInstance();
+@@ -120,6 +121,7 @@
+ 	int32 _animSpecialDefaultId;
+ 	int32 _sceneAnimationId;
+ 	int32 _lineToSayId;
++	int32 _animSfxChannel; // a special animation tied to a sound effect: the SFX channel (-1: none)
+ 	int32 _time;
+ 	int16 _x;
+ 	int16 _y;
+diff -ru a/engines/toon/script_func.cpp b/engines/toon/script_func.cpp
+--- a/engines/toon/script_func.cpp	2026-12-13 20:02:52
++++ b/engines/toon/script_func.cpp	2026-12-13 20:02:52
+@@ -48,6 +48,7 @@
+ 	Common::Array<const OpcodeV2 *> *table = 0;
+ 
+ 	_vm = vm;
++	_sfxPlusChannel = -1;
+ 	_opcodes.reserve(176);
+ 	SetOpcodeTable(_opcodes);
+ 
+@@ -721,9 +722,18 @@
+ 
+ int32 ScriptFunc::sys_Cmd_Play_Flux_Anim(EMCState *state) {
+ 	if (!_vm->getFlux()->getFlag()) {
+-		_vm->getFlux()->playAnim(stackPos(0), 0, stackPos(1));
++		// A talker animation (flag 8) started with no line being said goes with the sound
++		// effect started just before it by sys_Cmd_Play_Sfx_Plus, and ends when that sound
++		// does: Flux's dance after "I can't open it, but I'm a pretty good dancer" (the
++		// first room's cupboard), which otherwise looped for good, Flux busy (bugs #13544,
++		// #6867). In the original it stops with the music, after two or three cycles.
++		if ((stackPos(1) & 8) && _vm->getCurrentLineToSay() == -1 && _sfxPlusChannel >= 0)
++			_vm->getFlux()->playAnimWithSfx(stackPos(0), stackPos(1), _sfxPlusChannel);
++		else
++			_vm->getFlux()->playAnim(stackPos(0), 0, stackPos(1));
+ 		_vm->getFlux()->setFlag(_vm->getFlux()->getFlag() | 4);
+ 	}
++	_sfxPlusChannel = -1;
+ 	return 0;
+ }
+ 
+@@ -1102,7 +1112,7 @@
+ 
+ int32 ScriptFunc::sys_Cmd_Play_Sfx_Plus(EMCState *state) {
+ 	//debugC(0, 0xfff, "playSfx ( %d , %d, %d, %d, %d )", stackPos(0), stackPos(1), stackPos(2), stackPos(3), stackPos(4));
+-	_vm->playSFX(stackPos(0), stackPos(1));
++	_sfxPlusChannel = _vm->playSFX(stackPos(0), stackPos(1));
+ 	return 0;
+ }
+ 
+diff -ru a/engines/toon/script_func.h b/engines/toon/script_func.h
+--- a/engines/toon/script_func.h	2026-12-13 20:03:00
++++ b/engines/toon/script_func.h	2026-12-13 20:03:00
+@@ -44,6 +44,7 @@
+ 	~ScriptFunc(void);
+ 	Common::Array<const OpcodeV2 *> _opcodes;
+ 	ToonEngine *_vm;
++	int32 _sfxPlusChannel; // the channel of the sound effect sys_Cmd_Play_Sfx_Plus last started, until an animation takes it
+ 
+ #define SYSFUNC(x)  int32 x(EMCState *)
+ 	SYSFUNC(sys_Cmd_Dummy);
+diff -ru a/engines/toon/toon.cpp b/engines/toon/toon.cpp
+--- a/engines/toon/toon.cpp	2026-12-13 20:02:52
++++ b/engines/toon/toon.cpp	2026-12-13 20:02:52
+@@ -3654,11 +3654,11 @@
+ 	}
+ }
+ 
+-void ToonEngine::playSFX(int32 id, int32 volume) {
++int32 ToonEngine::playSFX(int32 id, int32 volume) {
+ 	if (id < 0)
+-		_audioManager->playSFX(-id + 1, volume, true);
++		return _audioManager->playSFX(-id + 1, volume, true);
+ 	else
+-		_audioManager->playSFX(id , volume, false);
++		return _audioManager->playSFX(id , volume, false);
+ }
+ 
+ void ToonEngine::playSoundWrong() {
+diff -ru a/engines/toon/toon.h b/engines/toon/toon.h
+--- a/engines/toon/toon.h	2026-12-13 20:02:52
++++ b/engines/toon/toon.h	2026-12-13 20:02:52
+@@ -194,7 +194,7 @@
+ 	void drawPalette();
+ 	void newGame();
+ 	void playSoundWrong();
+-	void playSFX(int32 id, int32 volume);
++	int32 playSFX(int32 id, int32 volume);
+ 	void storeRifFlags(int32 location);
+ 	void restoreRifFlags(int32 location);
+ 	void getTextPosition(int32 characterId, int32 *retX, int32 *retY);

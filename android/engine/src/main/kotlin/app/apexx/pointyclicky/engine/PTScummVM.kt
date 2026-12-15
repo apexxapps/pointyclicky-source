@@ -96,6 +96,10 @@ object PTScummVM {
     fun pause(paused: Boolean) = Native.pause(paused)
     /** Subtitles on or off in the running game, from its next line (pt::engine::setSubtitles). */
     fun setSubtitles(on: Boolean) = Native.setSubtitles(on)
+    /** The mixer in the running game, ScummVM's 0-256 (pt::engine::setVolumes): music, speech, effects. */
+    fun setVolumes(music: Int, speech: Int, effects: Int) = Native.setVolumes(music, speech, effects)
+    /** The game's pointer hidden (fight mode, Fight) or shown again: CursorMan, locked while hidden. */
+    fun setCursorHidden(hidden: Boolean) = Native.setCursorHidden(hidden)
     fun quit() = Native.quit()
     /** The session's state in one line, for the log (a start that waits, a boot that never came up),
      *  with where the engine thread is (Android's own: its stack, which iOS has no twin of). */

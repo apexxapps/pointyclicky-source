@@ -22,6 +22,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import app.apexx.pointyclicky.app.AppWork
 import app.apexx.pointyclicky.components.Overlay
+import app.apexx.pointyclicky.components.CloseButton
+import app.apexx.pointyclicky.components.smallOnBarCentre
+import app.apexx.pointyclicky.design.uiScanlines
+import app.apexx.pointyclicky.models.SaveFiles
 import app.apexx.pointyclicky.components.RewindBoard
 import app.apexx.pointyclicky.components.RewindWords
 import app.apexx.pointyclicky.design.LocalTheme
@@ -48,11 +52,15 @@ private const val WONT_OPEN = "That save wouldn't open. Your saves are untouched
  *  NOW the game's frame as it paused (`now`); purple, as everything in a game. On a phone (always
  *  on its side in play) the card stands beside the picture. Before it loads a moment, where you are
  *  is saved as a kept moment (the seam, PlaySession.keepPlace); a game that won't save then (a
- *  cutscene) isn't rewound. Close goes `back` to the pause menu (docs/ipad/wireframes, frame 22). */
+ *  cutscene) isn't rewound. Its ✕ goes `back` to the pause menu (docs/ipad/wireframes, frame 22).
+ *  The very beginning (`startAgain`, where there is a save to come back from): where you are is
+ *  autosaved first, so the place Start a new game keeps is this one, then Start again's confirm. */
 @Composable
 fun RewindSheet(
     game: Game, session: PlaySession, library: Library, onLoaded: () -> Unit = {}, now: Bitmap? = null,
-    saveMoment: (suspend () -> Unit)? = null, back: () -> Unit = {}, close: () -> Unit,
+    saveMoment: (suspend () -> Unit)? = null, back: () -> Unit = {},
+    /** Where you are is saved: ask Start again's confirm (PlayView). null, no very beginning. */
+    startAgain: (() -> Unit)? = null, close: () -> Unit,
 ) {
     val theme = LocalTheme.current
     val view = LocalView.current
@@ -77,22 +85,29 @@ fun RewindSheet(
         }
     }
 
+    // The very beginning: where you are saved first, as an autosave (the newest save, which Start a new
+    // game keeps as a kept moment: Library.startNewGame), then the confirm asked.
+    fun keepForStart(ask: () -> Unit) = AppWork.launch("save before the very beginning") {
+        busy = true; refused = null
+        val result = session.running { session.save(SaveFiles.Kind.Auto, wait = 10.0, library = library) }
+        busy = false
+        if (result is PlaySession.SaveResult.Saved) ask()
+        else { view.performHapticFeedback(HapticFeedbackConstants.REJECT); refused = RewindWords.CANT_START_AGAIN }
+    }
+
     // Nothing leaves the sheet while a rewind is under way: its answer lands here.
     fun leave() { if (!busy) back() }
 
-    Overlay(dismiss = ::leave) {
+    Overlay {
         // As tall as its content, scrolling inside the panel's margin once that is taller (PanelScroll).
-        Box(Modifier.pixelCard(pad = Wide.panelPad, raised = true).verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopStart) {
+        Box(Modifier.uiScanlines().pixelCard(pad = Wide.panelPad, raised = true).verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopStart) {
             RewindBoard(moments, now = now ?: library.continueSave(game)?.let { library.picture(it) }, busy = busy,
                 saveMoment = saveMoment?.let { save -> { AppWork.launch("keep a moment") { save() } } },
                 refused = refused, beside = true,
+                beginning = startAgain?.let { ask -> { keepForStart(ask) } },
                 trailing = {
-                    PixelText(RewindWords.count(moments.size) + " ·", face = PixelFace.Small, color = theme.muted, softWrap = false)
-                    PixelHStack(Modifier.clickable(enabled = !busy) { Sfx.play(Sfx.Back); leave() }
-                        .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = "Close" }, spacing = Space.tight) {
-                        PixelText("Close", face = PixelFace.Small, color = theme.cream)
-                        PixelIcon("close", color = theme.cream)
-                    }
+                    PixelText(RewindWords.count(moments.size), Modifier.smallOnBarCentre(), face = PixelFace.Small, color = theme.muted, softWrap = false)
+                    CloseButton(enabled = !busy) { leave() }
                 },
             ) { s -> rewind(s.slot) }
         }

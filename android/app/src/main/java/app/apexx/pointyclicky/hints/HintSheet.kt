@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.contentDescription
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.components.BlinkCursor
+import app.apexx.pointyclicky.components.OverlayKind
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelButton
 import app.apexx.pointyclicky.components.PixelButtonStyle
@@ -231,28 +232,22 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
         Unit
     }
 
-    Overlay(dismiss = close) {
+    Overlay {
         // The offer and the rungs are different pages of the one dialog: each starts at its top
         // (the offer is scrolled to reach PointyClicky+; the rungs after it came up with their title cut off).
         key(offer) {
-        PixelDialog("Need a hand?", width = Space.wideDialog, note = corner, mark = if (passHere) ({ GoldTicket() }) else null,
+        PixelDialog("Need a hand?", width = Space.wideDialog, kind = OverlayKind.Sheet, note = corner, mark = if (passHere) ({ GoldTicket() }) else null,
             action = if (!paid && !offer && matcher.offRoute == null) (PassWords.UNLOCK to { Sfx.play(Sfx.Tap); asked = true }) else null,
-            // One way out, where the thumb is after reading (tapping outside, or the bulb, also closes).
             footer = {
                 PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
                     // With the offer up: Terms, Privacy and Restore purchases, in view before any purchase.
                     if (offer) HintOfferLinks(game, bought) else NudgeAILabel()
                     PixelSpacer()
-                    // The same way out from the rungs and from the offer (from an offer that was asked
-                    // for: back to the rungs). The offer's is the quiet one: swap, never morph.
-                    key(offer) {
-                        PixelButton("Back to the game", icon = "play",
-                            style = if (offer) PixelButtonStyle.Secondary else PixelButtonStyle.Primary) {
-                            if (asked) { asked = false; open() } else close()
-                        }
-                    }
                 }
-            }) {
+            },
+            // The ✕ in the bar is the way out (tapping outside, or the bulb, also closes; from an offer
+            // that was asked for, it goes back to the rungs).
+            close = { if (asked) { asked = false; open() } else close() }) {
             // Room under the last rung, so its bevel never meets the bottom of the scrolling content
             // (the offer ends in a line of words and needs none: it fits a small phone without scrolling).
             PixelVStack(Modifier.fillMaxWidth().pad(Edges.Bottom, if (offer) 0f else Space.row), alignment = Alignment.Start, spacing = if (offer) Space.row else Space.header) {

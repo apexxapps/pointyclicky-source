@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -134,7 +138,7 @@ fun Modifier.pixelGlow(): Modifier =
 @Composable
 fun Modifier.gutterInset(edges: Edges, gutter: Float): Modifier {
     val px = LocalPx.current
-    val inset = maxOf(px * Space.tight, (gutter - px * Space.hudButton) / 2)
+    val inset = maxOf(px * Space.tight, (gutter - px * Wide.playKey) / 2)
     val d = with(LocalDensity.current) { inset.toDp() }
     return when (edges) {
         Edges.Leading -> padding(start = d)
@@ -148,14 +152,22 @@ fun Modifier.gutterInset(edges: Edges, gutter: Float): Modifier {
 
 /** Sets the UI pixel for everything beneath: the VGA game's zoom on this screen, measured from
  *  the whole window (system bars included), in device pixels. The shelf and the play screen both
- *  start here, so it is the same number on both. Also gives everything beneath a density whose
- *  font scale is 1: the pixel faces never follow the system's text size. */
+ *  start here, so it is the same number on both, and the UI's scanlines are drawn here, once over
+ *  each (UIScanlines). Also gives everything beneath a density whose font scale is 1: the pixel
+ *  faces never follow the system's text size. */
 @Composable
 fun PixelGrid(content: @Composable () -> Unit) {
     val window = LocalWindowInfo.current.containerSize
     val px = PixelScale.forScreen(PixelScale.Size2(window.width.toFloat(), window.height.toFloat()), 1f)
     val d = LocalDensity.current
-    CompositionLocalProvider(LocalPx provides px, LocalDensity provides Density(d.density, 1f), content = content)
+    val marks = remember { ScanlineMarks() }
+    val top = WindowInsets.safeDrawing.getTop(d).toFloat()
+    CompositionLocalProvider(LocalPx provides px, LocalDensity provides Density(d.density, 1f), LocalScanlineMarks provides marks) {
+        Box(Modifier.fillMaxSize()) {
+            content()
+            UIScanlines(marks, px, top)
+        }
+    }
 }
 
 /** A transparent view that still takes touches: Compose's boxes always do. */

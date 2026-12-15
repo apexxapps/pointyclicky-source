@@ -94,6 +94,12 @@ enum SaveFiles {
     }
     /// A save's own name in a list: its kind's, or the seam's.
     static func label(_ save: SaveSlot) -> String { save.isSeam ? seamName : label(save.kind) }
+    /// A save's word on Rewind's timeline tile (through the copy editor, 14 Dec 2026). The tile rule:
+    /// the kind in one or two words, each at most 6 characters (a phone's tile is 32 pixels), never "you".
+    static func tileLabel(_ save: SaveSlot) -> String {
+        if save.isSeam { return "Before rewind" }
+        switch save.kind { case .auto: return "Auto"; case .quick: return "Quick"; case .kept: return "Kept" }
+    }
     /// How each kind is drawn in a list: its icon.
     static func icon(_ kind: Kind) -> String { kind == .kept ? "star" : "disk" }
 

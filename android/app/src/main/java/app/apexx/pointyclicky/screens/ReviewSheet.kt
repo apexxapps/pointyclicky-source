@@ -68,7 +68,7 @@ fun ReviewSheet(mode: ReviewAsk.Mode) {
             }
         }
     }
-    Overlay(dismiss = if (step == ReviewStep.Note) null else close) {
+    Overlay {
         when (step) {
             ReviewStep.Stars -> PixelDialog(if (mode == ReviewAsk.Mode.Ask) "Enjoying PointyClicky?" else "Rate PointyClicky",
                 footer = { PixelButton("Not now", style = PixelButtonStyle.Secondary, fullWidth = true, action = close) }) {
@@ -95,7 +95,7 @@ fun ReviewSheet(mode: ReviewAsk.Mode) {
                     }
                 }
             }
-            ReviewStep.Sent -> PixelDialog("Thank you", footer = { PixelButton("Close", style = PixelButtonStyle.Primary, fullWidth = true, action = close) }) {
+            ReviewStep.Sent -> PixelDialog("Thank you", close = close) {
                 PixelText(if (ReviewAsk.replyTo == null) "We read every one." else "We read every one. We'll reply by email.", color = theme.cream)
             }
         }

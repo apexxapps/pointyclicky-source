@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,37 +31,32 @@ import kotlin.math.roundToInt
 
 /** The scene, spilled out past its edges: the game's own frame scaled to fill the screen and
  *  blurred heavily. Nothing else; the blur is the look. Done on the bitmap in Kotlin (Twin's
- *  mapping: a Core Image filter on a small picture). Behind the game (Setup and the pause menu)
- *  lays a black shroud over it in steps, from Black to the full glow (two players asked for black;
- *  6 Dec 2026): the full glow stays the default. */
+ *  mapping: a Core Image filter on a small picture). Behind the game (Setup and the in-game
+ *  Settings) lays a black shroud over it in steps, from Black to the full glow (two players asked
+ *  for black; 6 Dec 2026): the full glow stays the default. The glow always runs underneath
+ *  and the setting moves only the shroud (13 Dec 2026), so a step, Black included, shows as
+ *  you tap: nothing is dropped at Black or rebuilt on the way back. */
 @Composable
 fun AmbientBackdrop(image: Bitmap?, modifier: Modifier = Modifier) {
     val theme = LocalTheme.current
     val still = reduceMotion()
     // How much of the glow shows (BackdropSetting): 0 is just black, `STEPS` the full glow.
     val glow = BackdropSetting.glow
-    val black = BackdropSetting.isBlack(glow)
     val shroud by animateFloatAsState((1 - glow.toDouble() / BackdropSetting.STEPS).toFloat(), tween(250), label = "shroud")
-    BoxWithConstraints(modifier.fillMaxSize().background(if (black) theme.black else theme.ink).clearAndSetSemantics {}) {
+    BoxWithConstraints(modifier.fillMaxSize().background(theme.ink).clearAndSetSemantics {}) {
         val w = constraints.maxWidth; val h = constraints.maxHeight
         var shown by remember { mutableStateOf<Bitmap?>(null) }
-        // Black when the backdrop last rendered: a step up from it shows as you tap, not over 5 s.
-        var wasBlack by remember { mutableStateOf(false) }
-        var fade by remember { mutableIntStateOf(5000) }
-        // Black is in the key: a step up from it renders the frame there is, at once.
-        LaunchedEffect(image, w, h, black) {
-            val stepUp = wasBlack && !black
-            wasBlack = black
-            fade = if (stepUp) 250 else 5000
-            shown = if (black || image == null || h <= 0) null else withContext(Dispatchers.Default) { Backdrop.render(image, w, h) }
+        LaunchedEffect(image, w, h) {
+            shown = if (image == null || h <= 0) null else withContext(Dispatchers.Default) { Backdrop.render(image, w, h) }
         }
-        if (!black) Crossfade(shown, animationSpec = tween(if (still) 0 else fade), label = "backdrop") { b ->
-            if (b != null) {
-                // Stretched back to full screen, nearest neighbour: sharp cells.
-                Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.None)
-                Box(Modifier.fillMaxSize().background(theme.shroud(shroud.toDouble())))
-            } else Box(Modifier.fillMaxSize())
+        Crossfade(shown, animationSpec = tween(if (still) 0 else 5000), label = "backdrop") { b ->
+            // Stretched back to full screen, nearest neighbour: sharp cells.
+            if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.None)
+            else Box(Modifier.fillMaxSize())
         }
+        // The shroud, the setting's only effect: the middle steps dim the glow, and at Black it is
+        // solid, plain black over all of it.
+        Box(Modifier.fillMaxSize().background(theme.shroud(shroud.toDouble())))
     }
 }
 

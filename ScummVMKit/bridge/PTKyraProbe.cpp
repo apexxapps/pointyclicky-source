@@ -15,9 +15,13 @@
 // rest: Zanthia is `_mainCharacter` (a struct, not a pointer) with twenty int16
 // slots (`inventory`, -1 empty), the item in hand an int, the scene
 // `_mainCharacter.sceneId`, items named from the game's own C_CODE text (string
-// 54 + the item), and its own values (the chapter, the cauldron). Book Three
-// (KyraEngine_MR, Malcolm's Revenge) is unread until its walkthrough says what
-// it needs.
+// 54 + the item), and its own values (the chapter, the cauldron). Book Three,
+// Malcolm's Revenge (KyraEngine_MR, 14 Dec 2026: walkthroughs/games/kyra3/
+// probe.md), is a third branch on the same KyraEngine_v2 base: Malcolm's ten
+// slots and the item in hand, the scene, the 800 flags, items named from the
+// game's ITEMS text (its first word dropped, as the game shows it), and its own
+// values (the chapter, Malcolm's mood, the score, his costume, his conversation
+// set).
 
 #define FORBIDDEN_SYMBOL_ALLOW_ALL
 
@@ -32,6 +36,7 @@
 #include "kyra/kyra_v1.h"
 #include "kyra/engine/kyra_lok.h"
 #include "kyra/engine/kyra_hof.h"
+#include "kyra/engine/kyra_mr.h"
 #undef private
 #undef protected
 #pragma clang diagnostic pop
@@ -167,11 +172,99 @@ bool rawFlagsHoF(KyraEngine_HoF *e, std::vector<int> &vars, std::vector<unsigned
 	return true;
 }
 
+// ---- Book Three: Malcolm's Revenge (KyraEngine_MR) ----
+
+const int kMRItems = 72;                // 0-71, the ITEMS text's names
+const int kMREndFlag = 0;               // set by the finale; KyraEngine_MR::enterNewScene then plays the credits
+
+/// The running Book Three, or null.
+KyraEngine_MR *engineMR() {
+	if (!pt_runningEngine("kyra")) return nullptr;
+	KyraEngine_v1 *k = static_cast<KyraEngine_v1 *>(g_engine);
+	return k->game() == GI_KYRA3 ? static_cast<KyraEngine_MR *>(k) : nullptr;
+}
+
+/// Book Three once the game has started (startup() makes the scenes and the
+/// item list after the opening and its menu).
+KyraEngine_MR *vmMR() {
+	KyraEngine_MR *e = engineMR();
+	return e && e->_sceneList && e->_itemList ? e : nullptr;
+}
+
+/// The library's own reads agree with this file's, as Book Two's.
+bool layoutHoldsMR(KyraEngine_MR *e) {
+	static bool warned = false;
+	int room = pt_room_kyra();
+	bool ok = room == (e->_currentScene >= 0xFFFF ? -1 : (int)e->_currentScene)
+		&& (int)e->_mainCharacter.sceneId < e->_sceneListSize;
+	for (int n = 0; ok && n < kFlags; n++)
+		ok = e->queryGameFlag(n) == ((e->_flagsTable[n >> 3] >> (n & 7)) & 1);
+	if (!ok && !warned) {
+		warned = true;
+		warning("PTKyraProbe: Book Three's layout isn't what this build expects; reading nothing (room %d/%d/%d)",
+			room, (int)e->_currentScene, (int)e->_mainCharacter.sceneId);
+	}
+	return ok;
+}
+
+KyraEngine_MR *gameMR() {
+	KyraEngine_MR *e = vmMR();
+	return e && layoutHoldsMR(e) ? e : nullptr;
+}
+
+/// The item's name as the game shows it: its ITEMS text ("a nail") without
+/// the first word, the next capitalised (KyraEngine_MR::updateItemCommand).
+std::string itemNameMR(KyraEngine_MR *e, int item) {
+	if (!e->_itemFile || item < 0 || item >= kMRItems) return "";
+	std::string s = (const char *)e->getTableEntry(e->_itemFile, item);
+	size_t sp = s.find(' ');
+	if (sp != std::string::npos) s = s.substr(sp + 1);
+	if (!s.empty()) s[0] = (char)toupper((unsigned char)s[0]);
+	return s;
+}
+
+bool captureMR(KyraEngine_MR *e, PTScummProbe::State &out) {
+	out = PTScummProbe::State();
+	out.gameId = ConfMan.get("gameid").c_str();
+	out.room = e->_mainCharacter.sceneId;
+
+	// What Malcolm carries: his ten slots (the panel at the foot of the screen),
+	// then the item in his hand. The rig's reading (stateMR), number for number.
+	auto carry = [&](int item) {
+		out.inventoryIds.push_back(item);
+		out.inventory.push_back(itemNameMR(e, item));
+	};
+	for (int i = 0; i < 10; i++)
+		if ((int16)e->_mainCharacter.inventory[i] >= 0) carry(e->_mainCharacter.inventory[i]);
+	if (e->_itemInHand >= 0) carry(e->_itemInHand);
+
+	// The player's turn, as Book One's. Once the finale sets flag 0 the credits
+	// play and the game closes: it counts as the player's, so the end is read.
+	out.inCutscene = !e->_isSaveAllowed && !e->queryGameFlag(kMREndFlag);
+	return true;
+}
+
+bool rawFlagsMR(KyraEngine_MR *e, std::vector<int> &vars, std::vector<unsigned char> &bits) {
+	vars.clear();
+	vars.push_back(e->_currentChapter);                          // v0
+	vars.push_back(e->_malcolmsMood);                            // v1
+	vars.push_back(e->_score);                                   // v2
+	vars.push_back(e->_characterShapeFile);                      // v3
+	vars.push_back(e->_mainCharacter.dlgIndex);                  // v4
+	bits.resize((size_t)kFlags);
+	for (int n = 0; n < kFlags; n++) bits[(size_t)n] = (e->_flagsTable[n >> 3] >> (n & 7)) & 1;
+	return true;
+}
+
 } // namespace
 
 bool PTKyraProbe::available() {
 	// Asked once as the engine comes up, before the characters exist: the
 	// engine is enough then; once they exist, the layout must hold too.
+	if (engineMR()) {
+		KyraEngine_MR *m = vmMR();
+		return !m || layoutHoldsMR(m);
+	}
 	if (engineHoF()) {
 		KyraEngine_HoF *h = vmHoF();
 		return !h || layoutHoldsHoF(h);
@@ -182,6 +275,10 @@ bool PTKyraProbe::available() {
 }
 
 bool PTKyraProbe::capture(PTScummProbe::State &out) {
+	if (engineMR()) {
+		KyraEngine_MR *m = gameMR();
+		return m && captureMR(m, out);
+	}
 	if (engineHoF()) {
 		KyraEngine_HoF *h = gameHoF();
 		return h && captureHoF(h, out);
@@ -213,6 +310,10 @@ bool PTKyraProbe::capture(PTScummProbe::State &out) {
 }
 
 bool PTKyraProbe::rawFlags(std::vector<int> &vars, std::vector<unsigned char> &bits) {
+	if (engineMR()) {
+		KyraEngine_MR *m = gameMR();
+		return m && rawFlagsMR(m, vars, bits);
+	}
 	if (engineHoF()) {
 		KyraEngine_HoF *h = gameHoF();
 		return h && rawFlagsHoF(h, vars, bits);

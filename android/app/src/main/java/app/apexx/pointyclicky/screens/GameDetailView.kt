@@ -2,6 +2,7 @@
 package app.apexx.pointyclicky.screens
 
 import app.apexx.pointyclicky.components.CompletedLine
+import app.apexx.pointyclicky.components.OverlayKind
 import app.apexx.pointyclicky.components.StartAgainDialog
 import app.apexx.pointyclicky.components.TheEndCard
 import app.apexx.pointyclicky.components.TheEndMode
@@ -401,7 +402,7 @@ private fun DialogOver(game: Game, which: Dialog, oldEdition: String?, play: (Ga
         }
         Dialog.Readme -> game.readme?.let { readme ->
             Overlay {
-                PixelDialog("Readme", footer = { PixelButton("Close", style = PixelButtonStyle.Secondary, fullWidth = true, action = close) }) {
+                PixelDialog("Readme", kind = OverlayKind.Sheet, close = close) {
                     PixelText(readme, face = PixelFace.Small, color = theme.cream)
                 }
             }

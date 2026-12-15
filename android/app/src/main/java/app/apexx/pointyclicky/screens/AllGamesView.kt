@@ -85,7 +85,7 @@ fun AllGamesView(open: (Game) -> Unit, toTop: () -> Unit, connectGOG: () -> Unit
     val typed = query.trim(' ')
     PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
         PixelFilter(listOf(AllGames.Filter.All to AllGames.ALL_WORD, AllGames.Filter.HallOfFame to AllGames.TO_WALL_WORD,
-            AllGames.Filter.Free to AllGames.FREE_WORD, AllGames.Filter.Gog to AllGames.GOG_WORD), filter, { filter = it })
+            AllGames.Filter.Free to AllGames.FREE_WORD, AllGames.Filter.Gog to AllGames.GOG_WORD), filter) { filter = it }
         if (filter == AllGames.Filter.HallOfFame) {
             // The Hall of Fame: Simon's 21, three covers across, in its own order.
             PixelVStack(alignment = Alignment.Start, spacing = Space.header) {

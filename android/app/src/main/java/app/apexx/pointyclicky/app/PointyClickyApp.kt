@@ -47,6 +47,7 @@ class PointyClickyApp : Application() {
         DownloadKeeper.start(this)
         Paths.emptyOldTrash()           // resets more than a week old
         Sfx.preload(this)
+        app.apexx.pointyclicky.models.SoundSetting.moveToFiveSteps()   // 1.6.5's six-level mixer to the five levels of every stepped control
         Extras.start()
         Installs.start(this)
         Library.start()

@@ -30,8 +30,8 @@ struct FoundList: View {
 
     var body: some View {
         ZStack {
-            Overlay(dismiss: close) {
-                PixelDialog(title: title, kind: .sheet, footer: AnyView(TickFooter(choice: items.isEmpty ? nil : choice, close: close))) {
+            Overlay {
+                PixelDialog(title: title, kind: .sheet, footer: items.isEmpty || choice.tickable.isEmpty ? nil : AnyView(TickFooter(choice: choice)), close: close) {
                     PixelVStack(alignment: .leading, spacing: Space.header) {
                         if items.isEmpty {
                             PixelText("No games, zips, installers or disc images in \(place).", color: theme.muted)

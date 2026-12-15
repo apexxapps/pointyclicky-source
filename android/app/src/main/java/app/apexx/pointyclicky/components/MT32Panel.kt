@@ -110,13 +110,14 @@ private fun RomBox(slot: MT32Slot, pick: () -> Unit, askRemove: (MT32Slot) -> Un
     }
 }
 
-/** The MT-32 files a game came with, offered for every game (MT32Harvest): "Not now" or keep. A
- *  tap outside is "Not now". RootView shows it on the shelf only, never over a game. */
+/** The MT-32 files a game came with, offered for every game (MT32Harvest): "Not now" or keep. It
+ *  waits for the answer (no ✕: nothing outside it closes it). RootView shows it on the shelf only,
+ *  never over a game. */
 @Composable
 fun MT32OfferDialog(offer: MT32Harvest.Offer) {
     val theme = LocalTheme.current
     val scope = rememberCoroutineScope()
-    Overlay(dismiss = { Sfx.play(Sfx.Tap); MT32Harvest.notNow() }) {
+    Overlay {
         PixelDialog("MT-32 sound", footer = {
             PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
                 PixelButton(offer.keep, style = PixelButtonStyle.Primary, fullWidth = true) { AppWork.launch("MT-32 keep") { MT32Harvest.keep() } }

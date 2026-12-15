@@ -61,7 +61,7 @@ struct GOGFlow: View {
     private var signIn: some View {
         ZStack {
             if swapping || failed {
-                Overlay(dismiss: swapping ? nil : close) {
+                Overlay {
                     PixelDialog(title: "Sign in to GOG", kind: .sheet, footer: swapping ? nil : AnyView(PixelVStack(alignment: .leading, spacing: Space.header) {
                         PixelButton("Try again", icon: "external", style: .primary, fullWidth: true) { failed = false; pageOpen = true }
                         PixelButton("Never mind", style: .ghost, fullWidth: true, action: close)

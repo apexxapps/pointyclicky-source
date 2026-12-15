@@ -36,6 +36,7 @@
 #include "PTLureProbe.h"
 #include "PTCruiseProbe.h"
 #include "PTGrimProbe.h"
+#include "PTToonProbe.h"
 
 #include "pt_host.h"
 
@@ -56,7 +57,7 @@
 #define PT_ROOM_ADAPTERS(X) \
     X(sci) X(gob) X(agos) X(kyra) X(tinsel) X(sky) X(sword1) X(sword2) X(queen) X(drascula) \
     X(dreamweb) X(mohawk) X(cruise) X(tucker) X(saga) X(tony) X(groovie) X(bladerunner) X(grim) \
-    X(lure)
+    X(lure) X(toon)
 
 extern "C" {
 #define PT_ROOM_DECLARE(e) int pt_room_##e(void);
@@ -86,7 +87,7 @@ void rawVarsOnly(Raw &r, int) {
     if (read(v)) r.vars = v;
 }
 
-/// The readers whose raw read is variables and flags (Blade Runner, Myst, Kyrandia; gob's flags are the variables' bytes).
+/// The readers whose raw read is variables and flags (Blade Runner, Myst, Kyrandia, Toonstruck; gob's flags are the variables' bytes).
 template <bool (*read)(std::vector<int> &, std::vector<unsigned char> &)>
 void rawVarsAndBits(Raw &r, int) {
     std::vector<int> v; std::vector<unsigned char> b;
@@ -129,6 +130,7 @@ const Reader readers[] = {
     {PTGobProbe::available,         [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTGobProbe::capture(st); }, rawVarsAndBits<PTGobProbe::rawVars>},
     {PTLureProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTLureProbe::capture(st); }, rawVarsOnly<PTLureProbe::rawVars>},
     {PTCruiseProbe::available,      [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTCruiseProbe::capture(st, w); }, nullptr},
+    {PTToonProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTToonProbe::capture(st, w); }, rawVarsAndBits<PTToonProbe::rawFlags>},
 };
 
 std::string lower(std::string s) {

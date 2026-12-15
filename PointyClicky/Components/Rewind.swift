@@ -14,6 +14,8 @@ enum RewindWords {
     /// In play, a scene that refuses every load while you're in it (Monkey Island 2's coffin): no
     /// rewind, nothing kept (through the copy editor, 9 Dec 2026). From a game's page the game
     /// starts in the moment, which every scene allows, so the page never says it.
+    /// In play, the very beginning chosen but the game wouldn't save where you are: no new game.
+    static let cantStartAgain = "\(cantSave), so we haven't started again. Try again in a moment."
     static let sceneHolds = "We can't rewind from this scene. Try again once you've moved on."
     /// In play or from a game's page, the player's own kept moments fill every kept slot (seams
     /// make room for themselves): no rewind (through the copy editor, 9 Dec 2026).
@@ -21,6 +23,14 @@ enum RewindWords {
     /// The button that keeps where you are (the pause menu, an empty Rewind), and how it's spoken.
     static let saveMoment = "Save this moment"
     static let saveMomentSpoken = "Save this moment, save game"
+    /// The timeline's first entry: a new game, from the game's opening (13 Dec 2026, from a
+    /// review: a game that boots into its autosave couldn't be started again). Its kind's line,
+    /// and how it's spoken (through the copy editor, 13 Dec 2026).
+    static let beginning = "The very beginning"
+    static let beginningKind = "New game"
+    static let beginningSpoken = "The very beginning, new game"
+    /// Its picture's icon: home, where the game starts out from.
+    static let beginningIcon = "home"
 }
 
 /// Rewind, on every screen (docs/ipad/wireframes, frames 11 to 13 and 22): the page from a game's
@@ -30,7 +40,10 @@ enum RewindWords {
 /// a phone's game) or under it the moment's card, the iPhone's SaveCard without a box, Rewind
 /// to here and the line under it. The moments are quicksaves and kept moments, never autosaves;
 /// the place kept before a rewind ("Before you went back") stands apart in the timeline, a seam.
-/// Its colour is the theme's: gold from a game's page, the game's purple in play.
+/// First of all, at the timeline's left end, the very beginning (`beginning`): a new game, which asks
+/// Start again's confirm (StartAgainDialog) and does what the page's Start a new game does.
+/// Every entry is exactly its tile's width, its words wrapping inside (`entryWidth`); the strip
+/// opens at its right end, the newest and NOW in view. Its colour is the theme's: gold from a game's page, the game's purple in play.
 struct RewindBoard<Trailing: View>: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
@@ -43,12 +56,12 @@ struct RewindBoard<Trailing: View>: View {
     /// where there is a place to be (`showsNow`).
     let now: UIImage?
     var showsNow = true
-    /// What the heading says at its end: the way back and the count, or the count and Close.
+    /// What the heading says at its end: the way back and the count, or the count and the ✕ (CloseButton).
     @ViewBuilder let trailing: Trailing
     var busy = false
     /// With no moments yet, a way to keep one now (in play: the pause menu's Save this moment).
     var saveMoment: (() -> Void)? = nil
-    /// Why the last rewind didn't happen, under the button (red).
+    /// Why the last rewind (or the very beginning) didn't happen, under the button (red).
     var refused: String? = nil
     /// The card beside the picture rather than under it: play on a phone (its layout `compact`,
     /// as every phone's, but always on its side: RewindSheet says so); else as the layout says
@@ -60,15 +73,21 @@ struct RewindBoard<Trailing: View>: View {
     /// The picture's column on a phone's sheet, in pixels (`Wide.rewindPicturePhone` unless the
     /// room is less: the Adventure Deck's upper half).
     var pictureColumn: CGFloat = Wide.rewindPicturePhone
+    /// The very beginning, first in the timeline, chosen: nil where there's no save to come back
+    /// from (the caller asks Start again's confirm).
+    var beginning: (() -> Void)? = nil
     let rewind: (SaveSlot) -> Void
     @State private var picked: Int?
+    /// The timeline runs on past its left or right edge: that edge fades, so a tile cut there shows no scraps.
+    @State private var more = Edges()
+    private struct Edges: Equatable { var left = false; var right = false }
 
     init(moments: [SaveSlot], now: UIImage?, showsNow: Bool = true, busy: Bool = false, saveMoment: (() -> Void)? = nil,
          refused: String? = nil, beside: Bool? = nil, heading: Bool = true, pictureColumn: CGFloat = Wide.rewindPicturePhone,
-         @ViewBuilder trailing: () -> Trailing, rewind: @escaping (SaveSlot) -> Void) {
+         beginning: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing, rewind: @escaping (SaveSlot) -> Void) {
         self.moments = moments; self.now = now; self.showsNow = showsNow; self.busy = busy; self.saveMoment = saveMoment
         self.refused = refused; self.beside = beside; self.heading = heading; self.pictureColumn = pictureColumn
-        self.trailing = trailing(); self.rewind = rewind
+        self.beginning = beginning; self.trailing = trailing(); self.rewind = rewind
     }
 
     /// Side by side.
@@ -93,9 +112,14 @@ struct RewindBoard<Trailing: View>: View {
         PixelVStack(alignment: .leading, spacing: tight ? Space.header : Space.screen) {
             if heading { headingRow }
             if moments.isEmpty {
-                // Nothing kept yet: the iPhone's own line, not an empty strip ending at NOW.
+                // Nothing kept yet: the iPhone's own line, not an empty strip ending at NOW; the
+                // very beginning, where there is one, still above it.
+                if beginning != nil { timeline }
                 PixelText(RewindWords.nothingYet, face: .small, color: theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                if let refused {
+                    PixelText(refused, face: .small, color: theme.red).fixedSize(horizontal: false, vertical: true)
+                }
                 if let saveMoment {
                     PixelButton(RewindWords.saveMoment, icon: "star", style: .primary, caps: true, action: saveMoment)
                         .accessibilityLabel(RewindWords.saveMomentSpoken)
@@ -118,9 +142,13 @@ struct RewindBoard<Trailing: View>: View {
     }
 
     private var headingRow: some View {
-        HStack(alignment: .bottom, spacing: px * Space.gap) {
-            PixelText("REWIND", face: .display, color: theme.amber).fixedSize()
-            DottedLeader().frame(height: px).padding(.bottom, px)
+        // One optical centre, as a title bar's (STYLE.md): the word and what trails it centred on one
+        // line, the leader on the word's baseline.
+        HStack(alignment: .center, spacing: px * Space.gap) {
+            HStack(alignment: .bottom, spacing: px * Space.gap) {
+                PixelText("REWIND", face: .display, color: theme.amber).fixedSize()
+                DottedLeader().frame(height: px).padding(.bottom, px)
+            }
             trailing
         }
     }
@@ -132,10 +160,17 @@ struct RewindBoard<Trailing: View>: View {
         }
     }
 
-    /// The moments and NOW, scrolling sideways; opened at its right end.
+    /// The very beginning (oldest of all, so first), the moments and NOW, scrolling sideways;
+    /// opened at its right end, the newest and NOW in view, the beginning a scroll to the left.
     private var timeline: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             PixelHStack(alignment: .top, spacing: gap) {
+                if let beginning {
+                    Button { Sfx.play(.tap); beginning() } label: { veryBeginning }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                        .accessibilityLabel(RewindWords.beginningSpoken)
+                }
                 ForEach(moments, id: \.slot) { s in
                     Button { if picked != s.slot { Sfx.play(.tap); picked = s.slot } } label: { moment(s) }
                         .buttonStyle(.plain)
@@ -152,7 +187,29 @@ struct RewindBoard<Trailing: View>: View {
             .pad(.vertical, Space.row)
         }
         .defaultScrollAnchor(.trailing)
+        // Where the strip runs on past an edge, that edge fades over a tile's width: a tile cut by the
+        // edge shows no scraps of its words (a fade, not a snap: the strip opens at its right end, and
+        // a tile's width never divides the column's).
+        .onScrollGeometryChange(for: Edges.self) { g in
+            Edges(left: g.contentOffset.x + g.contentInsets.leading > 1,
+                  right: g.contentOffset.x + g.containerSize.width < g.contentSize.width + g.contentInsets.trailing - 1)
+        } action: { _, v in more = v }
+        .mask {
+            HStack(spacing: 0) {
+                edgeFade(.leading).frame(width: more.left ? px * (entryWidth + gap) : 0)
+                Color.black
+                edgeFade(.trailing).frame(width: more.right ? px * (entryWidth + gap) : 0)
+            }
+        }
         .padding(.leading, -px * Space.row)     // older ones run off the column's own edge
+    }
+
+    /// A timeline edge's fade, clear at the edge over half a tile, then in over the rest: a cut tile's
+    /// words are gone, the next whole tile whole.
+    private func edgeFade(_ edge: UnitPoint) -> some View {
+        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.5),
+                               .init(color: .black, location: 1)],
+                       startPoint: edge, endPoint: edge == .leading ? .trailing : .leading)
     }
 
     private func moment(_ s: SaveSlot) -> some View {
@@ -161,25 +218,36 @@ struct RewindBoard<Trailing: View>: View {
             SaveThumb(image: library.picture(of: s), icon: SaveFiles.icon(s.kind), accent: on, large: !tight)
                 .pixelShadow(depth: 2)
                 .chosenOutline(theme.amber, on: on)
+            // Every tile: its time, then its kind's short word (SaveFiles.tileLabel: the tile rule; the
+            // seam's two words a line each on a phone), the seam's in the place's cyan.
             PixelVStack(alignment: .leading, spacing: 0) {
-                PixelText(Format.date(s.date), face: .small, color: on ? theme.amber : theme.cream)
-                // The seam says what it is, in the place's cyan; on a phone's sheet the others
-                // leave their kind to the card (no room for the line).
-                if s.isSeam {
-                    PixelText(SaveFiles.seamName, face: .small, color: theme.cyan).fixedSize(horizontal: false, vertical: true)
-                } else if !tight {
-                    PixelText(SaveFiles.label(s.kind), face: .small, color: theme.muted)
+                PixelText(Format.date(s.date), face: .small, color: on ? theme.amber : theme.cream).lineLimit(1)
+                PixelText(SaveFiles.tileLabel(s), face: .small, color: s.isSeam ? theme.cyan : theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .pixels(width: entryWidth)
+    }
+
+    /// The very beginning: no save, so no picture; its icon in the thumb. On a phone's sheet its
+    /// kind's line goes, as the moments' do (its name already takes the column's two lines).
+    private var veryBeginning: some View {
+        PixelVStack(alignment: .leading, spacing: Space.tight) {
+            SaveThumb(image: nil, icon: RewindWords.beginningIcon, accent: true, large: !tight).pixelShadow(depth: 2)
+            PixelVStack(alignment: .leading, spacing: 0) {
+                PixelText(RewindWords.beginning, face: .small, color: theme.cream).fixedSize(horizontal: false, vertical: true)
+                if !tight {
+                    PixelText(RewindWords.beginningKind, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .pixels(width: labelWidth(seam: s.isSeam))
+        .pixels(width: entryWidth)
     }
 
-    /// A moment's column: its thumb's width; on a phone's sheet the seam and NOW keep the big
-    /// thumb's, so their words take two lines at most.
-    private func labelWidth(seam: Bool) -> CGFloat {
-        tight && !seam ? SaveThumb.size.width : SaveThumb.largeSize.width
-    }
+    /// Every entry's column, the rule for the whole timeline: exactly its tile's width (the gap
+    /// between them is the strip's), its words wrapping inside it, never into the next. Only the
+    /// seam stands further apart (a break either side).
+    private var entryWidth: CGFloat { (tight ? SaveThumb.size : SaveThumb.largeSize).width }
 
     /// NOW: the current place in a cyan dashed frame; not a moment to tap.
     private func nowMoment(_ image: UIImage?) -> some View {
@@ -194,7 +262,7 @@ struct RewindBoard<Trailing: View>: View {
                 .chosenOutline(theme.cyan, dash: Self.dash)
             PixelText(Self.here, face: .small, color: theme.cyan).fixedSize(horizontal: false, vertical: true)
         }
-        .pixels(width: labelWidth(seam: true))
+        .pixels(width: entryWidth)
         .accessibilityElement(children: .combine)
     }
 
@@ -229,7 +297,7 @@ struct RewindBoard<Trailing: View>: View {
 }
 
 /// Rewind as a dialog in the Adventure Deck's upper half (RewindSheet `upstairs`): the title bar
-/// says Rewind, the count and Close, as the pause menu's does; the board a phone's sheet beside,
+/// says Rewind, the count and its ✕ (CloseButton), as every box you opened; the board a phone's sheet beside,
 /// its picture column whatever the half leaves beside a readable card (`Wide.rewindCardLeast`),
 /// or, where that's less than `Wide.rewindPictureLeast`, the card under a smaller picture.
 struct RewindDialog<Board: View>: View {
@@ -244,8 +312,7 @@ struct RewindDialog<Board: View>: View {
             let room = (min(geo.size.width, px * Space.wideDialog) / px).rounded(.down) - Space.panel * 2
             let column = min(Wide.rewindPicturePhone, room - Space.screen - Wide.rewindCardLeast)
             let beside = column >= Wide.rewindPictureLeast
-            PixelDialog(title: "Rewind", width: Space.wideDialog, note: RewindPage.count(count),
-                        action: (label: "Close", run: { Sfx.play(.back); close() })) {
+            PixelDialog(title: "Rewind", width: Space.wideDialog, note: RewindPage.count(count), close: close) {
                 board(beside, beside ? column : Wide.rewindPicturePhone)
             }
             .frame(width: geo.size.width, height: geo.size.height)
@@ -256,7 +323,8 @@ struct RewindDialog<Board: View>: View {
 /// A game's moments as a page of its own, every screen (frames 11, 12 and 21), opened from
 /// "Rewind · N moments" on its details; still under Library (or Add). The game's name in the
 /// heading goes back to its page. Rewinding starts the game from that moment. NOW is the save
-/// Continue loads, so the timeline holds the others.
+/// Continue loads, so the timeline holds the others; the very beginning first, wherever there is
+/// such a save to come back from (Start again's confirm, as the page's Start a new game).
 struct RewindPage: View {
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -264,6 +332,8 @@ struct RewindPage: View {
     let game: Game
     let play: (Game, Int?) -> Void
     @State private var refused: String?
+    /// The very beginning chosen: Start again's confirm is up.
+    @State private var startingAgain = false
 
     var body: some View {
         let here = library.continueSave(for: game)
@@ -271,7 +341,7 @@ struct RewindPage: View {
         ScrollView {
             PixelVStack(alignment: .leading, spacing: Space.screen) {
                 RewindBoard(moments: moments, now: here.flatMap(library.picture), showsNow: here != nil,
-                            refused: refused) {
+                            refused: refused, beginning: here == nil ? nil : { startingAgain = true }) {
                     Button { Sfx.play(.back); dismiss() } label: {
                         PixelHStack(spacing: Space.tight) {
                             PixelIcon("chevron-left", color: theme.cream)
@@ -298,6 +368,7 @@ struct RewindPage: View {
         }
         .background(theme.ink.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .overlay { if startingAgain { StartAgainDialog(game: game, close: { startingAgain = false }, play: play) } }
     }
 
     /// "4 moments", as the button that opens it says.

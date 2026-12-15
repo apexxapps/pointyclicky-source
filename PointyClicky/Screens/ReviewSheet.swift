@@ -18,7 +18,7 @@ struct ReviewSheet: View {
     enum Step { case stars, note, sent }
 
     var body: some View {
-        Overlay(dismiss: step == .note ? nil : close) {
+        Overlay {
             switch step {
             case .stars: rating
             case .note: noting
@@ -69,8 +69,7 @@ struct ReviewSheet: View {
     }
 
     private var thanks: some View {
-        PixelDialog(title: "Thank you",
-                    footer: AnyView(PixelButton("Close", style: .primary, fullWidth: true, action: close))) {
+        PixelDialog(title: "Thank you", close: close) {
             PixelText(ask.replyTo == nil ? "We read every one." : "We read every one. We'll reply by email.", color: theme.cream)
                 .fixedSize(horizontal: false, vertical: true)
         }

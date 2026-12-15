@@ -1407,12 +1407,6 @@
 "title": "King's Quest IV: The Perils of Rosella"
 },
 {
-"also": "king's quest 7 kings quest 7 kq7",
-"game": "kq7",
-"id": "kq7",
-"title": "King's Quest VII: The Princeless Bride"
-},
-{
 "game": "kq1sci",
 "id": "kq1sci",
 "title": "King's Quest: Quest for the Crown"
@@ -2889,11 +2883,6 @@
 "game": "todaymama",
 "id": "todaymama",
 "title": "Today, Mama!"
-},
-{
-"game": "toon",
-"id": "toon",
-"title": "Toonstruck"
 },
 {
 "game": "totaleclipse",

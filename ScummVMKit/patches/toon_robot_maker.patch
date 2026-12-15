@@ -1,0 +1,16 @@
+diff -ru a/engines/toon/toon.cpp b/engines/toon/toon.cpp
+--- a/engines/toon/toon.cpp	2026-12-13 20:39:30
++++ b/engines/toon/toon.cpp	2026-12-13 20:39:30
+@@ -5137,7 +5137,11 @@
+ 		sayLines(2, 1202);
+ 		return 1;
+ 	case 7:
+-		if (_gameState->_currentScene == 32) {
++		// The Enigma book on Drew in the Robot Maker's lab asks him the one question he
++		// cannot answer, which defeats him (and sets game flag 133). Once he is down, the
++		// book is no use there any more: it no longer plays his defeat again, his lines
++		// and all, as if he had got up (bug #16162).
++		if (_gameState->_currentScene == 32 && !(_gameState->_gameFlag[133 >> 3] & (1 << (133 & 7)))) {
+ 			runEventScript(_mouseX, _mouseY, 2, 107, 0);
+ 		} else if (_gameState->_currentScene < 37) {
+ 			sayLines(2, 1258);

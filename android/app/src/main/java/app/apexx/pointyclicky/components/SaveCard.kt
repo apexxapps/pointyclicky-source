@@ -45,14 +45,15 @@ fun SaveCard(
         PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Top, spacing = Space.gap) {
             if (showsPicture) SaveThumb(picture, icon = SaveFiles.icon(save.kind))
             PixelVStack(Modifier.weight(1f), alignment = Alignment.Start, spacing = Space.tight) {
-                PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Top, spacing = Space.gap) {
-                    // The words take what the % leaves (two weighted pieces would split the row in half).
-                    PixelText(if (headingIsGame) heading.uppercase() else heading, Modifier.weight(1f),
+                // Beside the heading where both fit whole, else under it (PixelPair).
+                PixelPair(words = {
+                    PixelText(if (headingIsGame) heading.uppercase() else heading,
                         face = if (headingIsGame) PixelFace.Display else PixelFace.Small, color = if (headingIsGame) theme.cream else if (headingAccent) theme.amber else theme.muted)
+                }, value = {
                     // One measure everywhere (Format.percent): only for walkthrough games, never 0%.
                     if (showsPercent && story?.walkthrough == true && save.progressPercent > 0)
-                        PixelText("${save.progressPercent}% COMPLETE", face = PixelFace.Small, color = theme.cyan, softWrap = false)
-                }
+                        PixelText("${save.progressPercent}% COMPLETE", face = PixelFace.Small, color = theme.cyan)
+                })
                 story?.placeLine?.let { PixelText(it, face = PixelFace.Small, color = theme.cyan) }
             }
         }

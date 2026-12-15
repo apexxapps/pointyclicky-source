@@ -5,7 +5,7 @@ import SwiftUI
 /// the running game on a phone (the game plays on under it, its input held, so a change is heard
 /// and seen at once), beside it on a big screen on its side (as NudgeAI is), and as a mode of the
 /// Adventure Deck upright, at the deck's own size. Two tabs: Options (the mixer, Behind the game,
-/// Subtitles) and Controls (the controls guide). It always opens on Options (Simon's look, 13 Dec).
+/// Scanlines, Subtitles) and Controls (the controls guide). It always opens on Options (Simon's look, 13 Dec).
 struct InGameSettings: View {
     enum Style { case dialog, beside, deck }
     enum Tab: Hashable { case options, controls }
@@ -18,8 +18,8 @@ struct InGameSettings: View {
     /// This copy has speech (the game's flag or its files): without, Speech and Subtitles are dimmed.
     let voice: Bool
     var style = Style.dialog
-    /// Beside the game: each stepped control on its own line under its name, where the panel is too
-    /// narrow for both on one (PlayRules.namesBeside, G7).
+    /// Every name over its control (SettingColumn), whatever fits: a phone's sheet, and beside the game
+    /// where the panel is too narrow for names beside (PlayRules.namesBeside, G7).
     var stacked = false
     /// The mixer changed: the running game hears it (GameEngine.applySound).
     let applySound: () -> Void
@@ -28,8 +28,9 @@ struct InGameSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: px * (style == .deck ? Space.row : Space.panel)) {
-            PixelTabs(items: [(Tab.options, Self.optionsWord), (Tab.controls, Self.controlsWord)],
-                      selection: $tab, fill: style == .deck ? theme.ink : nil, big: style == .deck)
+            // In a dialog (a phone's sheet, the side panel) the tabs are its bar's (PixelDialog `tabs`,
+            // Self.tabs); the deck has no bar, so its page carries them.
+            if style == .deck { PixelTabs(items: Self.tabItems, selection: $tab, big: true) }
             switch tab {
             case .options: options
             case .controls: ControlsGuideColumns(game: game)
@@ -38,9 +39,14 @@ struct InGameSettings: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
+    /// Options | Controls, for the dialog's title bar (PixelDialog `tabs`): the same tabs, one home.
+    static func tabs(_ tab: Binding<Tab>) -> some View { PixelTabs(items: tabItems, selection: tab) }
+    private static var tabItems: [(Tab, String)] { [(.options, optionsWord), (.controls, controlsWord)] }
+
     // MARK: Options
 
-    private var size: SettingSize { style == .deck ? .big : .small }
+    /// The side panel's and the sheet's rows (the deck's page is its own, big: `deckPage`).
+    private var size: SettingSize { .small }
 
     @ViewBuilder private var options: some View {
         switch style {
@@ -48,96 +54,89 @@ struct InGameSettings: View {
         // sections side by side, each stepped control under its name.
         case .beside: panel
         case .dialog: twoColumns
-        case .deck: column
+        case .deck: deckPage
         }
     }
 
-    /// The side panel beside the framed game (PlayRules G7): the tabs, then Sound and Screen (its line on
-    /// voices under it) stacked from the top at the app's spacing, a section's gap between them, never
-    /// spread to fill the panel; each stepped control under its name where the panel is narrow
-    /// (`stacked`), Subtitles' Off | On always beside its name.
+    /// The side panel beside the framed game (PlayRules G7), under its bar's tabs: Sound and Screen (its
+    /// line on voices under it) stacked from the top at the app's spacing, a section's gap between them, never
+    /// spread to fill the panel; each section one SettingColumn (the column rule: every name over its
+    /// control where the panel is narrow, `stacked`, or where any row doesn't fit beside its name).
     private var panel: some View {
         VStack(alignment: .leading, spacing: px * Space.screen) { soundSection; screenSection }
     }
 
     /// A phone's sheet: Sound and Screen side by side, the same two sections as the side panel's,
-    /// each stepped control under its name so both columns fit the sheet (learnt from the iPad's
-    /// panel, Simon 13 Dec 2026).
+    /// every name over its control so both columns fit the sheet (learnt from the iPad's panel,
+    /// Simon 13 Dec 2026; the column rule, SettingColumn). A note runs across the sheet's whole
+    /// width under the columns, never down one of them (14 Dec 2026: Settings whole on every iPhone).
     private var twoColumns: some View {
-        HStack(alignment: .top, spacing: px * Space.screen) {
-            soundSection.frame(maxWidth: .infinity, alignment: .leading)
-            screenSection.frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var soundSection: some View {
         VStack(alignment: .leading, spacing: px * Space.header) {
-            Section(title: Self.soundWord)
-            rows { SoundRows(voice: voice, size: size, stacked: stacked, apply: applySound) }
-            PixelText(Self.everyGameWord, face: .small, color: theme.dim)
-        }
-    }
-
-    private var screenSection: some View {
-        VStack(alignment: .leading, spacing: px * Space.header) {
-            Section(title: Self.screenWord)
-            rows {
-                SettingLine(name: SettingName(BackdropSteps.title, size: size, stacked: stacked), stacked: stacked) { BackdropSteps() }
-            }
-            SettingRows(size: size) {
-                GridRow {
-                    SettingName(SubtitlesSteps.title, size: size, enabled: voice)
-                    SubtitlesSteps(enabled: voice, apply: applySubtitles)
-                }
+            HStack(alignment: .top, spacing: px * Space.screen) {
+                soundSection.frame(maxWidth: .infinity, alignment: .leading)
+                screenSection(note: false).frame(maxWidth: .infinity, alignment: .leading)
             }
             voiceNote
         }
     }
 
-    /// Rows in the panel: in SettingRows' columns, or one under another where stacked.
-    @ViewBuilder private func rows<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        if stacked {
-            VStack(alignment: .leading, spacing: px * Space.screen) { content() }
-        } else {
-            SettingRows(size: size) { content() }
-        }
-    }
-
-    /// Sound and Screen side by side, each a column of rows with its names in one column
-    /// (SettingRows), the line on voices under Screen's rows.
-    private var column: some View {
-        SettingRows(size: size) {
-            Section(title: style == .deck ? "\(Self.soundWord) · \(Self.everyGameWord)" : Self.soundWord)
-            soundRows
-            if style != .deck { PixelText(Self.everyGameWord, face: .small, color: theme.dim) }
-            Section(title: Self.screenWord)
-            screenRows
-            if style != .deck { voiceNote }
-        }
-    }
-
-    @ViewBuilder private var soundRows: some View {
-        SoundRows(voice: voice, size: size, apply: applySound)
-    }
-
-    @ViewBuilder private var screenRows: some View {
-        GridRow {
-            SettingName(BackdropSteps.title, size: size)
-            BackdropSteps(big: size == .big)
-        }
-        GridRow {
-            SettingName(SubtitlesSteps.title, size: size, enabled: voice)
-            if style == .deck {
-                // The deck's page fits its surface without scrolling: the line beside Off | On.
-                HStack(spacing: px * Space.screen) {
-                    SubtitlesSteps(enabled: voice, big: true, apply: applySubtitles).fixedSize()
-                    voiceNote
-                }
-            } else {
-                SubtitlesSteps(enabled: voice, big: size == .big, apply: applySubtitles)
+    /// Sound (every setting here is for every game, so no section says so).
+    private var soundSection: some View {
+        VStack(alignment: .leading, spacing: px * Space.header) {
+            Section(title: Self.soundWord)
+            SettingColumn(size: size, stacked: stacked ? true : nil) { s in
+                SoundRows(voice: voice, size: size, stacked: s, apply: applySound)
             }
         }
     }
+
+    private var screenSection: some View { screenSection(note: true) }
+
+    private func screenSection(note: Bool) -> some View {
+        VStack(alignment: .leading, spacing: px * Space.header) {
+            Section(title: Self.screenWord)
+            SettingColumn(size: size, stacked: stacked ? true : nil) { s in
+                SettingLine(name: SettingName(BackdropSteps.title, size: size, stacked: s), stacked: s) { BackdropSteps() }
+                SettingLine(name: SettingName(ScanlinesSteps.title, size: size, stacked: s), stacked: s) { ScanlinesSteps() }
+                SettingLine(name: SettingName(SubtitlesSteps.title, size: size, enabled: voice, stacked: s), stacked: s) {
+                    SubtitlesSteps(enabled: voice, apply: applySubtitles)
+                }
+            }
+            if note { voiceNote }
+        }
+    }
+
+    /// The Adventure Deck's page, its rows big: Sound and Screen one under the other, its names in one
+    /// column (SettingRows), every setting its own row; the line on voices on Screen's own line, after
+    /// its word, so the page fits the deck's surface without scrolling.
+    private var deckPage: some View {
+        SettingRows(size: .big) {
+            Section(title: Self.soundWord)
+            SoundRows(voice: voice, size: .big, apply: applySound)
+            if hasVoiceNote {
+                Section(title: Self.screenWord) { voiceNote }
+            } else {
+                Section(title: Self.screenWord)
+            }
+            GridRow {
+                SettingName(BackdropSteps.title, size: .big)
+                BackdropSteps(big: true)
+            }
+            // Each its own row, its name in the names' column (the column rule; the deck's two switches
+            // once shared a row, which Scanlines' three words made wider than an iPad mini's deck).
+            GridRow {
+                SettingName(ScanlinesSteps.title, size: .big)
+                ScanlinesSteps(big: true).fixedSize(horizontal: true, vertical: false)
+            }
+            GridRow {
+                SettingName(SubtitlesSteps.title, size: .big, enabled: voice)
+                SubtitlesSteps(enabled: voice, big: true, apply: applySubtitles).fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+
+    /// There is a line on voices to show (`voiceNote`).
+    private var hasVoiceNote: Bool { !voice || !SubtitlesSetting.live(game) }
 
     /// Why Speech and Subtitles are dimmed; or, in a game with voices whose engine reads
     /// Subtitles only as it starts, that a change waits for then.
@@ -149,30 +148,41 @@ struct InGameSettings: View {
         }
     }
 
-    /// A part of the page: its word, small in the accent, and a dotted line to the edge.
-    private struct Section: View {
+    /// A part of the page: its word, small in the accent, and a dotted line to the edge; or, on
+    /// the deck, a line of its own after the word (`trailing`).
+    private struct Section<Trailing: View>: View {
         @Environment(\.px) private var px
         @Environment(\.theme) private var theme
         let title: String
+        @ViewBuilder var trailing: Trailing
+        init(title: String, @ViewBuilder trailing: () -> Trailing) { self.title = title; self.trailing = trailing() }
+        /// A plain part: the dotted line after its word.
+        init(title: String) where Trailing == Leader { self.init(title: title) { Leader() } }
         var body: some View {
             HStack(spacing: px * Space.header) {
                 PixelText(title.uppercased(), face: .small, color: theme.amber).fixedSize()
-                DottedLeader().frame(height: px)
+                trailing
             }
         }
+    }
+
+    /// A part's dotted line to the edge, a pixel high.
+    private struct Leader: View {
+        @Environment(\.px) private var px
+        var body: some View { DottedLeader().frame(height: px) }
     }
 
     // The words (the wireframe's, signed off 13 Dec 2026; Controls Simon's, 13 Dec; the last line
     // through the copy editor).
     static let title = "Settings"
+    /// Its icon, the play screen's cog's: before its tabs where they are its title.
+    static let icon = "gear"
     static let optionsWord = "Options"
     static let controlsWord = "Controls"
     static let soundWord = "Sound"
     static let screenWord = "Screen"
-    static let everyGameWord = "For every game"
     static let noVoicesLine = "No voices in this game: Speech is off, and its words always show."
     static let nextStartLine = "A change to Subtitles shows the next time this game starts."
-    static let doneWord = "Done"
 }
 
 /// The settings' rows (13 Dec 2026: Subtitles a proper row, not an afterthought): each
@@ -186,8 +196,11 @@ struct SettingRows<Content: View>: View {
 
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: px * (size == .small ? Space.gap : Space.panel),
-             verticalSpacing: px * (size == .big ? Space.tight : Space.screen)) { content }
+             verticalSpacing: px * Self.rowGap(size)) { content }
     }
+
+    /// The space between two rows, beside or stacked (SettingColumn): the same either way.
+    static func rowGap(_ size: SettingSize) -> CGFloat { size == .big ? Space.tight : Space.screen }
 }
 
 /// The rows' size: a phone's small type; Setup's card's reading type (`large`); the Adventure Deck's,
@@ -217,8 +230,40 @@ struct SettingName: View {
     }
 }
 
+/// The column rule (14 Dec 2026; docs/STYLE.md, "Settings"): within one column of settings
+/// (a section), every row has the same arrangement. Every name beside its control (SettingRows), or,
+/// if any row's control doesn't fit beside its name, every name over its control; names and controls
+/// share one left edge either way. The one place that decides: `stacked` forces names over (a phone's
+/// sheet, a narrow side panel); nil, whichever fits the column's width. `rows` builds the column's
+/// lines (SettingLine) for the arrangement it's given; anything else in it (a note) runs across.
+struct SettingColumn<Content: View>: View {
+    @Environment(\.px) private var px
+    let size: SettingSize
+    var stacked: Bool? = nil
+    /// Stacked, the space between lines where it isn't the rows' own (Setup's card, its notes
+    /// close under their rows).
+    var stackedGap: CGFloat? = nil
+    @ViewBuilder let rows: (Bool) -> Content
+
+    var body: some View {
+        if let stacked {
+            arranged(stacked)
+        } else {
+            ViewThatFits(in: .horizontal) { arranged(false); arranged(true) }
+        }
+    }
+
+    @ViewBuilder private func arranged(_ over: Bool) -> some View {
+        if over {
+            VStack(alignment: .leading, spacing: px * (stackedGap ?? SettingRows<EmptyView>.rowGap(size))) { rows(true) }
+        } else {
+            SettingRows(size: size) { rows(false) }
+        }
+    }
+}
+
 /// One setting's line: a row of SettingRows' grid, its name in the first column; or, `stacked`,
-/// the name over its control (a column too narrow for both side by side: a big screen's Setup).
+/// the name over its control (SettingColumn decides which, for the whole column).
 struct SettingLine<Control: View>: View {
     @Environment(\.px) private var px
     let name: SettingName
@@ -288,4 +333,22 @@ struct SubtitlesSteps: View {
     // The words.
     static let title = "Subtitles"
     static let onWord = "On"
+}
+
+/// Scanlines' control (ScanlinesSetting): Off | Game | Everywhere, Subtitles' words in a row with a
+/// third between (`PixelSteps.choice`). CRTOverlay and UIScanlines read the same setting, so the
+/// running game and the app round it show a change at once.
+struct ScanlinesSteps: View {
+    @AppStorage(ScanlinesSetting.key) private var reach = ScanlinesSetting.standard
+    var big = false
+
+    var body: some View {
+        PixelSteps.choice([SoundRows.offWord, Self.gameWord, Self.everywhereWord], pick: $reach, big: big)
+            .accessibilityLabel(Self.title)
+    }
+
+    // The words (through the copy editor, 14 Dec 2026).
+    static let title = "Scanlines"
+    static let gameWord = "Game"
+    static let everywhereWord = "Everywhere"
 }

@@ -111,10 +111,9 @@ class InnoSetup(val file: File) {
     init {
         val h = RandomAccessFile(file, "r")
         try {
-            val size = h.length()
             // Where the setup's headers and data are: a table the setup program carries as a
             // resource (5.1.5 on), or points to from offset 0x30.
-            val table = loaderTable(h, size) ?: throw InnoError.NotInno
+            val table = Blob.of(file).use { loaderTable(it) } ?: throw InnoError.NotInno
             dataOffset = table.second
             h.seek(table.first)
             val stamp = ByteArray(64)
@@ -645,13 +644,22 @@ class InnoSetup(val file: File) {
 
         private fun magic(s: String, vararg tail: Int): ByteArray = s.toByteArray() + tail.map { it.toByte() }.toByteArray()
 
-        private fun readAt(h: RandomAccessFile, at: Long, n: Int): ByteArray? {
-            if (at < 0 || at + n > h.length()) return null
-            h.seek(at); val b = ByteArray(n); return if (h.read(b) == n) b else null
+        /** Whether a file's bytes rule out an Inno Setup installer: a program a game runs (KQ7's
+         *  SIERRA.EXE, its INSTALL.EXE), never a setup to open. A file that can't be read isn't
+         *  ruled out: the import's own reading decides. */
+        fun ruledOut(source: DiscImage.Source): Boolean {
+            val h = try { source.open() } catch (e: Exception) { return false }
+            return h.use { runCatching { loaderTable(it) == null }.getOrDefault(true) }
+        }
+
+        private fun readAt(h: Blob, at: Long, n: Int): ByteArray? {
+            if (at < 0 || n < 0 || at + n > h.size) return null
+            return h.read(at, n).takeIf { it.size == n }
         }
 
         /** (header offset, data offset). */
-        private fun loaderTable(h: RandomAccessFile, size: Long): Pair<Long, Long>? {
+        private fun loaderTable(h: Blob): Pair<Long, Long>? {
+            val size = h.size
             // Before 5.1.5: "Inno" at 0x30, then the table's offset and its complement.
             readAt(h, 0x30, 12)?.let { old ->
                 if (Blob.le(old, 0, 4) == 0x6f6e6e49L && Blob.le(old, 4, 4) == (Blob.le(old, 8, 4).inv() and 0xFFFFFFFFL)) {
@@ -663,7 +671,7 @@ class InnoSetup(val file: File) {
             return null
         }
 
-        private fun table(h: RandomAccessFile, at: Long, size: Long): Pair<Long, Long>? {
+        private fun table(h: Blob, at: Long, size: Long): Pair<Long, Long>? {
             if (at + 64 > size) return null
             val b = readAt(h, at, 64) ?: return null
             val known = loaderMagics.firstOrNull { b.copyOf(12).contentEquals(it.first.copyOf(12)) } ?: return null
@@ -684,7 +692,7 @@ class InnoSetup(val file: File) {
         }
 
         /** A resource's file offset in a PE program: type → name → first language. */
-        private fun peResource(h: RandomAccessFile, name: Long, type: Long): Long? {
+        private fun peResource(h: Blob, name: Long, type: Long): Long? {
             val mz = readAt(h, 0, 64) ?: return null
             if (Blob.le(mz, 0, 2) != 0x5a4dL) return null
             val pe = Blob.le(mz, 0x3c, 4)

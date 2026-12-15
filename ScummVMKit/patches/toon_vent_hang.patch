@@ -1,0 +1,119 @@
+diff -ru a/engines/toon/script_func.cpp b/engines/toon/script_func.cpp
+--- a/engines/toon/script_func.cpp	2026-12-13 19:51:15
++++ b/engines/toon/script_func.cpp	2026-12-13 19:51:15
+@@ -351,7 +351,14 @@
+ }
+ 
+ int32 ScriptFunc::sys_Cmd_Walk_Actor_To_Point(EMCState *state) {
+-	return _vm->getDrew()->walkTo(stackPos(0), stackPos(1));
++	// A scene animation script's walk holds the player's clicks until it ends (parseInput).
++	const bool fromSceneAnimation = _vm->isSceneAnimationScriptState(state);
++	if (fromSceneAnimation)
++		_vm->holdClicks(true);
++	const bool arrived = _vm->getDrew()->walkTo(stackPos(0), stackPos(1));
++	if (fromSceneAnimation)
++		_vm->holdClicks(false);
++	return arrived;
+ }
+ 
+ int32 ScriptFunc::sys_Cmd_Set_Sack_Visible(EMCState *state) {
+diff -ru a/engines/toon/toon.cpp b/engines/toon/toon.cpp
+--- a/engines/toon/toon.cpp	2026-12-13 19:51:15
++++ b/engines/toon/toon.cpp	2026-12-13 19:51:15
+@@ -313,8 +313,44 @@
+ 	}
+ 
+ 	if (!_gameState->_inConversation && !_gameState->_mouseHidden && !_gameState->_inInventory && !_gameState->_inMenu) {
+-		selectHotspot();
+-		clickEvent();
++		if (_clicksHeld > 0) {
++			// A scene animation script is walking Drew (Drew walking into a room, say): a click
++			// now would start an event script inside that walk, and when the walk returns the
++			// scene script carries on as if nothing had happened, undoing what the click's
++			// script set up. In Act 2's bathroom, the air vent clicked while Drew is still
++			// walking in left the game hung with the mouse hidden (bug #13250): the vent's
++			// script unfreezes the scene script that dresses Drew as a fly, and the walk-in,
++			// ending, freezes that same script again. So the press is kept, with where it was
++			// made, and made once the walk is over.
++			int32 pressed = _mouseButton & ~_lastMouseButton & 3;
++			if (pressed) {
++				_heldClickButtons = pressed;
++				_heldClickX = _mouseX;
++				_heldClickY = _mouseY;
++			}
++			_lastMouseButton = _mouseButton;
++			selectHotspot();
++		} else if (_heldClickButtons) {
++			const int32 mouseX = _mouseX;
++			const int32 mouseY = _mouseY;
++			const int32 mouseButton = _mouseButton;
++			_mouseX = _heldClickX;
++			_mouseY = _heldClickY;
++			_mouseButton = _heldClickButtons;
++			_lastMouseButton = 0;
++			_heldClickButtons = 0;
++			selectHotspot();
++			clickEvent();
++			_mouseX = mouseX;
++			_mouseY = mouseY;
++			_mouseButton = mouseButton;
++			_lastMouseButton = mouseButton;
++		} else {
++			selectHotspot();
++			clickEvent();
++		}
++	} else {
++		_heldClickButtons = 0;
+ 	}
+ }
+ 
+@@ -1635,6 +1671,10 @@
+ 	_mouseY = 0;
+ 	_mouseButton = 0;
+ 	_lastMouseButton = 0;
++	_clicksHeld = 0;
++	_heldClickButtons = 0;
++	_heldClickX = 0;
++	_heldClickY = 0;
+ 
+ 	_saveBufferStream = nullptr;
+ 
+@@ -1933,6 +1973,7 @@
+ 
+ 	_lastMouseButton = 0;
+ 	_mouseButton = 0;
++	_heldClickButtons = 0;
+ 	_currentHotspotItem = 0;
+ 
+ 	if (!forGameLoad) {
+diff -ru a/engines/toon/toon.h b/engines/toon/toon.h
+--- a/engines/toon/toon.h	2026-12-13 19:51:15
++++ b/engines/toon/toon.h	2026-12-13 19:51:15
+@@ -273,6 +273,16 @@
+ 		return &_sceneAnimationScripts[id];
+ 	}
+ 
++	bool isSceneAnimationScriptState(const EMCState *state) const {
++		return state >= &_sceneAnimationScripts[0]._state && state <= &_sceneAnimationScripts[63]._state;
++	}
++
++	// Clicks made while a scene animation script walks Drew are held until the walk ends
++	// (parseInput), then made: see sys_Cmd_Walk_Actor_To_Point.
++	void holdClicks(bool hold) {
++		_clicksHeld += hold ? 1 : -1;
++	}
++
+ 	EMCInterpreter *getScript() {
+ 		return _script;
+ 	}
+@@ -438,6 +448,10 @@
+ 	int32 _mouseY;
+ 	int32 _mouseButton;
+ 	int32 _lastMouseButton;
++	int32 _clicksHeld;
++	int32 _heldClickButtons;
++	int32 _heldClickX;
++	int32 _heldClickY;
+ 
+ 	int32 _oldTimer;
+ 	int32 _oldTimer2;

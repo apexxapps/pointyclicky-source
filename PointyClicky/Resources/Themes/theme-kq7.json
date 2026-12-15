@@ -1,0 +1,20 @@
+{
+  "game": "kq7",
+  "mood": "King's Quest VII: Eldritch's violet evening sky over sandstone canyons, the desert sun's orange.",
+  "background": "#150A1C",
+  "panel": "#2A1440",
+  "raised": "#3E2058",
+  "edgeLight": "#7350A8",
+  "edgeDark": "#07030B",
+  "text": "#F2EAFC",
+  "textOnAccent": "#2A1200",
+  "muted": "#BFA8E2",
+  "dim": "#7E66A6",
+  "accent": "#F28C50",
+  "accentDark": "#A44A14",
+  "info": "#8AC8FF",
+  "infoDark": "#2A6AA8",
+  "good": "#A8DC64",
+  "bad": "#EE5C6C",
+  "extra": "#E8C450"
+}

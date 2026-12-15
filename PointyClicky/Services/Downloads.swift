@@ -121,7 +121,8 @@ final class Downloads {
     private static let keys: Set<URLResourceKey> = [.isDirectoryKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey, .ubiquitousItemIsDownloadingKey, .isHiddenKey, .contentModificationDateKey]
 
     /// One file or folder, named in our terms: what it is, which game it
-    /// sounds like, how big, whether it's still arriving. Opens nothing.
+    /// sounds like, how big, whether it's still arriving. Unpacks nothing (a
+    /// .bin's first bytes are read for what it is, an .exe's for whether it's an installer).
     static func describe(_ item: URL, lastSize: Int64? = nil, watchGrowth: Bool = false) -> Candidate? {
         let v = try? item.resourceValues(forKeys: keys)
         let isDir = v?.isDirectory == true
@@ -133,7 +134,13 @@ final class Downloads {
         // two short reads), since a Windows installer's .bin parts go with its .exe.
         let disc = ext == "bin" ? !isDir && !notHere && DiscImage.sniff(item) != .none
                                 : !isDir && DiscImage.read.union(DiscImage.unread).contains(ext)
-        let kind: Kind = isDir ? .folder : ext == "zip" ? .zip : ext == "pkg" ? .pkg : ext == "exe" ? .windows : ext == "sh" ? .linux : disc ? .disc : .other
+        // Written to in the last few seconds: it may still be landing.
+        let fresh = !notHere && Date().timeIntervalSince(v?.contentModificationDate ?? .distantPast) < 4
+        var kind: Kind = isDir ? .folder : ext == "zip" ? .zip : ext == "pkg" ? .pkg : ext == "exe" ? .windows : ext == "sh" ? .linux : disc ? .disc : .other
+        // An .exe is an installer only if its bytes can be one (GOG's are Inno Setup's): a game's
+        // own programs (King's Quest VII's SIERRA.EXE and INSTALL.EXE) are its files, not rows, so
+        // the folder they sit in is offered whole. One still landing or in iCloud is taken at its name.
+        if kind == .windows, !notHere, !fresh, InnoSetup.ruledOut(item) { kind = .other }
         guard kind != .other else { return nil }
         let fetching = v?.ubiquitousItemIsDownloading == true
         var bytes = isDir ? folderSize(item) : Int64(v?.fileSize ?? 0)
@@ -148,8 +155,7 @@ final class Downloads {
             if (pv?.ubiquitousItemDownloadingStatus).map({ $0 != .current }) ?? false { partsInCloud = true }
         }
         // Growing only if we've seen it before at a different size: a first look proves nothing.
-        // Nor is a file written to in the last few seconds: it may still be landing.
-        let fresh = !notHere && Date().timeIntervalSince(v?.contentModificationDate ?? .distantPast) < 4
+        // Nor is a fresh file (above).
         let growing = fetching || fresh || partsArriving || (!notHere && watchGrowth && (lastSize.map { $0 != bytes } ?? false))
         var c = Candidate(url: item, name: item.lastPathComponent, bytes: bytes, kind: kind, game: guess(item.lastPathComponent),
                           growing: growing, modified: v?.contentModificationDate ?? .distantPast)

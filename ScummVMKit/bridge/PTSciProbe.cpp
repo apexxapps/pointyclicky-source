@@ -220,8 +220,12 @@ bool PTSciProbe::capture(PTScummProbe::State &out, const Wanted &wanted) {
 
 	// What the hero carries: the inventory's items, numbered by their place in
 	// its list (the game's own item numbers: `(gEgo get: 3)`), whose owner is the hero.
-	reg_t ego = g.global(globalNamed(wanted, "ego", kGlobalVarEgo));
-	if (ego.getSegment()) {
+	// (The book's "owner": a game whose items are owned by a number in a global,
+	// the hero now playing, not by the hero's object: King's Quest VII's global
+	// 104, -4 Valanice and -3 Rosella.)
+	int ownerGlobal = globalNamed(wanted, "owner", -1);
+	reg_t ego = ownerGlobal >= 0 ? g.global(ownerGlobal) : g.global(globalNamed(wanted, "ego", kGlobalVarEgo));
+	if (ego.getSegment() || (ownerGlobal >= 0 && ego.isNumber() && ego.toSint16() != 0)) {
 		std::vector<reg_t> items = g.members(g.global(globalNamed(wanted, "inventory", 9)));
 		for (size_t i = 0; i < items.size(); i++) {
 			reg_t owner;
@@ -242,7 +246,7 @@ bool PTSciProbe::capture(PTScummProbe::State &out, const Wanted &wanted) {
 	// The book's values, each under its own key.
 	for (const auto &kv : wanted) {
 		int v;
-		if (kv.first != "inventory" && kv.first != "ego" && g.read(kv.second, v)) out.vars.push_back({kv.first, v});
+		if (kv.first != "inventory" && kv.first != "ego" && kv.first != "owner" && g.read(kv.second, v)) out.vars.push_back({kv.first, v});
 	}
 	return true;
 }

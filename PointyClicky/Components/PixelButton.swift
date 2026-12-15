@@ -6,6 +6,7 @@ enum PixelButtonStyle {
     case download   // green: getting a game from us
     case secondary  // raised panel
     case ghost      // text only, no chrome
+    case link       // a ghost on its column's left edge, the words where the text above starts (its touch the same as a ghost's)
     case danger     // red: the deed, only inside a ConfirmDialog
     case destructive // muted red: the door to something that can't be undone (Reset progress, Remove game, Start over)
 }
@@ -45,7 +46,7 @@ struct PixelButton: View {
         case .primary: return theme.amber
         case .download: return theme.green
         case .secondary: return theme.raised
-        case .ghost: return .clear
+        case .ghost, .link: return .clear
         case .danger: return theme.red
         case .destructive: return Palette.redMuted
         }
@@ -54,7 +55,7 @@ struct PixelButton: View {
         switch style {
         case .primary, .download: return theme.ink
         case .secondary: return theme.cream
-        case .ghost: return theme.muted
+        case .ghost, .link: return theme.muted
         case .danger: return theme.cream
         case .destructive: return Palette.redLight
         }
@@ -99,11 +100,12 @@ struct PixelButton: View {
                 }
             }
             // An icon on its own gets a square pad, so it reads as a key.
-            .padding(.horizontal, px * (title.isEmpty ? Self.padIcon : big ? Self.padBig.h : Self.pad.h))
+            .padding(.horizontal, style == .link ? 0 : px * (title.isEmpty ? Self.padIcon : big ? Self.padBig.h : Self.pad.h))
             .padding(.vertical, px * (big ? Self.padBig.v : Self.pad.v))
             .frame(maxWidth: fullWidth ? .infinity : nil)
+            .contentShape(Rectangle().inset(by: style == .link ? -px * Self.pad.h : 0))
         }
-        .buttonStyle(style == .ghost ? PixelKey() : PixelKey(fill: fill, light: light, dark: dark, shadow: dark))
+        .buttonStyle(style == .ghost || style == .link ? PixelKey() : PixelKey(fill: fill, light: light, dark: dark, shadow: dark))
     }
 }
 

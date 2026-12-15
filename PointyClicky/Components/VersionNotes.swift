@@ -265,7 +265,7 @@ struct UpgradeNotice: View {
                 }
                 if let dismiss {
                     Spacer()
-                    PixelButton("", icon: "close", style: .ghost, action: dismiss).accessibilityLabel("Not now")
+                    CloseButton(action: dismiss)
                 }
             }
             PixelButton(button, icon: "download", style: style, fullWidth: true, action: action)
@@ -331,8 +331,8 @@ struct WhatMakesItBest: View {
     let game: Game
     let close: () -> Void
     var body: some View {
-        Overlay(dismiss: close) {
-            PixelDialog(title: "Why it's the best", kind: .sheet, footer: AnyView(PixelButton("Close", style: .secondary, fullWidth: true, action: close))) {
+        Overlay {
+            PixelDialog(title: "Why it's the best", kind: .sheet, close: close) {
                 if let why = game.why {
                     PixelText(why, color: theme.cream).fixedSize(horizontal: false, vertical: true)
                 }

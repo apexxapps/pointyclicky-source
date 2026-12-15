@@ -208,7 +208,7 @@ fun UpgradeNotice(title: String, message: String, button: String, style: PixelBu
                 PixelText(title, color = theme.cream)
                 PixelText(message, face = PixelFace.Small, color = theme.muted)
             }
-            if (dismiss != null) PixelButton("", icon = "close", style = PixelButtonStyle.Ghost, label = "Not now", action = dismiss)
+            if (dismiss != null) CloseButton(action = dismiss)
         }
         PixelButton(button, icon = "download", style = style, fullWidth = true, action = action)
     }
@@ -230,8 +230,8 @@ val Upgrades.Offer.buttonStyle: PixelButtonStyle
 @Composable
 fun WhatMakesItBest(game: Game, close: () -> Unit) {
     val theme = LocalTheme.current
-    Overlay(dismiss = close) {
-        PixelDialog("Why it's the best", footer = { PixelButton("Close", style = PixelButtonStyle.Secondary, fullWidth = true, action = close) }) {
+    Overlay {
+        PixelDialog("Why it's the best", kind = OverlayKind.Sheet, close = close) {
             game.why?.let { PixelText(it, color = theme.cream) }
         }
     }

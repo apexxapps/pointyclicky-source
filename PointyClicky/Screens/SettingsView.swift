@@ -15,7 +15,7 @@ struct SettingsView: View {
     /// phone's Home and in the big screen's header.
     static let title = "Setup"
     /// A section to open at (a game's page links to MT-32 sound).
-    enum Focus: Hashable { case mt32, purchases }
+    enum Focus: Hashable { case mt32, purchases, whileYouPlay }
     var focus: Focus? = nil
     @Environment(\.layout) private var layout
     @State private var prompts = SetupPrompts()
@@ -29,6 +29,7 @@ struct SettingsView: View {
                         var focus = focus
                         #if DEBUG
                         if DevArgs.has("-purchases") { focus = .purchases }   // dev: Setup, open at Your purchases
+                        if DevArgs.has("-while-you-play") { focus = .whileYouPlay }   // dev: Setup, open at While you play
                         #endif
                         guard let focus, layout == .compact else { return }
                         try? await Task.sleep(for: .milliseconds(150))
@@ -85,6 +86,7 @@ private struct CompactSetup: View {
             GOGCard()
             LanguageCard()
             WhileYouPlayCard()
+                .id(SettingsView.Focus.whileYouPlay)
             SoundsCard()
             PlusIfOffered()
             PurchasesCard()
@@ -112,6 +114,7 @@ private struct FocusedSetup: View {
             switch focus {
             case .mt32: MT32Card()
             case .purchases: PurchaseCards()
+            case .whileYouPlay: WhileYouPlayCard()
             }
             PixelSpacer(Space.screen)
         }
@@ -520,7 +523,7 @@ private struct CodePrompt: View {
     @State private var reply: String?
 
     var body: some View {
-        Overlay(dismiss: { prompts.askingCode = false }) {
+        Overlay {
             PixelDialog(title: "Code?", footer: AnyView(PixelHStack(spacing: Space.gap) {
                 PixelButton("Never mind", style: .secondary, fullWidth: true) { prompts.askingCode = false }
                 PixelButton("Enter", style: .primary, fullWidth: true, action: submit)

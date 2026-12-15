@@ -14,7 +14,7 @@ enum TypeKey: Hashable {
     /// The cursor, within our field. Never sent to the game.
     case left, right
     case backspace
-    case close, clear, send
+    case clear, send
 }
 
 /// Our own one-line field: what's typed and where the cursor is.
@@ -141,7 +141,6 @@ final class Typist {
         case .left: field.left()
         case .right: field.right()
         case .backspace: field.backspace()
-        case .close: shut()
         case .clear:
             field.clear()
             queue { await $0.wipeField() }
@@ -157,6 +156,13 @@ final class Typist {
         }
     }
 
+    /// Its ✕ (and the dev steps' `close`): the box goes, nothing sent. Not while a Send is on its
+    /// way (the box shuts itself when it's all there; the ✕ is off meanwhile).
+    func close() {
+        guard !sending else { return }
+        shut()
+    }
+
     /// After whatever is still on its way to the game.
     private func queue(_ work: @escaping (any GameEngine) async -> Void) {
         let before = last, engine = engine
@@ -167,7 +173,7 @@ final class Typist {
         }
     }
 
-    /// The box is shut (its Close, a paused game, the app left the front, the game quit):
+    /// The box is shut (its ✕, a paused game, the app left the front, the game quit):
     /// whatever hasn't reached the game yet never does, a Send's closing Enter included.
     func stop() { last?.cancel() }
 

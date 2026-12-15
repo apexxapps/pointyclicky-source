@@ -106,14 +106,17 @@ object Space {
     const val row = 3f       // inside a list row, and between rows
     const val gap = 3f       // between things on a line: icon to word, button to button
     const val tight = 2f     // between the lines of one thing: a title and its caption
-    const val dialog = 180f  // a dialog's width, or the screen less its margins if narrower
-    const val dialogMargin = 16f // above and below every overlaid box: the wide margin (Overlay)
-    const val systemPadding = 8f // SwiftUI's default padding (16 pt, two pixels of 2 pt): iOS's Overlay
-                                 // adds it to the safe area (`.safeAreaPadding()`), all round
-    const val wideDialog = 340f // the in-play dialogs (hints, Rewind): most of a landscape phone
+    const val barGap = screen - gap // a title bar's section gap, in its row of `gap` spacing: after the box's icon, before the ✕
+    const val half = 0.5f    // half a pixel, One optical centre's only fraction (STYLE.md): a small word in a bar raised
+    const val dialog = 180f  // a dialog's width, or the room the Overlay leaves if narrower
+    const val dialogMargin = 16f // beyond the safe area above and below every overlaid box, and the least from any side of the screen (Overlay)
+    const val wideDialog = 340f // every dialog in play on a phone, one width (hints, the pause menu, Settings, Rewind, the Type box): most of a landscape phone, for the big type
     const val line = 1f      // one pixel: a rule, the inset of a highlight
     const val hud = 14f      // the in-play corner buttons' distance from the top and bottom
-    const val hudButton = 22f // a HUDButton's width: the 14-pixel icon and 4 each side
+    const val step = 19f     // a step's cell (PixelSteps): with its gap a 22-pixel pitch, 44 points on an iPhone
+    const val settingLabel = 36f // the settings' rows' names (SettingRows), small type: Behind the game on two lines
+    const val settingLabelLarge = 48f // the same in the reading type (Setup's card)
+    const val sheet = 400f   // a scrolling sheet's widest (OverlayKind.Sheet)
 }
 
 // MARK: - Wide (iOS's name: the measures the iPad's design brought, the phone's share of them)
@@ -122,6 +125,9 @@ object Space {
 // is here; the big-screen widths stay on iOS until big screens come to Android.
 
 object Wide {
+    /// A play button's key (its 14-pixel icon and 5 each side), and its label's line under it.
+    const val playKey = 24f
+    const val playLabel = 9f
     /// The gap between the dashboard's columns, and between covers on the shelf.
     const val gutter = 10f
     /// Above Your collection.
@@ -300,6 +306,31 @@ class NotchedRect(private val notch: Float) : Shape {
     }
 }
 
+/** A rectangle with round corners drawn in whole pixels, a step at a time (iOS's PixelRoundRect:
+ *  the Actions bubble, PlayRules.actionsCorner). `radius` is in pixels. */
+object PixelRoundRect {
+    fun path(s: Size, radius: Int, px: Float, at: Offset = Offset.Zero): Path {
+        val x0 = at.x; val y0 = at.y; val x1 = at.x + s.width; val y1 = at.y + s.height
+        // How far each pixel row near a corner is pulled in, from the circle's edge.
+        val rr = radius.toDouble()
+        val insets = (0 until radius).map { row ->
+            val dy = rr - row - 0.5
+            Math.round(rr - Math.sqrt(rr * rr - dy * dy)).toFloat() * px
+        }
+        val pts = ArrayList<Offset>()
+        // Down the left side: the top corner's steps, the straight, the bottom corner's steps.
+        for ((i, inset) in insets.withIndex()) { val y = y0 + i * px; pts += Offset(x0 + inset, y); pts += Offset(x0 + inset, y + px) }
+        for (i in insets.indices.reversed()) { val y = y1 - (i + 1) * px; pts += Offset(x0 + insets[i], y); pts += Offset(x0 + insets[i], y + px) }
+        // Up the right side, mirrored.
+        for ((i, inset) in insets.withIndex()) { val y = y1 - i * px; pts += Offset(x1 - inset, y); pts += Offset(x1 - inset, y - px) }
+        for (i in insets.indices.reversed()) { val y = y0 + (i + 1) * px; pts += Offset(x1 - insets[i], y); pts += Offset(x1 - insets[i], y - px) }
+        return Path().apply {
+            if (pts.isEmpty()) { addRect(androidx.compose.ui.geometry.Rect(x0, y0, x1, y1)); return@apply }
+            moveTo(pts[0].x, pts[0].y); for (p in pts.drop(1)) lineTo(p.x, p.y); close()
+        }
+    }
+}
+
 /** Pixel art draws hard pixels: a shape's fill, without anti-aliasing (Compose's default would
  *  soften any edge off the device grid). Every pixel shape is drawn by this or `pixelOutline`
  *  (tools/uxlint.sh: no `drawPath` outside design/). */
@@ -362,13 +393,14 @@ fun PixelImage(name: String, modifier: Modifier = Modifier, scale: Float = 1f, g
     )
 }
 
-/** Small 12×12 glyph from the icon sheet (Art/icon-<name>.png), tinted. */
+/** Small 12×12 glyph from the icon sheet (Art/icon-<name>.png), tinted. No scale (13 Dec *  2026, the one pixel): an icon is always drawn one image pixel to one UI pixel. A bigger button
+ *  gets more room round its icon, never fatter pixels. */
 @Composable
-fun PixelIcon(name: String, modifier: Modifier = Modifier, color: Color? = null, scale: Float = 1f) {
+fun PixelIcon(name: String, modifier: Modifier = Modifier, color: Color? = null) {
     val img = Feed.image("icon-$name") ?: return
     val tint = color ?: LocalTheme.current.cream
     Image(
-        img, null, modifier.size(ui(img.width * scale), ui(img.height * scale)).clearAndSetSemantics {},
+        img, null, modifier.size(ui(img.width.toFloat()), ui(img.height.toFloat())).clearAndSetSemantics {},
         filterQuality = FilterQuality.None, contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
         colorFilter = ColorFilter.tint(tint, BlendMode.SrcIn),
     )

@@ -29,9 +29,13 @@ extension PlayView {
             case "left": await tap(.left, times: Int(arg) ?? 1)
             case "right": await tap(.right, times: Int(arg) ?? 1)
             case "back": await tap(.backspace, times: Int(arg) ?? 1)
-            case "clear", "send", "close":
+            case "clear", "send":
                 let box = typist
-                await tap(parts[0] == "clear" ? .clear : parts[0] == "send" ? .send : .close)
+                await tap(parts[0] == "clear" ? .clear : .send)
+                await box?.settled()
+            case "close":
+                let box = typist
+                box?.close()
                 await box?.settled()
             default: NSLog("type-steps: unknown step %@", String(step))
             }

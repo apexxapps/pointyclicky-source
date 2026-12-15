@@ -96,24 +96,17 @@ extension TickList where Extra == EmptyView {
 }
 
 
-/// A tick-list dialog's footer: Install and its size line (when there is a
-/// list to install from), then Close.
+/// A tick-list dialog's footer: Install and its size line. The dialog closes by its ✕.
 struct TickFooter: View {
-    let choice: TickChoice?
-    let close: () -> Void
+    let choice: TickChoice
 
     var body: some View {
-        PixelVStack(spacing: Space.header) {
-            if let choice, !choice.tickable.isEmpty {
-                PixelVStack(spacing: Space.tight) {
-                    PixelButton(choice.busy ? choice.busyLabel : TickChoice.installLabel(choice.chosen.count), icon: "download",
-                                style: choice.chosen.isEmpty ? .secondary : .primary, fullWidth: true) { choice.start() }
-                        .disabled(choice.chosen.isEmpty || choice.busy)
-                    // What the ticked games take, from the sizes we've measured (13 Nov 2026).
-                    SizeLine(bytes: choice.chosenBytes, words: .install)
-                }
-            }
-            PixelButton("Close", style: .ghost, fullWidth: true, action: close)
+        PixelVStack(spacing: Space.tight) {
+            PixelButton(choice.busy ? choice.busyLabel : TickChoice.installLabel(choice.chosen.count), icon: "download",
+                        style: choice.chosen.isEmpty ? .secondary : .primary, fullWidth: true) { choice.start() }
+                .disabled(choice.chosen.isEmpty || choice.busy)
+            // What the ticked games take, from the sizes we've measured (13 Nov 2026).
+            SizeLine(bytes: choice.chosenBytes, words: .install)
         }
     }
 }
