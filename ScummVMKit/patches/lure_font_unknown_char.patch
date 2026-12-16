@@ -1,0 +1,24 @@
+PointyClicky: a character Lure's font lacks is drawn as "?" (Surface::writeChar), not an error()
+that ends the game. The Restore list (also on the Restart/Restore screen after a death) shows
+every save's name, and a name written from outside the game (ScummVM's menu, a host's quicksave
+"Quicksave · iPhone · 14:05") stopped the game with "Invalid ascii character passed for
+display '194'" (a player's report, PointyClicky 1.6.9). Upstream-worthy as it stands.
+
+--- a/engines/lure/surface.cpp
++++ b/engines/lure/surface.cpp
+@@ -247,8 +247,13 @@
+ 	if (color == DEFAULT_TEXT_COLOR)
+ 		color = LureEngine::getReference().isEGA() ? EGA_DIALOG_TEXT_COLOR : VGA_DIALOG_TEXT_COLOR;
+ 
+-	if ((ascii < 32) || (ascii >= 32 + numFontChars))
+-		error("Invalid ascii character passed for display '%d'", ascii);
++	// A character the font lacks is drawn as '?', never an error() that ends the game: a
++	// savegame's name comes from outside the game too (one saved from ScummVM's own menu, or
++	// by a host) and is shown in the Restore list, as on the Restart/Restore screen.
++	if ((ascii < 32) || (ascii >= 32 + numFontChars)) {
++		warning("Invalid ascii character passed for display '%d'", ascii);
++		ascii = '?';
++	}
+ 
+ 	uint8 v;
+ 	byte *pFont = int_font->data() + ((ascii - 32) * 8);

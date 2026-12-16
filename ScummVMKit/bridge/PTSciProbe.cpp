@@ -50,6 +50,7 @@
 #undef protected
 #pragma clang diagnostic pop
 
+#include <algorithm>
 #include <cstdlib>
 #include <string>
 #include "PTSciProbe.h"
@@ -150,8 +151,24 @@ struct Game {
 		return scr ? scr->getLocalsBegin() : nullptr;
 	}
 
-	/// A `Wanted` value ("g134&2048", "l710.0"): false when it can't be read
-	/// (not written that way, out of range, a script not loaded, not a number).
+	/// Element i of a Flags object's words (Leisure Suit Larry 6's gameFlags: an
+	/// object whose `array` is an IntArray, whose `data` is a kernel array of
+	/// 16-bit words, as Flags test: reads it); false when anything on the way isn't.
+	bool flagWord(reg_t flags, long i, reg_t &out) const {
+		reg_t arr, data;
+		if (!property(flags, "array", arr) || !property(arr, "data", data)) return false;
+		if (!data.getSegment() || seg->getSegmentType(data.getSegment()) != SEG_TYPE_ARRAY) return false;
+		ArrayTable *arrays = (ArrayTable *)seg->getSegmentObj(data.getSegment());
+		if (!arrays || !arrays->isValidEntry(data.getOffset())) return false;
+		const SciArray &a = (*arrays)[data.getOffset()];
+		if (i < 0 || i >= (long)a._size || !a._data || (a._type != kArrayTypeInt16 && a._type != kArrayTypeID)) return false;
+		out = ((const reg_t *)a._data)[i];
+		return true;
+	}
+
+	/// A `Wanted` value ("g134&2048", "l710.0", "g137@30&32768"): false when it
+	/// can't be read (not written that way, out of range, a script not loaded,
+	/// not a number).
 	bool read(const std::string &spec, int &out) const {
 		if (spec.size() < 2 || (spec[0] != 'g' && spec[0] != 'l')) return false;
 		const char *p = spec.c_str() + 1;
@@ -162,6 +179,12 @@ struct Game {
 		if (spec[0] == 'g') {
 			if (a >= s->variablesMax[VAR_GLOBAL]) return false;
 			r = s->variables[VAR_GLOBAL][a];
+			if (*end == '@') {
+				// (a word of the Flags object the global holds: "g137@30&32768")
+				p = end + 1;
+				long i = strtol(p, &end, 10);
+				if (end == p || *end != '&' || !flagWord(r, i, r)) return false;
+			}
 		} else {
 			if (*end != '.') return false;
 			p = end + 1;
@@ -194,11 +217,107 @@ bool game(Game &g) {
 	return true;
 }
 
+/// The numbers of a "#<n>[,#<m>]" (the book's "owner" where items are owned by
+/// numbers of their own: Leisure Suit Larry 6's "#-2", Leisure Suit Larry 5's
+/// "#23,#24", one per hero); empty for any other form.
+std::vector<int> ownerNumbers(const PTSciProbe::Wanted &wanted) {
+	std::vector<int> out;
+	for (const auto &kv : wanted) {
+		if (kv.first != "owner" || kv.second.empty() || kv.second[0] != '#') continue;
+		for (const char *p = kv.second.c_str(); *p == '#'; ) {
+			char *end = nullptr;
+			long n = strtol(p + 1, &end, 10);
+			if (end == p + 1 || n == 0) return std::vector<int>();
+			out.push_back((int)n);
+			if (*end == ',') p = end + 1; else if (*end) return std::vector<int>(); else break;
+		}
+	}
+	return out;
+}
+
+/// A key's whole value as a number ("sets": "100"), else `otherwise`.
+int numberNamed(const PTSciProbe::Wanted &wanted, const char *key, int otherwise) {
+	for (const auto &kv : wanted) {
+		if (kv.first != key || kv.second.empty()) continue;
+		char *end = nullptr;
+		long n = strtol(kv.second.c_str(), &end, 10);
+		return *end ? otherwise : (int)n;
+	}
+	return otherwise;
+}
+
 /// Global n of a "g<n>" (the book's "inventory" and "ego"), else `otherwise`.
 int globalNamed(const PTSciProbe::Wanted &wanted, const char *key, int otherwise) {
 	for (const auto &kv : wanted)
 		if (kv.first == key && kv.second.size() > 1 && kv.second[0] == 'g') return atoi(kv.second.c_str() + 1);
 	return otherwise;
+}
+
+/// An item's owner, when it is one of `owners` (a plain number): its place there, else -1.
+int ownerIndex(const Game &g, reg_t item, const std::vector<int> &owners) {
+	reg_t owner;
+	if (!g.property(item, "owner", owner) || !owner.isNumber()) return -1;
+	for (size_t k = 0; k < owners.size(); k++)
+		if (owner.toSint16() == owners[k]) return (int)k;
+	return -1;
+}
+
+/// What's carried where an item is owned by a number of its own while carried
+/// (the book's "owner": "#-2", "#23,#24"): the inventory list's items owned by
+/// one of them, numbered by their place in the list.
+///
+/// With two numbers and "sets" (Leisure Suit Larry 5: Larry's 23 and Patti's 24,
+/// the second's items the book's from 100), each hero has a list of their own,
+/// numbered from 0 by the game, and the inventory holds only the hero now
+/// playing's (invCode's doit adds one list or the other); the other hero's items
+/// stay where both are made, in the inventory's own script, owned as ever. So:
+/// the list is its hero's numbering, and the script's other items, in the
+/// script's order (the order the game adds them in), are the other hero's. Whose
+/// list it is, the owners say: an item of the list owned by one hero, or else an
+/// item of the other list owned by the other. Owned by nobody, nothing is carried.
+void carriedByNumber(const Game &g, const std::vector<reg_t> &list, const std::vector<int> &owners, int sets, PTScummProbe::State &out) {
+	auto take = [&](reg_t item, int id) {
+		out.inventory.push_back(g.seg->getObjectName(item));
+		out.inventoryIds.push_back(id);
+	};
+	if (owners.size() != 2 || sets <= 0) {
+		for (size_t i = 0; i < list.size(); i++)
+			if (ownerIndex(g, list[i], owners) >= 0) take(list[i], (int)i);
+		return;
+	}
+	// The other list: the objects of the inventory's script that own an `owner`,
+	// in the script's order, but those of the list.
+	std::vector<reg_t> other;
+	SegmentId home = 0;
+	for (reg_t r : list) {
+		reg_t o;
+		if (g.property(r, "owner", o)) { home = r.getSegment(); break; }
+	}
+	Script *scr = home ? g.seg->getScriptIfLoaded(home) : nullptr;
+	if (scr) {
+		std::vector<uint32> at;
+		for (const auto &kv : scr->getObjectMap())
+			if (!kv._value.isClass() && !kv._value.isFreed()) at.push_back(kv._key);
+		std::sort(at.begin(), at.end());
+		for (uint32 offset : at) {
+			reg_t r = make_reg32(home, offset);
+			reg_t o;
+			if (std::find(list.begin(), list.end(), r) == list.end() && g.property(r, "owner", o)) other.push_back(r);
+		}
+	}
+	int listHero = -1;
+	for (reg_t r : list)
+		if ((listHero = ownerIndex(g, r, owners)) >= 0) break;
+	if (listHero < 0)
+		for (reg_t r : other) {
+			int k = ownerIndex(g, r, owners);
+			if (k >= 0) { listHero = 1 - k; break; }
+		}
+	if (listHero < 0) return;
+	for (size_t i = 0; i < list.size(); i++)
+		if (ownerIndex(g, list[i], owners) >= 0) take(list[i], listHero * sets + (int)i);
+	for (size_t i = 0; i < other.size(); i++)
+		if (ownerIndex(g, other[i], owners) >= 0) take(other[i], (1 - listHero) * sets + (int)i);
 }
 
 } // namespace
@@ -222,10 +341,14 @@ bool PTSciProbe::capture(PTScummProbe::State &out, const Wanted &wanted) {
 	// its list (the game's own item numbers: `(gEgo get: 3)`), whose owner is the hero.
 	// (The book's "owner": a game whose items are owned by a number in a global,
 	// the hero now playing, not by the hero's object: King's Quest VII's global
-	// 104, -4 Valanice and -3 Rosella.)
+	// 104, -4 Valanice and -3 Rosella. Or, from 1.6.10, by numbers of their own:
+	// carriedByNumber.)
+	std::vector<int> owners = ownerNumbers(wanted);
 	int ownerGlobal = globalNamed(wanted, "owner", -1);
 	reg_t ego = ownerGlobal >= 0 ? g.global(ownerGlobal) : g.global(globalNamed(wanted, "ego", kGlobalVarEgo));
-	if (ego.getSegment() || (ownerGlobal >= 0 && ego.isNumber() && ego.toSint16() != 0)) {
+	if (!owners.empty()) {
+		carriedByNumber(g, g.members(g.global(globalNamed(wanted, "inventory", 9))), owners, numberNamed(wanted, "sets", 0), out);
+	} else if (ego.getSegment() || (ownerGlobal >= 0 && ego.isNumber() && ego.toSint16() != 0)) {
 		std::vector<reg_t> items = g.members(g.global(globalNamed(wanted, "inventory", 9)));
 		for (size_t i = 0; i < items.size(); i++) {
 			reg_t owner;
@@ -246,7 +369,7 @@ bool PTSciProbe::capture(PTScummProbe::State &out, const Wanted &wanted) {
 	// The book's values, each under its own key.
 	for (const auto &kv : wanted) {
 		int v;
-		if (kv.first != "inventory" && kv.first != "ego" && kv.first != "owner" && g.read(kv.second, v)) out.vars.push_back({kv.first, v});
+		if (kv.first != "inventory" && kv.first != "ego" && kv.first != "owner" && kv.first != "sets" && g.read(kv.second, v)) out.vars.push_back({kv.first, v});
 	}
 	return true;
 }

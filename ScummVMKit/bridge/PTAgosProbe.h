@@ -1,4 +1,4 @@
-// PTAgosProbe.h — the hint reader for AGOS (Simon the Sorcerer 1 and 2).
+// PTAgosProbe.h — the hint reader for AGOS (Simon the Sorcerer 1 and 2, The Feeble Files).
 //
 // What PTScummProbe is for SCUMM, read from the bridge without touching the
 // engine's sources: the AGOS engine's own headers are compiled into
@@ -16,7 +16,7 @@
 
 namespace PTAgosProbe {
 
-/// A Simon 1 or Simon 2 game is running and the engine reads as this build
+/// A Simon 1, Simon 2 or Feeble Files game is running and the engine reads as this build
 /// expects (a layout check against the library's own accessors, once per game).
 bool available();
 

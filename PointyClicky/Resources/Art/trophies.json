@@ -1,0 +1,42 @@
+[
+ {
+  "from": 1,
+  "image": "trophy-classic",
+  "box": [
+   26,
+   16
+  ]
+ },
+ {
+  "from": 5,
+  "image": "trophy-wings",
+  "box": [
+   26,
+   16
+  ]
+ },
+ {
+  "from": 10,
+  "image": "trophy-laurel",
+  "box": [
+   26,
+   16
+  ]
+ },
+ {
+  "from": 25,
+  "image": "trophy-star",
+  "box": [
+   26,
+   16
+  ]
+ },
+ {
+  "from": 50,
+  "image": "trophy-crown",
+  "box": [
+   26,
+   16
+  ]
+ }
+]

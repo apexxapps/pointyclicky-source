@@ -15,6 +15,8 @@
 #include <android/log.h>
 #include <string>
 #include <vector>
+#include <atomic>
+#include <thread>
 
 #include "pt_host.h"
 
@@ -36,6 +38,10 @@ jclass g_native = nullptr;          // app.apexx.pointyclicky.engine.Native
 jmethodID m_postMain, m_postIdle, m_launch, m_quitEvent, m_suspend, m_complete, m_log, m_gameAsked;
 jmethodID m_makeSave, m_makeState, m_makeImage, m_makeDetected;
 pt::Host *g_host = nullptr;
+/// A game stopped with a fatal error (ScummVM's error()): its thread is parked for good, holding the
+/// one engine this process has, so no game starts again until the app is opened afresh (iOS's
+/// PTScummVM.broken, kept by its shell as this one is).
+static std::atomic<bool> g_broken{false};
 
 JNIEnv *env() {
     JNIEnv *e = nullptr;
@@ -241,6 +247,10 @@ FN(nativeInit)(JNIEnv *e, jclass cls, jstring root) {
     android_hostRunHandler = []() { if (g_host) g_host->runJobs(); };
     android_hostErrorHandler = [](const char *message) {
         std::string text = message ? message : "ScummVM fatal error";
+        g_broken = true;
+        // The parked game's sound stops with it, never playing on under the menus (pt_host.h, silence):
+        // off the main thread and this one, as iOS's shell does (the thread that stopped may hold the mixer's lock).
+        std::thread([]() { pt::engine::silence(); }).detach();
         g_platform.toMain([text]() { g_host->fatal(text); });
     };
 }
@@ -283,6 +293,7 @@ FN(setBookValues)(JNIEnv *e, jclass, jobjectArray kv) { g_host->bookValues = pai
 FN(setMuteWhenUp)(JNIEnv *, jclass, jboolean on) { g_host->muteWhenUp = on; }
 
 FNR(jboolean, isRunning)(JNIEnv *, jclass) { return g_host && g_host->isRunning(); }
+FNR(jboolean, isBroken)(JNIEnv *, jclass) { return g_broken.load(); }
 FNR(jstring, sessionDescription)(JNIEnv *e, jclass) { return e->NewStringUTF(g_host ? g_host->describe().c_str() : "no host"); }
 FNR(jboolean, flagsInVariables)(JNIEnv *e, jclass, jstring gameId, jint version, jstring platform) {
     return pt::flagsInVariables(str(e, gameId), version, str(e, platform));

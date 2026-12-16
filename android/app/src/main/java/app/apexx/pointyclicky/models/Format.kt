@@ -11,6 +11,8 @@ import kotlin.math.roundToInt
 object Format {
     /** How far through, as a whole percentage, rounded (34.6% reads 35% everywhere). */
     fun percent(fraction: Double): Int = (fraction * 100).roundToInt()
+    /** "Perfection 7/9": a Library tab's word with its score (Perfection's, the one tab that keeps one). */
+    fun score(word: String, n: Int, total: Int): String = "$word $n/$total"
     /** "2h 14m into the game": how far into its own playthrough a save was made. */
     fun intoGame(t: Double): String = "${duration(t)} into the game"
     /** "2h 14m", "6m". */

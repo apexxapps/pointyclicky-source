@@ -25,7 +25,8 @@ add_library(scummvm SHARED
     ${KIT}/bridge/PTStarkProbe.cpp
     ${KIT}/bridge/PTSword1Probe.cpp
     ${KIT}/bridge/PTSword2Probe.cpp
-    ${KIT}/bridge/PTToonProbe.cpp)
+    ${KIT}/bridge/PTToonProbe.cpp
+    ${KIT}/bridge/PTSagaProbe.cpp)
 
 # The Android build's config.h first (it differs from iOS's in two networking lines),
 # then the header copies the bridge compiles against (ScummVMKit/include).

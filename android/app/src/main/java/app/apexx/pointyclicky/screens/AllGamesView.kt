@@ -34,6 +34,7 @@ import app.apexx.pointyclicky.models.Askable
 import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.GameSearch
+import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.models.Toast
 import app.apexx.pointyclicky.services.GOGAccount
 import app.apexx.pointyclicky.services.Installer
@@ -50,7 +51,7 @@ import kotlinx.coroutines.delay
  *  anywhere is kept as a missed search. A filter over the wall (4 Dec 2026): All (the only
  *  one with the search and the sort), Hall of Fame (Simon's 21 in their own order, the pitch, as
  *  Add opens: a filter rather than a tab, second in the row, 5 Dec 2026), Free (the games we
- *  give away, Installer.freeOffer) or Your GOG (the ones in the player's GOG library: the only
+ *  give away, Installer.freeOffer; where Add opens for a player with no games yet, "start here", *  16 Dec 2026) or Your GOG (the ones in the player's GOG library: the only
  *  list of them, 5 Dec 2026; not connected, it offers the connection; none of ours, it
  *  points to the Hall of Fame filter). `toTop` brings the search field back into view (the pane's
  *  scroll is Add's); `connectGOG` opens GOG's sign-in (Add's GOG flow). */
@@ -62,9 +63,12 @@ fun AllGamesView(open: (Game) -> Unit, toTop: () -> Unit, connectGOG: () -> Unit
     var query by rememberSaveable { mutableStateOf(DevArgs.value("-find") ?: "") }
     /** The wall's order: A to Z as it opens, or top rated first (Ratings.topRated). */
     var topRated by rememberSaveable { mutableStateOf(DevArgs.has("-top-rated")) }
-    var filter by rememberSaveable { mutableStateOf(
-        DevArgs.value("-filter")?.let { mapOf("hof" to AllGames.Filter.HallOfFame, "free" to AllGames.Filter.Free, "gog" to AllGames.Filter.Gog)[it] ?: AllGames.Filter.All }
-            ?: if (DevArgs.has("-all-games")) AllGames.Filter.All else AllGames.Filter.HallOfFame) }
+    val devFilter = DevArgs.value("-filter")?.let { mapOf("hof" to AllGames.Filter.HallOfFame, "free" to AllGames.Filter.Free, "gog" to AllGames.Filter.Gog)[it] ?: AllGames.Filter.All }
+        ?: if (DevArgs.has("-all-games")) AllGames.Filter.All else null
+    var filter by rememberSaveable { mutableStateOf(devFilter ?: AllGames.Filter.HallOfFame) }
+    val library = LocalLibrary.current
+    /** The player has no games yet, so Free is where to start. */
+    val starter = library.games.isEmpty()
     val searching = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     val gog = GOGAccount
@@ -95,7 +99,7 @@ fun AllGamesView(open: (Game) -> Unit, toTop: () -> Unit, connectGOG: () -> Unit
         } else {
             // All, Free and Your GOG: the count and the wall. Only All has the search and the sort
             // (5 Dec 2026): the others are short enough to see at a glance, A to Z.
-            PixelText(AllGames.countLine(all.size, filter, topRated), color = theme.muted)
+            PixelText(AllGames.countLine(all.size, filter, topRated, starter), color = theme.muted)
             if (filter == AllGames.Filter.Gog && !gog.connected) {
                 PixelButton(GOG_CONNECT_WORD, icon = "external", style = PixelButtonStyle.Primary, fullWidth = true, action = connectGOG)
             } else if (filter == AllGames.Filter.Gog && shelf.isEmpty()) {
@@ -147,6 +151,9 @@ fun AllGamesView(open: (Game) -> Unit, toTop: () -> Unit, connectGOG: () -> Unit
     // The players' ratings, asked for again as the wall opens (never waited for: the boxes are already there).
     LaunchedEffect(Unit) { Ratings.load() }
     LaunchedEffect(Unit) {
+        // A player with no games yet opens on Free: where to start (16 Dec 2026); a dev flag's filter still wins.
+        if (starter) filter = AllGames.Filter.Free
+        devFilter?.let { filter = it }
         if (DevArgs.has("-typing")) searching.requestFocus()
         if (DevArgs.has("-ask")) AskList.find(GameSearch.words(query)).firstOrNull()?.let(::ask)
     }
@@ -172,9 +179,13 @@ internal object AllGames {
 
     /** The most games-to-ask-for one search lists: keep typing to narrow it (as the site's search). */
     const val MOST_ASKS = 12
-    fun countLine(count: Int, filter: Filter = Filter.All, topRated: Boolean = false): String = when (filter) {
+    /** `starter`: the player has no games yet, so Free is where to start. */
+    fun countLine(count: Int, filter: Filter = Filter.All, topRated: Boolean = false, starter: Boolean = false): String = when (filter) {
         Filter.HallOfFame -> WALL_LINE
         Filter.All -> "PointyClicky plays $count games. Here's every one, ${if (topRated) "top rated first" else "A to Z"}."
+        Filter.Free if starter ->
+            if (count == 1) "No games yet, so start here. This game is free, and it downloads in one tap."
+            else "No games yet, so start here. These $count games are free, and each downloads in one tap."
         Filter.Free -> if (count == 1) "1 game is free. It downloads here in one tap." else "$count games are free. Each one downloads here in one tap."
         Filter.Gog -> when {
             !GOGAccount.connected -> "Connect your GOG account to see which of your games you can play in PointyClicky."

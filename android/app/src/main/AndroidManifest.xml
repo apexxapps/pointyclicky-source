@@ -30,6 +30,15 @@
         android:theme="@style/PointyClicky"
         android:supportsRtl="false"
         tools:ignore="DataExtractionRules">
+        <!-- THE END's frame shared as a picture (ShareFrameButton: iOS's ShareLink → the system's
+             chooser): the card written to cache/share/, handed to the app the player picks, read only. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths" />
+        </provider>
         <!-- Portrait only is the product's design, as on iOS (Twin's mapping:
              UISupportedInterfaceOrientations → screenOrientation="portrait"). -->
         <activity

@@ -39,7 +39,7 @@ extension PlayView {
             // `-signoff-after N`: no save before try N, for a game whose title menu takes one (default 3).
             let inPlay = attempts >= after && (room != bootRoom || attempts >= max(8, after))
             if inPlay {
-                let result = await session.save(.quick, wait: 3, library: library, name: SaveFiles.quickName + " · sign-off")
+                let result = await session.save(.quick, wait: 3, library: library, name: SaveFiles.quickName + " - sign-off")
                 if result != .notCalm { out["room_at_save"] = await engine.currentRoom() }
                 if case .saved = result { saved = true }
             }

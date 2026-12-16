@@ -11,6 +11,7 @@ package app.apexx.pointyclicky
 import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.DetectedCopy
 import app.apexx.pointyclicky.models.GameEdition
+import app.apexx.pointyclicky.models.GameLanguage
 import app.apexx.pointyclicky.models.Paths
 import app.apexx.pointyclicky.services.Blob
 import app.apexx.pointyclicky.services.DiscImage
@@ -235,6 +236,22 @@ class DiscImageTest {
         check("an installer is one by its bytes; a game's own program, an empty .exe aren't; one that can't be read isn't ruled out",
             !InnoSetup.ruledOut(src(put("setup_game.exe", setup))) && InnoSetup.ruledOut(src(put("SIERRA.EXE", "MZ".toByteArray() + bytes(4000, 94))))
                 && InnoSetup.ruledOut(src(put("empty.exe", ByteArray(0)))) && !InnoSetup.ruledOut(src(File(base, "nowhere.exe"))))
+        // The installer's language rule (InnoSetup.language), the cases a real GOG installer brings (iOS's disc-test, case for case).
+        val en = GameLanguage.of("en"); val es = GameLanguage.of("es"); val de = GameLanguage.of("de")
+        val fr = GameLanguage.of("fr"); val it = GameLanguage.of("it")
+        if (en != null && es != null && de != null && fr != null && it != null) {
+            val five = setOf(en, es, de, fr, it)
+            check("a one-language GOG installer (shared files marked with all five) gives its own language, whatever was asked",
+                InnoSetup.language(es, listOf(five, five, setOf(es), setOf(es))).taken == es
+                    && InnoSetup.language(en, listOf(five, setOf(es))).taken == es)
+            check("a five-language installer gives the one asked for, else English",
+                InnoSetup.language(de, listOf(five, setOf(en), setOf(es), setOf(de), setOf(fr), setOf(it))).taken == de
+                    && InnoSetup.language(GameLanguage.of("pl") ?: en, listOf(five, setOf(en), setOf(es), setOf(de), setOf(fr), setOf(it))).taken == en)
+            check("files with no language marks take every file", InnoSetup.language(es, listOf(emptySet(), emptySet())).taken == null
+                && InnoSetup.language(es, listOf(five, five)).taken == es)
+        } else {
+            check("the languages table has English, Spanish, German, French and Italian", false)
+        }
         check("CHD and ECM are known by their first bytes and not read", DiscImage.sniff(src(put("game.chd", "MComprHD".toByteArray() + bytes(500, 91)))) == Kind.Unread
             && open(put("game.bin.ecm", byteArrayOf(0x45, 0x43, 0x4D, 0) + bytes(500, 92))).error == DiscError.Unread && open(put("x.nrg", bytes(70_000, 93))).error == DiscError.Unread)
         check("raw sectors with no ISO 9660 in them (a Mac or console disc) are known and not read", open(put("mac.bin", Disc.raw(zeros(2048 * 20), 1))).error == DiscError.Unread)

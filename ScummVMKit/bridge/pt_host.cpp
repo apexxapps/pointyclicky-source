@@ -37,6 +37,7 @@
 #include "PTCruiseProbe.h"
 #include "PTGrimProbe.h"
 #include "PTToonProbe.h"
+#include "PTSagaProbe.h"
 
 #include "pt_host.h"
 
@@ -87,7 +88,7 @@ void rawVarsOnly(Raw &r, int) {
     if (read(v)) r.vars = v;
 }
 
-/// The readers whose raw read is variables and flags (Blade Runner, Myst, Kyrandia, Toonstruck; gob's flags are the variables' bytes).
+/// The readers whose raw read is variables and flags (Blade Runner, Myst, Kyrandia, Toonstruck, Inherit the Earth; gob's flags are the variables' bytes).
 template <bool (*read)(std::vector<int> &, std::vector<unsigned char> &)>
 void rawVarsAndBits(Raw &r, int) {
     std::vector<int> v; std::vector<unsigned char> b;
@@ -131,6 +132,7 @@ const Reader readers[] = {
     {PTLureProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTLureProbe::capture(st); }, rawVarsOnly<PTLureProbe::rawVars>},
     {PTCruiseProbe::available,      [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTCruiseProbe::capture(st, w); }, nullptr},
     {PTToonProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTToonProbe::capture(st, w); }, rawVarsAndBits<PTToonProbe::rawFlags>},
+    {PTSagaProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTSagaProbe::capture(st, w); }, rawVarsAndBits<PTSagaProbe::rawFlags>},
 };
 
 std::string lower(std::string s) {
@@ -845,13 +847,41 @@ bool saveAllowed(std::string &why) {
     if (!g_engine->canSaveGameStateCurrently(&engineWhy)) { why = "engine says it cannot save now (" + std::string(engineWhy.encode().c_str()) + ")"; return false; }
     // Broken Sword II: a save made inside a conversation loads into a crash.
     if (PTSword2Probe::inConversation()) { why = "Broken Sword II is inside a conversation"; return false; }
+    // Lure of the Temptress: never at Diermot's death or on its Restart/Restore screen (PTLureProbe::saveRefused).
+    if (const char *lure = PTLureProbe::saveRefused()) { why = lure; return false; }
     return true;
+}
+
+/// A save's name as an engine keeps it: printable ASCII only. Engines take the name as bytes in
+/// their own character set, and some draw it with their own font: Lure of the Temptress's Restore
+/// list stopped the game at the first byte its font lacks (Surface::writeChar's error(); the
+/// UTF-8 of the quicksave's "·", a player's report in 1.6.9). The app knows a save by its name's
+/// start (SaveFiles.kind), never by what follows, so a dot becomes "-", any other space a space,
+/// and anything else beyond ASCII "?".
+std::string plainName(const std::string &name) {
+    std::string out;
+    for (size_t i = 0; i < name.size();) {
+        unsigned char c = (unsigned char)name[i];
+        size_t len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+        if (i + len > name.size()) len = name.size() - i;
+        uint32_t cp = c;
+        if (len > 1) {
+            cp = c & (0xFF >> (len + 1));
+            for (size_t k = 1; k < len; k++) cp = (cp << 6) | ((unsigned char)name[i + k] & 0x3F);
+        }
+        if (cp >= 0x20 && cp < 0x7F) out += (char)cp;
+        else if (cp == 0xB7 || cp == 0x2022 || cp == 0x2013 || cp == 0x2014) out += '-';   // · • – —
+        else if (cp == 0xA0 || cp == 0x202F || (cp >= 0x2000 && cp <= 0x200A)) out += ' ';  // no-break and narrow spaces (a time's "9:41 PM")
+        else if (cp >= 0x80) out += '?';
+        i += len;
+    }
+    return out;
 }
 
 bool requestSave(int slot, const std::string &desc, std::string &log) {
     std::string why;
     if (!saveAllowed(why)) { log = "PTScummVM: save to slot " + std::to_string(slot) + " refused: " + why; return false; }
-    Common::Error err = g_engine->saveGameState(slot, Common::String(desc.c_str()));
+    Common::Error err = g_engine->saveGameState(slot, Common::String(plainName(desc).c_str()));
     if (err.getCode() != Common::kNoError) {
         log = "PTScummVM: save to slot " + std::to_string(slot) + " failed: " + err.getDesc().c_str();
         return false;
@@ -861,6 +891,11 @@ bool requestSave(int slot, const std::string &desc, std::string &log) {
 }
 
 bool saveLoadPending() { return PTScummProbe::saveLoadPending() || pt_deferredSave() != 0; }
+
+void silence() {
+    Audio::Mixer *m = g_system ? g_system->getMixer() : nullptr;
+    if (m) m->pauseAll(true);
+}
 
 void setGameAskedHandler(void (*handler)(int save)) { pt_gameAskedHandler = handler; }
 

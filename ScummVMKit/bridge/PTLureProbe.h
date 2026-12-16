@@ -28,8 +28,20 @@ bool available();
 /// way, room change pending or death dialog).
 bool capture(PTScummProbe::State &out);
 
-/// The value table as `v0`-`v89` (Resources::fieldList, the scripts' fields)
-/// and the groats carried as `v90`, as walkthroughs/engine/lure.py numbers them.
+/// Why a save from outside the game (the app's autosave, quicksave or kept moment) must
+/// wait now, or null if it may be made. The engine itself allows one whenever no animation
+/// or fight runs (LureEngine::canSaveGameStateCurrently), which includes Diermot's death:
+/// the death and the Restart/Restore screen (Game::_state's GS_RESTART, GS_CAUGHT,
+/// GS_RESTORE; RestartRestoreDialog::show empties the active hotspot list), where a save
+/// would keep a world with no Diermot and no characters in it, loading into the same death
+/// or a game that can't go on (a player's report, 1.6.9). So: never while a death or
+/// restart is under way, and never without Diermot among the active hotspots.
+const char *saveRefused();
+
+/// The value table as `v0`-`v89` (Resources::fieldList, the scripts' fields),
+/// the groats carried as `v90`, and as `v91` the sequence of the walk-in exit
+/// Diermot stands in (0 if none: room 49's 0x01ad is the finale), as
+/// walkthroughs/engine/lure.py numbers them.
 bool rawVars(std::vector<int> &vars);
 
 /// A talk bubble the player may close now, as Room::checkInTalkDialog allows

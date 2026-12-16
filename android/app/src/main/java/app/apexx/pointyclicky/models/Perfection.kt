@@ -60,7 +60,7 @@ class Perfection(library: Library) {
     val earned: Boolean get() = judged > 0 && toDo.isEmpty() && !mt32Short
 
     /** The tab's word: "Perfection 7/9", or "Perfection" (with the star once earned). */
-    val tabLabel: String get() = if (judged == 0 || earned) "Perfection" else "Perfection ${best.size}/$judged"
+    val tabLabel: String get() = if (judged == 0 || earned) "Perfection" else Format.score("Perfection", best.size, judged)
 
     /** "7 of 9 games are set up to perfection." */
     val scoreLine: String get() = "${best.size} of $judged ${if (judged == 1) "game" else "games"} ${if (best.size == 1) "is" else "are"} set up to perfection."

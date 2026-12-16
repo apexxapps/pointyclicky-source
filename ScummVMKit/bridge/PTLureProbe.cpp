@@ -133,12 +133,35 @@ bool PTLureProbe::capture(PTScummProbe::State &out) {
 	return true;
 }
 
+const char *PTLureProbe::saveRefused() {
+	LureEngine *e = game();
+	if (!e) return nullptr;
+	if (Game::getReference()._state & (GS_RESTART | GS_CAUGHT | GS_RESTORE)) return "Diermot's death or a restart is under way";
+	if (!e->_resources->getActiveHotspot(PLAYER_ID)) return "Diermot isn't among the active hotspots";
+	return nullptr;
+}
+
 bool PTLureProbe::rawVars(std::vector<int> &vars) {
 	LureEngine *e = game();
 	if (!e) return false;
 	ValueTableData &fields = e->_resources->_fieldList;
 	vars.assign(fields._fieldList, fields._fieldList + kFields);     // v0-v89
 	vars.push_back(fields._numGroats);                              // v90
+	// v91: the sequence of the walk-in exit Diermot stands in, 0 if none. Such a sequence runs the
+	// moment he steps in (Support::checkRoomChange), so it is the one running. The drawbridge's
+	// west exit (room 49, s0x01ad) is endgameSequence: the finale plays inside that one call, in
+	// room 49, and then the game quits, so nothing else the game holds tells THE END apart
+	// (walkthroughs/games/lure, its `end`).
+	int seq = 0;
+	Hotspot *player = e->_resources->getActiveHotspot(PLAYER_ID);
+	RoomData *room = player ? e->_resources->getRoom(player->roomNumber()) : nullptr;
+	if (room) {
+		int16 x = player->x() + (player->widthCopy() >> 1);
+		int16 y = player->y() + player->heightCopy() - (player->yCorrection() >> 1);
+		RoomExitData *exit = room->exits.checkExits(x, y);
+		if (exit && exit->sequenceOffset != 0xffff) seq = exit->sequenceOffset;
+	}
+	vars.push_back(seq);                                            // v91
 	return true;
 }
 

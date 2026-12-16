@@ -100,6 +100,7 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.documentfile)
+    implementation(libs.androidx.browser)   // GOG's provider sign-in (Google) in a Custom Tab (GOGFlow.kt)
     // The engine (android/engine, API.md). PointyClicky+ on Play Billing, Play's review prompt and
     // Play Integrity live in :store, a process of their own reached only by IPC (Store.kt): never a
     // Google Play library here, so the app's code can't import one (DECISIONS.md, 30 Nov 2026).

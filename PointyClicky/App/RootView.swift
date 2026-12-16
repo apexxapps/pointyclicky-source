@@ -5,15 +5,18 @@ import SwiftUI
 /// moments as their own page (RewindPage).
 enum Route: Hashable { case setup, licences, mt32, rewind(String) }
 
-/// Pushes a page onto the shelf's stack, for a button that opens one (Rewind on a game's page).
-/// A struct, not a bare closure, so the environment doesn't treat every update as a change.
+/// Pushes a page onto the shelf's stack, for a button that opens one (Rewind on a game's page), or
+/// a game's own page (a frame's record in THE END's cabinet). A struct, not a bare closure, so the
+/// environment doesn't treat every update as a change.
 struct PushRoute {
     let push: (Route) -> Void
+    let page: (Game) -> Void
     func callAsFunction(_ route: Route) { push(route) }
+    func callAsFunction(_ game: Game) { page(game) }
 }
 
 extension EnvironmentValues {
-    @Entry var pushRoute = PushRoute { _ in }
+    @Entry var pushRoute = PushRoute(push: { _ in }, page: { _ in })
 }
 
 extension View {
@@ -129,17 +132,19 @@ struct RootView: View {
                     }
             }
 
-            .environment(\.pushRoute, PushRoute { push($0) })
+            .environment(\.pushRoute, PushRoute(push: { push($0) }, page: { path.append($0) }))
             .tint(theme.amber)
             .background(theme.ink)
         }
-        // THE END: a finish just made, celebrated once over the shelf as the play screen goes;
-        // on to the game's page (TheEndCard).
+        // THE END: a finish just made, revealed once over the shelf as the play screen goes
+        // (TheEndCard), with Share and the way to the collection.
         .overlay {
             if let finish = library.celebration, !playing, let game = Catalog.game(finish.gameID) {
+                // Its way on: Library › THE END, where the finish's frame settles into its place.
                 TheEndCard(game: game, mode: .finished(finish)) {
-                    library.celebrated()
-                    path.append(game)
+                    library.showInCollection()
+                    path = NavigationPath()
+                    tab = .library
                 }
                 .transition(.opacity)
             }
@@ -170,6 +175,7 @@ struct RootView: View {
         .background(theme.ink.ignoresSafeArea())
         // The screen's corner, from UIKit's public concentric corners (the tab bar's glass curve).
         .background(ScreenCornerProbe().ignoresSafeArea().allowsHitTesting(false))
+        .background(WindowWatcher())     // the Duo's fold and the window's size, watched from the window (Fold, Orientation)
         .preferredColorScheme(.dark)
         .modifier(SquatStatusBar(squat: squat))
         .persistentSystemOverlays(playing ? .hidden : .automatic)
@@ -283,7 +289,7 @@ struct RootView: View {
     /// return. Everything that happens on both goes here, once.
     private func cameToFront() {
         // The app's settings allow landscape (play needs it), so a phone held
-        // sideways can open the shelf sideways: the shelf is portrait.
+        // sideways can open the shelf sideways: on a phone the shelf is portrait.
         if !playing { Orientation.lock(Orientation.menus) }
         ReviewAsk.shared.noteSession()
         Usage.opened()                           // counted once a day per install (the server keeps one row)

@@ -197,6 +197,12 @@ object Palette {
     val redMutedLight = hex(0x5A2632)
     val white = hex(0xFFFFFF)
     val black = hex(0x000000)
+    /** THE END's film (TrophyCabinet, Simon 15 Dec 2026): the slide's almost-black mount and its
+     *  light edge, the film's base, and its sprocket holes, kept dark so the ending leads. */
+    val filmMount = hex(0x100E14)
+    val filmEdge = hex(0x2E2A3A)
+    val filmBase = hex(0x050407)
+    val filmHole = hex(0x2A2638)
 }
 
 fun hex(rgb: Int, alpha: Float = 1f): Color =

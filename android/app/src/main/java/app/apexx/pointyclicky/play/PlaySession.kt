@@ -155,7 +155,9 @@ class PlaySession(
         val slot = (if (kind == SaveFiles.Kind.Kept) library.makeKeptRoom(game) else library.nextSlot(kind, game))
             ?: return if (kind == SaveFiles.Kind.Kept) SaveResult.NoRoom else SaveResult.Failed
         val named = name ?: when (kind) {
-            SaveFiles.Kind.Quick -> "${SaveFiles.QUICK_NAME} · $DEVICE · ${LocalTime.now().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))}"
+            // Plain ASCII, as the bridge keeps every name (pt_host's plainName): "Quicksave - Phone - 9:41 pm".
+            SaveFiles.Kind.Quick -> "${SaveFiles.QUICK_NAME} - $DEVICE - ${LocalTime.now().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+                .replace('\u202F', ' ').replace('\u00A0', ' ')}"
             SaveFiles.Kind.Kept -> SaveFiles.KEPT_NAME
             SaveFiles.Kind.Auto -> SaveFiles.AUTO_NAME
         }

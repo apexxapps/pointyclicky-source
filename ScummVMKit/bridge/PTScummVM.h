@@ -101,6 +101,11 @@ static const int PTScummVMNoGame = -3;
 /// YES between startGame: and the engine thread returning.
 @property (readonly, nonatomic) BOOL isRunning;
 
+/// YES once a game stopped with a fatal error (ScummVM's error(); the session ends with -2): its thread is
+/// parked for good, holding the one engine this process has, so no game starts again until the
+/// app itself is opened afresh (every startGame: is refused with -1). Its sound is stopped.
+@property (readonly, nonatomic, getter=isBroken) BOOL broken;
+
 /// Boots straight into `gameId` (a ScummVM game id such as "sky" or "monkey2";
 /// "scumm:monkey2" also works) using the data in `dataPath` and saves in
 /// `savePath` (both absolute paths inside filesRoot). `completion` is called on

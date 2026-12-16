@@ -735,8 +735,13 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 }) { PixelText(text, face = PixelFace.Small, color = theme.muted) }
             }
             stoppedEarly?.let { early ->
-                endDialog(if (early) "This game won't start" else "The game stopped",
-                    if (noGame) "PointyClicky couldn't find this game's files. Add the game again. If it came on more than one disc, pick the files from every disc in one go. Your saves are kept."
+                // A game that hit a fatal error keeps ScummVM's one engine for as long as the app runs
+                // (PTScummVM.isBroken): no game starts again until the app is opened afresh, so that is
+                // what it says, then and on every later start, never "files missing" (a player's report, 1.6.9).
+                val broken = PTScummVM.isBroken
+                endDialog(if (early && !broken) "This game won't start" else "The game stopped",
+                    if (broken) "It hit a problem it couldn't get past. Close PointyClicky completely, then open it again to play. Your saves are kept."
+                    else if (noGame) "PointyClicky couldn't find this game's files. Add the game again. If it came on more than one disc, pick the files from every disc in one go. Your saves are kept."
                     else if (early) "Some of its files are missing or damaged. Add it again from your download. Your saves are kept."
                     else "It hit a problem it couldn't get past. Your saves are kept; Continue picks up from the last one.")
             }

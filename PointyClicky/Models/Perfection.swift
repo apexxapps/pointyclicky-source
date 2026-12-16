@@ -58,7 +58,7 @@ extension Library {
 /// Perfection, the collection's star (13 Nov 2026): every installed
 /// game we can judge earns its own star (every line of its checklist), and when any installed game plays
 /// MT-32, Setup's pair is the gold standard. A helper, never a nag: it lives
-/// on Library's second tab and nowhere else.
+/// on Library's PERFECTION tab and nowhere else.
 @MainActor
 struct Perfection {
     /// Games we can judge with their star, in the shelf's order.
@@ -97,7 +97,7 @@ struct Perfection {
 
     /// The tab's word: "Perfection 7/9", "Perfection" and the small gold star
     /// once earned (the tab draws it), plain "Perfection" with nothing to judge.
-    var tabLabel: String { judged == 0 || earned ? "Perfection" : "Perfection \(best.count)/\(judged)" }
+    var tabLabel: String { judged == 0 || earned ? "Perfection" : Format.score("Perfection", best.count, of: judged) }
 
     /// The scoreboard's line, until it's earned: "7 of 9 games are set up to perfection."
     var scoreLine: String {

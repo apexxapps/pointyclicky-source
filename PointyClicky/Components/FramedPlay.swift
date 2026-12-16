@@ -74,7 +74,6 @@ struct PlayStageReader<Content: View>: View {
         GeometryReader { geo in
             let stage = stage(in: geo.size)
             content(stage)
-                .background(HingeWatcher())     // the Duo's fold, for the deck's band (Fold)
                 .onChange(of: stage.bigScreen, initial: true) { _, now in bigScreen(now) }
         }
     }

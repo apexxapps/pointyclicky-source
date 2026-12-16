@@ -1,0 +1,20 @@
+{
+  "game": "toon",
+  "mood": "Toonstruck: the box's cartoon-meadow green, its title's yellow, Flux Wildly's red and the Malevolands' purple.",
+  "background": "#0A140B",
+  "panel": "#16301A",
+  "raised": "#224626",
+  "edgeLight": "#4E8C42",
+  "edgeDark": "#030804",
+  "text": "#F6F2DE",
+  "textOnAccent": "#262000",
+  "muted": "#BCD6A6",
+  "dim": "#6E9060",
+  "accent": "#F2D53C",
+  "accentDark": "#A68A10",
+  "info": "#B89CEC",
+  "infoDark": "#5C3E8C",
+  "good": "#8EE070",
+  "bad": "#FF5C5C",
+  "extra": "#FF8AA6"
+}

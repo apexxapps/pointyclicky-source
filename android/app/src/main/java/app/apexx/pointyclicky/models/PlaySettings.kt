@@ -97,9 +97,6 @@ object BackdropSetting {
         get() = seen.let { Prefs.int(KEY) ?: STEPS }
         set(v) { Prefs.set(KEY, v); seen++ }
     private var seen by mutableIntStateOf(0)
-
-    /** The player's Black: plain black, no glow at all. */
-    fun isBlack(level: Int) = level <= 0
 }
 
 /** Scanlines (the in-game Settings and Setup; 14 Dec 2026, after a player asked to turn them

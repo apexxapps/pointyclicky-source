@@ -229,13 +229,20 @@ namespace engine {
 bool inPlay();
 /// The one answer to "can the game save right now?"; false says why.
 bool saveAllowed(std::string &why);
-/// Requests the save; true if the engine accepted it.
+/// A save's name as an engine keeps it: printable ASCII only (pt_host.cpp says why).
+std::string plainName(const std::string &name);
+/// Requests the save (its name made plainName); true if the engine accepted it.
 bool requestSave(int slot, const std::string &desc, std::string &log);
 /// A save or load the engine has accepted is still to be performed: SCUMM does
 /// both on its next frame, and an engine may write a save at its next safe
 /// moment (engine_host_signals.patch; the Coktel games, between two frames of a
 /// screen's own loop). The shells wait for it (runOnEngineWhenSettled).
 bool saveLoadPending();
+/// After a fatal error (error() parks the engine thread for good, its game half-run): every sound
+/// channel paused, so the game's music and effects stop with it rather than play on under the
+/// app's menus. The mixer's own thread keeps calling; it mixes nothing. Takes the mixer's lock:
+/// never call it on the main thread (the thread that stopped may hold it).
+void silence();
 /// The save of `slot` is on disk (the engine's name, or its MetaEngine's), and
 /// the engine didn't give up a save it had put off.
 bool saveWritten(int slot, std::string &name);

@@ -193,6 +193,21 @@ enum DiscImageTest {
         check("an installer is one by its bytes; a game's own program, an empty .exe aren't; one that can't be read isn't ruled out",
               !InnoSetup.ruledOut(put("setup_game.exe", setup)) && InnoSetup.ruledOut(put("SIERRA.EXE", Data("MZ".utf8) + bytes(4000, 94)))
               && InnoSetup.ruledOut(put("empty.exe", Data())) && !InnoSetup.ruledOut(base.appendingPathComponent("nowhere.exe")))
+        // The installer's language rule (InnoSetup.language), the cases a real GOG installer brings.
+        if let en = GameLanguage.of("en"), let es = GameLanguage.of("es"), let de = GameLanguage.of("de"),
+           let fr = GameLanguage.of("fr"), let it = GameLanguage.of("it") {
+            let five: Set = [en, es, de, fr, it]
+            check("a one-language GOG installer (shared files marked with all five) gives its own language, whatever was asked",
+                  InnoSetup.language(asked: es, marks: [five, five, [es], [es]]).taken == es
+                  && InnoSetup.language(asked: en, marks: [five, [es]]).taken == es)
+            check("a five-language installer gives the one asked for, else English",
+                  InnoSetup.language(asked: de, marks: [five, [en], [es], [de], [fr], [it]]).taken == de
+                  && InnoSetup.language(asked: GameLanguage.of("pl") ?? en, marks: [five, [en], [es], [de], [fr], [it]]).taken == en)
+            check("files with no language marks take every file", InnoSetup.language(asked: es, marks: [[], []]).taken == nil
+                  && InnoSetup.language(asked: es, marks: [five, five]).taken == es)
+        } else {
+            check("the languages table has English, Spanish, German, French and Italian", false)
+        }
         check("CHD and ECM are known by their first bytes and not read", DiscImage.sniff(put("game.chd", Data("MComprHD".utf8) + bytes(500, 91))) == .unread
               && open(put("game.bin.ecm", Data([0x45, 0x43, 0x4D, 0]) + bytes(500, 92))).error == .unread && open(put("x.nrg", bytes(70_000, 93))).error == .unread)
         check("raw sectors with no ISO 9660 in them (a Mac or console disc) are known and not read", open(put("mac.bin", Disc.raw(Data(count: 2048 * 20), mode: 1))).error == .unread)

@@ -47,6 +47,9 @@ class Library {
     /** A finish waiting for its celebration (TheEndCard, over the shelf once the play screen has
      *  gone); null once it has been seen. */
     var celebration by mutableStateOf<Completion.Finish?>(null); private set
+    /** The game whose frame was just added from THE END's reveal: Library opens THE END and the
+     *  frame settles into its place (TrophyCabinet), then this clears. */
+    var cabinetArrival by mutableStateOf<String?>(null)
     /** The playthrough that last reached a game's ending, and when (playthroughFinished). */
     var finished by mutableStateOf<Map<String, Instant>>(emptyMap()); private set
 
@@ -275,6 +278,10 @@ class Library {
     /** When the game was first completed (Completion); null if it never has been here. */
     fun completedOn(game: Game): Instant? = completions[game.id]?.first
     fun isCompleted(game: Game): Boolean = completions[game.id] != null
+    /** Library › THE END's cabinet (TrophyCabinet): every game the player has finished, the newest
+     *  first completion first. A game no longer on the device keeps its place (the record is the player's). */
+    val finishedGames: List<Game>
+        get() = completions.entries.sortedByDescending { it.value.first }.mapNotNull { Catalog.game(it.key) }
 
     /** The current playthrough has reached the ending: 100% and a full bar, and the page's way on
      *  is to play again. It stops being so once the player starts again, rewinds or plays on from a
@@ -340,6 +347,14 @@ class Library {
         }
     }
 
+    /** THE END's reveal, See your collection: the celebration seen, the frame on its way to the collection.
+     *  (The finish itself was recorded the moment the game ended, pressed or not: Completion.) */
+    fun showInCollection() {
+        val id = celebration?.gameID
+        celebrated()
+        cabinetArrival = id
+    }
+
     /** The celebration has been seen: the play time it showed is kept with the first finish. */
     fun celebrated() {
         val c = celebration ?: return
@@ -353,6 +368,9 @@ class Library {
 
     /** The finishes so far (the first and every one), for the card the stamp opens. */
     fun completion(game: Game): Completion.Record? = completions[game.id]
+    /** A finish's play time, as the stamp's card and a frame's record show it: the time kept with
+     *  the first finish, else the game's play time now. */
+    fun playedToFinish(game: Game): Double = completions[game.id]?.played ?: playTime(game)
 
     /** Debug only (`-completed`/`-uncompleted`, read only by DevLaunch, whose DevArgs are empty in a release): the stamp set or taken away, for screenshots. */
     fun setCompleted(game: Game, on: Boolean, celebrate: Boolean = true) {

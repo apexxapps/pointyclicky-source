@@ -190,6 +190,29 @@ enum SaveSyncTest {
               && after[5] == "" && after[11] == "Quicksave" && after[12] == "Old seam"
               && after.enumerated().allSatisfy { [0, 10, 11, 12].contains($0.offset) || $0.element.isEmpty })
 
+        // 14. THE END's record and its iCloud copy (Completion.Store.mergeWithCloud): merged, never
+        //     overwritten; a copy that can't be read is left alone; what comes back is merged into the
+        //     records as they are by then, so a finish recorded meanwhile stays.
+        let day = { (n: Double) in Date(timeIntervalSince1970: 1_800_000_000 + n * 86_400) }
+        let rec = { (first: Double, all: [Double], played: TimeInterval?) in Completion.Record(first: day(first), finishes: all.map(day), played: played) }
+        let both = Completion.merge(["monkey2": rec(5, [5, 9], nil), "sky": rec(3, [3], 600)],
+                                    ["monkey2": rec(2, [2, 9], 1200), "loom": rec(1, [1], nil)])
+        check("a merge keeps every game, the earlier first, every finish once, a known time",
+              both.count == 3 && both["monkey2"] == rec(2, [2, 5, 9], 1200) && both["sky"] == rec(3, [3], 600) && both["loom"] == rec(1, [1], nil))
+        let ends = base.appendingPathComponent("ends"), copy = ends.appendingPathComponent("completions.json")
+        let mine = ["monkey2": rec(5, [5], nil)]
+        check("no copy in iCloud: this device's is written there", Completion.Store.mergeWithCloud(mine, at: copy, coordinated: false) == nil
+              && (try? JSONDecoder().decode([String: Completion.Record].self, from: Data(contentsOf: copy))) == mine)
+        write(ends, "completions.json", "{\"loom\": {\"first\"", age: 0)   // half-arrived
+        check("a copy that can't be read is left as it is, and nothing adopted", Completion.Store.mergeWithCloud(mine, at: copy, coordinated: false) == nil
+              && read(ends, "completions.json") == "{\"loom\": {\"first\"")
+        if let data = try? JSONEncoder().encode(["loom": rec(1, [1], nil)]) { try? data.write(to: copy) }
+        let back = Completion.Store.mergeWithCloud(mine, at: copy, coordinated: false)
+        check("another device's finish comes in, and this one's goes out", back?.keys.sorted() == ["loom", "monkey2"]
+              && (try? JSONDecoder().decode([String: Completion.Record].self, from: Data(contentsOf: copy)))?.keys.sorted() == ["loom", "monkey2"])
+        let meanwhile = ["monkey2": rec(5, [5], nil), "sky": rec(7, [7], 300)]
+        check("adopting what came back keeps a finish recorded meanwhile", back.map { Completion.merge(meanwhile, $0).keys.sorted() } == ["loom", "monkey2", "sky"])
+
         log.append(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         try? log.joined(separator: "\n").write(to: Paths.documents.appendingPathComponent("sync-test.txt"), atomically: true, encoding: .utf8)
         try? fm.removeItem(at: base)

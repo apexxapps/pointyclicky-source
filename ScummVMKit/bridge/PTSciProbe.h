@@ -35,16 +35,26 @@ bool available();
 ///                   Gabriel Knight's flag 116 is "g134&2048")
 ///   l<k>.<n>        script k's local n, likewise (and l<k>.<n>&<mask>); not
 ///                   given while the script isn't loaded
-/// Three keys say where the game keeps what every Sierra system script keeps in
+///   g<n>@<i>&<mask> (from 1.6.10) a flag of a Flags object in global n: 1 while
+///                   any of the mask's bits of element i of its `array`'s `data`
+///                   (a kernel array) is set (Leisure Suit Larry 6's gameFlags,
+///                   global 137: "g137@30&32768")
+/// Four keys say where the game keeps what every Sierra system script keeps in
 /// the same place, for a game that doesn't: "inventory" (default "g9", the
-/// inventory's list), "ego" (default "g0", the hero) and "owner" (a global whose
+/// inventory's list), "ego" (default "g0", the hero), "owner" (a global whose
 /// value owns the hero's items, where the owner is a number and not the hero's
-/// object: King's Quest VII's "g104").
+/// object: King's Quest VII's "g104"; or, from 1.6.10, the numbers themselves:
+/// Leisure Suit Larry 6's "#-2", Leisure Suit Larry 5's "#23,#24", one per hero)
+/// and "sets" (from 1.6.10, with two owner numbers: each hero has a list of
+/// their own that the game numbers from 0, and the second's items are the
+/// book's from this number: Leisure Suit Larry 5's "100", Patti's). An app
+/// before 1.6.10 reads neither form: no item and no such flag, never a wrong one.
 typedef PTStarkProbe::Wanted Wanted;
 
 /// The state, in PTScummProbe's shape: the room (global 13, the room adapter's
 /// number), what the hero carries (the inventory list's items whose `owner` is
-/// the hero, numbered by their place in the list as the book's `holds`, named
+/// the hero, numbered by their place in the list as the book's `holds` (with
+/// "sets": both heroes' items, each numbered in its own hero's list), named
 /// as the game's code names them), whether the player has control (User's
 /// `controls` and `input`), and every `wanted` value that could be read, as a
 /// named var under its own key ("b116").

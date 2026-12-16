@@ -80,6 +80,7 @@ PATCHES=(
   log_ceiling.patch
   ios7_audio_route.patch
   lure_adlib_volume.patch
+  lure_font_unknown_char.patch
   lure_npc_blocked_exit.patch
   module.mk.patch
   mt32_lcd_off.patch

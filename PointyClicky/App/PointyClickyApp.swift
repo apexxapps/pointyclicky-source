@@ -1,13 +1,14 @@
 // Android: app/PointyClickyApp.kt, app/MainActivity.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
-/// The interface is portrait, the games are landscape. That's it.
+/// On a phone the interface is portrait, the games are landscape; a big screen turns any way (Orientation).
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    nonisolated(unsafe) static var orientationLock: UIInterfaceOrientationMask = Orientation.menus
+    /// What Orientation last allowed; until its first word, the shelves' (`Orientation.menus`).
+    nonisolated(unsafe) static var orientationLock: UIInterfaceOrientationMask?
 
     func application(_ application: UIApplication,
                      supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        Self.orientationLock
+        Self.orientationLock ?? MainActor.assumeIsolated { Orientation.menus }
     }
 
     /// A game download finished while the app was away (iOS may have relaunched
@@ -18,14 +19,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// The play screen lives in its own view controller that only allows landscape.
+/// The play screen lives in its own view controller that only allows landscape on a phone.
 /// Presenting it is what makes iOS rotate; no requests after the fact.
 final class PlayHostController<Content: View>: UIHostingController<Content> {
     var onDismiss: () -> Void = {}
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { Orientation.play }
     /// Island on the left when the screen first turns: a phone held portrait
     /// then sees the boot logo upright, and a clockwise turn lands it in play.
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+    /// A big screen stays the way it is held (upright, the Adventure Deck).
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
+        Orientation.big ? (view.window?.windowScene ?? UIApplication.shared.connectedScenes.first as? UIWindowScene)?
+            .effectiveGeometry.interfaceOrientation ?? .landscapeRight : .landscapeRight
+    }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed || presentingViewController == nil { onDismiss() }
@@ -34,18 +39,41 @@ final class PlayHostController<Content: View>: UIHostingController<Content> {
     override var prefersHomeIndicatorAutoHidden: Bool { true }
 }
 
+@MainActor
 enum Orientation {
-    /// Play is one way round only: Dynamic Island on the left, so it never
+    /// A big screen (`PixelScale.isBig`, the screen's short side over the biggest phone's: an
+    /// iPad, an opened iPhone Duo's inner screen) turns any way, in play and on the shelves: there
+    /// the window's width, not the way up, picks the iPhone layout or the wide one, and play is the
+    /// Adventure Deck upright, framed on its side (docs/ipad/PLAN.md). A phone (every iPhone, the
+    /// closed Duo's cover) doesn't. The screen, not the device: a Duo is both, and changes with
+    /// its fold (WindowWatch asks again, `refresh`).
+    /// The open hinge counts on its own: as the hinge reports, the screen can still say the cover's
+    /// size (the studio's test, 16 Dec 2026: play stayed the phone's landscape-right on the open Duo).
+    static var big: Bool {
+        if Fold.shared.open { return true }
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return false }
+        return PixelScale.isBig(scene.screen.bounds.size) || PixelScale.isBig(scene.keyWindow?.bounds.size ?? .zero)
+    }
+
+    /// Play on a phone is one way round only: Dynamic Island on the left, so it never
     /// sits over the menu, which folds down from the top right.
-    static let play: UIInterfaceOrientationMask = .landscapeRight
+    static var play: UIInterfaceOrientationMask { big ? .all : .landscapeRight }
 
-    /// The shelf is portrait on an iPhone. On an iPad it turns any way: there the
-    /// window's width, not the way up, picks the iPhone layout or the wide one
-    /// (docs/ipad/PLAN.md); how the device turns is the one thing that asks which it is.
-    static let menus: UIInterfaceOrientationMask = UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
+    /// The shelf is portrait on a phone.
+    static var menus: UIInterfaceOrientationMask { big ? .all : .portrait }
 
-    /// Presents `content` full screen in landscape, from whatever is on top.
-    @MainActor
+    /// The play screen is up (from `present` until `dismissPlay`).
+    private static var playing = false
+
+    /// The screen may have changed under the app (a Duo folded or unfolded, WindowWatch): if what
+    /// it allows now differs, the controllers are told and the turn asked for, at once, in play
+    /// or on the shelves. iOS asks again by itself only when the app comes back to the front.
+    static func refresh() {
+        let mask = playing ? play : menus
+        if mask != AppDelegate.orientationLock { lock(mask) }
+    }
+
+    /// Presents `content` full screen in landscape (a big screen: any way), from whatever is on top.
     static func present<V: View>(_ content: V, onDismissed: @escaping () -> Void = {}) {
         guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
               var top = scene.keyWindow?.rootViewController else { return }
@@ -53,6 +81,7 @@ enum Orientation {
         let host = PlayHostController(rootView: content)
         host.modalPresentationStyle = .fullScreen
         host.view.backgroundColor = UIColor(Theme.app.ink)
+        playing = true
         AppDelegate.orientationLock = play                // the delegate's mask must include the controller's
         // No animation in or out (15 Nov 2026: "that would never have happened in the 90s"):
         // the game is there, and when you leave it, it's gone.
@@ -60,12 +89,12 @@ enum Orientation {
         host.onDismiss = onDismissed
     }
 
-    /// Dismisses the play screen and lets the shelf go back to portrait.
-    @MainActor
+    /// Dismisses the play screen and lets the shelf go back to portrait (a phone).
     static func dismissPlay() {
         guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
               var top = scene.keyWindow?.rootViewController else { return }
         while let next = top.presentedViewController { top = next }
+        playing = false
         AppDelegate.orientationLock = menus
         top.dismiss(animated: false) { lock(menus) }
     }
@@ -75,7 +104,6 @@ enum Orientation {
     /// The other way round, iOS checks the request against the old answer
     /// (landscape only, straight after play) and refuses it, which left the
     /// shelf sideways after quitting a game.
-    @MainActor
     static func lock(_ mask: UIInterfaceOrientationMask) {
         AppDelegate.orientationLock = mask
         guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }

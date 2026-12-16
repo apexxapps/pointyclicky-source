@@ -2,6 +2,7 @@
 // through PCDecode (cpp/pc_decode_jni.c): shared, not ported.
 package app.apexx.pointyclicky.services
 
+import android.util.Log
 import app.apexx.pointyclicky.models.GameLanguage
 import java.io.File
 import java.io.RandomAccessFile
@@ -161,7 +162,7 @@ class InnoSetup(val file: File) {
 
     /** The files of the game itself: everything installed under the game's own folder
      *  ({app}); where the installer holds several languages, `language`'s files (English's when
-     *  it has none for that one). */
+     *  it has none for that one, else the one it has). */
     fun plan(): List<Planned> {
         val out = ArrayList<Planned>()
         var i = 0
@@ -188,13 +189,16 @@ class InnoSetup(val file: File) {
                 i++
             }
         }
-        // The language whose files are taken: the one asked for if any file is marked for it, else
-        // English if any is marked for that; null when no file names either (every file is taken).
-        val taken = listOf(language, GameLanguage.english).firstOrNull { l -> kept.any { mentions(it.first, l) } }
-        for ((f, parts) in kept) {
+        // The game's own files ({app}); the installer's temporary ones are never the game's.
+        val own = kept.mapNotNull { (f, parts) ->
             // A GOG part's real name may come without the {app} prefix: it's still the game's.
             val named = if (f.destination.startsWith("{")) f.destination else "{app}\\" + f.destination
-            val rel = appPath(named) ?: continue
+            appPath(named)?.let { Triple(it, f, parts) }
+        }
+        val marks = own.map { (_, f, _) -> GameLanguage.all.filter { mentions(f, it) }.toSet() }
+        val (named, counting, taken) = InnoSetup.language(language, marks)
+        if (named.isNotEmpty()) Log.i("InnoSetup", "the game's files name ${named.map { it.code }}, their own ${counting.map { it.code }}; ${language.code} asked, ${taken?.code ?: "all"} taken")
+        for ((rel, f, parts) in own) {
             if (taken != null && !wanted(f, taken)) continue
             if (!parts.all { it.first < data.size }) continue
             out += Planned(rel, parts)
@@ -964,6 +968,23 @@ class InnoSetup(val file: File) {
                 }
             }
             return out
+        }
+        /** The language whose files are taken, from the languages each of the game's files names
+         *  (`marks`, one set a file). A language counts where a file is its own: marked for it and not
+         *  for every language the files name. GOG's one-language installers mark the files every
+         *  language shares with all five ('de-DE#it-IT#es-ES#fr-FR#en-US#'), so English is named in the
+         *  Spanish one too; taking it dropped every Spanish file, voices and all (The Curse of Monkey
+         *  Island, picked from Files, a player's report in 1.6.9). The one asked for if it counts, else
+         *  English, else the first that does; when none does, the one asked for or English if any file
+         *  names it; null when no file names either (every file is taken). DiscImageTest holds the cases,
+         *  as iOS's disc-test does. */
+        data class Language(val named: List<GameLanguage>, val counting: List<GameLanguage>, val taken: GameLanguage?)
+        fun language(asked: GameLanguage, marks: List<Set<GameLanguage>>): Language {
+            val named = GameLanguage.all.filter { l -> marks.any { l in it } }
+            val counting = named.filter { l -> marks.any { l in it && !it.containsAll(named) } }
+            val taken = listOf(asked, GameLanguage.english).firstOrNull { it in counting } ?: counting.firstOrNull()
+                ?: listOf(asked, GameLanguage.english).firstOrNull { it in named }
+            return Language(named, counting, taken)
         }
         /** The file names this language (GameLanguage.says: the table decides which word is which). */
         private fun mentions(f: FileEntry, l: GameLanguage) = languages(f).any { l.says(it.first) }

@@ -68,7 +68,7 @@ struct GOGProduct: Codable, Hashable {
 
 struct Game: Identifiable, Codable, Hashable {
     /// catalog.json: keys with sensible defaults (cover = "cover-<id>", engine, nativeSize as [w, h]).
-    private enum Keys: String, CodingKey { case id, title, year, developer, synopsis, hook, cover, source, signatureFiles, engine, hasVoice, hours, buyNote, savesNote, storeHow = "store_how", layout, nativeSize, saves, ownMenuUntilEngineSaves, continueMode = "continue", skip, awardString, gogFiles = "gog_files", gogAlso = "gog_also", experimental, gog, youGet = "you_get", versions, adds, addsOnly = "adds_only", renderer, keep, addons, mt32, critic, room }
+    private enum Keys: String, CodingKey { case id, title, year, developer, synopsis, hook, cover, source, signatureFiles, engine, hasVoice, hours, buyNote, savesNote, storeHow = "store_how", layout, nativeSize, saves, ownMenuUntilEngineSaves, continueMode = "continue", skip, awardString, gogFiles = "gog_files", gogAlso = "gog_also", experimental, gog, youGet = "you_get", versions, adds, addsOnly = "adds_only", renderer, keep, addons, mt32, critic, room, endFrame }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: Keys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -112,6 +112,7 @@ struct Game: Identifiable, Codable, Hashable {
         keep = try c.decodeIfPresent([String].self, forKey: .keep) ?? []
         addons = try c.decodeIfPresent([Addons.Addon].self, forKey: .addons) ?? []
         critic = try? c.decodeIfPresent(Int.self, forKey: .critic)
+        endFrame = try? c.decodeIfPresent(String.self, forKey: .endFrame)
     }
     func encode(to e: Encoder) throws {
         var c = e.container(keyedBy: Keys.self)
@@ -137,6 +138,7 @@ struct Game: Identifiable, Codable, Hashable {
         if !keep.isEmpty { try c.encode(keep, forKey: .keep) }
         if !addons.isEmpty { try c.encode(addons, forKey: .addons) }
         try c.encodeIfPresent(critic, forKey: .critic)
+        try c.encodeIfPresent(endFrame, forKey: .endFrame)
     }
     init(id: String, title: String, year: Int, developer: String, synopsis: String, cover: String, source: GameSource,
          signatureFiles: [String], engineID: String = "", hasVoice: Bool = false, hours: String = "",
@@ -154,6 +156,10 @@ struct Game: Identifiable, Codable, Hashable {
     /// free games; the game list's `hook`, through the copy editor). nil where none is written.
     var hook: String? = nil
     let cover: String         // image asset name
+    /// A still from the game's ending (15 Dec 2026: "an iconic frame from the end scene of
+    /// each game", curated by us and served like a cover: content/endframes, tools/feed/build.py),
+    /// shown only in THE END's cabinet, to a player who has finished the game. nil until chosen.
+    var endFrame: String? = nil
     /// The 28×39 cover for rows: pixelated from the raw art at that size, so
     /// it is real pixels rather than the big one shrunk.
     var smallCover: String { Feed.image(named: cover + "-half") != nil ? cover + "-half" : "cover-generic-half" }

@@ -280,16 +280,20 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                         }
                         // The shelf's own (iOS: a safe-area inset on the root): a page pushed over it
                         // covers the whole screen, as iOS's stack does.
-                        if (path.isEmpty() && !typing) PixelTabBar(AppTab.of(tab) ?: AppTab.Home, { tab = it.raw; clearPath() }, bottomInset = bottom)
+                        if (path.isEmpty() && !typing) Box(if (app.apexx.pointyclicky.components.OverShelf.count > 0) Modifier.clearAndSetSemantics {} else Modifier) {
+                            PixelTabBar(AppTab.of(tab) ?: AppTab.Home, { tab = it.raw; clearPath() }, bottomInset = bottom)
+                        }
                     }
-                    // THE END: a finish just made, celebrated once over the shelf as the play screen goes;
-                    // on to the game's page (TheEndCard).
+                    // THE END: a finish just made, revealed once over the shelf as the play screen goes
+                    // (TheEndCard), with Share and the way to the collection.
                     val finish = library.celebration
                     val finished = finish?.let { Catalog.game(it.gameID) }
                     if (finish != null && finished != null && !playing) {
+                        // Its way on: Library › THE END, where the finish's frame settles into its place.
                         TheEndCard(finished, TheEndMode.Finished(finish)) {
-                            library.celebrated()
-                            open(finished)
+                            library.showInCollection()
+                            clearPath()
+                            tab = AppTab.Library.raw
                         }
                     }
                     // The review sheet: the automatic ask, or Setup's Rate and "Something wrong?" rows.

@@ -1,6 +1,7 @@
 // Android: screens/GOGFlow.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 import WebKit
+import AuthenticationServices
 
 /// The GOG account, everywhere it appears (5 Dec 2026: "All Games is game-led, Got the
 /// files? is file-led"): Setup's panel (who is signed in, connect, disconnect) and GOG's own
@@ -110,6 +111,16 @@ struct GOGFlow: View {
 /// embed.gog.com/on_login_success, the code is taken and the screen goes.
 /// Nothing is kept: a private web session, gone when the screen closes.
 ///
+/// Signing in with Google (or Steam, Discord, Xbox) is the one step that leaves the web view:
+/// Google refuses sign-in inside an app's web view, and GOG's page opens it as a popup window,
+/// which a web view without a window to give does nothing with (a player's report in 1.6.9:
+/// "sign in with Google does nothing"). So that step runs as GOG's own launcher runs it in a
+/// browser (GOG's "login process", `ExternalSignIn`): the page asks GOG for a process, the
+/// provider's page opens in the system's sign-in sheet (ASWebAuthenticationSession, Safari's
+/// engine), and the page asks GOG how the process is going until it is finished; GOG's
+/// answer carries a login token the page then signs in with, and GOG's own redirect with
+/// the code follows, caught as above.
+///
 /// Presented the UIKit way from an invisible anchor in GOGFlow, once that is
 /// in the window (a SwiftUI fullScreenCover hides the status bar and carries
 /// the app's dark scheme in). Over full screen, not .fullScreen: the app stays
@@ -181,12 +192,14 @@ struct GOGSignInPage: UIViewControllerRepresentable {
     }
 }
 
-final class GOGSignInController: UIViewController, WKNavigationDelegate {
+final class GOGSignInController: UIViewController, WKNavigationDelegate, WKUIDelegate, ASWebAuthenticationPresentationContextProviding {
     private let done: @MainActor (GOGSignInPage.Outcome) -> Void
     private let web: WKWebView
     private let spinner = UIActivityIndicatorView(style: .medium)
     private var loading: NSKeyValueObservation?
     private var finished = false
+    /// Google's (or another provider's) step, while it is out in the sign-in sheet.
+    private var external: ExternalSignIn?
 
     /// GOG's fields only say autocomplete="on": name them, so AutoFill offers
     /// the saved GOG login, and a two-step code from Mail or Messages.
@@ -233,6 +246,7 @@ final class GOGSignInController: UIViewController, WKNavigationDelegate {
         })
         spinner.startAnimating()
         web.navigationDelegate = self
+        web.uiDelegate = self
         // A spinner on the right while a page loads, nothing there otherwise.
         loading = web.observe(\.isLoading, options: [.initial, .new]) { [weak self] web, _ in
             let on = web.isLoading
@@ -250,6 +264,8 @@ final class GOGSignInController: UIViewController, WKNavigationDelegate {
     private func finish(_ outcome: GOGSignInPage.Outcome) {
         guard !finished else { return }
         finished = true
+        external?.end()
+        external = nil
         web.stopLoading()
         navigationController?.dismiss(animated: true)
         done(outcome)
@@ -267,10 +283,32 @@ final class GOGSignInController: UIViewController, WKNavigationDelegate {
         decisionHandler(.allow)
     }
 
+    // GOG's page opens a provider's sign-in as a popup (window.open of
+    // external-accounts.gog.com/login/providers/<name>/init): it runs in the sign-in sheet
+    // instead (ExternalSignIn). Any other window the page asks for opens nowhere, as before.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard let url = action.request.url, let provider = ExternalSignIn.provider(from: url), external == nil else { return nil }
+        external = ExternalSignIn(provider: provider, page: web, anchor: self) { [weak self] token in
+            guard let self else { return }
+            self.external = nil
+            if let token { self.web.load(URLRequest(url: ExternalSignIn.signIn(with: token))) }
+        }
+        return nil
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        view.window ?? ASPresentationAnchor()
+    }
+
     #if DEBUG
-    /// Dev: `-gog-focus` puts the cursor in the email field, for the keyboard's screenshot.
+    /// Dev: `-gog-focus` puts the cursor in the email field, for the keyboard's screenshot;
+    /// `-gog-google` presses GOG's Google button, as a player would (its sheet opens).
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if DevArgs.has("-gog-focus") { webView.evaluateJavaScript("document.getElementById('login_username').focus()") }
+        if DevArgs.has("-gog-google"), webView.url?.host == "login.gog.com" {
+            webView.evaluateJavaScript("document.querySelector('.ext-acc-google-popup-login:not(.is-hidden)')?.click()")
+        }
     }
     #endif
 
@@ -288,5 +326,118 @@ final class GOGSignInController: UIViewController, WKNavigationDelegate {
         if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }   // a page replaced by the next
         if e.domain == WKError.errorDomain && e.code == 102 { return }               // the code's redirect, stopped above
         finish(.failed)
+    }
+}
+
+/// A provider's sign-in (Google, Steam, Discord, Xbox) for GOG, outside the web view: GOG's
+/// "login process", the route its own launcher takes with a browser (GOG's login page's
+/// handleRedirectLogin). POST login.gog.com/login_process/<provider> answers a process id and
+/// the provider's first page; that page runs in ASWebAuthenticationSession (ephemeral, so
+/// nothing is kept here either, and no system "wants to sign in" prompt); GET
+/// login.gog.com/login_process/<id> says "in_progress" until the provider hands back, then
+/// "finished" with a login token. The asking is done by GOG's page itself (its cookies, its
+/// origin), never by us. The sheet never calls back (GOG's last page is its own): the
+/// token is the sign that it's done, and the sheet is closed for the player.
+@MainActor
+final class ExternalSignIn {
+    private let page: WKWebView
+    private let done: @MainActor (String?) -> Void
+    private var session: ASWebAuthenticationSession?
+    private var polling: Task<Void, Never>?
+    private var over = false
+
+    /// The provider a popup is for: external-accounts.gog.com/login/providers/<name>/init.
+    static func provider(from url: URL) -> String? {
+        let parts = url.pathComponents
+        guard url.host == "external-accounts.gog.com", parts.count == 5, parts[1] == "login", parts[2] == "providers",
+              parts[4] == "init", parts[3].allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+        return parts[3]
+    }
+
+    /// Where the page signs in with the token (GOG's page's own next step).
+    static func signIn(with token: String) -> URL {
+        var c = URLComponents(string: "https://login.gog.com/on_login_success_external")!
+        c.queryItems = [URLQueryItem(name: "login_token", value: token)]
+        return c.url!
+    }
+
+    /// Asks GOG for the process and opens the provider; `done` hears the token, or nil
+    /// (the player closed the sheet, GOG said no): the page is still there to try again.
+    init(provider: String, page: WKWebView, anchor: ASWebAuthenticationPresentationContextProviding,
+         done: @escaping @MainActor (String?) -> Void) {
+        self.page = page
+        self.done = done
+        Task { await begin(provider, anchor: anchor) }
+    }
+
+    /// GOG's answer to a request the page makes, as JSON; nil if there was none.
+    private func ask(_ path: String, post: Bool = false) async -> [String: Any]? {
+        let js = """
+        const r = await fetch('https://login.gog.com' + path, {method: post ? 'POST' : 'GET', credentials: 'include',
+            headers: {'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'}});
+        return r.ok ? await r.text() : '';
+        """
+        guard let text = try? await page.callAsyncJavaScript(js, arguments: ["path": path, "post": post], contentWorld: .page) as? String,
+              let data = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    private func begin(_ provider: String, anchor: ASWebAuthenticationPresentationContextProviding) async {
+        guard let reply = await ask("/login_process/" + provider, post: true),
+              let id = (reply["process_id"] as? String) ?? (reply["process_id"] as? NSNumber)?.stringValue,
+              let start = (reply["process_init_url"] as? String).flatMap(URL.init(string:)),
+              start.scheme == "https", start.host?.hasSuffix(".gog.com") == true,
+              id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { NSLog("GOG: %@ sign-in didn't start", provider); end(nil); return }
+        // Never called back by a page (none leads to this scheme): it ends when the player
+        // closes the sheet, or when the token comes and it is closed for them.
+        let session = ASWebAuthenticationSession(url: start, callback: .customScheme("pointyclicky-gog")) { [weak self] _, _ in
+            Task { @MainActor in self?.sheetClosed() }
+        }
+        session.prefersEphemeralWebBrowserSession = true
+        session.presentationContextProvider = anchor
+        self.session = session
+        guard session.start() else { end(nil); return }
+        NSLog("GOG: %@ sign-in opened in the sign-in sheet", provider)
+        polling = Task { await poll(id) }
+    }
+
+    /// Asks GOG how the process is going, once a second, while the sheet is up (and a
+    /// little after, for a sign-in finished just as the sheet was closed).
+    private func poll(_ id: String) async {
+        var grace = 8
+        while !Task.isCancelled, !over {
+            try? await Task.sleep(for: .seconds(1))
+            if let reply = await ask("/login_process/" + id), reply["status"] as? String == "finished",
+               let token = reply["login_token"] as? String, !token.isEmpty {
+                NSLog("GOG: the provider's sign-in finished")
+                end(token)
+                return
+            }
+            if session == nil { grace -= 1; if grace <= 0 { end(nil); return } }
+        }
+    }
+
+    private func sheetClosed() {
+        session = nil
+        if polling == nil { end(nil) }
+    }
+
+    /// Over: the sheet closed for the player, the asking stopped, the page told.
+    private func end(_ token: String?) {
+        guard !over else { return }
+        over = true
+        polling?.cancel()
+        session?.cancel()
+        session = nil
+        done(token)
+    }
+
+    /// The screen went (Cancel, the code arrived): close the sheet without a word.
+    func end() {
+        guard !over else { return }
+        over = true
+        polling?.cancel()
+        session?.cancel()
+        session = nil
     }
 }

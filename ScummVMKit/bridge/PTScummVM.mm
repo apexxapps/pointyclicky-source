@@ -691,6 +691,8 @@ static void PTScummVMHostError(const char *message) {
     dispatch_async(dispatch_get_main_queue(), ^{
         NSLog(@"PTScummVM fatal: %@", text);
         s_shared->_broken = YES;
+        // The parked game's sound stops with it, never playing on under the menus (pt_host.h, silence).
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ pt::engine::silence(); });
         [s_shared sessionEndedWithCode:-2];
     });
 }
@@ -936,6 +938,8 @@ static void PTScummVMHostRun() {
     [self pause:NO];                             // a suspended engine would never see the quit
     [self.engineView addEvent:InternalEvent(kInputHostQuit, 0, 0)];
 }
+
+- (BOOL)isBroken { return _broken; }
 
 - (NSString *)sessionDescription {
     NSUInteger jobs;

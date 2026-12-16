@@ -60,9 +60,12 @@ final class Feed {
         }
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let games = root["games"] as? [[String: Any]] else { return }
-        // Every cover the feed names, fetched if we haven't got it.
+        // Every cover (and ending still) the feed names, fetched if we haven't got it.
         var names: [String] = []
-        for g in games { if let c = g["cover"] as? String { names += [c, c + "-half"] } }
+        for g in games {
+            if let c = g["cover"] as? String { names += [c, c + "-half"] }
+            if let e = g["endFrame"] as? String { names.append(e) }   // a game's ending still (Game.endFrame)
+        }
         await Self.fetchCovers(names, from: server)
         // Only adopt a feed whose games decode; a bad publish can't break the app.
         guard Catalog.decodes(data) else { NSLog("feed: new feed doesn't decode; keeping the old one"); return }

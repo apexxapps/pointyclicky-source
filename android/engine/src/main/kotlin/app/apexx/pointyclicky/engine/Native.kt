@@ -41,6 +41,7 @@ internal object Native {
     @JvmStatic external fun setBookValues(kv: Array<String>)
     @JvmStatic external fun setMuteWhenUp(on: Boolean)
     @JvmStatic external fun isRunning(): Boolean
+    @JvmStatic external fun isBroken(): Boolean
     @JvmStatic external fun sessionDescription(): String
     @JvmStatic external fun flagsInVariables(gameId: String, version: Int, platform: String): Boolean
     @JvmStatic external fun supportsSaves(): Boolean

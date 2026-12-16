@@ -21,8 +21,10 @@ import Foundation
 /// Completion is the player's, not the installation's, library's or a save's (/// 9 Dec 2026): one record per game (`Game.id`, which every edition of the game shares), its
 /// first date and every finish's, in completions.json beside library.json. Removing the
 /// game keeps it (adding it again shows the stamp again); a new game, a rewind or a reset
-/// never touch it; only Start over (a fresh install) clears it. It doesn't travel between
-/// devices: no player record does yet (iCloud carries saves and their journals only).
+/// never touch it; Start over (a fresh install) clears it here, and its iCloud copy brings it
+/// back unless iCloud was reset too (docs/DESIGN.md, "Completion"). It travels between the player's
+/// devices through iCloud (Store.mergeWithCloud, Simon's reviewer, 16 Dec 2026: the collection
+/// survives a new phone): merged, never overwritten, so no finish is ever lost.
 /// The playthrough that reached the ending is the current one until the player starts
 /// again, rewinds or plays on from a save (Library.playthroughFinished).
 enum Completion {
@@ -50,9 +52,81 @@ enum Completion {
         static func load() -> [String: Record] {
             (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: Record].self, from: $0) } ?? [:]
         }
+        /// The records merged with their copy in the app's iCloud container (beside Saves/, never in
+        /// it: SaveSync reads that as games), by `Completion.merge`. The copy is written back when it
+        /// lacks something, but only over a copy that was read (or none at all): one not yet on this
+        /// device (iCloud's placeholder; asked for here, merged next time), half-arrived or damaged is
+        /// never mistaken for "iCloud has nothing" and written over. Read and written coordinated, as
+        /// saves are. nil when nothing new came from iCloud (or there's no iCloud, or its copy couldn't
+        /// be read this time). `url` and `coordinated` are for `-sync-test`. Can block: call off the main thread.
+        nonisolated static func mergeWithCloud(_ local: [String: Record], at url: URL? = cloudURL(),
+                                               coordinated: Bool = true) -> [String: Record]? {
+            guard let url else { return nil }
+            let there: [String: Record]
+            switch read(cloud: url, coordinated: coordinated) {
+            case .absent: there = [:]
+            case .records(let r): there = r
+            case .unreadable:
+                NSLog("completion: iCloud's copy can't be read yet; left as it is, merged next time")
+                return nil
+            }
+            let merged = merge(local, there)
+            if merged != there, let data = try? JSONEncoder().encode(merged) {
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let write = { (to: URL) in try? data.write(to: to, options: .atomic) }
+                if coordinated {
+                    var err: NSError?
+                    NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &err) { _ = write($0) }
+                } else { _ = write(url) }
+            }
+            return merged == local ? nil : merged
+        }
+
+        /// What the iCloud copy holds: no file at all, its records, or nothing to go on (not yet
+        /// downloaded, mid-download, or not readable as records).
+        enum CloudCopy { case absent, records([String: Record]), unreadable }
+
+        nonisolated static func read(cloud url: URL, coordinated: Bool) -> CloudCopy {
+            let fm = FileManager.default
+            let placeholder = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud")
+            if coordinated {
+                let status = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?.ubiquitousItemDownloadingStatus
+                if fm.fileExists(atPath: placeholder.path) || (status != nil && status != .current) {
+                    try? fm.startDownloadingUbiquitousItem(at: url)
+                    return .unreadable
+                }
+            }
+            guard fm.fileExists(atPath: url.path) else { return .absent }
+            var data: Data?
+            if coordinated {
+                var err: NSError?
+                NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &err) { data = try? Data(contentsOf: $0) }
+            } else { data = try? Data(contentsOf: url) }
+            guard let data, let records = try? JSONDecoder().decode([String: Record].self, from: data) else { return .unreadable }
+            return .records(records)
+        }
+        /// The iCloud copy: the container's own folder, beside Saves/. nil without iCloud.
+        nonisolated static func cloudURL() -> URL? {
+            SaveSync.cloudRoot()?.deletingLastPathComponent().appendingPathComponent("completions.json")
+        }
         static func save(_ records: [String: Record]) {
             if let data = try? JSONEncoder().encode(records) { try? data.write(to: url, options: .atomic) }
         }
+    }
+
+    /// Two collections as one: a game in either is kept, its first date the earlier, every finish of
+    /// both, the time it took from whichever knows it (`a`'s first). Used for iCloud's copy and for
+    /// adopting what came back from it over what this device recorded meanwhile (Library.syncCompletions).
+    nonisolated static func merge(_ a: [String: Record], _ b: [String: Record]) -> [String: Record] {
+        var merged = a
+        for (id, r) in b {
+            guard var m = merged[id] else { merged[id] = r; continue }
+            m.first = min(m.first, r.first)
+            m.finishes = Array(Set(m.finishes + r.finishes)).sorted()
+            m.played = m.played ?? r.played
+            merged[id] = m
+        }
+        return merged
     }
 
     /// A playthrough's progress as shown: 100% (a full bar) only once it has reached the

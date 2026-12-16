@@ -11,7 +11,7 @@ import SwiftUI
 /// the wall (4 Dec 2026): All (the only one with the search and the sort), Hall of Fame
 /// (Simon's 21 in their own order, the pitch, as Add opens: a filter rather than a tab, second
 /// in the row, 5 Dec 2026), Free (the games we give away,
-/// Installer.freeOffer) or Your GOG (the ones in the player's GOG library: the
+/// Installer.freeOffer; where Add opens for a player with no games yet, "start here",/// 16 Dec 2026) or Your GOG (the ones in the player's GOG library: the
 /// only list of them, 5 Dec 2026; not connected, it offers the connection;
 /// none of ours, it points to the Hall of Fame filter).
 ///
@@ -20,6 +20,7 @@ import SwiftUI
 struct AllGamesView: View {
     @Environment(\.theme) private var theme
     @Environment(\.layout) private var layout
+    @Environment(Library.self) private var library
     @State private var query = ""
     /// The wall's order: A to Z as it opens, or top rated first (Ratings.topRated).
     @State private var topRated = false
@@ -66,6 +67,8 @@ struct AllGamesView: View {
         // The players' ratings, asked for again as the wall opens (never waited for: the boxes are already there).
         .task { await ratings.load() }
         .onAppear {
+            // A player with no games yet opens on Free: where to start (16 Dec 2026).
+            if library.games.isEmpty { filter = .free }
             // Dev: `-find <words>` types a search; `-typing` raises the keyboard; `-ask` presses the first game's Ask;
             // `-top-rated` opens the wall top rated first; `-all-games` opens on All.
             if DevArgs.has("-top-rated") { topRated = true }
@@ -91,7 +94,7 @@ struct AllGamesView: View {
     /// (5 Dec 2026): the others are short enough to see at a glance, A to Z.
     @ViewBuilder
     private func wall(shelf: [Game], all: [Game], shown: [Game], asks: [Askable], typed: String) -> some View {
-        PixelText(Self.countLine(all.count, filter: filter, topRated: topRated), color: theme.muted)
+        PixelText(Self.countLine(all.count, filter: filter, topRated: topRated, starter: library.games.isEmpty), color: theme.muted)
             .fixedSize(horizontal: false, vertical: true)
         if filter == .gog, !gog.connected {
             PixelButton(GOGFlow.connectWord, icon: "external", style: .primary, fullWidth: true) { connectGOG() }
@@ -149,11 +152,15 @@ struct AllGamesView: View {
     }
 
     // The words (through the copy editor, 28 Nov 2026; the filter's, 4 and 5 Dec 2026).
-    static func countLine(_ count: Int, filter: Filter = .all, topRated: Bool = false) -> String {
+    /// `starter`: the player has no games yet, so Free is where to start.
+    static func countLine(_ count: Int, filter: Filter = .all, topRated: Bool = false, starter: Bool = false) -> String {
         switch filter {
         case .hallOfFame: wallLine
         case .all:
             "PointyClicky plays \(count) games. Here's every one, \(topRated ? "top rated first" : "A to Z")."
+        case .free where starter:
+            count == 1 ? "No games yet, so start here. This game is free, and it downloads in one tap."
+                : "No games yet, so start here. These \(count) games are free, and each downloads in one tap."
         case .free:
             count == 1 ? "1 game is free. It downloads here in one tap." : "\(count) games are free. Each one downloads here in one tap."
         case .gog:

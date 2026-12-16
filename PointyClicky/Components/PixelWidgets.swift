@@ -336,7 +336,7 @@ struct PixelToast: View {
 
 /// Filing-cabinet tabs, the one look for every set of tabs in the app (docs/STYLE.md, "Tabs"; Simon,
 /// 14 Dec 2026, B with a 2 px gap): a `tight` step below the top of what they sit in, every tab the
-/// same height and the widest label's width, each word centred on its tab by cap height; the open tab
+/// same height and its own word's width, each word centred on its tab by cap height; the open tab
 /// is the page it opens onto come up into the row (the page's fill, a light edge on its top and sides,
 /// nothing at its foot: one piece with the page); the others sit back in the surface the row stands
 /// on (that surface a shade darker, no edge). A pane's, a dialog's (as its title, in its bar), the
@@ -358,9 +358,10 @@ struct PixelTabs<T: Hashable>: View {
     /// Set by the box the tabs sit in (PixelDialog): the row's surface and the page below.
     @Environment(\.tabsSurface) private var surface
 
-    /// One tab graphic on every screen (7 Dec 2026). The tabs never wrap: where the roomy
-    /// tabs don't fit the width they're given (a big screen's side panel at its least,
-    /// PlayRules.panelLeast), they draw at a phone's room. In a title bar, as tall as its row.
+    /// One tab graphic on every screen (7 Dec 2026). Each tab is its own word's width
+    /// (15 Dec 2026: "I prefer the tabs to fit the text across the board"). The tabs never
+    /// wrap: where the roomy tabs don't fit the width they're given (a big screen's side panel at
+    /// its least, PlayRules.panelLeast), they draw at a phone's room. In a title bar, as tall as its row.
     var body: some View {
         if surface?.bar == true {
             tabs(roomy: false)
@@ -401,12 +402,7 @@ struct PixelTabs<T: Hashable>: View {
                 Button {
                     if !on { Sfx.play(.tap); selection = item.0 }
                 } label: {
-                    // Every tab in a row the same width, the widest label's (14 Dec 2026: "I don't
-                    // like variation"): each label stands over the others, unseen, so each tab takes the widest.
-                    ZStack {
-                        ForEach(items, id: \.0) { other in label(other, inBar: inBar).hidden() }
-                        label(item, on: on, inBar: inBar)
-                    }
+                    label(item, on: on, inBar: inBar)
                         .lineLimit(1)
                         .fixedSize()
                         // Roomier on a big screen, the word the same size (7 Dec 2026). The display

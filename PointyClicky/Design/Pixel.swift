@@ -415,6 +415,12 @@ enum Palette {
     static let redMuted   = Color(hex: 0x3A1A26)
     static let redMutedLight = Color(hex: 0x5A2632)
     static let white      = Color(hex: 0xFFFFFF)
+    /// THE END's film (TrophyCabinet, Simon 15 Dec 2026): the slide's almost-black mount and its
+    /// light edge, the film's base, and its sprocket holes, kept dark so the ending leads.
+    static let filmMount  = Color(hex: 0x100E14)
+    static let filmEdge   = Color(hex: 0x2E2A3A)
+    static let filmBase   = Color(hex: 0x050407)
+    static let filmHole   = Color(hex: 0x2A2638)
     /// NudgeAI's own purple (its panel's title bar beside the game on an iPad), and its light line.
     static let nudge      = Color(hex: 0x7B3FC4)
     static let nudgeLight = Color(hex: 0xC9B0F0)

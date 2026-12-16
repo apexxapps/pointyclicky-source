@@ -818,6 +818,9 @@ object Installer {
         // (Discworld for the PlayStation: index.dat where the PC has index, or the one archive its German and Japanese discs keep everything in.)
         "dreamweb" to listOf("dreamweb.r00"), "dw" to listOf("dw.scn|dw.gra|index.dat|discwld.lfd"), "dw2" to listOf("dw2.scn"),
         "sword1" to listOf("swordres.rif", "scripts.clu|scripts.clm", "text.clu|text.clm"), "sword2" to listOf("general.clu"),
+        // (The Curse of Monkey Island: the first line spoken opens the font and the voices (nut_renderer.cpp,
+        // dimuse_bndmgr.cpp); a copy without them played its opening and stopped there. The demos' voices are voice.bun.)
+        "comi" to listOf("font1.nut", "voxdisk1.bun|voice.bun"),
     )
 
     /** Games that come on several discs, with a file each disc brings once they are one folder

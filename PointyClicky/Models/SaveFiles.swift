@@ -26,7 +26,7 @@ import Foundation
 ///     99     never written now (the old quicksave sat there: a save found there keeps its name's kind)
 ///     0      never written (some engines reserve it: Steel Sky refuses it)
 ///
-/// What a save IS comes from its name ("Autosave", "Quicksave · …", anything
+/// What a save IS comes from its name ("Autosave", "Quicksave - …", anything
 /// else is the player's own), not its slot, so saves from before this layout
 /// (the old autosave in 0, the old quicksave in 99, manual saves from 1 up)
 /// keep their meaning wherever they sit. The layout heals itself as you play:

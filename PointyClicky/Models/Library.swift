@@ -16,6 +16,9 @@ final class Library {
     /// A finish waiting for its celebration (TheEndCard, over the shelf once the play screen
     /// has gone); nil once it has been seen.
     private(set) var celebration: Completion.Finish?
+    /// The game whose frame was just added from THE END's reveal: Library opens THE END and the
+    /// frame settles into its place (TrophyCabinet), then this clears.
+    var cabinetArrival: String?
     /// The playthrough that last reached a game's ending, and when (playthroughFinished).
     private(set) var finished: [String: Date] = [:]
 
@@ -52,6 +55,7 @@ final class Library {
             finished = state.finished
         }
         rescan()
+        syncCompletions()
     }
 
     /// The folders are the truth: every top-level folder with a Game/ inside
@@ -281,6 +285,11 @@ final class Library {
     /// When the game was first completed (Completion); nil if it never has been here.
     func completedOn(_ game: Game) -> Date? { completions[game.id]?.first }
     func isCompleted(_ game: Game) -> Bool { completions[game.id] != nil }
+    /// Library › THE END's cabinet (TrophyCabinet): every game the player has finished, the newest
+    /// first completion first. A game no longer on the device keeps its place (the record is the player's).
+    var finishedGames: [Game] {
+        completions.sorted { $0.value.first > $1.value.first }.compactMap { Catalog.game($0.key) }
+    }
 
     /// The current playthrough has reached the ending: 100% and a full bar, and the page's
     /// way on is to play again. It stops being so once the player starts again, rewinds or
@@ -299,7 +308,7 @@ final class Library {
         record.finishes.append(date)
         celebration = Completion.Finish(gameID: game.id, at: date, again: again)
         completions[game.id] = record
-        Completion.Store.save(completions)
+        saveCompletions()
         finished[game.id] = date
         persist()
         NSLog("completion: %@ completed (first %@, finish %d), this playthrough finished", game.id, "\(record.first)", record.finishes.count)
@@ -323,12 +332,12 @@ final class Library {
                     record.first = earliest
                     if !record.finishes.contains(earliest) { record.finishes.append(earliest); record.finishes.sort() }
                     completions[game.id] = record
-                    Completion.Store.save(completions)
+                    saveCompletions()
                     NSLog("completion: %@ first completed earlier, by a save of %@", game.id, "\(earliest)")
                 }
             } else {
                 completions[game.id] = Completion.Record(first: earliest, finishes: [earliest], played: first.playTime)
-                Completion.Store.save(completions)
+                saveCompletions()
                 NSLog("completion: %@ completed in hindsight (a save of %@ is past THE END)", game.id, "\(earliest)")
             }
             // The current playthrough is the live journal: at or past THE END by the same proof as
@@ -346,6 +355,14 @@ final class Library {
         }
     }
 
+    /// THE END's reveal, See your collection: the celebration seen, the frame on its way to the collection.
+    /// (The finish itself was recorded the moment the game ended, pressed or not: Completion.)
+    func showInCollection() {
+        let id = celebration?.gameID
+        celebrated()
+        cabinetArrival = id
+    }
+
     /// The celebration has been seen: the play time it showed is kept with the first finish.
     func celebrated() {
         guard let c = celebration else { return }
@@ -353,18 +370,46 @@ final class Library {
         if var r = completions[c.gameID], r.played == nil {
             r.played = owned[c.gameID]?.totalPlayTime
             completions[c.gameID] = r
-            Completion.Store.save(completions)
+            saveCompletions()
+        }
+    }
+
+    /// The record kept here, and merged with iCloud's (Completion.Store.mergeWithCloud): what another
+    /// device finished comes in, what this one finished goes out.
+    private func saveCompletions() {
+        Completion.Store.save(completions)
+        syncCompletions()
+    }
+
+    /// The collection merged with iCloud's, off the main thread; anything new is adopted and kept,
+    /// merged into the records as they are by then (a finish recorded meanwhile stays), never assigned.
+    /// Free for every player (not part of PointyClicky+), but only while Setup's iCloud switch is on:
+    /// off, the collection stays on this device (16 Dec 2026).
+    func syncCompletions() {
+        guard CloudSaves.stored else { return }
+        let mine = completions
+        Task.detached {
+            guard let merged = Completion.Store.mergeWithCloud(mine) else { return }
+            await MainActor.run {
+                let now = Completion.merge(self.completions, merged)
+                guard now != self.completions else { return }
+                self.completions = now
+                Completion.Store.save(now)
+            }
         }
     }
 
     /// The finishes so far (the first and every one), for the card the stamp opens.
     func completion(of game: Game) -> Completion.Record? { completions[game.id] }
+    /// A finish's play time, as the stamp's card and a frame's record show it: the time kept with
+    /// the first finish, else the game's play time now.
+    func playedToFinish(_ game: Game) -> TimeInterval { completions[game.id]?.played ?? playTime(for: game) }
 
     #if DEBUG
     /// Debug only (`-completed`/`-uncompleted`): the stamp set or taken away, for screenshots.
     func setCompleted(_ game: Game, _ on: Bool, celebrate: Bool = true) {
         if on { markEnding(game); if !celebrate { celebrated() }; return }
-        completions[game.id] = nil; Completion.Store.save(completions)
+        completions[game.id] = nil; saveCompletions()
         finished[game.id] = nil; persist()
     }
     #endif

@@ -64,9 +64,11 @@ object Feed {
             }
             val text = r.body.decodeToString()
             val games = runCatching { JSONObject(text).getJSONArray("games") }.getOrNull() ?: return
-            // Every cover the feed names, fetched if we haven't got it.
-            val names = (0 until games.length()).mapNotNull { games.optJSONObject(it)?.optString("cover")?.takeIf { c -> c.isNotEmpty() } }
-                .flatMap { listOf(it, "$it-half") }
+            // Every cover (and ending still) the feed names, fetched if we haven't got it.
+            val names = (0 until games.length()).mapNotNull { games.optJSONObject(it) }.flatMap { g ->
+                (g.optString("cover").takeIf { it.isNotEmpty() }?.let { listOf(it, "$it-half") } ?: emptyList()) +
+                    listOfNotNull(g.optString("endFrame").takeIf { it.isNotEmpty() })   // a game's ending still (Game.endFrame)
+            }
             fetchCovers(names)
             // Only adopt a feed whose games decode; a bad publish can't break the app.
             if (!Catalog.decodes(text)) { Log.w("feed", "new feed doesn't decode; keeping the old one"); return }

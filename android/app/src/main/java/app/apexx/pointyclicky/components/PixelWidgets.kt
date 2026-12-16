@@ -304,7 +304,8 @@ fun PixelToast(message: String, modifier: Modifier = Modifier, icon: String = "c
 
 /** Filing-cabinet tabs, the one look for every set of tabs in the app (docs/STYLE.md, "Tabs"; Simon,
  *  14 Dec 2026, B with a 2 px gap): a `tight` step below the top of what they sit in, every tab the
- *  same height and the widest label's width, each word centred on its tab; the open tab is the page
+ *  same height and its own word's width (15 Dec 2026: "I prefer the tabs to fit the text
+ *  across the board"), each word centred on its tab; the open tab is the page
  *  it opens onto come up into the row (the page's fill, a light edge on its top and sides, nothing at
  *  its foot: one piece with the page); the others sit back in the surface the row stands on (that
  *  surface a shade darker, no edge). A pane's, a dialog's (as its title, in its bar), the in-game
@@ -356,9 +357,6 @@ fun <T> PixelTabs(items: List<Pair<T, String>>, selection: T, onSelect: (T) -> U
                     .then(if (inBar) Modifier else Modifier.padding(vertical = ui(Space.row))),
                 contentAlignment = Alignment.Center,
             ) {
-                // Every tab in a row the same width, the widest label's (14 Dec 2026: "I don't like
-                // variation"): each label stands over the others, unseen, so each tab takes the widest.
-                for (other in items) label(other, false, Modifier.alpha(0f).clearAndSetSemantics {})
                 label(item, on)
             }
         }

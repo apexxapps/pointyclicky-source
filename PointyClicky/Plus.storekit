@@ -95,6 +95,21 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750092949",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Freddy Pharkas Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.freddypharkas",
+      "referenceName" : "Hint Pass: freddypharkas",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750050632",
       "localizations" : [
         {
@@ -230,6 +245,21 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750027486",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "King's Quest VII Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.kq7",
+      "referenceName" : "Hint Pass: kq7",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750048692",
       "localizations" : [
         {
@@ -255,6 +285,21 @@
       ],
       "productID" : "app.apexx.pointyclicky.pass.kyra2",
       "referenceName" : "Hint Pass: kyra2",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750045561",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Malcolm's Revenge Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.kyra3",
+      "referenceName" : "Hint Pass: kyra3",
       "type" : "NonConsumable"
     },
     {
@@ -495,6 +540,21 @@
       ],
       "productID" : "app.apexx.pointyclicky.pass.tlj",
       "referenceName" : "Hint Pass: tlj",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750029311",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Toonstruck Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.toon",
+      "referenceName" : "Hint Pass: toon",
       "type" : "NonConsumable"
     },
     {

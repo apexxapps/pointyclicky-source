@@ -11,6 +11,23 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
+import android.webkit.JavascriptInterface
+import android.os.Message
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Log
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import app.apexx.pointyclicky.app.DevArgs
+import app.apexx.pointyclicky.app.MainActivity
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toolbar
@@ -125,12 +142,26 @@ sealed class SignInOutcome { data class Code(val code: String) : SignInOutcome()
  *  WKWebView screen that leaves the app's look): a plain screen with the platform's own top bar
  *  (✕ and the title), Android's WebView, system light (GOG's page is light); cookies and storage
  *  cleared before and after (a private session); the redirect carrying the code caught in
- *  `shouldOverrideUrlLoading`. Back is Cancel. */
+ *  `shouldOverrideUrlLoading`. Back is Cancel.
+ *
+ *  Signing in with Google (or Steam, Discord, Xbox) is the one step that leaves the web view:
+ *  Google refuses sign-in inside an app's web view, and GOG's page opens it as a popup window,
+ *  which a web view that doesn't support windows does nothing with (a player's report in 1.6.9:
+ *  "sign in with Google does nothing"). So that step runs as GOG's own launcher runs it in a
+ *  browser (GOG's "login process", `ExternalSignIn`): the page asks GOG for a process, the
+ *  provider's page opens in a Custom Tab (the player's browser, ephemeral where it can be: Twin's
+ *  twin of ASWebAuthenticationSession), and the page asks GOG how the process is going until it
+ *  is finished; GOG's answer carries a login token the page then signs in with, and GOG's own
+ *  redirect with the code follows, caught as above. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun GOGSignInPage(done: (SignInOutcome) -> Unit) {
     var finished by remember { mutableStateOf(false) }
-    val finish = { o: SignInOutcome -> if (!finished) { finished = true; done(o) } }
+    /** Google's (or another provider's) step, while it is out in a Custom Tab. */
+    val external = remember { arrayOfNulls<ExternalSignIn>(1) }
+    val finish = { o: SignInOutcome -> if (!finished) { finished = true; external[0]?.end(); external[0] = null; done(o) } }
+    // Back from the Custom Tab: the provider's step was closed (or finished); GOG is asked a little longer.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { external[0]?.tabClosed() }
     BackHandler { finish(SignInOutcome.Cancelled) }
     fun forget() { CookieManager.getInstance().removeAllCookies(null); WebStorage.getInstance().deleteAllData() }
     DisposableEffect(Unit) { forget(); onDispose { forget() } }
@@ -150,6 +181,35 @@ fun GOGSignInPage(done: (SignInOutcome) -> Unit) {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.setSupportZoom(false)
+                // GOG's page opens a provider's sign-in as a popup (window.open of
+                // external-accounts.gog.com/login/providers/<name>/init): it runs in a Custom Tab
+                // instead (ExternalSignIn). Any other window the page asks for opens nowhere, as before.
+                settings.setSupportMultipleWindows(true)
+                settings.javaScriptCanOpenWindowsAutomatically = true
+                val page = this
+                ExternalSignIn.bridge(page)
+                webChromeClient = object : WebChromeClient() {
+                    override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                        // The popup's address only comes with its first load: a window of our own that never shows, read and let go.
+                        val popup = WebView(view.context)
+                        popup.webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                                val provider = ExternalSignIn.provider(request.url)
+                                if (provider != null && external[0] == null && !finished) {
+                                    external[0] = ExternalSignIn(provider, page, view.context) { token ->
+                                        external[0] = null
+                                        if (token != null) page.loadUrl(ExternalSignIn.signIn(token))
+                                    }
+                                }
+                                v.post { v.destroy() }
+                                return true
+                            }
+                        }
+                        (resultMsg.obj as WebView.WebViewTransport).webView = popup
+                        resultMsg.sendToTarget()
+                        return true
+                    }
+                }
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         val code = GOGAccount.code(request.url.toString()) ?: return false
@@ -160,6 +220,10 @@ fun GOGSignInPage(done: (SignInOutcome) -> Unit) {
                         spinner.visibility = android.view.View.GONE
                         // GOG's page is the Galaxy client's, with its own close for the client's window; Cancel is the way out here.
                         view.evaluateJavascript("(function(){var s=document.createElement('style');s.textContent='.js-close-modal{display:none!important}';document.head.appendChild(s);})();", null)
+                        // Dev: `-gog-google` presses GOG's Google button, as a player would (its Custom Tab opens).
+                        if (DevArgs.has("-gog-google") && android.net.Uri.parse(url).host == "login.gog.com") {
+                            view.evaluateJavascript("document.querySelector('.ext-acc-google-popup-login:not(.is-hidden)')?.click()", null)
+                        }
                     }
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                         if (request.isForMainFrame) finish(SignInOutcome.Failed)
@@ -174,5 +238,120 @@ fun GOGSignInPage(done: (SignInOutcome) -> Unit) {
                 addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             }
         })
+    }
+}
+
+/** A provider's sign-in (Google, Steam, Discord, Xbox) for GOG, outside the web view: GOG's
+ *  "login process", the route its own launcher takes with a browser (GOG's login page's
+ *  handleRedirectLogin). POST login.gog.com/login_process/<provider> answers a process id and
+ *  the provider's first page; that page runs in a Custom Tab (ephemeral where the browser offers it,
+ *  so nothing is kept); GET login.gog.com/login_process/<id> says "in_progress" until the provider
+ *  hands back, then "finished" with a login token. The asking is done by GOG's page itself (its
+ *  cookies, its origin), never by us: the page's fetch, its answer handed back through the page's
+ *  one bridge (`bridge`). The tab never calls back (GOG's last page is its own): the token is the
+ *  sign that it's done, and the app comes back over the tab for the player. Twin of GOGConnect.swift's
+ *  `ExternalSignIn`. */
+class ExternalSignIn(provider: String, private val page: WebView, private val context: Context, private val done: (String?) -> Unit) {
+    private var polling: Job? = null
+    private var opened = false
+    private var tabUp = false
+    private var over = false
+
+    init { AppWork.launch("GOG provider sign-in") { begin(provider) } }
+
+    /** GOG's answer to a request the page makes, as JSON; null if there was none. */
+    private suspend fun ask(path: String, post: Boolean = false): JSONObject? {
+        val id = next++
+        val reply = CompletableDeferred<String>()
+        waiting[id] = reply
+        val js = "(async function(){try{const r=await fetch('https://login.gog.com'+${JSONObject.quote(path)},{method:'${if (post) "POST" else "GET"}',credentials:'include'," +
+            "headers:{'X-Requested-With':'XMLHttpRequest','Accept':'application/json'}});PTGog.reply($id,r.ok?await r.text():'');}catch(e){PTGog.reply($id,'');}})();"
+        page.evaluateJavascript(js, null)
+        val text = withTimeoutOrNull(15_000) { reply.await() }
+        waiting.remove(id)
+        return text?.takeIf { it.isNotEmpty() }?.let { runCatching { JSONObject(it) }.getOrNull() }
+    }
+
+    private suspend fun begin(provider: String) {
+        val reply = ask("/login_process/$provider", post = true)
+        val id = reply?.opt("process_id")?.toString()
+        val start = reply?.optString("process_init_url")?.let(Uri::parse)
+        if (id == null || start == null || start.scheme != "https" || start.host?.endsWith(".gog.com") != true ||
+            !id.all { it.isLetterOrDigit() && it.code < 128 }) { Log.i("gog", "$provider sign-in didn't start"); end(null); return }
+        // The player's browser over the app; never called back by a page: it ends when the player
+        // comes back to the app (tabClosed), or when the token comes and the app comes back over it.
+        val tab = CustomTabsIntent.Builder().setEphemeralBrowsingEnabled(true).build()
+        runCatching { tab.launchUrl(context, start) }.onFailure { Log.w("gog", "no browser for $provider's sign-in: $it"); end(null); return }
+        opened = true; tabUp = true
+        Log.i("gog", "$provider sign-in opened in a Custom Tab")
+        polling = AppWork.launch("GOG provider sign-in: asking") { poll(id) }
+    }
+
+    /** Asks GOG how the process is going, once a second, while the tab is up (and a little
+     *  after, for a sign-in finished just as the tab was closed). */
+    private suspend fun poll(id: String) {
+        var grace = 8
+        while (!over) {
+            delay(1000)
+            val reply = ask("/login_process/$id")
+            val token = reply?.optString("login_token")
+            if (reply?.optString("status") == "finished" && !token.isNullOrEmpty()) {
+                Log.i("gog", "the provider's sign-in finished")
+                end(token)
+                return
+            }
+            if (!tabUp) { grace -= 1; if (grace <= 0) { end(null); return } }
+        }
+    }
+
+    // no twin: iOS's sheet's completion handler hops to the main actor in a Task (sheetClosed); Android hears the
+    // tab closing as the app's return to the front (GOGSignInPage's ON_RESUME calls tabClosed), already on Main.
+    /** The app is in front again: the tab was closed by the player (or by us, the token in). */
+    fun tabClosed() {
+        if (!opened || !tabUp) return
+        tabUp = false
+        if (polling == null) end(null)
+    }
+
+    /** Over: the tab closed for the player (the app brought back over it), the asking stopped, the page told. */
+    private fun end(token: String?) {
+        if (over) return
+        over = true
+        polling?.cancel()
+        if (tabUp) {
+            tabUp = false
+            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
+        done(token)
+    }
+
+    /** The screen went (Cancel, the code arrived): the asking stopped without a word. */
+    fun end() {
+        if (over) return
+        over = true
+        polling?.cancel()
+    }
+
+    companion object {
+        private val waiting = HashMap<Int, CompletableDeferred<String>>()
+        private var next = 1
+
+        /** The page's one way to hand GOG's answers back (`PTGog.reply`): text only, to a request this app made. */
+        fun bridge(page: WebView) {
+            page.addJavascriptInterface(object {
+                @JavascriptInterface fun reply(id: Int, text: String) { page.post { waiting[id]?.complete(text) } }
+            }, "PTGog")
+        }
+
+        /** The provider a popup is for: external-accounts.gog.com/login/providers/<name>/init. */
+        fun provider(url: Uri): String? {
+            val parts = url.pathSegments
+            if (url.host != "external-accounts.gog.com" || parts.size != 4 || parts[0] != "login" || parts[1] != "providers" || parts[3] != "init") return null
+            return parts[2].takeIf { p -> p.isNotEmpty() && p.all { it in 'a'..'z' || it in 'A'..'Z' } }
+        }
+
+        /** Where the page signs in with the token (GOG's page's own next step). */
+        fun signIn(token: String): String =
+            Uri.parse("https://login.gog.com/on_login_success_external").buildUpon().appendQueryParameter("login_token", token).build().toString()
     }
 }

@@ -35,6 +35,10 @@ object PTScummVM {
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running
     val isRunning: Boolean get() = Native.isRunning()
+    /** True once a game stopped with a fatal error (ScummVM's error(); the session ends with -2): its
+     *  thread is parked for good, holding the one engine this process has, so no game starts again
+     *  until the app itself is opened afresh (every start is refused). Its sound is stopped. */
+    val isBroken: Boolean get() = Native.isBroken()
 
     // For the next startGame only, cleared after use.
     var extraArgs: List<String>? = null

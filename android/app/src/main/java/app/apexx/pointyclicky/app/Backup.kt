@@ -9,7 +9,7 @@ import android.os.ParcelFileDescriptor
 import java.io.File
 
 /** What the OS backs up and carries to a new phone (DECISIONS.md, Q2 and Q11): the player's saves
- *  and their pictures, journals, the play record (library.json), save history, the reset bin,
+ *  and their pictures, journals, the play record (library.json), THE END's record (completions.json), save history, the reset bin,
  *  Setup's MT-32 files and the settings that move (prefs.xml). Never a game's own files (they're
  *  gigabytes, and come back from GOG or the player's copy), nor what the server gives every phone
  *  (the feed, books, maps), nor scratch, nor this phone's own settings (device.xml).
@@ -26,6 +26,7 @@ class Backup : BackupAgent() {
         }
         listOf("History", "Trash", "MT-32").forEach { root.resolve(it).walkTopDown().forEach(::take) }
         take(root.resolve("library.json"))
+        take(root.resolve("completions.json"))   // THE END's collection: the player's for good (Completion)
         take(File(dataDir, "shared_prefs/prefs.xml"))
     }
 

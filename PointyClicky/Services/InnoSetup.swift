@@ -599,7 +599,7 @@ struct InnoSetup {
 
     /// The files of the game itself: everything installed under the game's
     /// own folder ({app}); where the installer holds several languages, `language`'s
-    /// files (English's when it has none for that one).
+    /// files (English's when it has none for that one, else the one it has).
     func plan() -> [Planned] {
         var out: [Planned] = []
         // GOG Galaxy parts: the first part's before_install names the real file
@@ -627,18 +627,37 @@ struct InnoSetup {
                 i += 1
             }
         }
-        // The language whose files are taken: the one asked for if any file is marked for it, else
-        // English if any is marked for that; nil when no file names either (every file is taken).
-        let taken = [language, .english].first { l in kept.contains { Self.mentions($0.file, l) } }
-        for (f, parts) in kept {
+        // The game's own files ({app}); the installer's temporary ones are never the game's.
+        let own: [(path: String, file: FileEntry, parts: [(Int, UInt64?)])] = kept.compactMap { f, parts in
             // A GOG part's real name may come without the {app} prefix: it's still the game's.
             let named = f.destination.hasPrefix("{") ? f.destination : "{app}\\" + f.destination
-            guard let rel = Self.appPath(named) else { continue }
+            return Self.appPath(named).map { ($0, f, parts) }
+        }
+        let marks = own.map { o in Set(GameLanguage.all.filter { Self.mentions(o.file, $0) }) }
+        let (named, counting, taken) = Self.language(asked: language, marks: marks)
+        if !named.isEmpty { NSLog("InnoSetup: the game's files name \(named.map(\.code)), their own \(counting.map(\.code)); \(language.code) asked, \(taken?.code ?? "all") taken") }
+        for (rel, f, parts) in own {
             if let taken, !Self.wanted(f, in: taken) { continue }
             guard parts.allSatisfy({ $0.0 < data.count }) else { continue }
             out.append(Planned(path: rel, parts: parts.map { (location: $0.0, inflatedSize: $0.1) }))
         }
         return out
+    }
+
+    /// The language whose files are taken, from the languages each of the game's files names
+    /// (`marks`, one set a file). A language counts where a file is its own: marked for it and not
+    /// for every language the files name. GOG's one-language installers mark the files every
+    /// language shares with all five ('de-DE#it-IT#es-ES#fr-FR#en-US#'), so English is named in the
+    /// Spanish one too; taking it dropped every Spanish file, voices and all (The Curse of Monkey
+    /// Island, picked from Files, a player's report in 1.6.9). The one asked for if it counts, else
+    /// English, else the first that does; when none does, the one asked for or English if any file
+    /// names it; nil when no file names either (every file is taken). `-sync-test`'s disc-test holds the cases.
+    static func language(asked: GameLanguage, marks: [Set<GameLanguage>])
+        -> (named: [GameLanguage], counting: [GameLanguage], taken: GameLanguage?) {
+        let named = GameLanguage.all.filter { l in marks.contains { $0.contains(l) } }
+        let counting = named.filter { l in marks.contains { $0.contains(l) && !named.allSatisfy($0.contains) } }
+        let taken = [asked, .english].first(where: counting.contains) ?? counting.first ?? [asked, .english].first(where: named.contains)
+        return (named, counting, taken)
     }
 
     /// "{app}\DATA\Resource.map" → "DATA/Resource.map"; anything installed

@@ -37,6 +37,7 @@ enum SaveSync {
     /// Can block: call off the main thread.
     nonisolated static func eraseCloud() {
         guard let root = cloudRoot() else { return }
+        if let completions = Completion.Store.cloudURL() { remove(completions, coordinated: true) }   // THE END's record too
         for item in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] {
             remove(item, coordinated: true)
         }
@@ -197,8 +198,10 @@ final class CloudSaves {
         get { choice }
         set { choice = newValue; UserDefaults.standard.set(newValue, forKey: Self.onKey) }
     }
-    private static let onKey = "cloudSaves"
-    private var choice = UserDefaults.standard.object(forKey: CloudSaves.onKey) as? Bool ?? true
+    nonisolated private static let onKey = "cloudSaves"
+    /// The switch as stored, readable from anywhere (THE END's record obeys it too: Library.syncCompletions).
+    nonisolated static var stored: Bool { UserDefaults.standard.object(forKey: onKey) as? Bool ?? true }
+    private var choice = CloudSaves.stored
     /// iCloud is there to use (signed in, capability on). Found once, off the main thread.
     private(set) var available = false
     private(set) var lastSync: Date?

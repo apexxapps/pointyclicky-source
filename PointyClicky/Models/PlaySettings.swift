@@ -80,8 +80,6 @@ enum SoundSetting {
 enum BackdropSetting {
     static let key = "play.backdrop.glow"
     static let steps = PixelSteps.top
-    /// The player's Black: plain black, no glow at all.
-    static func isBlack(_ level: Int) -> Bool { level <= 0 }
 }
 
 /// Scanlines (the in-game Settings and Setup; 14 Dec 2026, after a player asked to turn

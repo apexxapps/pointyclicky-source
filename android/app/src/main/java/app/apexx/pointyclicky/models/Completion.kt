@@ -29,7 +29,10 @@ import kotlin.math.min
  *  one record per game (`Game.id`, which every edition of the game shares), its first date and every
  *  finish's, in completions.json beside library.json. Removing the game keeps it (adding it again
  *  shows the stamp again); a new game, a rewind or a reset never touch it; only Start over (a fresh
- *  install) clears it. It doesn't travel between devices: no player record does yet. The
+ *  install) clears it. iOS's record travels between the player's devices through iCloud (its
+ *  `Store.mergeWithCloud` and `Completion.merge`); Android has no iCloud and no twin of them: the
+ *  file goes with the phone's own backup to a new phone (Backup.kt), never merged between two
+ *  (android/DECISIONS.md, 16 Dec 2026). The
  *  playthrough that reached the ending is the current one until the player starts again, rewinds or
  *  plays on from a save (Library.playthroughFinished). */
 object Completion {

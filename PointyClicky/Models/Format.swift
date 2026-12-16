@@ -6,6 +6,8 @@ enum Format {
     /// How far through, as a whole percentage, rounded: one measure for a save's
     /// card, Home and a game's page (34.6% reads 35% on every one of them).
     static func percent(_ fraction: Double) -> Int { Int((fraction * 100).rounded()) }
+    /// "Perfection 7/9": a Library tab's word with its score (Perfection's, the one tab that keeps one).
+    static func score(_ word: String, _ n: Int, of total: Int) -> String { "\(word) \(n)/\(total)" }
     /// "2h 14m into the game": how far into its own playthrough a save was
     /// made, so it never reads against the game's total (12 Nov 2026).
     static func intoGame(_ t: TimeInterval) -> String { "\(duration(t)) into the game" }

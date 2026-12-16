@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import SwiftUI
 
 /// Add: Games (every game we play behind one filter, Hall of Fame · All · Free ·
-/// Your GOG, the Hall of Fame's wall first: AllGamesView; Simon, 28 Nov and
+/// Your GOG, the Hall of Fame's wall first (Free first for a player with no games yet): AllGamesView; Simon, 28 Nov and
 /// 5 Dec 2026; the Hall of Fame a filter rather than a tab, 5 Dec 2026), then Got the files? (Check a folder: files of any kind, from
 /// anywhere). "All Games is game-led, Got the files? is file-led" (5 Dec/// 2026): the player's GOG games are listed only under Your GOG. The wall of box art is the
 /// pitch: "oh yeah, Simon the Sorcerer 2!" Each card says where to get the

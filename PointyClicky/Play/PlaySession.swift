@@ -147,7 +147,8 @@ final class PlaySession {
         guard let slot else { return kind == .kept ? .noRoom : .failed }
         let name = name ?? {
             switch kind {
-            case .quick: "\(SaveFiles.quickName) · \(UIDevice.current.model) · \(Date.now.formatted(date: .omitted, time: .shortened))"
+            // Plain ASCII, as the bridge keeps every name (pt_host's plainName): "Quicksave - iPhone - 9:41 PM".
+            case .quick: "\(SaveFiles.quickName) - \(UIDevice.current.model) - \(Date.now.formatted(date: .omitted, time: .shortened).replacingOccurrences(of: "\u{202F}", with: " "))"
             case .kept: SaveFiles.keptName
             case .auto: SaveFiles.autoName
             }

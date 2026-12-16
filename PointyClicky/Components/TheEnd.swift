@@ -3,7 +3,7 @@ import SwiftUI
 
 /// THE END (10 Dec 2026; docs/ipad/wireframes frames 26 and 27): a completed game's
 /// gold stamp across the foot of its box, wherever the box shows, the page's Completed line,
-/// and the card that celebrates a finish. Completion itself is the player's record (Completion).
+/// the reveal that greets a finish and the card the stamp opens. Completion itself is the player's record (Completion).
 enum EndWords {
     static let stamp = "THE END"
     static let heading = "ADVENTURE COMPLETED"
@@ -17,6 +17,26 @@ enum EndWords {
     static let spoken = ", completed"
     static func stampLabel(_ d: Date) -> String { "The end. Completed \(Format.day(d))." }
     static let stampHint = "Opens the completion card."
+    /// Library's THE END tab (TrophyCabinet).
+    /// Just its word, no score (15 Dec 2026: "the out of is irrelevant, this stuff stays with
+    /// you no matter what is in your library").
+    static let tab = "The end"
+    /// The cabinet with nothing in it yet: one quiet line.
+    static let empty = "Nothing here yet. Finish a game and its ending goes here."
+    /// The words beside the trophy, whose number is the count (TrophyCabinet).
+    static func collected(_ n: Int) -> String { n == 1 ? "adventure completed" : "adventures completed" }
+    /// The reveal's way on, beside Share (TheEndCard), and a frame's record's (FilmRecord).
+    static let seeCollection = "See your collection"
+    static let gamePage = "Game page"
+    /// The frame with no still yet (FilmFrame), and sharing a frame (FilmRecord, ShareCard).
+    static let awaitingFrame = "Frame on its way"
+    static let share = "Share"
+    static func shareMessage(_ title: String) -> String { "I finished \(title). This is its ending, from my PointyClicky collection. \(site)" }
+    static let site = AppLinks.host
+    static let finishedLabel = "Finished"
+    static let playedLabel = "Played"
+    /// A frame of film (the cabinet's and the reveal's), as VoiceOver says it.
+    static func frameLabel(_ game: Game, _ d: Date) -> String { "\(game.title). Completed \(Format.day(d))." }
 }
 
 /// The gold THE END stamp (10 Dec 2026): one fixed pixel design, printed flat on the
@@ -27,8 +47,8 @@ enum EndWords {
 /// stretched or squeezed; it scales only in whole pixels with the box's own scale (`unit`).
 /// On a 56-wide box it is 44 wide (79%), centred, 4 above the foot; a row's half-size box (28
 /// wide) can't hold the line at one pixel, so there the same words stack (mark-the-end-small,
-/// 22 wide). `twinkle`: now and then the glints flare for a moment (the celebration and the
-/// card the stamp opens; never in a scrolling list), still with Reduce Motion.
+/// 22 wide). `twinkle`: now and then the glints flare for a moment (the card the
+/// page's stamp opens; never in a scrolling list), still with Reduce Motion.
 struct EndStamp: View {
     @Environment(\.accessibilityReduceMotion) private var still
     var small = false
@@ -98,10 +118,11 @@ struct CompletedLine: View {
     }
 }
 
-/// The card for a finish (frame 27). `.finished`: right after play reaches the walkthrough's end flag (Completion), over the
-/// shelf (RootView), the stamp landing on the box unless Reduce Motion is on, one button on to
-/// the game's page. `.look`: the same card, still, opened by the stamp on the game's page,
-/// a dialog titled THE END, with its ✕.
+/// THE END's two moments. `.finished`: right after play reaches the walkthrough's end flag
+/// (Completion), over the shelf (RootView), the reveal: the ending's frame developing on the dark,
+/// then Share and the way to the collection (Library › THE END). `.look`: the card the stamp on the
+/// game's page opens (frame 27), a dialog titled THE END with its ✕: the box, the time it took, the
+/// day first finished.
 struct TheEndCard: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
@@ -111,34 +132,51 @@ struct TheEndCard: View {
     let game: Game
     let mode: Mode
     let done: () -> Void
-    @State private var landed = false
-
-    /// The box on the card: twice its size; the look's, its own.
-    private var boxScale: CGFloat { mode == .look ? 1 : 2 }
-    /// How far the stamp falls from, as a multiple of its size.
-    private static let drop: CGFloat = 1.8
+    /// The reveal's develop (0 dark, 1 as it is), its shimmer's place, and its button shown.
+    @State private var develop = 0.0
+    @State private var shimmer: CGFloat?
+    @State private var ready = false
 
     var body: some View {
         switch mode {
-        case .finished:
+        case .finished(let f):
+            // THE END's reveal (15 Dec 2026): the ending's frame develops out of the dark, a
+            // gold shimmer crosses it once with a chime, then Share and See your collection. Only here, on a finish.
             ZStack {
                 Palette.edgeDark.ignoresSafeArea()
-                ScrollView {
-                    words.frame(maxWidth: .infinity).pad(.vertical, Space.dialogMargin)
+                GeometryReader { box in ScrollView {
+                    PixelVStack(spacing: Space.screen) {
+                        PixelText(EndWords.stamp, face: .display, scale: 2, color: theme.gold)
+                        FilmFrame(game: game, scale: FilmFrame.large, develop: develop, shimmer: shimmer)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(EndWords.frameLabel(game, f.at))
+                        if f.again, let first = record?.first {
+                            PixelText(EndWords.again(first: first), face: .small, color: theme.gold)
+                                .multilineTextAlignment(.center)
+                        }
+                        // Under the frame (Simon's reviewer, 16 Dec 2026): Share, the moment it's most worth
+                        // sharing, and the way to the collection. Nothing to claim (16 Dec 2026: "don't
+                        // they simply earn it?"): the finish was kept the moment the game ended.
+                        // Side by side where they fit inside the screen's margin; else one above the other
+                        // (the closed Duo's narrow cover: proof, 16 Dec 2026). Never near an edge.
+                        ViewThatFits(in: .horizontal) {
+                            PixelHStack(spacing: Space.gap) { revealButtons(f) }.fixedSize()
+                            PixelVStack(alignment: .center, spacing: Space.gap) { revealButtons(f) }.fixedSize()
+                        }
+                        .pad(.horizontal, Space.screen)
+                        .opacity(ready ? 1 : 0)
+                        .allowsHitTesting(ready)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .pad(.vertical, Space.dialogMargin)
+                    // In the middle of the screen when it fits, as a card's moment should be.
+                    .frame(minHeight: box.size.height)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .safeAreaInset(edge: .bottom) {
-                    PixelButton(EndWords.back, trailing: "chevron-right", style: .primary, caps: true, action: done)
-                        .fixedSize()
-                        .pad(.bottom, Space.dialogMargin)
-                }
+                .scrollBounceBehavior(.basedOnSize) }
             }
             // The whole screen: VoiceOver stays on the card, never on the shelf under it (Twin, 10 Dec 2026).
             .accessibilityAddTraits(.isModal)
-            // One stamp-down, a beat after the card is up; still with Reduce Motion.
-            .onAppear {
-                if still { landed = true } else { withAnimation(.easeIn(duration: 0.22).delay(0.5)) { landed = true } }
-            }
+            .task { await reveal() }
         case .look:
             // A box you opened: its title bar says THE END and carries the ✕; the card's own words inside.
             Overlay {
@@ -149,39 +187,55 @@ struct TheEndCard: View {
         }
     }
 
-    private var finish: Completion.Finish? { if case .finished(let f) = mode { return f } else { return nil } }
+    /// The reveal's two buttons: Share, and the way to the collection.
+    @ViewBuilder private func revealButtons(_ f: Completion.Finish) -> some View {
+        ShareFrameButton(game: game)
+        PixelButton(f.again ? EndWords.back : EndWords.seeCollection, trailing: "chevron-right",
+                    style: .primary, caps: true, action: done)
+    }
+
+    /// The reveal: dark, developing (about a second), the shimmer and its chime, then the button.
+    /// With Reduce Motion the frame is simply there, with its chime and its button.
+    private func reveal() async {
+        guard !still else { develop = 1; ready = true; Sfx.play(.chime); return }
+        try? await Task.sleep(for: .milliseconds(500))
+        withAnimation(.easeOut(duration: 1.2)) { develop = 1 }
+        try? await Task.sleep(for: .milliseconds(1300))
+        shimmer = 0
+        Sfx.play(.chime)
+        withAnimation(.linear(duration: 0.6)) { shimmer = 1 }
+        try? await Task.sleep(for: .milliseconds(650))
+        shimmer = nil
+        withAnimation(.easeOut(duration: 0.3)) { ready = true }
+    }
+
     private var record: Completion.Record? { library.completion(of: game) }
 
+    /// The look's card: the box at its own size with its stamp twinkling, the name, the time it
+    /// took and the day first finished.
     private var words: some View {
         let parts = game.titleParts
-        let played = mode == .look ? (record?.played ?? library.playTime(for: game)) : library.playTime(for: game)
-        let day = finish?.at ?? record?.first ?? .now
-        let stamped = mode == .look || finish?.again == true || landed
+        let played = library.playedToFinish(game)
+        let day = record?.first ?? .now
         return PixelVStack(spacing: Space.screen) {
             PixelText(EndWords.heading, face: .small, color: theme.muted)
-            PixelImage(game.cover, scale: boxScale)
+            PixelImage(game.cover)
                 .overlay(alignment: .bottom) {
-                    EndStamp(unit: boxScale, twinkle: stamped)
-                        .scaleEffect(stamped ? 1 : Self.drop)
-                        .opacity(stamped ? 1 : 0)
-                        .padding(.bottom, EndStamp.foot(small: false) * boxScale * px)
+                    EndStamp(twinkle: true).padding(.bottom, EndStamp.foot(small: false) * px)
                 }
                 .pixelShadow(depth: Space.tight)
             PixelVStack(spacing: Space.tight) {
-                PixelText(parts.main.uppercased(), face: .display, scale: mode == .look ? 1 : 2)
+                PixelText(parts.main.uppercased(), face: .display)
                     .multilineTextAlignment(.center)
                 if let sub = parts.sub { PixelText(sub, face: .small, color: theme.muted).multilineTextAlignment(.center) }
             }
             if played > 0 {
                 PixelVStack(spacing: Space.tight) {
-                    PixelText(Format.duration(played).uppercased(), face: .display, scale: mode == .look ? 1 : 2, color: theme.gold)
+                    PixelText(Format.duration(played).uppercased(), face: .display, color: theme.gold)
                     PixelText(EndWords.playedFinished(day), face: .small, color: theme.muted)
                 }
             } else {
                 PixelText(EndWords.finished(day), face: .small, color: theme.muted)
-            }
-            if finish?.again == true, let first = record?.first {
-                PixelText(EndWords.again(first: first), face: .small, color: theme.gold).multilineTextAlignment(.center)
             }
         }
         .pad(.horizontal, Space.screen)

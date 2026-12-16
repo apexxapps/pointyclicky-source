@@ -2,6 +2,9 @@
 package app.apexx.pointyclicky.screens
 
 import app.apexx.pointyclicky.components.EndStamped
+import app.apexx.pointyclicky.components.EndWords
+import app.apexx.pointyclicky.components.FilmRecord
+import app.apexx.pointyclicky.components.TrophyCabinet
 import app.apexx.pointyclicky.app.PlatformWords
 import app.apexx.pointyclicky.app.AppWork
 import androidx.compose.foundation.clickable
@@ -83,17 +86,30 @@ fun Pane(scroll: ScrollState = rememberScrollState(), modifier: Modifier = Modif
     }
 }
 
-/** Your games: the ones on this device. Two tabs (13 Nov 2026): MY GAMES, the shelf, and
- *  PERFECTION, how close the collection is to the best version of everything, its score on the tab. */
+/** Your games: the ones on this device. Three tabs: MY GAMES, the shelf; THE END, the games you've
+ *  finished, a frame of film each (TrophyCabinet; 15 Dec 2026); and PERFECTION, how close the
+ *  collection is to the best version of everything (PerfectionView; 13 Nov 2026). Only
+ *  PERFECTION keeps a score on its tab. */
 @Composable
 fun LibraryView(setTab: (AppTab) -> Unit, open: (Game) -> Unit) {
     val theme = LocalTheme.current; val library = LocalLibrary.current
-    // Dev: `-perfection` opens on the second tab (with `-tab library`).
-    var pane by rememberSaveable { mutableStateOf(if (DevArgs.has("-perfection")) "perfection" else "shelf") }
+    // Dev: `-the-end` and `-perfection` open on that tab (with `-tab library`); `-film-record <game>`
+    // (with `-the-end`): that frame opened, for screenshots.
+    val devRecord = DevArgs.value("-film-record")?.let(Catalog::game)
+    var pane by rememberSaveable { mutableStateOf(when {
+        DevArgs.has("-perfection") -> "perfection"
+        DevArgs.has("-the-end") || devRecord != null || library.cabinetArrival != null -> "theEnd"
+        else -> "shelf"
+    }) }
+    /** A frame opened in THE END (FilmRecord), over the whole screen. */
+    var record by rememberSaveable { mutableStateOf(devRecord?.id) }
+    // A frame just added from THE END's reveal: its tab, where it settles in.
+    LaunchedEffect(library.cabinetArrival) { if (library.cabinetArrival != null) pane = "theEnd" }
     // Games arriving for the first time (14 Nov 2026): on the shelf from the moment the
     // download starts, their covers filling as they come in, first, as the newest things here.
     val arriving = Installs.arriving(library)
     val installed = library.games.filter { !Installs.isArriving(it, library) }
+    Box(Modifier.fillMaxSize()) {
     Pane {
         PixelVStack(alignment = Alignment.Start, spacing = Space.tight) {
             ScreenTitle("Library")
@@ -106,9 +122,11 @@ fun LibraryView(setTab: (AppTab) -> Unit, open: (Game) -> Unit) {
         }
         val perfection = Perfection(library)
         PixelVStack(alignment = Alignment.Start, spacing = Space.header) {
-            PixelTabs(listOf("shelf" to "My games", "perfection" to perfection.tabLabel), pane, { pane = it },
+            // The tab row: THE END's word, PERFECTION's with its score from its model.
+            PixelTabs(listOf("shelf" to "My games", "theEnd" to EndWords.TAB, "perfection" to perfection.tabLabel), pane, { pane = it },
                 star = if (perfection.earned) "perfection" else null)
             if (pane == "perfection") PerfectionView(perfection, open)
+            else if (pane == "theEnd") TrophyCabinet(library.finishedGames) { record = it.id }
             else if (library.games.isEmpty() && arriving.isEmpty()) {
                 PixelVStack(alignment = Alignment.Start, spacing = Space.screen) {
                     PixelText("Nothing here yet. Add a game you own, or pick one from the Hall of Fame.", color = theme.muted)
@@ -120,6 +138,8 @@ fun LibraryView(setTab: (AppTab) -> Unit, open: (Game) -> Unit) {
                     items = (arriving + installed).map { g -> { Box(Modifier.clickable { open(g) }) { GameCard(g) } } })
             }
         }
+    }
+    record?.let(Catalog::game)?.let { FilmRecord(it) { record = null } }
     }
 }
 
@@ -188,7 +208,7 @@ private fun PerfectionRow(perfection: Perfection, game: Game, best: Boolean, ope
 }
 
 /** Add: Games (every game we play behind one filter, All · Hall of Fame · Free · Your GOG, the Hall
- *  of Fame's wall first: AllGamesView; Simon, 28 Nov and 5 Dec 2026), then Got the files? (Check a
+ *  of Fame's wall first (Free first for a player with no games yet): AllGamesView; Simon, 28 Nov and 5 Dec 2026), then Got the files? (Check a
  *  folder: files of any kind, from anywhere). "All Games is game-led, Got the files? is file-led"
  *  (5 Dec 2026): the player's GOG games are listed only under Your GOG. The wall of box art
  *  is the pitch. Each card says where to get the game. */

@@ -1,4 +1,4 @@
-// PTAgosProbe.cpp — the hint reader for AGOS (Simon the Sorcerer 1 and 2).
+// PTAgosProbe.cpp — the hint reader for AGOS (Simon the Sorcerer 1 and 2, The Feeble Files).
 // See PTAgosProbe.h. The engine's members are read directly (the walkthrough
 // rig's way, walkthroughs/rig/src/pt_rig_agos.h): its headers are compiled here
 // with their members opened, so the engine's sources stay as they are.
@@ -71,13 +71,15 @@ using namespace AGOS;
 
 // MARK: The engine
 
-/// The running Simon 1 or 2, or null.
+/// The running Simon 1 or 2 or The Feeble Files, or null.
 AGOSEngine *simon() {
 	if (!pt_runningEngine("agos")) return nullptr;
 	AGOSEngine *e = static_cast<AGOSEngine *>(g_engine);
 	int type = e->getGameType();
-	return (type == GType_SIMON1 || type == GType_SIMON2) ? e : nullptr;
+	return (type == GType_SIMON1 || type == GType_SIMON2 || type == GType_FF) ? e : nullptr;
 }
+
+bool feeble(AGOSEngine *e) { return e->getGameType() == GType_FF; }
 
 /// The members this file reads sit where the library's own code finds them:
 /// me() is _currentPlayer, readVariable(n) is _variableArray[n], findBox(id)
@@ -235,7 +237,11 @@ void hookText(E *e, const Entry *&opcodes) {
 }
 
 void hook(AGOSEngine *e) {
-	if (e->getGameType() == GType_SIMON2) {
+	if (feeble(e)) {
+		// The Feeble Files prints with the same opcode numbers (162, 177, 179, 63, 64, 70: a talk's lines).
+		AGOSEngine_Feeble *f = static_cast<AGOSEngine_Feeble *>(e);
+		hookText(f, f->_opcodesFeeble);
+	} else if (e->getGameType() == GType_SIMON2) {
 		AGOSEngine_Simon2 *s = static_cast<AGOSEngine_Simon2 *>(e);
 		hookText(s, s->_opcodesSimon2);
 	} else {
@@ -247,6 +253,8 @@ void hook(AGOSEngine *e) {
 // MARK: The verb line
 
 const char *const kVerbs[] = { "Walk to", "Look at", "Open", "Move", "Consume", "Pick up", "Close", "Use", "Talk to", "Remove", "Wear", "Give" };
+// The Feeble Files: the pointer is the verb (AGOSEngine_Feeble::setVerb), 5 a thing held for the Double Action.
+const char *const kFeebleVerbs[] = { "Walk to", "Look at", "Pick up", "Use", "Use", "Use" };
 const unsigned char kSimon2Verbs[9] = { 0, 1, 5, 11, 8, 7, 10, 3, 2 };   // verb.cpp's convertVerbID
 
 std::string verbLine(AGOSEngine *e) {
@@ -260,6 +268,10 @@ std::string verbLine(AGOSEngine *e) {
 		thing = itemName(e, on->itemPtr);
 	}
 	if (thing.empty()) return "";
+	if (feeble(e)) {
+		uint c = e->_mouseCursor;
+		return std::string(c < ARRAYSIZE(kFeebleVerbs) ? kFeebleVerbs[c] : kFeebleVerbs[0]) + " " + thing;
+	}
 	uint v = e->_verbHitArea >= 101 ? e->_verbHitArea - 101 : 0;
 	if (e->getGameType() == GType_SIMON2) v = v < 9 ? kSimon2Verbs[v] : 0;
 	return std::string(v < ARRAYSIZE(kVerbs) ? kVerbs[v] : kVerbs[0]) + " " + thing;
@@ -294,11 +306,18 @@ bool PTAgosProbe::capture(PTScummProbe::State &out) {
 
 	// The room's things: hit areas in the picture (above the interface at
 	// y 134), named by the room (a text box) or by the item. Simon 2's rooms
-	// scroll: their boxes are in room coordinates, eight pixels a step.
-	int scroll = e->getGameType() == GType_SIMON2 ? e->_scrollX * 8 : 0;
+	// scroll: their boxes are in room coordinates, eight pixels a step. The
+	// Feeble Files has no interface below the picture (640 x 480, scrolling both
+	// ways in pixels); its pockets are in the Oracle, read from the player's
+	// children like everyone's, and the Oracle's own boxes (Bit 99) aren't the room.
+	const bool ff = feeble(e);
+	int scroll = e->getGameType() == GType_SIMON2 ? e->_scrollX * 8 : ff ? e->_scrollX : 0;
+	int scrollY = ff ? e->_scrollY : 0;
+	const bool oracle = ff && e->getBitFlag(99);
 	for (uint i = 0; i < ARRAYSIZE(e->_hitAreas); i++) {
 		HitArea *ha = &e->_hitAreas[i];
-		if (!(ha->flags & kBFBoxInUse) || (ha->flags & kBFBoxDead) || ha->y >= 134) continue;
+		if (!(ha->flags & kBFBoxInUse) || (ha->flags & kBFBoxDead)) continue;
+		if (ff ? (oracle || ha->id == 0 || (ha->flags & kBFHyperBox) || (ha->id >= 50 && ha->id < 58)) : ha->y >= 134) continue;
 		PTScummProbe::Object o = {};
 		if (ha->flags & kBFTextBox) {
 			uint n = ha->flags / 256;
@@ -314,7 +333,7 @@ bool PTAgosProbe::capture(PTScummProbe::State &out) {
 		}
 		if (o.name.empty()) continue;
 		o.hasRect = true;
-		o.x = (int)ha->x - scroll; o.y = ha->y; o.w = ha->width; o.h = ha->height;
+		o.x = (int)ha->x - scroll; o.y = (int)ha->y - scrollY; o.w = ha->width; o.h = ha->height;
 		out.objects.push_back(o);
 	}
 
@@ -347,6 +366,9 @@ bool PTAgosProbe::rawFlags(std::vector<int> &vars, std::vector<unsigned char> &b
 	bits.clear(); states.clear(); owners.clear();
 	for (uint b = 0; b < 256; b++) bits.push_back((e->_bitArray[b / 16] >> (b & 15)) & 1);
 	for (uint b = 0; b < 256; b++) bits.push_back((e->_bitArrayTwo[b / 16] >> (b & 15)) & 1);
+	// The Feeble Files' third bit array (B3_SET): b512-b767, as the walkthrough's reader numbers them.
+	if (feeble(e))
+		for (uint b = 0; b < 256; b++) bits.push_back((e->_bitArrayThree[b / 16] >> (b & 15)) & 1);
 	auto byte = [](int v) { return (unsigned char)(v >= 0 && v <= 255 ? v : 255); };
 	for (uint i = 0; i < e->_itemArraySize; i++) {
 		Item *it = e->_itemArrayPtr[i];

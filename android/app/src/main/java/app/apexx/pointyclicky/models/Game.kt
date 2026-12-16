@@ -144,6 +144,10 @@ data class Game(
      *  where a scene is shown (HeroCard, DetailsHeader): `room` in the game list (SCUMM's 0.72,
      *  Amazon Queen's 0.75, Simon 2's 0.66); 1, the whole picture. */
     val room: Float = 1f,
+    /** A still from the game's ending (15 Dec 2026: "an iconic frame from the end scene of
+     *  each game", curated by us and served like a cover: content/endframes, tools/feed/build.py),
+     *  shown only in THE END's cabinet, to a player who has finished the game. Null until chosen. */
+    val endFrame: String? = null,
 ) {
     /** The 28×39 cover for rows: pixelated from the raw art at that size. */
     val smallCover: String get() = if (Feed.image("$cover-half") != null) "$cover-half" else "cover-generic-half"
@@ -263,6 +267,7 @@ data class Game(
                 addons = Json.objects(o.arr("addons")).map(Addons.Addon::decode),
                 critic = o.int("critic"),
                 room = o.dbl("room")?.toFloat() ?: 1f,
+                endFrame = o.str("endFrame"),
             )
         }
     }

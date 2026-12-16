@@ -3,15 +3,19 @@ package app.apexx.pointyclicky.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.EaseIn
+import androidx.compose.animation.core.EaseOut
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,12 +25,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import app.apexx.pointyclicky.design.Edges
@@ -39,19 +45,21 @@ import app.apexx.pointyclicky.design.PixelText
 import app.apexx.pointyclicky.design.PixelVStack
 import app.apexx.pointyclicky.design.Space
 import app.apexx.pointyclicky.design.pad
-import app.apexx.pointyclicky.design.pixelPanel
 import app.apexx.pointyclicky.design.pixelShadow
-import app.apexx.pointyclicky.design.pixels
+import app.apexx.pointyclicky.design.ui
 import app.apexx.pointyclicky.models.Completion
 import app.apexx.pointyclicky.models.Format
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.LocalLibrary
+import app.apexx.pointyclicky.services.AppLinks
+import app.apexx.pointyclicky.services.Sfx
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.Instant
 
 /** THE END (10 Dec 2026; docs/ipad/wireframes frames 26 and 27): a completed game's gold
- *  stamp across the foot of its box, wherever the box shows, the page's Completed line, and the
- *  card that celebrates a finish. Completion itself is the player's record (Completion). */
+ *  stamp across the foot of its box, wherever the box shows, the page's Completed line, the reveal
+ *  that greets a finish and the card the stamp opens. Completion itself is the player's record (Completion). */
 object EndWords {
     const val STAMP = "THE END"
     const val HEADING = "ADVENTURE COMPLETED"
@@ -65,6 +73,25 @@ object EndWords {
     const val SPOKEN = ", completed"
     fun stampLabel(d: Instant) = "The end. Completed ${Format.day(d)}."
     const val STAMP_HINT = "Opens the completion card."
+    /** Library's THE END tab (TrophyCabinet). Just its word, no score (15 Dec 2026: "the out of
+     *  is irrelevant, this stuff stays with you no matter what is in your library"). */
+    const val TAB = "The end"
+    /** The cabinet with nothing in it yet: one quiet line. */
+    const val EMPTY = "Nothing here yet. Finish a game and its ending goes here."
+    /** The words beside the trophy, whose number is the count (TrophyCabinet). */
+    fun collected(n: Int) = if (n == 1) "adventure completed" else "adventures completed"
+    /** The reveal's way on, beside Share (TheEndCard), and a frame's record's (FilmRecord). */
+    const val SEE_COLLECTION = "See your collection"
+    const val GAME_PAGE = "Game page"
+    /** The frame with no still yet (FilmFrame), and sharing a frame (FilmRecord, ShareCard). */
+    const val AWAITING_FRAME = "Frame on its way"
+    const val SHARE = "Share"
+    fun shareMessage(title: String) = "I finished $title. This is its ending, from my PointyClicky collection. $SITE"
+    const val SITE = AppLinks.HOST
+    const val FINISHED_LABEL = "Finished"
+    const val PLAYED_LABEL = "Played"
+    /** A frame of film (the cabinet's and the reveal's), as TalkBack says it. */
+    fun frameLabel(game: Game, d: Instant) = "${game.title}. Completed ${Format.day(d)}."
 }
 
 /** The gold THE END stamp (10 Dec 2026): one fixed pixel design, printed flat on the box
@@ -75,8 +102,8 @@ object EndWords {
  *  squeezed; it scales only in whole pixels with the box's own scale (`unit`). On a 56-wide box it
  *  is 44 wide (79%), centred, 4 above the foot; a row's half-size box (28 wide) can't hold the line
  *  at one pixel, so there the same words stack (mark-the-end-small, 22 wide). `twinkle`: now and
- *  then the glints flare for a moment (the celebration and the card the stamp opens; never in a
- *  scrolling list), still with motion off. */
+ *  then the glints flare for a moment (the card the page's stamp opens; never in a scrolling list),
+ *  still with motion off. */
 @Composable
 fun EndStamp(modifier: Modifier = Modifier, small: Boolean = false, unit: Float = 1f, twinkle: Boolean = false) {
     val still = reduceMotion()
@@ -123,9 +150,11 @@ fun CompletedLine(game: Game, modifier: Modifier = Modifier) {
     }
 }
 
-/** The card for a finish (frame 27). `Finished`: right after play reaches the walkthrough's end flag (Completion), over the shelf
- *  (RootView), the stamp landing on the box unless motion is off, one button on to the game's page.
- *  `Look`: the same card, still, opened by the stamp on the game's page, a dialog titled THE END, with its ✕. */
+/** THE END's two moments. `Finished`: right after play reaches the walkthrough's end flag
+ *  (Completion), over the shelf (RootView), the reveal: the ending's frame developing on the dark,
+ *  then Share and the way to the collection (Library › THE END). `Look`: the card the stamp on the
+ *  game's page opens (frame 27), a dialog titled THE END with its ✕: the box, the time it took, the
+ *  day first finished. */
 sealed interface TheEndMode {
     data class Finished(val finish: Completion.Finish) : TheEndMode
     data object Look : TheEndMode
@@ -133,77 +162,113 @@ sealed interface TheEndMode {
 
 @Composable
 fun TheEndCard(game: Game, mode: TheEndMode, done: () -> Unit) {
-    val still = reduceMotion()
-    // One stamp-down, a beat after the card is up; still with motion off.
-    val landing = remember { Animatable(if (mode is TheEndMode.Finished && !(mode.finish.again) && !still) 0f else 1f) }
-    LaunchedEffect(Unit) { if (landing.value < 1f) landing.animateTo(1f, tween(LAND_MS, delayMillis = LAND_DELAY_MS, easing = EaseIn)) }
     when (mode) {
-        is TheEndMode.Finished -> {
-            BackHandler { done() }
-            Box(Modifier.fillMaxSize().background(Palette.edgeDark)
-                .clickable(remember { MutableInteractionSource() }, null) {}) {
-                Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).pad(Edges.Vertical, Space.dialogMargin),
-                        contentAlignment = Alignment.TopCenter) {
-                        Words(game, mode, landing.value)
-                    }
-                    PixelButton(EndWords.BACK, Modifier.pad(Edges.Bottom, Space.dialogMargin), trailing = "chevron-right",
-                        style = PixelButtonStyle.Primary, caps = true, action = done)
-                }
-            }
-        }
+        is TheEndMode.Finished -> Reveal(game, mode.finish, done)
         // A box you opened: its title bar says THE END and carries the ✕; the card's own words inside.
         TheEndMode.Look -> Overlay {
             PixelDialog(EndWords.STAMP, close = done) {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { Words(game, mode, 1f) }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { Words(game) }
             }
         }
     }
 }
 
-/** How long the stamp takes to land, and the beat before it. */
-private const val LAND_MS = 220
-private const val LAND_DELAY_MS = 500
-/** How far the stamp falls from, as a multiple of its size. */
-private const val DROP = 1.8f
-
+/** THE END's reveal (15 Dec 2026): the ending's frame develops out of the dark, a gold shimmer
+ *  crosses it once with a chime, then Share and See your collection. Only here, on a finish. With motion
+ *  off the frame is simply there, with its chime and its buttons. System Back is the way on (the card is
+ *  seen once: Back leaving it with the collection unopened would show it never again). */
 @Composable
-private fun Words(game: Game, mode: TheEndMode, landed: Float) {
+private fun Reveal(game: Game, finish: Completion.Finish, done: () -> Unit) {
     val theme = LocalTheme.current; val library = LocalLibrary.current
-    val finish = (mode as? TheEndMode.Finished)?.finish
-    val record = library.completion(game)
-    val look = mode == TheEndMode.Look
-    // The box on the card: twice its size; the look's, its own.
-    val boxScale = if (look) 1f else 2f
+    val still = reduceMotion()
+    val develop = remember { Animatable(if (still) 1f else 0f) }
+    var shimmer by remember { mutableStateOf<Float?>(null) }
+    val ready = remember { Animatable(if (still) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (still) { Sfx.play(Sfx.Chime); return@LaunchedEffect }
+        delay(REVEAL_DARK_MS)
+        launch { develop.animateTo(1f, tween(DEVELOP_MS, easing = EaseOut)) }     // view-only: the reveal's own clock
+        delay(DEVELOPED_MS)
+        Sfx.play(Sfx.Chime)
+        val band = Animatable(0f)
+        launch { snapshotFlow { band.value }.collect { shimmer = it } }    // view-only: the band follows its clock
+        band.animateTo(1f, tween(SHIMMER_MS, easing = LinearEasing))
+        delay(SHIMMER_TAIL_MS)
+        shimmer = null
+        ready.animateTo(1f, tween(READY_MS, easing = EaseOut))
+    }
+    BackHandler { if (ready.value >= 1f) done() }
+    Box(Modifier.fillMaxSize().background(Palette.edgeDark).clickable(remember { MutableInteractionSource() }, null) {}
+        .semantics { isTraversalGroup = true }) {
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+            val tall = maxHeight
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                // In the middle of the screen when it fits, as a card's moment should be.
+                Column(Modifier.fillMaxWidth().heightIn(min = tall).pad(Edges.Vertical, Space.dialogMargin),
+                    Arrangement.spacedBy(ui(Space.screen), Alignment.CenterVertically), Alignment.CenterHorizontally) {
+                    PixelText(EndWords.STAMP, face = PixelFace.Display, scale = 2f, color = theme.gold)
+                    Box(Modifier.clearAndSetSemantics { contentDescription = EndWords.frameLabel(game, finish.at) }) {
+                        FilmFrame(game, FilmFrame.LARGE, develop.value, shimmer)
+                    }
+                    if (finish.again) library.completion(game)?.first?.let {
+                        PixelText(EndWords.again(it), face = PixelFace.Small, color = theme.gold, align = TextAlign.Center)
+                    }
+                    // Under the frame (Simon's reviewer, 16 Dec 2026): Share, the moment it's most worth
+                    // sharing, and the way to the collection. Nothing to claim (16 Dec 2026: "don't
+                    // they simply earn it?"): the finish was kept the moment the game ended.
+                    // Side by side where they fit inside the screen's margin; else one above the other
+                    // (the closed Duo's narrow cover: proof, 16 Dec 2026). Never near an edge.
+                    val on = ready.value >= 1f
+                    val buttons: @Composable () -> Unit = {
+                        ShareFrameButton(game)
+                        PixelButton(if (finish.again) EndWords.BACK else EndWords.SEE_COLLECTION, trailing = "chevron-right",
+                            style = PixelButtonStyle.Primary, caps = true, enabled = on, action = done)
+                    }
+                    val beside: @Composable () -> Unit = { PixelHStack(spacing = Space.gap) { buttons() } }
+                    FirstThatFits(Modifier.pad(Edges.Horizontal, Space.screen).alpha(ready.value)
+                        .then(if (on) Modifier else Modifier.clearAndSetSemantics {}),
+                        probe = beside, first = beside, then = { PixelVStack(spacing = Space.gap) { buttons() } })
+                }
+            }
+        }
+    }
+}
+
+/** The reveal's clock: dark a moment, developing, the shimmer's crossing and its tail, the buttons coming up. */
+private const val REVEAL_DARK_MS = 500L
+private const val DEVELOP_MS = 1200
+private const val DEVELOPED_MS = 1300L
+private const val SHIMMER_MS = 600
+private const val SHIMMER_TAIL_MS = 50L
+private const val READY_MS = 300
+
+/** The look's card: the box at its own size with its stamp twinkling, the name, the time it took and
+ *  the day first finished. */
+@Composable
+private fun Words(game: Game) {
+    val theme = LocalTheme.current; val library = LocalLibrary.current
     val (main, sub) = game.titleParts
-    val played = if (look) (record?.played ?: library.playTime(game)) else library.playTime(game)
-    val day = finish?.at ?: record?.first ?: Instant.now()
-    val stamped = look || finish?.again == true || landed >= 1f
+    val played = library.playedToFinish(game)
+    val day = library.completion(game)?.first ?: Instant.now()
     val spoken = listOfNotNull(EndWords.HEADING, game.title,
-        if (played > 0) Format.duration(played) + " " + EndWords.playedFinished(day) else EndWords.finished(day),
-        if (finish?.again == true) record?.first?.let(EndWords::again) else null).joinToString(", ")
+        if (played > 0) Format.duration(played) + " " + EndWords.playedFinished(day) else EndWords.finished(day)).joinToString(", ")
     PixelVStack(Modifier.pad(Edges.Horizontal, Space.screen).clearAndSetSemantics { contentDescription = spoken }, spacing = Space.screen) {
         PixelText(EndWords.HEADING, face = PixelFace.Small, color = theme.muted)
         Box(Modifier.pixelShadow(depth = Space.tight), contentAlignment = Alignment.BottomCenter) {
-            PixelImage(game.cover, scale = boxScale)
-            val s = 1f + (DROP - 1f) * (1f - landed)
-            EndStamp(Modifier.pad(Edges.Bottom, EndStamp.foot(false) * boxScale)
-                .graphicsLayer { scaleX = s; scaleY = s; alpha = landed }, unit = boxScale, twinkle = stamped)
+            PixelImage(game.cover)
+            EndStamp(Modifier.pad(Edges.Bottom, EndStamp.foot(false)), twinkle = true)
         }
         PixelVStack(spacing = Space.tight) {
-            PixelText(main.uppercase(), face = PixelFace.Display, scale = if (look) 1f else 2f, align = TextAlign.Center)
+            PixelText(main.uppercase(), face = PixelFace.Display, align = TextAlign.Center)
             if (sub != null) PixelText(sub, face = PixelFace.Small, color = theme.muted, align = TextAlign.Center)
         }
         if (played > 0) {
             PixelVStack(spacing = Space.tight) {
-                PixelText(Format.duration(played).uppercase(), face = PixelFace.Display, scale = if (look) 1f else 2f, color = theme.gold)
+                PixelText(Format.duration(played).uppercase(), face = PixelFace.Display, color = theme.gold)
                 PixelText(EndWords.playedFinished(day), face = PixelFace.Small, color = theme.muted)
             }
         } else {
             PixelText(EndWords.finished(day), face = PixelFace.Small, color = theme.muted)
-        }
-        if (finish?.again == true) record?.first?.let {
-            PixelText(EndWords.again(it), face = PixelFace.Small, color = theme.gold, align = TextAlign.Center)
         }
     }
 }
