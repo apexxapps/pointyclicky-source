@@ -1,11 +1,22 @@
 # PointyClicky 1.6.9: source code
 
-PointyClicky is an app for playing classic point-and-click adventure games on
-iPhone and Android phones. It is a pixel-art front end over an embedded copy of
-ScummVM: players add copies of games they own (from GOG, for example), and two
-freeware games, Beneath a Steel Sky and Flight of the Amazon Queen, can be
-downloaded in the app. This repository is the source of the apps as built for the
-App Store and Google Play; each release is a tag (`v1.6.9` is this one).
+PointyClicky is a free app for iPhone, iPad and Android that lets anyone who grew
+up with the classic point-and-click adventures play them again, as they were made.
+It plays 65 games from LucasArts, Sierra, Revolution and others, from Monkey
+Island to Broken Sword.
+
+It is a pixel-art front end over an embedded copy of ScummVM. Players add copies
+of the games they own, from GOG or their old discs, and three freeware games
+come free in the app. Full walkthroughs are free on the website. This repository
+holds the source of the apps as built for the App Store and Google Play. Each
+release is a tag (`v1.6.9` is this one).
+
+- Website: https://pointyclicky.app
+- The games it plays: https://pointyclicky.app/games/
+- Walkthroughs: https://pointyclicky.app/walkthroughs/
+- App Store: https://apps.apple.com/gb/app/pointyclicky-retro-adventures/id6830908100
+- Google Play: https://play.google.com/store/apps/details?id=app.apexx.pointyclicky
+- Press kit: https://pointyclicky.app/press/
 
 ## Licence, and ScummVM
 
@@ -23,7 +34,7 @@ apps show on their Licences page, and Android's own additions (Oboe) in
 
 ## What's here
 
-- `PointyClicky/`  the iPhone app (Swift and SwiftUI), its art, fonts, sounds and
+- `PointyClicky/`  the iPhone and iPad app (Swift and SwiftUI), its art, fonts, sounds and
   the data files it carries
 - `android/`  the Android app (Kotlin and Compose) and its engine module
   (`android/engine`, the JNI shell over ScummVM). It shares the iPhone app's
@@ -59,9 +70,10 @@ apps show on their Licences page, and Android's own additions (Oboe) in
   (`PointyClicky/Services/AppLinks.swift`), which answers hints only for the
   copies the stores signed; a build of your own needs a service of its own for
   them.
-- **Games.** None are included. Beneath a Steel Sky (Revolution Software) and
-  Flight of the Amazon Queen (John Passfield and Steve Stamatiadis) are freeware
-  from their makers; every other game belongs to its makers.
+- **Games.** None are included. Beneath a Steel Sky and Lure of the Temptress
+  (Revolution Software) and Flight of the Amazon Queen (John Passfield and Steve
+  Stamatiadis) are freeware from their makers; every other game belongs to its
+  makers.
 
 ## Building
 
@@ -94,7 +106,7 @@ Xcode and XcodeGen (`brew install xcodegen`), then:
     xcodegen generate
     open PointyClicky.xcodeproj      # build the PointyClicky scheme
 
-iOS 18 or later, iPhone only. To run on a device, set your own team, bundle id
+iOS 18 or later, iPhone and iPad. To run on a device, set your own team, bundle id
 and iCloud container in `project.yml` and
 `PointyClicky/PointyClicky.entitlements`.
 
