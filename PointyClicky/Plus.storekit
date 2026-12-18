@@ -50,6 +50,21 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750037851",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Cruise for a Corpse Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.cruise",
+      "referenceName" : "Hint Pass: cruise",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750050573",
       "localizations" : [
         {
@@ -215,6 +230,21 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750001869",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Inherit the Earth Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.ite",
+      "referenceName" : "Hint Pass: ite",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750039780",
       "localizations" : [
         {
@@ -305,6 +335,21 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750081858",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Laura Bow 2 Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.laurabow2",
+      "referenceName" : "Hint Pass: laurabow2",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750084309",
       "localizations" : [
         {
@@ -315,6 +360,36 @@
       ],
       "productID" : "app.apexx.pointyclicky.pass.loom",
       "referenceName" : "Hint Pass: loom",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750096132",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Leisure Suit Larry 5 Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.lsl5",
+      "referenceName" : "Hint Pass: lsl5",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750088186",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Leisure Suit Larry 6 Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.lsl6hires",
+      "referenceName" : "Hint Pass: lsl6hires",
       "type" : "NonConsumable"
     },
     {
@@ -480,6 +555,21 @@
       ],
       "productID" : "app.apexx.pointyclicky.pass.sq4",
       "referenceName" : "Hint Pass: sq4",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750056998",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Space Quest V Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.sq5",
+      "referenceName" : "Hint Pass: sq5",
       "type" : "NonConsumable"
     },
     {

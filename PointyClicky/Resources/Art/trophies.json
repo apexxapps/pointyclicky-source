@@ -1,7 +1,7 @@
 [
  {
   "from": 1,
-  "image": "trophy-classic",
+  "metal": "wood",
   "box": [
    26,
    16
@@ -9,7 +9,7 @@
  },
  {
   "from": 5,
-  "image": "trophy-wings",
+  "metal": "bronze",
   "box": [
    26,
    16
@@ -17,7 +17,7 @@
  },
  {
   "from": 10,
-  "image": "trophy-laurel",
+  "metal": "silver",
   "box": [
    26,
    16
@@ -25,7 +25,7 @@
  },
  {
   "from": 25,
-  "image": "trophy-star",
+  "metal": "gold",
   "box": [
    26,
    16
@@ -33,7 +33,7 @@
  },
  {
   "from": 50,
-  "image": "trophy-crown",
+  "metal": "platinum",
   "box": [
    26,
    16

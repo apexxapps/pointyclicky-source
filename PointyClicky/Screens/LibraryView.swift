@@ -15,6 +15,9 @@ struct LibraryView: View {
     @State private var pane = Pane.shelf
     /// A frame opened in THE END (FilmRecord), over the whole screen.
     @State private var record: Game?
+    #if DEBUG
+    @State private var trophyUp: Trophy.Tier?
+    #endif
     /// The iPad's: the game in the panel, and the box at the top of the shelf (kept as it turns).
     @State private var chosen: String?
     @State private var top: String?
@@ -49,6 +52,11 @@ struct LibraryView: View {
     var body: some View {
         Group { if layout == .compact { phone } else { iPad } }
             .overlay { if let game = record { FilmRecord(game: game) { record = nil } } }
+            #if DEBUG
+            // `-trophy-up <n>`: the new trophy's moment for the finish that made n (TrophyMoment), for screenshots.
+            .overlay { if let tier = trophyUp { TrophyMoment(tier: tier) { trophyUp = nil } } }
+            .onAppear { trophyUp = DevArgs.value("-trophy-up").flatMap(Int.init).flatMap { Trophy.won(from: $0 - 1, to: $0) } }
+            #endif
             // Dev: `-the-end` and `-perfection` open on that tab (with `-tab library`).
             .onAppear {
                 if DevArgs.has("-the-end") { pane = .theEnd }
@@ -84,7 +92,7 @@ struct LibraryView: View {
                     switch pane {
                     case .shelf:
                         if shown.isEmpty { shelf } else { GameWall(games: shown, shelf: true) }
-                    case .theEnd: TrophyCabinet(games: finished, open: $record)
+                    case .theEnd: TrophyCabinet(games: finished, open: $record, play: play)
                     case .perfection: PerfectionView(perfection: perfection)
                     }
                     PixelSpacer(Space.screen)
@@ -115,7 +123,7 @@ struct LibraryView: View {
                     tabs(perfection)
                     switch pane {
                     case .shelf: shelf
-                    case .theEnd: TrophyCabinet(games: finished, open: $record)
+                    case .theEnd: TrophyCabinet(games: finished, open: $record, play: play)
                     case .perfection: PerfectionView(perfection: perfection)
                     }
                 }

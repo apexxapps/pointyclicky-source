@@ -34,20 +34,27 @@ extension SaveStory {
     /// The one reader of a save's journal: told as a story, its progress
     /// with it (the same measure as the live journal's, Progress.of).
     @MainActor
-    static func of(_ gameID: String, journal: Journal) -> SaveStory {
+    static func of(_ gameID: String, journal: Journal) -> SaveStory { told(gameID, journal).story }
+
+    /// The story, and whether the journal is at or past THE END (Completion.reached, as readInHindsight
+    /// answers it: one read of the fact for the story and its stamp).
+    @MainActor
+    private static func told(_ gameID: String, _ journal: Journal) -> (story: SaveStory, reached: Bool) {
         var story = SaveStory(run: journal.run)
         guard let book = HintBook.load(for: gameID) else {
             story.progress = Progress.of(gameID, journal: journal)
             story.place = engineName(journal)
-            return story
+            return (story, false)
         }
         let matcher = HintMatcher(book: book, recorder: Recorder(game: gameID, reading: journal))
+        // A journal at or past THE END: its last step done by the same rule (the full bar).
+        let reached = matcher.readInHindsight()
         let finished = matcher.finished
         story.progress = matcher.progress
         story.walkthrough = true
         // The latest step done: the one the journal saw ticked last; for a journal
         // from before it kept that, the furthest done in the book's order.
-        let latest = journal.latest.flatMap { id in finished.first { $0.id == id } } ?? finished.last
+        let latest = matcher.journal.latest.flatMap { id in finished.first { $0.id == id } } ?? finished.last
         if let latest {
             story.chapter = book.chapters.first { $0.id == latest.chapter }?.title
             story.line = latest.doneLine ?? "Latest: \(latest.title ?? latest.goal)"
@@ -57,7 +64,7 @@ extension SaveStory {
         // The room the player stood in, if the book knows it; else the latest step's place.
         let here = book.steps.first { $0.where.rooms.contains(journal.lastRoom) }.flatMap(matcher.place(of:))
         story.place = (here ?? latest.flatMap(matcher.place(of:))).map(capitalised)
-        return story
+        return (story, reached)
     }
 
     /// A save's story, from the journal copied beside it. Nil when there's
@@ -66,10 +73,11 @@ extension SaveStory {
     @MainActor
     static func of(_ gameID: String, slot: Int, isAutosave: Bool) -> SaveStory? {
         if let j = Journal.load(game: gameID, slot: slot) {
-            var story = of(gameID, journal: j)
+            let read = told(gameID, j)
+            var story = read.story
             story.seam = j.seam
             // Only a save's own journal judges THE END (never the live one an autosave is told from).
-            if let book = HintBook.load(for: gameID), Completion.reached(j, book: book) { story.ended = true }
+            if read.reached { story.ended = true }
             return story
         }
         return isAutosave ? of(gameID, journal: Journal.load(game: gameID)) : nil

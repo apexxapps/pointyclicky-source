@@ -14,7 +14,7 @@ import Observation
 final class Feed {
     static let shared = Feed()
 
-    /// Bumped when a new feed is applied, so the screens redraw.
+    /// Bumped when a new feed is applied, or pictures it names arrive after it, so the screens redraw.
     private(set) var revision = 0
     /// Every screen drawn again from the top (after a reset to a fresh install).
     func redraw() { revision += 1 }
@@ -49,7 +49,11 @@ final class Feed {
         let comingCovers = Catalog.all.map(\.cover).filter { $0.hasPrefix("cover-") }
         if !comingCovers.isEmpty { await Self.fetchCovers(comingCovers.flatMap { [$0, $0 + "-half"] }, from: server); revision += 1 }
         #endif
-        if http.statusCode == 304 { return }
+        if http.statusCode == 304 {
+            // The list we have is current: a picture it names that failed before is asked for again.
+            fetchMissing(Self.pictureNames(of: Catalog.all), from: server)
+            return
+        }
         if http.statusCode != 200 {
             // Refused (no token, or ours out of date) or the server's trouble: keep the list we
             // have; with none, the Add tab offers Try again, which asks for a token afresh.
@@ -60,13 +64,8 @@ final class Feed {
         }
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let games = root["games"] as? [[String: Any]] else { return }
-        // Every cover (and ending still) the feed names, fetched if we haven't got it.
-        var names: [String] = []
-        for g in games {
-            if let c = g["cover"] as? String { names += [c, c + "-half"] }
-            if let e = g["endFrame"] as? String { names.append(e) }   // a game's ending still (Game.endFrame)
-        }
-        await Self.fetchCovers(names, from: server)
+        // Every box the feed names, fetched if we haven't got it, before the list shows them.
+        await Self.fetchCovers(games.compactMap { $0["cover"] as? String }.flatMap { [$0, $0 + "-half"] }, from: server)
         // Only adopt a feed whose games decode; a bad publish can't break the app.
         guard Catalog.decodes(data) else { NSLog("feed: new feed doesn't decode; keeping the old one"); return }
         try? data.write(to: Self.catalogFile, options: .atomic)
@@ -75,22 +74,39 @@ final class Feed {
         Theme.clearCache()
         revision += 1
         NSLog("feed: applied version %@", (root["version"] as? String) ?? "?")
+        // The ending stills after the list (shown only to a player who has finished a game, in THE END):
+        // nothing waits for them. A box missed above is asked for again with them.
+        fetchMissing(Self.pictureNames(of: Catalog.all), from: server)
     }
 
-    /// Fetches whichever of these covers we haven't got.
-    private static func fetchCovers(_ names: [String], from server: URL) async {
+    /// Every picture a list names: each box (whole and half) and each ending still (Game.endFrame).
+    private static func pictureNames(of games: [Game]) -> [String] {
+        games.flatMap { g in [g.cover, g.cover + "-half"] + (g.endFrame.map { [$0] } ?? []) }
+    }
+
+    /// Whichever of these pictures we haven't got, fetched in the background (recce 16 Dec 2026, C5):
+    /// the list is never held for them, and one that fails is asked for at the next sync, 304 or not.
+    /// The screens read a picture as they are drawn (`image(named:)`): any that arrive, the screens are drawn again.
+    private func fetchMissing(_ names: [String], from server: URL) {
+        Task { if await Self.fetchCovers(names, from: server) { revision += 1 } }
+    }
+
+    /// Fetches whichever of these covers we haven't got; true if it brought any.
+    @discardableResult
+    private static func fetchCovers(_ names: [String], from server: URL) async -> Bool {
         try? FileManager.default.createDirectory(at: coverFolder, withIntermediateDirectories: true)
         let missing = Set(names).filter { image(named: $0) == nil }
         let folder = coverFolder
-        await withTaskGroup(of: Void.self) { group in
+        return await withTaskGroup(of: Bool.self) { group in
             for name in missing {
                 group.addTask {
                     let url = server.appendingPathComponent("v1/covers/\(name).png")
-                    if let (png, r) = try? await URLSession.shared.data(from: url), (r as? HTTPURLResponse)?.statusCode == 200, UIImage(data: png) != nil {
-                        try? png.write(to: folder.appendingPathComponent("\(name).png"), options: .atomic)
-                    }
+                    guard let (png, r) = try? await URLSession.shared.data(from: url), (r as? HTTPURLResponse)?.statusCode == 200,
+                          UIImage(data: png) != nil else { return false }
+                    return (try? png.write(to: folder.appendingPathComponent("\(name).png"), options: .atomic)) != nil
                 }
             }
+            return await group.reduce(false) { $0 || $1 }
         }
     }
 

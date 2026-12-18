@@ -35,7 +35,7 @@ bool available();
 ///                   Gabriel Knight's flag 116 is "g134&2048")
 ///   l<k>.<n>        script k's local n, likewise (and l<k>.<n>&<mask>); not
 ///                   given while the script isn't loaded
-///   g<n>@<i>&<mask> (from 1.6.10) a flag of a Flags object in global n: 1 while
+///   g<n>@<i>&<mask> (from 1.7.0) a flag of a Flags object in global n: 1 while
 ///                   any of the mask's bits of element i of its `array`'s `data`
 ///                   (a kernel array) is set (Leisure Suit Larry 6's gameFlags,
 ///                   global 137: "g137@30&32768")
@@ -43,12 +43,12 @@ bool available();
 /// the same place, for a game that doesn't: "inventory" (default "g9", the
 /// inventory's list), "ego" (default "g0", the hero), "owner" (a global whose
 /// value owns the hero's items, where the owner is a number and not the hero's
-/// object: King's Quest VII's "g104"; or, from 1.6.10, the numbers themselves:
+/// object: King's Quest VII's "g104"; or, from 1.7.0, the numbers themselves:
 /// Leisure Suit Larry 6's "#-2", Leisure Suit Larry 5's "#23,#24", one per hero)
-/// and "sets" (from 1.6.10, with two owner numbers: each hero has a list of
+/// and "sets" (from 1.7.0, with two owner numbers: each hero has a list of
 /// their own that the game numbers from 0, and the second's items are the
 /// book's from this number: Leisure Suit Larry 5's "100", Patti's). An app
-/// before 1.6.10 reads neither form: no item and no such flag, never a wrong one.
+/// before 1.7.0 reads neither form: no item and no such flag, never a wrong one.
 typedef PTStarkProbe::Wanted Wanted;
 
 /// The state, in PTScummProbe's shape: the room (global 13, the room adapter's

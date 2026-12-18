@@ -88,7 +88,7 @@ struct HintBook: Codable, ShelfItem {
     /// "q22"), `visited_room`; and (v2 books) `any`, `all`, `not`, a `fact` or a fork's
     /// `branch` ("path.wits"). Nothing in it: it never holds. A key it doesn't know
     /// (a runthrough's `room`) is ignored, as 1.4.5 ignored it.
-    struct Condition: Codable {
+    struct Condition: Codable, Equatable {
         var inventoryHas: [String] = []
         var holds: [Int] = []
         var vars: [String: Int] = [:]

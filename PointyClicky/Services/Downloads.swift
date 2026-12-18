@@ -231,11 +231,12 @@ final class Downloads {
     /// at all. A number is never a match on its own, nor is a little word
     /// ("the"): King's Quest VII (2.00b) was Broken Sword II by its "the" and
     /// its version's 2 (12 Dec 2026). No game is the answer for a game we don't
-    /// play. The cases: content/guess-cases.json (MatcherTest).
-    static func guess(_ name: String) -> Game? {
+    /// play. The cases: content/guess-cases.json (MatcherTest, against the
+    /// checkout's game list: `among`).
+    static func guess(_ name: String, among games: [Game] = Catalog.all) -> Game? {
         let n = parse(name)
         var best: (Game, Int)?
-        for game in Catalog.all {
+        for game in games {
             let t = parse(game.title)
             let titleNumber = t.numbers.first
             if let tn = titleNumber, !n.numbers.contains(tn) { continue }

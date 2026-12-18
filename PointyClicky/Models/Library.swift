@@ -306,7 +306,7 @@ final class Library {
         let again = completions[game.id] != nil
         var record = completions[game.id] ?? Completion.Record(first: date, finishes: [])
         record.finishes.append(date)
-        celebration = Completion.Finish(gameID: game.id, at: date, again: again)
+        celebration = Completion.Finish(gameID: game.id, at: date, again: again, before: finishedGames.count)
         completions[game.id] = record
         saveCompletions()
         finished[game.id] = date

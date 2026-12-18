@@ -362,7 +362,7 @@ private struct MainButton: View {
     let game: Game
     let play: (Game, Int?) -> Void
     @Binding var dialog: GameDetailView.Dialog?
-    var body: some View { ContinueButton(game: game, play: play) { dialog = .startAgain } }
+    var body: some View { ContinueButton(game: game, play: play, again: { dialog = .startAgain }) }
 }
 
 /// Here: Continue or Play, your last moment, the earlier ones, a new game. On an iPad (`wide`)

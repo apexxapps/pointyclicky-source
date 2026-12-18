@@ -109,6 +109,7 @@ struct PlayView: View {
     /// The longest a boot card waits for the engine to answer: a first start after an update
     /// unpacks the engine's data and a game with MT-32 music loads its ROMs first.
     static let bootLimit: Duration = .seconds(40)
+
     /// The longest leaving waits for its last save before the screen goes regardless.
     static let leaveLimit: Duration = .seconds(15)
     /// The play screen has been dismissed (once only: leaving's deadline may race its save).
@@ -392,9 +393,20 @@ struct PlayView: View {
         // own start-up splash (longer now that the MT-32 ROMs load first).
         .task {
             let start = Date.now
+            let read = BoundedRead<GameState?>()
             while !engineUp {
                 // Nil until the engine exists; nil forever for engines without state support (fallback timer).
-                if await engine.captureState() != nil { engineUp = true; break }
+                // A read is a job the engine runs at its next poll: one that never answers (Kyrandia's
+                // Continue that sat on the card, 9 Dec 2026: "never came up in 40 seconds", which only a
+                // read that never returned can do, as the fallback below comes at 8 s) no longer holds the
+                // card: after two seconds it's let go and the fallback timer counts on, the same read
+                // waited on next time round (one at a time: BoundedRead).
+                switch await read.answer(within: .seconds(2), { await engine.captureState() }) {
+                case .some(.some): engineUp = true
+                case .some(.none): break
+                case .none: NSLog("play: a state read didn't answer in 2 s (%@)", PTScummVM.shared.sessionDescription)
+                }
+                if engineUp { break }
                 if Date.now.timeIntervalSince(start) > (engine.supportsState ? 8 : 3.5) { engineUp = true; break }
                 try? await Task.sleep(for: .milliseconds(200))
             }
@@ -1134,3 +1146,4 @@ struct Outcome: Equatable {
     var ok = true
     mutating func report(_ ok: Bool) { n += 1; self.ok = ok }
 }
+

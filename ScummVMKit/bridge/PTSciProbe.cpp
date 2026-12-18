@@ -341,7 +341,7 @@ bool PTSciProbe::capture(PTScummProbe::State &out, const Wanted &wanted) {
 	// its list (the game's own item numbers: `(gEgo get: 3)`), whose owner is the hero.
 	// (The book's "owner": a game whose items are owned by a number in a global,
 	// the hero now playing, not by the hero's object: King's Quest VII's global
-	// 104, -4 Valanice and -3 Rosella. Or, from 1.6.10, by numbers of their own:
+	// 104, -4 Valanice and -3 Rosella. Or, from 1.7.0, by numbers of their own:
 	// carriedByNumber.)
 	std::vector<int> owners = ownerNumbers(wanted);
 	int ownerGlobal = globalNamed(wanted, "owner", -1);

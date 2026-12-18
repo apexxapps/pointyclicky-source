@@ -195,12 +195,21 @@ final class ScummVMEngine: GameEngine {
         let b: PTScummVMButton = button == .left ? .left : .right
         vm.button(b, down: true, x: Int32(p.x), y: Int32(p.y))
         // Engines poll; a same-frame press/release can be missed. ScummVM's own
-        // tap handler leaves 50 ms between the two, so we do the same.
+        // tap handler leaves 50 ms between the two; we leave a little more (`tapHold`).
+        let hold = Self.tapHold(game.id)
         Task {
-            try? await Task.sleep(for: .milliseconds(60))
+            try? await Task.sleep(for: .milliseconds(hold))
             vm.button(b, down: false, x: Int32(p.x), y: Int32(p.y))
         }
     }
+
+    /// How long a tap holds the button down, in ms: 60 for every game but one. Full Throttle's
+    /// road fights (INSANE) read the button as it is right then (scumm/input.cpp, GID_FT with
+    /// INSANE active: the event manager's button state), once a frame at 12 frames a second
+    /// (83 ms; insane.cpp processMouse), so a 60 ms tap could fall between two frames and the
+    /// punch be lost. 100 ms always spans a frame; a click still never opens the coin, which
+    /// waits for the button held through `delay(Var[306])`, 8 jiffies (133 ms; FT's g22 and g31).
+    nonisolated static func tapHold(_ gameID: String) -> Int { gameID == "ft" ? 100 : 60 }
 
     func press(_ button: PointerButton, down: Bool, at p: CGPoint) {
         vm.button(button == .left ? .left : .right, down: down, x: Int32(p.x), y: Int32(p.y))

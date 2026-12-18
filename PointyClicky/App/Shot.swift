@@ -29,8 +29,8 @@ import CoreGraphics
 ///            `-play <id> -resume`): on a big screen the framed game, or upright
 ///            the Adventure Deck under it
 ///   rewind   Monkey Island 2's Rewind page from Library (its moments, the timeline)
-///   theend   Library's shelf with THE END stamped on finished games' boxes (the rig's
-///            `-choose <game>`: a finished game's page beside, on a big screen)
+///   theend   Library (the store set's THE END shot, from 1.7.0, adds `-the-end`: the
+///            film cabinet; the rig's `-choose <game>`: a finished game's page beside, on a big screen)
 enum Shot {
     /// The launch flags each shot stands for.
     nonisolated static func flags(_ shot: String) -> [String] {

@@ -8,7 +8,9 @@ import Foundation
 enum Progress {
     static func of(_ gameID: String, journal: Journal) -> Double? {
         if let book = HintBook.load(for: gameID) {
-            return HintMatcher(book: book, recorder: Recorder(game: gameID, reading: journal)).progress
+            let matcher = HintMatcher(book: book, recorder: Recorder(game: gameID, reading: journal))
+            matcher.readInHindsight()     // as a save's (SaveStory): at or past THE END, its last step is done
+            return matcher.progress
         }
         return Shelves.map(gameID)?.progress(visited: journal.visitedRooms)
     }

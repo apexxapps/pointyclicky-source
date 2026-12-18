@@ -21,10 +21,35 @@ enum EndWords {
     /// Just its word, no score (15 Dec 2026: "the out of is irrelevant, this stuff stays with
     /// you no matter what is in your library").
     static let tab = "The end"
-    /// The cabinet with nothing in it yet: one quiet line.
-    static let empty = "Nothing here yet. Finish a game and its ending goes here."
-    /// The words beside the trophy, whose number is the count (TrophyCabinet).
-    static func collected(_ n: Int) -> String { n == 1 ? "adventure completed" : "adventures completed" }
+    /// The trophies by metal (TrophyCase, TrophyMoment; 18 Dec 2026; the copy editor's, 18 Dec 2026):
+    /// a trophy's name, and the line under it: the one held, one passed, one still to come.
+    static func trophyName(_ tier: Trophy.Tier) -> String { "\(tier.metal.uppercased()) TROPHY" }
+    static func held(_ n: Int, next: Trophy.Tier?) -> String {
+        next.map { "\(n) finished · \($0.from - n) more for \($0.metal)" } ?? "\(n) finished · the whole set"
+    }
+    static func earned(_ tier: Trophy.Tier) -> String { "Earned at \(tier.from)" }
+    static func toCome(_ tier: Trophy.Tier) -> String { "Finish \(tier.from) adventures to win it" }
+    /// The case with nothing finished yet, the card under it (the game closest to its ending, or a free
+    /// classic to start) and its one empty frame.
+    static let firstTrophy = "YOUR FIRST TROPHY"
+    static let firstLine = "Every adventure deserves an ending"
+    static let closest = "CLOSEST TO THE END"
+    static let startHere = "START HERE"
+    static let freeWith = "Free with PointyClicky"
+    static let oneEndingAway = "Your first trophy is one ending away"
+    static let firstEnding = "Your first ending"
+    /// A new trophy's moment (TrophyMoment): its line, by its milestone, and what VoiceOver says.
+    static func won(_ tier: Trophy.Tier) -> String {
+        switch tier.from {
+        case 1: "Your first adventure, finished"
+        case 5: "Five adventures finished"
+        case 10: "Ten adventures finished"
+        case 25: "Twenty-five adventures finished"
+        case 50: "Fifty adventures, the whole set"
+        default: "\(tier.from) adventures finished"
+        }
+    }
+    static func newTrophy(_ tier: Trophy.Tier) -> String { "New trophy: \(tier.metal.capitalized). \(won(tier))" }
     /// The reveal's way on, beside Share (TheEndCard), and a frame's record's (FilmRecord).
     static let seeCollection = "See your collection"
     static let gamePage = "Game page"
@@ -120,7 +145,8 @@ struct CompletedLine: View {
 
 /// THE END's two moments. `.finished`: right after play reaches the walkthrough's end flag
 /// (Completion), over the shelf (RootView), the reveal: the ending's frame developing on the dark,
-/// then Share and the way to the collection (Library › THE END). `.look`: the card the stamp on the
+/// then Share and the way to the collection (Library › THE END), by a new trophy's moment
+/// (TrophyMoment) when the finish crossed a milestone. `.look`: the card the stamp on the
 /// game's page opens (frame 27), a dialog titled THE END with its ✕: the box, the time it took, the
 /// day first finished.
 struct TheEndCard: View {
@@ -136,47 +162,18 @@ struct TheEndCard: View {
     @State private var develop = 0.0
     @State private var shimmer: CGFloat?
     @State private var ready = false
+    /// The trophy this finish won, its moment showing (TrophyMoment).
+    @State private var trophy: Trophy.Tier?
 
     var body: some View {
         switch mode {
         case .finished(let f):
-            // THE END's reveal (15 Dec 2026): the ending's frame develops out of the dark, a
-            // gold shimmer crosses it once with a chime, then Share and See your collection. Only here, on a finish.
-            ZStack {
-                Palette.edgeDark.ignoresSafeArea()
-                GeometryReader { box in ScrollView {
-                    PixelVStack(spacing: Space.screen) {
-                        PixelText(EndWords.stamp, face: .display, scale: 2, color: theme.gold)
-                        FilmFrame(game: game, scale: FilmFrame.large, develop: develop, shimmer: shimmer)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(EndWords.frameLabel(game, f.at))
-                        if f.again, let first = record?.first {
-                            PixelText(EndWords.again(first: first), face: .small, color: theme.gold)
-                                .multilineTextAlignment(.center)
-                        }
-                        // Under the frame (Simon's reviewer, 16 Dec 2026): Share, the moment it's most worth
-                        // sharing, and the way to the collection. Nothing to claim (16 Dec 2026: "don't
-                        // they simply earn it?"): the finish was kept the moment the game ended.
-                        // Side by side where they fit inside the screen's margin; else one above the other
-                        // (the closed Duo's narrow cover: proof, 16 Dec 2026). Never near an edge.
-                        ViewThatFits(in: .horizontal) {
-                            PixelHStack(spacing: Space.gap) { revealButtons(f) }.fixedSize()
-                            PixelVStack(alignment: .center, spacing: Space.gap) { revealButtons(f) }.fixedSize()
-                        }
-                        .pad(.horizontal, Space.screen)
-                        .opacity(ready ? 1 : 0)
-                        .allowsHitTesting(ready)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .pad(.vertical, Space.dialogMargin)
-                    // In the middle of the screen when it fits, as a card's moment should be.
-                    .frame(minHeight: box.size.height)
-                }
-                .scrollBounceBehavior(.basedOnSize) }
+            // A finish that won a trophy: its own moment after the reveal, then the collection (TrophyMoment).
+            if let trophy {
+                TrophyMoment(tier: trophy, done: done).transition(.opacity)
+            } else {
+                reveal(f)
             }
-            // The whole screen: VoiceOver stays on the card, never on the shelf under it (Twin, 10 Dec 2026).
-            .accessibilityAddTraits(.isModal)
-            .task { await reveal() }
         case .look:
             // A box you opened: its title bar says THE END and carries the ✕; the card's own words inside.
             Overlay {
@@ -187,11 +184,58 @@ struct TheEndCard: View {
         }
     }
 
+    /// THE END's reveal (15 Dec 2026): the ending's frame develops out of the dark, a
+    /// gold shimmer crosses it once with a chime, then Share and See your collection. Only here, on a finish.
+    private func reveal(_ f: Completion.Finish) -> some View {
+        ZStack {
+            Palette.edgeDark.ignoresSafeArea()
+            GeometryReader { box in ScrollView {
+                PixelVStack(spacing: Space.screen) {
+                    PixelText(EndWords.stamp, face: .display, scale: 2, color: theme.gold)
+                    FilmFrame(game: game, scale: FilmFrame.large, develop: develop, shimmer: shimmer)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(EndWords.frameLabel(game, f.at))
+                    if f.again, let first = record?.first {
+                        PixelText(EndWords.again(first: first), face: .small, color: theme.gold)
+                            .multilineTextAlignment(.center)
+                    }
+                    // Under the frame (Simon's reviewer, 16 Dec 2026): Share, the moment it's most worth
+                    // sharing, and the way to the collection. Nothing to claim (16 Dec 2026: "don't
+                    // they simply earn it?"): the finish was kept the moment the game ended.
+                    // Side by side where they fit inside the screen's margin; else one above the other
+                    // (the closed Duo's narrow cover: proof, 16 Dec 2026). Never near an edge.
+                    ViewThatFits(in: .horizontal) {
+                        PixelHStack(spacing: Space.gap) { revealButtons(f) }.fixedSize()
+                        PixelVStack(alignment: .center, spacing: Space.gap) { revealButtons(f) }.fixedSize()
+                    }
+                    .pad(.horizontal, Space.screen)
+                    .opacity(ready ? 1 : 0)
+                    .allowsHitTesting(ready)
+                }
+                .frame(maxWidth: .infinity)
+                .pad(.vertical, Space.dialogMargin)
+                // In the middle of the screen when it fits, as a card's moment should be.
+                .frame(minHeight: box.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize) }
+        }
+        // The whole screen: VoiceOver stays on the card, never on the shelf under it (Twin, 10 Dec 2026).
+        .accessibilityAddTraits(.isModal)
+        .task { await reveal() }
+    }
+
     /// The reveal's two buttons: Share, and the way to the collection.
     @ViewBuilder private func revealButtons(_ f: Completion.Finish) -> some View {
         ShareFrameButton(game: game)
-        PixelButton(f.again ? EndWords.back : EndWords.seeCollection, trailing: "chevron-right",
-                    style: .primary, caps: true, action: done)
+        PixelButton(f.again ? EndWords.back : EndWords.seeCollection, trailing: "chevron-right", style: .primary, caps: true) {
+            // A milestone crossed since the finish began (1, 5, 10, 25, 50; the highest if two): the new
+            // trophy's moment before the collection. A replay crosses none, unless a finish found in hindsight came with it.
+            if let won = Trophy.won(from: f.before, to: library.finishedGames.count) {
+                withAnimation(.easeInOut(duration: 0.4)) { trophy = won }
+            } else {
+                done()
+            }
+        }
     }
 
     /// The reveal: dark, developing (about a second), the shimmer and its chime, then the button.

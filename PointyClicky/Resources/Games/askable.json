@@ -394,6 +394,7 @@
 "title": "The Box"
 },
 {
+"also": "broken sword 2.5",
 "game": "sword25",
 "id": "sword25",
 "title": "Broken Sword 2.5: The Return of the Templars"
@@ -818,6 +819,7 @@
 "title": "Escape From Hell"
 },
 {
+"also": "escape from monkey island emi monkey island 4",
 "game": "monkey4",
 "id": "monkey4",
 "title": "Escape From Monkey Island"
@@ -1491,16 +1493,6 @@
 "game": "lsl3",
 "id": "lsl3",
 "title": "Leisure Suit Larry 3: Passionate Patti in Pursuit of the Pulsating Pectorals"
-},
-{
-"game": "lsl6",
-"id": "lsl6",
-"title": "Leisure Suit Larry 6: Shape Up or Slip Out!"
-},
-{
-"game": "lsl1",
-"id": "lsl1",
-"title": "Leisure Suit Larry in the Land of the Lounge Lizards"
 },
 {
 "game": "leptonsquest",
@@ -2283,11 +2275,6 @@
 "title": "Police Quest IV: Open Season"
 },
 {
-"game": "pq1",
-"id": "pq1",
-"title": "Police Quest: In Pursuit of the Death Angel"
-},
-{
 "game": "pqswat",
 "id": "pqswat",
 "title": "Police Quest: SWAT"
@@ -2388,11 +2375,7 @@
 "title": "Qajary Cat"
 },
 {
-"game": "qfg1",
-"id": "qfg1",
-"title": "Quest for Glory I: So You Want To Be A Hero"
-},
-{
+"also": "quest for glory 2 qfg2",
 "game": "qfg2",
 "id": "qfg2",
 "title": "Quest for Glory II: Trial by Fire"
@@ -2895,6 +2878,7 @@
 "title": "Total Eclipse 2"
 },
 {
+"also": "fifth musketeer",
 "game": "touche",
 "id": "touche",
 "title": "Touché: The Adventures of the Fifth Musketeer"
@@ -3090,6 +3074,7 @@
 "title": "Zbang! The Game"
 },
 {
+"also": "zork infocom hitchhikers guide planetfall",
 "game": "zcode",
 "id": "zcode",
 "title": "ZCode (Infocom and Inform) Interactive Fiction games"

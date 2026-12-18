@@ -46,6 +46,7 @@ enum MatcherTest {
             }
             let recorder = Recorder(game: "matcher-test", reading: journal)
             let m = HintMatcher(book: book, recorder: recorder, otherLanguage: c["otherLanguage"] as? Bool ?? false)
+            if c["hindsight"] as? Bool == true { m.readInHindsight() }     // the journal read as a save's (SaveStory)
             for (i, r) in (c["readings"] as? [[String: Any]] ?? []).enumerated() {
                 let s = state(r)
                 recorder.observe(s)           // the Recorder folds each reading in first, as in a game
@@ -103,18 +104,27 @@ enum MatcherTest {
     }
 
     /// Downloads.guess against content/guess-cases.json: a null game is "none of ours",
-    /// the answer for a game we don't play (never another game's name).
+    /// the answer for a game we don't play (never another game's name). The game list is the
+    /// checkout's (content/details.json), as Android's GameSearchTest has it: the simulator's
+    /// cached feed is what the server gave a dev run, which says no version, so it lacks the
+    /// games gated by `minApp` (King's Quest VII's seven names failed so, 18 Dec 2026).
     private static func guessCases() -> (log: [String], ran: Int, failed: Int) {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("content/guess-cases.json")
+        let content = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("content")
+        struct Details: Decodable { var games: [Game] }
+        let file = content.appendingPathComponent("guess-cases.json")
         guard let data = try? Data(contentsOf: file), let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let cases = root["cases"] as? [[String: Any]] else {
             return (["FAIL the guess cases aren't readable at \(file.path)"], 1, 1)
         }
+        let details = content.appendingPathComponent("details.json")
+        guard let games = (try? Data(contentsOf: details)).flatMap({ try? JSONDecoder().decode(Details.self, from: $0) })?.games else {
+            return (["FAIL the game list isn't readable at \(details.path)"], 1, 1)
+        }
         var log: [String] = [], failed = 0
         for c in cases {
             let name = c["name"] as? String ?? "", want = c["game"] as? String
-            let got = Downloads.guess(name)?.id
+            let got = Downloads.guess(name, among: games)?.id
             if got == want { log.append("ok   guess: \(name) is \(want ?? "none of ours")") }
             else { failed += 1; log.append("FAIL guess: \(name) is \(got ?? "none of ours"), expected \(want ?? "none of ours")") }
         }
@@ -173,6 +183,9 @@ enum MatcherTest {
                 if !same { note(k, m.journal.forks, w) }
             case "ended":
                 if m.ended != (want as? Bool) { note(k, m.ended, want) }
+            case "reached":
+                let got = Completion.reached(m.journal, book: m.book)
+                if got != (want as? Bool) { note(k, got, want) }
             case "endProved":
                 let got = m.book.end.map { Completion.proved($0.when, by: m.journal) } ?? false
                 if got != (want as? Bool) { note(k, got, want) }

@@ -215,9 +215,8 @@ struct HomeView: View {
 
     /// A free game picked from the welcome: the offer is used up, and it starts coming in.
     private func pick(_ game: Game) {
-        Installer.endWelcome()
         picked = game
-        Task { await Installer.download(game, into: library) }
+        Installer.pick(game, into: library)
     }
 
     /// Each game coming in that Home doesn't already show, with its bar

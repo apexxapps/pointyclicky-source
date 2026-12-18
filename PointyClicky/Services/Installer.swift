@@ -83,6 +83,12 @@ enum Installer {
         return freeOffer.compactMap(Catalog.game)
     }
 
+    /// A free game picked (Home's welcome, THE END's first card): the offer is used up, and it starts coming in.
+    @MainActor static func pick(_ game: Game, into library: Library) {
+        endWelcome()
+        Task { await download(game, into: library) }
+    }
+
     /// The offer is used up: a game was picked, or no thanks.
     @MainActor static func endWelcome() { UserDefaults.standard.set(true, forKey: welcomeKey); welcomeUsed = true }
     @MainActor static var welcomeOver: Bool { UserDefaults.standard.bool(forKey: welcomeKey) }

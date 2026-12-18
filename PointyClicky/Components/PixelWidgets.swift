@@ -42,9 +42,10 @@ struct PixelProgressBar: View {
     }
 }
 
-/// The one CONTINUE / PLAY button (Home and a game's page): big, full width,
+/// The one CONTINUE / PLAY button (Home, a game's page, THE END's first card): big, full width,
 /// with the caret blinking on the button in its ink (12 Nov 2026; back on 10 Dec:
 /// "feels dynamic and alive"). PLAY AGAIN once the playthrough has reached its ending, with no caret.
+/// A free game not here yet (`bringIn`): PLAY brings it in first (Installer.pick).
 struct ContinueButton: View {
     @Environment(\.theme) private var theme
     @Environment(Library.self) private var library
@@ -54,6 +55,9 @@ struct ContinueButton: View {
     /// Once this playthrough has reached its ending the button is Play again, and this asks
     /// (StartAgainDialog: a new game, every save kept; THE END).
     var again: (() -> Void)? = nil
+    /// A free game not on the device: PLAY starts it coming in instead of playing it. Both closures
+    /// are passed by their labels: a trailing closure would match the last (Swift's backward match).
+    var bringIn: (() -> Void)? = nil
     var body: some View {
         // While the game is coming in (a first install, or an upgrade over the copy
         // you have), there's nothing to play: the button is the download's bar, so a
@@ -68,12 +72,17 @@ struct ContinueButton: View {
     @ViewBuilder private var button: some View {
         if let again, library.playthroughFinished(game) {
             PixelButton(EndWords.playAgain.uppercased(), icon: "play", style: .primary, fullWidth: true, big: true, action: again)
+        } else if let bringIn, !library.isOnDevice(game) {
+            caret(PixelButton("PLAY", trailing: "chevron-right", style: .primary, fullWidth: true, big: true, action: bringIn))
         } else {
             let save = library.continueSave(for: game)
-            PixelButton(save != nil ? "CONTINUE" : "PLAY", trailing: "chevron-right", style: .primary, fullWidth: true, big: true) { play(game, save?.slot) }
-                .overlay(alignment: .leading) {
-                    BlinkCursor(color: theme.ink).pad(.leading, Space.header).allowsHitTesting(false)
-                }
+            caret(PixelButton(save != nil ? "CONTINUE" : "PLAY", trailing: "chevron-right", style: .primary, fullWidth: true, big: true) { play(game, save?.slot) })
+        }
+    }
+
+    private func caret(_ button: PixelButton) -> some View {
+        button.overlay(alignment: .leading) {
+            BlinkCursor(color: theme.ink).pad(.leading, Space.header).allowsHitTesting(false)
         }
     }
 }

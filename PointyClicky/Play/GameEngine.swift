@@ -24,6 +24,33 @@ struct EngineSave: Identifiable, Hashable {
     func hash(into h: inout Hasher) { h.combine(slot); h.combine(name) }
 }
 
+/// A read of the engine with a limit (the boot card's state read, PlayView): its answer, or nil if it
+/// hasn't come within `limit`. A read is a job the engine runs at its next poll; one not yet answered is
+/// the one waited on next time, never a second beside it (recce 18 Dec 2026, C4); once it answers, late
+/// or not, the next asks afresh.
+@MainActor
+final class BoundedRead<T: Sendable> {
+    private var pending: Task<T, Never>?
+
+    func answer(within limit: Duration, _ work: @escaping @MainActor () async -> T) async -> T? {
+        let job = pending ?? Task { @MainActor [weak self] in
+            let v = await work()
+            self?.pending = nil
+            return v
+        }
+        pending = job
+        let once = AnswerOnce()
+        return await withCheckedContinuation { (c: CheckedContinuation<T?, Never>) in
+            Task { @MainActor in let v = await job.value; if !once.done { once.done = true; c.resume(returning: v) } }
+            Task { @MainActor in try? await Task.sleep(for: limit); if !once.done { once.done = true; c.resume(returning: nil) } }
+        }
+    }
+}
+
+/// BoundedRead's flag: the first of the answer and the limit resumes, the other does nothing (touched
+/// on the main actor only).
+private final class AnswerOnce: @unchecked Sendable { var done = false }
+
 @MainActor
 protocol GameEngine: AnyObject, Observable {
     var nativeSize: CGSize { get }
