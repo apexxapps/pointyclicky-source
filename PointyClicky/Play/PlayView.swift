@@ -146,13 +146,13 @@ struct PlayView: View {
                 AmbientBackdrop(image: ambient, tint: theme.amber)
                 if stage.zooms != nil { PlayVeil(amount: PlayPinch.veil(m)) }
                 ZStack(alignment: .topLeading) {
-                    surface(scale: drawn)
+                    // The glow on the picture alone, under its lines (PixelGlow).
+                    surface(scale: drawn).pixelGlow()
                     CRTOverlay(lineHeight: drawn)
                 }
                 .frame(width: engine.nativeSize.width * drawn, height: engine.nativeSize.height * drawn)
                 // Its own lines, never the UI's (the scanline law; not while the start or leaving card hides it).
                 .ownScanlines(booted && !quitting)
-                .pixelGlow()
                 .scaleEffect(shown / drawn)
                 .position(x: stage.picture.midX, y: stage.picture.midY)
                 .allowsHitTesting(false)

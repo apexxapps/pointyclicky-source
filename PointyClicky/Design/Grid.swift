@@ -111,6 +111,8 @@ struct PixelColumns<Content: View>: View {
 
 /// The glow under the game's picture in play: the lit screen in a dark room.
 /// The one soft thing in the app, and the only place a shadow blurs.
+/// On the game's surface alone, never on anything drawn over it: the game is a UIKit view, so a
+/// shadow of its lines and vignette would land on the picture too and darken it (×0.67, not ×0.79).
 struct PixelGlow: ViewModifier {
     @Environment(\.px) private var px
     func body(content: Content) -> some View { content.shadow(color: .black.opacity(0.7), radius: px * 6) }
