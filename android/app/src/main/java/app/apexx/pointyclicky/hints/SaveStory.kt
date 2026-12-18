@@ -1,7 +1,6 @@
 // Twin: SaveStory.swift, Progress.swift, RoomMap.swift
 package app.apexx.pointyclicky.hints
 
-import app.apexx.pointyclicky.models.Completion
 import app.apexx.pointyclicky.models.Json
 import app.apexx.pointyclicky.models.arr
 import app.apexx.pointyclicky.models.bool
@@ -44,19 +43,25 @@ data class SaveStory(
         fun decode(o: JSONObject) = SaveStory(o.dbl("progress"), o.bool("walkthrough"), o.str("chapter"), o.str("place"), o.str("line"), o.dbl("run"), o.bool("seam"), o.bool("ended"))
 
         /** The one reader of a save's journal: told as a story, its progress with it. */
-        fun of(gameID: String, journal: Journal): SaveStory {
+        fun of(gameID: String, journal: Journal): SaveStory = told(gameID, journal).first
+
+        /** The story, and whether the journal is at or past THE END (Completion.reached, as
+         *  readInHindsight answers it: one read of the fact for the story and its stamp). */
+        private fun told(gameID: String, journal: Journal): Pair<SaveStory, Boolean> {
             val book = HintBook.load(gameID)
-                ?: return SaveStory(run = journal.run, progress = Progress.of(gameID, journal), place = engineName(journal))
+                ?: return SaveStory(run = journal.run, progress = Progress.of(gameID, journal), place = engineName(journal)) to false
             val matcher = HintMatcher(book, Recorder.reading(gameID, journal))
+            // A journal at or past THE END: its last step done by the same rule (the full bar).
+            val reached = matcher.readInHindsight()
             val finished = matcher.finished
             // The latest step done: the one the journal saw ticked last; else the furthest done.
-            val latest = journal.latest?.let { id -> finished.firstOrNull { it.id == id } } ?: finished.lastOrNull()
+            val latest = matcher.journal.latest?.let { id -> finished.firstOrNull { it.id == id } } ?: finished.lastOrNull()
             val chapter = if (latest != null) book.chapters.firstOrNull { it.id == latest.chapter }?.title else book.chapters.firstOrNull()?.title
             val line = latest?.let { it.doneLine ?: "Latest: ${it.title ?: it.goal}" }
             // The room the player stood in, if the book knows it; else the latest step's place.
             val here = book.steps.firstOrNull { journal.lastRoom in it.where.rooms }?.let(matcher::place)
             val place = (here ?: latest?.let(matcher::place))?.let(::capitalised)
-            return SaveStory(matcher.progress, true, chapter, place, line, journal.run)
+            return SaveStory(matcher.progress, true, chapter, place, line, journal.run) to reached
         }
 
         /** A save's story, from the journal copied beside it. Null when there's no journal,
@@ -64,8 +69,8 @@ data class SaveStory(
         fun of(gameID: String, slot: Int, isAutosave: Boolean): SaveStory? {
             Journal.load(gameID, slot)?.let { j ->
                 // Only a save's own journal judges THE END (never the live one an autosave is told from).
-                val ended = HintBook.load(gameID)?.let { Completion.reached(j, it) } == true
-                return of(gameID, j).copy(seam = j.seam, ended = if (ended) true else null)
+                val (story, reached) = told(gameID, j)
+                return story.copy(seam = j.seam, ended = if (reached) true else null)
             }
             return if (isAutosave) of(gameID, Journal.load(gameID)) else null
         }
@@ -87,7 +92,11 @@ data class SaveStory(
  *  one (finer), else by its room map. Null when there's nothing to measure against yet. */
 object Progress {
     fun of(gameID: String, journal: Journal): Double? {
-        HintBook.load(gameID)?.let { return HintMatcher(it, Recorder.reading(gameID, journal)).progress }
+        HintBook.load(gameID)?.let {
+            val matcher = HintMatcher(it, Recorder.reading(gameID, journal))
+            matcher.readInHindsight()     // as a save's (SaveStory): at or past THE END, its last step is done
+            return matcher.progress
+        }
         return Shelves.map(gameID)?.progress(journal.visitedRooms)
     }
 

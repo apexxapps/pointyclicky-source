@@ -34,6 +34,7 @@ object MatcherTest {
                 val journal = c.optJSONObject("journal")?.let { runCatching { Journal.decode(it) }.getOrNull() ?: run { problems += "the journal doesn't decode"; return@case } } ?: Journal()
                 val recorder = Recorder.reading("matcher-test", journal)
                 val m = HintMatcher(book, recorder, otherLanguage = c.optBoolean("otherLanguage", false))
+                if (c.optBoolean("hindsight", false)) m.readInHindsight()     // the journal read as a save's (SaveStory)
                 c.optJSONArray("readings")?.let(Json::objects)?.forEachIndexed { i, r ->
                     val s = state(r)
                     recorder.observe(s)           // the Recorder folds each reading in first, as in a game
@@ -97,6 +98,10 @@ object MatcherTest {
                     if (w != m.journal.forks) note(k, m.journal.forks, w)
                 }
                 "ended" -> if (m.ended != (want as? Boolean)) note(k, m.ended, want)
+                "reached" -> {
+                    val got = Completion.reached(m.journal, m.book)
+                    if (got != (want as? Boolean)) note(k, got, want)
+                }
                 "endProved" -> {
                     val got = m.book.end?.let { Completion.proved(it.`when`, m.journal) } ?: false
                     if (got != (want as? Boolean)) note(k, got, want)

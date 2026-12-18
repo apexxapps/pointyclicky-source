@@ -10,9 +10,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import app.apexx.pointyclicky.BuildConfig
+import app.apexx.pointyclicky.app.AppWork
 import app.apexx.pointyclicky.design.Theme
 import app.apexx.pointyclicky.hints.ShelfPass
 import app.apexx.pointyclicky.models.Catalog
+import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.Paths
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -25,7 +27,7 @@ import java.io.File
  *  feed, and if so downloads it and any covers it doesn't have. Covers are named by their
  *  content, so a changed box is a new file. Everything that shows a game reads the same feed. */
 object Feed {
-    /** Bumped when a new feed is applied, so the screens redraw. */
+    /** Bumped when a new feed is applied, or pictures it names arrive after it, so the screens redraw. */
     var revision by mutableIntStateOf(0); private set
     /** Every screen drawn again from the top (after a reset to a fresh install). */
     fun redraw() { revision += 1 }
@@ -53,7 +55,11 @@ object Feed {
                 val coming = Catalog.all.map { it.cover }.filter { it.startsWith("cover-") }
                 if (coming.isNotEmpty()) { fetchCovers(coming.flatMap { listOf(it, "$it-half") }); revision += 1 }
             }
-            if (r.status == 304) return
+            if (r.status == 304) {
+                // The list we have is current: a picture it names that failed before is asked for again.
+                fetchMissing(pictureNames(Catalog.all))
+                return
+            }
             if (r.status != 200) {
                 // Refused (no token, or ours out of date) or the server's trouble: keep the list we
                 // have; with none, the Add tab offers Try again, which asks for a token afresh.
@@ -64,12 +70,9 @@ object Feed {
             }
             val text = r.body.decodeToString()
             val games = runCatching { JSONObject(text).getJSONArray("games") }.getOrNull() ?: return
-            // Every cover (and ending still) the feed names, fetched if we haven't got it.
-            val names = (0 until games.length()).mapNotNull { games.optJSONObject(it) }.flatMap { g ->
-                (g.optString("cover").takeIf { it.isNotEmpty() }?.let { listOf(it, "$it-half") } ?: emptyList()) +
-                    listOfNotNull(g.optString("endFrame").takeIf { it.isNotEmpty() })   // a game's ending still (Game.endFrame)
-            }
-            fetchCovers(names)
+            // Every box the feed names, fetched if we haven't got it, before the list shows them.
+            fetchCovers((0 until games.length()).mapNotNull { games.optJSONObject(it)?.optString("cover")?.takeIf { c -> c.isNotEmpty() } }
+                .flatMap { listOf(it, "$it-half") })
             // Only adopt a feed whose games decode; a bad publish can't break the app.
             if (!Catalog.decodes(text)) { Log.w("feed", "new feed doesn't decode; keeping the old one"); return }
             Paths.writeAtomically(catalogFile, r.body)
@@ -78,20 +81,35 @@ object Feed {
             Theme.clearCache()
             revision += 1
             Log.i("feed", "applied version ${runCatching { JSONObject(text).optString("version") }.getOrNull()}")
+            // The ending stills after the list (shown only to a player who has finished a game, in THE END):
+            // nothing waits for them. A box missed above is asked for again with them.
+            fetchMissing(pictureNames(Catalog.all))
         } finally { syncing = false }
     }
 
-    /** Fetches whichever of these covers we haven't got. */
-    private suspend fun fetchCovers(names: List<String>) = coroutineScope {
+    /** Every picture a list names: each box (whole and half) and each ending still (Game.endFrame). */
+    private fun pictureNames(games: List<Game>): List<String> =
+        games.flatMap { g -> listOf(g.cover, g.cover + "-half") + listOfNotNull(g.endFrame) }
+
+    /** Whichever of these pictures we haven't got, fetched in the background (recce 16 Dec 2026, C5):
+     *  the list is never held for them, and one that fails is asked for at the next sync, 304 or not.
+     *  The screens read a picture as they are drawn (`image(name)`): any that arrive, the screens are drawn again. */
+    private fun fetchMissing(names: List<String>) {
+        AppWork.launch("the feed's pictures") { if (fetchCovers(names)) revision += 1 }
+    }
+
+    /** Fetches whichever of these covers we haven't got; true if it brought any. */
+    private suspend fun fetchCovers(names: List<String>): Boolean = coroutineScope {
         coverFolder.mkdirs()
         names.toSet().filter { image(it) == null }.map { name ->
             async {
                 val r = Http.get("v1/covers/$name.png")
-                if (r?.status == 200 && BitmapFactory.decodeByteArray(r.body, 0, r.body.size) != null) {
-                    Paths.writeAtomically(File(coverFolder, "$name.png"), r.body)
-                }
+                if (r?.status != 200 || BitmapFactory.decodeByteArray(r.body, 0, r.body.size) == null) return@async false
+                val file = File(coverFolder, "$name.png")
+                Paths.writeAtomically(file, r.body)
+                file.exists()
             }
-        }.awaitAll()
+        }.awaitAll().any { it }
     }
 
     private val images = HashMap<String, ImageBitmap>()

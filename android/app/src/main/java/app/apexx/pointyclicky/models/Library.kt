@@ -297,7 +297,7 @@ class Library {
     fun markEnding(game: Game, at: Instant = Instant.now()) {
         val old = completions[game.id]
         val record = (old ?: Completion.Record(at, emptyList())).let { it.copy(finishes = it.finishes + at) }
-        celebration = Completion.Finish(game.id, at, again = old != null)
+        celebration = Completion.Finish(game.id, at, again = old != null, before = finishedGames.size)
         completions = completions + (game.id to record)
         Completion.Store.save(completions)
         finished = finished + (game.id to at)

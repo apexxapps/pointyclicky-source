@@ -262,7 +262,7 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                             Box(if (top != null) Modifier.clearAndSetSemantics {} else Modifier) {
                                 when (AppTab.of(tab) ?: AppTab.Home) {
                                     AppTab.Home -> HomeView({ tab = it.raw }, ::start, ::open) { path.add("setup") }
-                                    AppTab.Library -> LibraryView({ tab = it.raw }, ::open)
+                                    AppTab.Library -> LibraryView({ tab = it.raw }, ::start, ::open)
                                     AppTab.Add -> AddGamesView(::open)
                                 }
                             }

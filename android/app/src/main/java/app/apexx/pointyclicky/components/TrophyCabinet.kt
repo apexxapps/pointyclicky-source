@@ -19,6 +19,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.unit.IntOffset
+import app.apexx.pointyclicky.design.PixelIcon
+import app.apexx.pointyclicky.design.PixelSpacer
+import app.apexx.pointyclicky.design.pixelCard
+import app.apexx.pointyclicky.models.Catalog
+import app.apexx.pointyclicky.services.Installer
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -78,33 +97,44 @@ import java.io.File
 /** Library › THE END (15 Dec 2026, signed off in docs/wireframes/the-end, round 7: "a
  *  collection of memories rather than a record of completed games"): every game the player has
  *  finished, each one frame of film holding a still from its ending (FilmFrame), newest first
- *  completion first, two to a row on a phone and more as the width allows. At its head one gold
- *  trophy with the count on it. Nothing for games not finished (no empty places: a collection that
- *  grows, not a checklist). A finish is the player's for good (Completion): a game uninstalled, its
- *  saves deleted or started again keeps its frame. A frame opens its record (FilmRecord).
+ *  completion first, two to a row on a phone and more as the width allows. At its head the trophy
+ *  case (TrophyCase: the trophies by metal, the one held large with the count in its cup; Simon,
+ *  18 Dec 2026, docs/wireframes/the-end/carousel1.html, round 4), kept compact: the frames are the
+ *  reward. Nothing for games not finished (no empty places: a collection that grows, not a
+ *  checklist), but before the first finish: the game closest to its ending (or a free classic to
+ *  start) and one empty frame, the first ending's place. A finish is the player's for good
+ *  (Completion): a game uninstalled, its saves deleted or started again keeps its frame. A frame
+ *  opens its record (FilmRecord). `play`: the zero card's CONTINUE or PLAY.
  *
  *  The frame just added from THE END's reveal (Library.cabinetArrival) settles into its place. */
 @Composable
-fun TrophyCabinet(games: List<Game>, open: (Game) -> Unit) {
-    val theme = LocalTheme.current; val px = LocalPx.current
-    if (games.isEmpty()) {
-        PixelText(EndWords.EMPTY, color = theme.muted)
-        return
-    }
+fun TrophyCabinet(games: List<Game>, open: (Game) -> Unit, play: (Game, Int?) -> Unit) {
+    val px = LocalPx.current
+    // The count in the case; in development builds `-trophy-count <n>` shows any (two digits' room).
+    val shown = DevArgs.value("-trophy-count")?.toIntOrNull() ?: games.size
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val n = TrophyCabinet.perRow(constraints.maxWidth / px)
-        val rows = games.chunked(n)
         PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.screen) {
-            CabinetHeader(games.size)
-            PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = TrophyCabinet.GAP) {
-                for (row in rows) {
-                    PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Top, spacing = TrophyCabinet.GAP) {
-                        for (game in row) Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) { CabinetFrame(game, open) }
-                        repeat(n - row.size) { Box(Modifier.weight(1f)) }
-                    }
+            // The case only with its trophies (a bundle file: never missing, but a case without them can't stand).
+            if (Trophy.tiers.isNotEmpty()) TrophyCase(shown)
+            if (shown == 0) {
+                FirstTrophyCard(play)
+                CabinetRow(n, listOf { FirstEndingFrame() })
+            } else {
+                PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = TrophyCabinet.GAP) {
+                    for (row in games.chunked(n)) CabinetRow(n, row.map { game -> { CabinetFrame(game, open) } })
                 }
             }
         }
+    }
+}
+
+/** One row of `n` places, the first taken by `frames`: every frame one width, wherever it stands. */
+@Composable
+private fun CabinetRow(n: Int, frames: List<@Composable () -> Unit>) {
+    PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Top, spacing = TrophyCabinet.GAP) {
+        for (frame in frames) Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) { frame() }
+        repeat(n - frames.size) { Box(Modifier.weight(1f)) }
     }
 }
 
@@ -116,32 +146,6 @@ object TrophyCabinet {
 
     /** How many frames stand in one row `width` UI pixels wide. */
     fun perRow(width: Float): Int = maxOf(1, ((width + GAP) / (FilmFrame.width(FilmFrame.SMALL) + GAP)).toInt())
-}
-
-/** The count, on the trophy, and what it counts under it: one centred piece, a small monument to the
- *  collection (Simon's review, 15 Dec 2026), on a slide's mount, as every frame is (filmMount). */
-@Composable
-private fun CabinetHeader(count: Int) {
-    val theme = LocalTheme.current
-    // The count on the trophy; in development builds `-trophy-count <n>` shows any (two digits' room).
-    val shown = DevArgs.value("-trophy-count")?.toIntOrNull() ?: count
-    val tier = Trophy.tier(shown)
-    PixelVStack(Modifier.fillMaxWidth().filmMount().pad(Edges.Vertical, Space.panel)
-        .clearAndSetSemantics { contentDescription = "$shown " + EndWords.collected(shown) },
-        spacing = Space.tight) {
-        Box {
-            PixelImage(tier.image)
-            // The count centred in the cup's box, in the trophies' own numerals (tools/art.py), one
-            // pixel a pixel: one digit large, the tens small.
-            val digits = shown.toString()
-            Box(Modifier.offset(ui(tier.box.first), ui(tier.box.second)).pixels(Trophy.BOX, Trophy.BOX), contentAlignment = Alignment.Center) {
-                PixelHStack(spacing = Space.line) {
-                    for (d in digits) PixelImage("mark-numeral-${if (digits.length == 1) "large" else "small"}-$d")
-                }
-            }
-        }
-        PixelText(EndWords.collected(shown).uppercase(), face = PixelFace.Small, color = theme.muted)
-    }
 }
 
 /** One frame in the cabinet: a tap opens its record; the frame just added shown big a moment, then
@@ -173,24 +177,246 @@ private fun CabinetFrame(game: Game, open: (Game) -> Unit) {
 private const val ARRIVE_BEAT_MS = 250L
 private const val ARRIVE_DAMPING = 0.8f
 
-/** THE END's trophy grows with the collection (16 Dec 2026: five of his own, Art/trophy-*):
- *  the last whose milestone the count has reached (tools/art.py's TROPHY_TIERS), with the box in its
- *  cup the count is centred in (Art/trophies.json, written by tools/art.py with the pictures). */
+/** THE END's trophies by metal (18 Dec 2026: his five, recoloured from his art, Art/trophy-<metal>):
+ *  wood at 1, bronze at 5, silver at 10, gold at 25, platinum at 50 (tools/art.py's TROPHY_TIERS). The
+ *  one held is the last whose milestone the count has reached; each cup has the box the count is centred
+ *  in, in numerals of the metal's own outline (Art/trophies.json and mark-numeral-<metal>-*, written by
+ *  tools/art.py with the pictures); each has its clear grey shape (trophy-<metal>-grey) for a trophy still to come. */
 object Trophy {
-    data class Tier(val from: Int, val image: String, val box: Pair<Float, Float>)
-    /** Every cup's box for the count, in UI pixels. */
+    data class Tier(val from: Int, val metal: String, val box: Pair<Float, Float>) {
+        val image: String get() = "trophy-$metal"
+        val grey: String get() = "trophy-$metal-grey"
+    }
+    /** Every cup's box for the count, and every trophy's size, in image pixels. */
     const val BOX = 12f
+    const val WIDTH = 64f
+    const val HEIGHT = 48f
+    /** Empty only if the bundle's file were missing: THE END then shows no case (TrophyCabinet). */
     val tiers: List<Tier> by lazy {
         runCatching {
             val a = JSONArray(Assets.text("Art/trophies.json") ?: "[]")
             (0 until a.length()).map { i ->
                 val o = a.getJSONObject(i); val b = o.getJSONArray("box")
-                Tier(o.getInt("from"), o.getString("image"), b.getDouble(0).toFloat() to b.getDouble(1).toFloat())
+                Tier(o.getInt("from"), o.getString("metal"), b.getDouble(0).toFloat() to b.getDouble(1).toFloat())
             }
         }.getOrDefault(emptyList())
     }
-    fun tier(count: Int): Tier = tiers.lastOrNull { it.from <= count } ?: tiers.firstOrNull() ?: Tier(1, "trophy-classic", 0f to 0f)
+    /** Which trophy `count` finishes hold (its place in `tiers`); null before the first. */
+    fun held(count: Int): Int? = tiers.indexOfLast { it.from <= count }.takeIf { it >= 0 }
+    /** The trophy a finish just won: the highest whose milestone the count crossed, from `before` (not
+     *  reached) to `after` (reached). Usually the one it lands on; one count can pass two milestones when
+     *  a finish found in hindsight (another save's journal) arrives with it. */
+    fun won(before: Int, after: Int): Tier? = tiers.lastOrNull { before < it.from && it.from <= after }
 }
+
+/** One trophy, one pixel a pixel at `scale`, in its metal or its grey shape, with the count in its cup
+ *  (the tens small, one digit large, centred in its box) when it's the one held. */
+@Composable
+fun TrophyCup(tier: Trophy.Tier, modifier: Modifier = Modifier, count: Int? = null, grey: Boolean = false, scale: Float = 1f) {
+    Box(modifier.clearAndSetSemantics {}) {
+        PixelImage(if (grey) tier.grey else tier.image, scale = scale)
+        if (count != null) {
+            val digits = count.toString()
+            Box(Modifier.offset(ui(tier.box.first * scale), ui(tier.box.second * scale)).pixels(Trophy.BOX * scale, Trophy.BOX * scale),
+                contentAlignment = Alignment.Center) {
+                PixelHStack(spacing = Space.line * scale) {
+                    for (d in digits) PixelImage("mark-numeral-${tier.metal}-${if (digits.length == 1) "large" else "small"}-$d", scale = scale)
+                }
+            }
+        }
+    }
+}
+
+/** THE END's case (18 Dec 2026; docs/wireframes/the-end/carousel1.html, round 4): the trophies in a
+ *  row on a slide's mount, the one in front large in the middle, the others smaller (`SIDE`) and faded
+ *  either side, each with its milestone under it: passed ones in their metal, ones still to come their grey
+ *  shape. It opens on the one held, with the count in its cup; swipe, tap a side trophy or the arrows to
+ *  step. Under the row the dots, the trophy's name and its line. Before the first finish: the wood trophy
+ *  grey and still, and the first trophy's words. One adjustable element for TalkBack (iOS's
+ *  `accessibilityAdjustableAction`: Compose's progress range with `setProgress`), spoken as its name and line. */
+@Composable
+fun TrophyCase(count: Int) {
+    val theme = LocalTheme.current; val px = LocalPx.current
+    val tiers = Trophy.tiers
+    val held = Trophy.held(count) ?: 0
+    /** The trophy in front; null, the one held. */
+    var shown by rememberSaveable { mutableStateOf<Int?>(null) }
+    val at = shown ?: held
+    // Before the first finish there's nothing to step through yet.
+    val first = count == 0
+    fun go(i: Int) {
+        if (first) return
+        val to = i.coerceIn(0, tiers.size - 1)
+        shown = if (to == held) null else to
+    }
+    // Dev: `-trophy-show <n>`: the case stepped to the trophy won at n (its milestone), for screenshots.
+    LaunchedEffect(Unit) {
+        DevArgs.value("-trophy-show")?.toIntOrNull()?.let { n -> tiers.indexOfFirst { it.from == n }.takeIf { it >= 0 }?.let(::go) }
+    }
+    val name = if (first) EndWords.FIRST_TROPHY else EndWords.trophyName(tiers[at])
+    val line = when {
+        first -> EndWords.FIRST_LINE
+        at == held -> EndWords.held(count, tiers.getOrNull(at + 1))
+        count >= tiers[at].from -> EndWords.earned(tiers[at])
+        else -> EndWords.toCome(tiers[at])
+    }
+    val spoken = name.lowercase().split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } } + ". " + line
+    val swipe = px * TrophyCase.SWIPE
+    // The swipe's handler outlives a composition: it steps from where the case is now.
+    val stepBy by rememberUpdatedState<(Int) -> Unit> { d -> go(at + d) }
+    PixelVStack(Modifier.fillMaxWidth().filmMount().pad(Edges.Vertical, Space.panel)
+        .pointerInput(first) {
+            if (first) return@pointerInput
+            var dx = 0f; var dy = 0f
+            detectDragGestures(onDragStart = { dx = 0f; dy = 0f }, onDragEnd = {
+                if (abs(dx) > abs(dy) && abs(dx) >= swipe) stepBy(if (dx < 0) 1 else -1)
+            }) { change, drag -> change.consume(); dx += drag.x; dy += drag.y }
+        }
+        .clearAndSetSemantics {
+            contentDescription = spoken
+            if (!first) {
+                progressBarRangeInfo = ProgressBarRangeInfo(at.toFloat(), 0f..(tiers.size - 1).toFloat(), maxOf(tiers.size - 2, 0))
+                setProgress { v -> go(v.roundToInt()); true }
+            }
+        },
+        spacing = Space.gap) {
+        CaseStrip(tiers, at, held, count, first, ::go)
+        PixelHStack(spacing = Space.gap) {
+            for (i in tiers.indices) Box(Modifier.pixels(TrophyCase.DOT, TrophyCase.DOT).background(if (i == at) theme.gold else theme.dim))
+        }
+        PixelVStack(Modifier.pad(Edges.Horizontal, Space.screen), spacing = Space.line) {
+            PixelText(name, face = PixelFace.Small, color = theme.muted)
+            PixelText(line, face = PixelFace.Small, color = theme.gold, align = TextAlign.Center)
+        }
+    }
+}
+
+object TrophyCase {
+    /** A side trophy's size (the wireframe's ≈0.42, at a whole number of screen pixels) and its fade. */
+    const val SIDE = 0.5f
+    const val FADE = 0.7f
+    /** From one trophy's middle to the next, in UI pixels. */
+    const val PITCH = 52f
+    /** A dot's size, in UI pixels. */
+    const val DOT = 3f
+    /** How far a swipe goes before it steps, in UI pixels (iOS's 20 points: 10 of its 2-point pixels). */
+    const val SWIPE = 10f
+}
+
+/** The trophies in their row, the one in front in the middle; the arrows at the ends. The row is wider
+ *  than the case: it lies over one slot's room, so it never widens the column it's in. */
+@Composable
+private fun CaseStrip(tiers: List<Trophy.Tier>, at: Int, held: Int, count: Int, first: Boolean, go: (Int) -> Unit) {
+    val theme = LocalTheme.current; val px = LocalPx.current
+    val shift by animateFloatAsState(px * TrophyCase.PITCH * ((tiers.size - 1) / 2f - at), CASE_SPRING, label = "case")
+    Box(Modifier.fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
+        PixelHStack(Modifier.wrapContentWidth(unbounded = true).offset { IntOffset(shift.roundToInt(), 0) }, spacing = 0f) {
+            for (i in tiers.indices) CaseSlot(tiers[i], front = i == at, held = i == held, count, first) { go(i) }
+        }
+        if (!first) {
+            PixelHStack(Modifier.fillMaxWidth(), spacing = 0f) {
+                CaseArrow("chevron-left", at > 0) { go(at - 1) }
+                PixelSpacer()
+                CaseArrow("chevron-right", at < tiers.size - 1) { go(at + 1) }
+            }
+        }
+    }
+}
+
+/** The case's step (iOS: `.spring(duration: 0.35, bounce: 0.3)`). */
+private val CASE_SPRING = spring<Float>(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow)
+
+@Composable
+private fun CaseSlot(tier: Trophy.Tier, front: Boolean, held: Boolean, count: Int, first: Boolean, tap: () -> Unit) {
+    val theme = LocalTheme.current
+    val scale by animateFloatAsState(if (front) 1f else TrophyCase.SIDE, CASE_SPRING, label = "slot")
+    PixelVStack(Modifier.pixels(width = TrophyCase.PITCH).alpha(if (front) 1f else TrophyCase.FADE)
+        .then(if (!front && !first) Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = tap) else Modifier),
+        spacing = Space.tight) {
+        Box(Modifier.pixels(Trophy.WIDTH * scale, Trophy.HEIGHT * scale), contentAlignment = Alignment.Center) {
+            TrophyCup(tier, Modifier.wrapContentSize(unbounded = true).graphicsLayer { scaleX = scale; scaleY = scale },
+                count = if (held && !first) count else null, grey = count < tier.from)
+        }
+        PixelText("${tier.from}", Modifier.alpha(if (front) 0f else 1f), face = PixelFace.Small, color = theme.muted)
+    }
+}
+
+/** An arrow at the strip's end. Not an element of its own: the case is one adjustable element, and
+ *  TalkBack steps it by swiping up and down. */
+@Composable
+private fun CaseArrow(icon: String, enabled: Boolean, action: () -> Unit) {
+    val theme = LocalTheme.current
+    Box(Modifier.then(if (enabled) Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = action) else Modifier)
+        .pad(Space.screen)) {
+        PixelIcon(icon, color = if (enabled) theme.muted else theme.dim)
+    }
+}
+
+/** Before the first finish, under the case (18 Dec 2026, the wireframe's D and E): the game in play
+ *  closest to its ending (the furthest along of the started ones: its box, name, chapter, bar and
+ *  percentage, CONTINUE), or with nothing started a free classic to start (the first of Installer.freeOffer
+ *  not finished: PLAY, which brings it in first if it isn't here, as Home's pick does). No time to go: it isn't measured. */
+@Composable
+fun FirstTrophyCard(play: (Game, Int?) -> Unit) {
+    val theme = LocalTheme.current; val library = LocalLibrary.current
+    // The started game furthest along whose playthrough hasn't reached its ending; in development builds
+    // `-trophy-start` shows the free classic instead, as if nothing were started.
+    val closest = if (DevArgs.has("-trophy-start")) null
+        else library.games.filter { library.started(it) && !library.playthroughFinished(it) }.maxByOrNull { library.progress(it) }
+    val offer = Installer.freeOffer.mapNotNull(Catalog::game)
+    val free = offer.firstOrNull { !library.isCompleted(it) } ?: offer.firstOrNull()
+    if (closest != null) {
+        FirstCard(closest, EndWords.CLOSEST, lines = {
+            SaveStoryLines(library.continueSave(closest), compact = true)
+            ProgressLine(closest, ProgressStyle.Slim)
+        }) { ContinueButton(closest, play) }
+    } else if (free != null) {
+        FirstCard(free, EndWords.START_HERE, lines = {
+            PixelText(if (free.hours.isEmpty()) EndWords.FREE_WITH else "${EndWords.FREE_WITH} · ${free.hours}", face = PixelFace.Small, color = theme.muted)
+            PixelText(EndWords.ONE_ENDING_AWAY, face = PixelFace.Small, color = theme.muted)
+        }) { ContinueButton(free, play, bringIn = { Installer.pick(free, library) }) }
+    }
+}
+
+/** The card: the box (it opens the game's page), the kicker, the name, the lines, the button. */
+@Composable
+private fun FirstCard(game: Game, kicker: String, lines: @Composable () -> Unit, button: @Composable () -> Unit) {
+    val theme = LocalTheme.current
+    val openRoute = LocalOpenRoute.current
+    Box(Modifier.fillMaxWidth().pixelShadow(depth = Space.line)) {
+        PixelHStack(Modifier.pixelCard(), alignment = Alignment.Top, spacing = Space.panel) {
+            Box(Modifier.clickable { openRoute("game:${game.id}") }) {   // no words of its own, as iOS's NavigationLink round the cover
+                Box(Modifier.pixelShadow(depth = Space.line)) { CoverFill(game.smallCover, null) }
+            }
+            PixelVStack(Modifier.weight(1f), alignment = Alignment.Start, spacing = Space.gap) {
+                PixelVStack(alignment = Alignment.Start, spacing = Space.tight) {
+                    PixelText(kicker, face = PixelFace.Small, color = theme.muted)
+                    PixelText(game.shortTitle, color = theme.cream, maxLines = 1)
+                    lines()
+                }
+                button()
+            }
+        }
+    }
+}
+
+/** The first ending's place, before there is one (the wireframe's D and E): one frame of film, empty and
+ *  quiet, the size of every frame in the cabinet. */
+@Composable
+fun FirstEndingFrame() {
+    val theme = LocalTheme.current
+    Box(Modifier.alpha(FIRST_ENDING_FADE).pixels(width = FilmFrame.width(FilmFrame.SMALL)).filmMount().pad(FilmFrame.MOUNT)
+        .clearAndSetSemantics { contentDescription = EndWords.FIRST_ENDING }) {
+        FilmStrip(FilmFrame.SMALL) {
+            Box(Modifier.fillMaxSize().background(Palette.filmBase), contentAlignment = Alignment.Center) {
+                PixelText(EndWords.FIRST_ENDING, face = PixelFace.Small, color = theme.dim, align = TextAlign.Center)
+            }
+        }
+    }
+}
+
+/** How far the first ending's place is faded: a place, not a frame. */
+private const val FIRST_ENDING_FADE = 0.6f
 
 /** One finished game as a frame of film: an almost-black slide mount with a light edge, the film (its
  *  sprocket holes along the top and bottom, kept dark) holding the ending's still at the game's own
@@ -203,11 +429,7 @@ fun FilmFrame(game: Game, scale: Float, develop: Float = 1f, shimmer: Float? = n
     val theme = LocalTheme.current; val library = LocalLibrary.current
     PixelVStack(Modifier.pixels(width = FilmFrame.width(scale)).filmMount().pad(Edges.Horizontal, FilmFrame.MOUNT).pad(Edges.Top, FilmFrame.MOUNT),
         spacing = 0f) {
-        PixelVStack(Modifier.background(Palette.filmBase).pad(Edges.Horizontal, FilmFrame.EDGE), spacing = 0f) {
-            Sprockets(FilmFrame.stillWidth(scale))
-            FilmPicture(game, scale, develop, shimmer)
-            Sprockets(FilmFrame.stillWidth(scale))
-        }
+        FilmStrip(scale) { FilmPicture(game, scale, develop, shimmer) }
         PixelVStack(Modifier.pad(Edges.Vertical, Space.line), spacing = 0f) {
             // Two lines' room for every name, so the frames in a row stand level; a one-line name in its middle (iOS's ZStack).
             Box(contentAlignment = Alignment.Center) {
@@ -287,6 +509,18 @@ private fun developEffect(d: Float): androidx.compose.ui.graphics.RenderEffect {
         0f, 0f, 0f, 1f, 0f))
     m.postConcat(shift)
     return RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(m)).asComposeRenderEffect()
+}
+
+/** The film itself, the one way it is drawn (a finished game's frame and the first ending's empty place):
+ *  a row of sprocket holes, the picture (`content`, one still's size at `scale`), the holes again, inside
+ *  the film's dark edge. */
+@Composable
+private fun FilmStrip(scale: Float, content: @Composable () -> Unit) {
+    PixelVStack(Modifier.background(Palette.filmBase).pad(Edges.Horizontal, FilmFrame.EDGE), spacing = 0f) {
+        Sprockets(FilmFrame.stillWidth(scale))
+        Box(Modifier.pixels(FilmFrame.STILL_WIDTH * scale, FilmFrame.STILL_HEIGHT * scale).clipToBounds()) { content() }
+        Sprockets(FilmFrame.stillWidth(scale))
+    }
 }
 
 /** A slide's mount, the one way it is drawn (a frame's and the trophy's header): the mount's dark,

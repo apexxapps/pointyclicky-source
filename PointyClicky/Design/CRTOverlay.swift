@@ -11,8 +11,10 @@ enum Scanlines {
     /// One line's height, in points.
     static let line: CGFloat = 1
 
-    /// A line every `pitch` points down `size`, the first at `phase`, each on whole screen pixels.
-    static func rows(_ size: CGSize, pitch: CGFloat, phase: CGFloat = 0, displayScale: CGFloat = 1) -> Path {
+    /// A line every `pitch` points down `size`, the first at `phase`, each on whole screen pixels
+    /// (so every caller passes the screen's `displayScale`: without it lines snap to whole points
+    /// and bunch wherever the pitch isn't a whole number of them).
+    static func rows(_ size: CGSize, pitch: CGFloat, phase: CGFloat = 0, displayScale: CGFloat) -> Path {
         var p = Path()
         guard pitch > 0 else { return p }
         var y = phase.truncatingRemainder(dividingBy: pitch)
@@ -30,6 +32,7 @@ enum Scanlines {
 /// Drawn, not shaded, so it needs no Metal toolchain and costs nothing.
 struct CRTOverlay: View {
     @AppStorage(ScanlinesSetting.key) private var reach = ScanlinesSetting.standard
+    @Environment(\.displayScale) private var displayScale
     let lineHeight: CGFloat     // points per game row
 
     var body: some View {
@@ -39,7 +42,7 @@ struct CRTOverlay: View {
     private var crt: some View {
         ZStack {
             Canvas(opaque: false, rendersAsynchronously: true) { ctx, size in
-                ctx.fill(Scanlines.rows(size, pitch: lineHeight), with: .color(Scanlines.shade))
+                ctx.fill(Scanlines.rows(size, pitch: lineHeight, displayScale: displayScale), with: .color(Scanlines.shade))
             }
             RadialGradient(colors: [.clear, .black.opacity(0.28)], center: .center, startRadius: 0, endRadius: 420)
         }

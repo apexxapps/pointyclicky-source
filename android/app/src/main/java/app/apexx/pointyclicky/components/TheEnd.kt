@@ -2,6 +2,7 @@
 package app.apexx.pointyclicky.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.LinearEasing
@@ -76,10 +77,31 @@ object EndWords {
     /** Library's THE END tab (TrophyCabinet). Just its word, no score (15 Dec 2026: "the out of
      *  is irrelevant, this stuff stays with you no matter what is in your library"). */
     const val TAB = "The end"
-    /** The cabinet with nothing in it yet: one quiet line. */
-    const val EMPTY = "Nothing here yet. Finish a game and its ending goes here."
-    /** The words beside the trophy, whose number is the count (TrophyCabinet). */
-    fun collected(n: Int) = if (n == 1) "adventure completed" else "adventures completed"
+    /** The trophies by metal (TrophyCase, TrophyMoment; 18 Dec 2026; the copy editor's, 18 Dec
+     *  2026): a trophy's name, and the line under it: the one held, one passed, one still to come. */
+    fun trophyName(tier: Trophy.Tier) = "${tier.metal.uppercase()} TROPHY"
+    fun held(n: Int, next: Trophy.Tier?) = next?.let { "$n finished · ${it.from - n} more for ${it.metal}" } ?: "$n finished · the whole set"
+    fun earned(tier: Trophy.Tier) = "Earned at ${tier.from}"
+    fun toCome(tier: Trophy.Tier) = "Finish ${tier.from} adventures to win it"
+    /** The case with nothing finished yet, the card under it (the game closest to its ending, or a free
+     *  classic to start) and its one empty frame. */
+    const val FIRST_TROPHY = "YOUR FIRST TROPHY"
+    const val FIRST_LINE = "Every adventure deserves an ending"
+    const val CLOSEST = "CLOSEST TO THE END"
+    const val START_HERE = "START HERE"
+    const val FREE_WITH = "Free with PointyClicky"
+    const val ONE_ENDING_AWAY = "Your first trophy is one ending away"
+    const val FIRST_ENDING = "Your first ending"
+    /** A new trophy's moment (TrophyMoment): its line, by its milestone, and what TalkBack says. */
+    fun won(tier: Trophy.Tier) = when (tier.from) {
+        1 -> "Your first adventure, finished"
+        5 -> "Five adventures finished"
+        10 -> "Ten adventures finished"
+        25 -> "Twenty-five adventures finished"
+        50 -> "Fifty adventures, the whole set"
+        else -> "${tier.from} adventures finished"
+    }
+    fun newTrophy(tier: Trophy.Tier) = "New trophy: ${tier.metal.replaceFirstChar { it.uppercase() }}. ${won(tier)}"
     /** The reveal's way on, beside Share (TheEndCard), and a frame's record's (FilmRecord). */
     const val SEE_COLLECTION = "See your collection"
     const val GAME_PAGE = "Game page"
@@ -152,7 +174,8 @@ fun CompletedLine(game: Game, modifier: Modifier = Modifier) {
 
 /** THE END's two moments. `Finished`: right after play reaches the walkthrough's end flag
  *  (Completion), over the shelf (RootView), the reveal: the ending's frame developing on the dark,
- *  then Share and the way to the collection (Library › THE END). `Look`: the card the stamp on the
+ *  then Share and the way to the collection (Library › THE END), by a new trophy's moment
+ *  (TrophyMoment) when the finish crossed a milestone. `Look`: the card the stamp on the
  *  game's page opens (frame 27), a dialog titled THE END with its ✕: the box, the time it took, the
  *  day first finished. */
 sealed interface TheEndMode {
@@ -163,7 +186,13 @@ sealed interface TheEndMode {
 @Composable
 fun TheEndCard(game: Game, mode: TheEndMode, done: () -> Unit) {
     when (mode) {
-        is TheEndMode.Finished -> Reveal(game, mode.finish, done)
+        is TheEndMode.Finished -> {
+            // A finish that won a trophy: its own moment after the reveal, then the collection (TrophyMoment).
+            var trophy by remember { mutableStateOf<Trophy.Tier?>(null) }
+            Crossfade(trophy, animationSpec = tween(TROPHY_FADE_MS), label = "trophy") { won ->
+                if (won != null) TrophyMoment(won, done) else Reveal(game, mode.finish, done) { trophy = it }
+            }
+        }
         // A box you opened: its title bar says THE END and carries the ✕; the card's own words inside.
         TheEndMode.Look -> Overlay {
             PixelDialog(EndWords.STAMP, close = done) {
@@ -178,7 +207,7 @@ fun TheEndCard(game: Game, mode: TheEndMode, done: () -> Unit) {
  *  off the frame is simply there, with its chime and its buttons. System Back is the way on (the card is
  *  seen once: Back leaving it with the collection unopened would show it never again). */
 @Composable
-private fun Reveal(game: Game, finish: Completion.Finish, done: () -> Unit) {
+private fun Reveal(game: Game, finish: Completion.Finish, done: () -> Unit, won: (Trophy.Tier) -> Unit) {
     val theme = LocalTheme.current; val library = LocalLibrary.current
     val still = reduceMotion()
     val develop = remember { Animatable(if (still) 1f else 0f) }
@@ -197,7 +226,10 @@ private fun Reveal(game: Game, finish: Completion.Finish, done: () -> Unit) {
         shimmer = null
         ready.animateTo(1f, tween(READY_MS, easing = EaseOut))
     }
-    BackHandler { if (ready.value >= 1f) done() }
+    // A milestone crossed since the finish began (1, 5, 10, 25, 50; the highest if two): the new
+    // trophy's moment before the collection. A replay crosses none, unless a finish found in hindsight came with it.
+    fun onward() { Trophy.won(finish.before, library.finishedGames.size)?.let(won) ?: done() }
+    BackHandler { if (ready.value >= 1f) onward() }
     Box(Modifier.fillMaxSize().background(Palette.edgeDark).clickable(remember { MutableInteractionSource() }, null) {}
         .semantics { isTraversalGroup = true }) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -222,7 +254,7 @@ private fun Reveal(game: Game, finish: Completion.Finish, done: () -> Unit) {
                     val buttons: @Composable () -> Unit = {
                         ShareFrameButton(game)
                         PixelButton(if (finish.again) EndWords.BACK else EndWords.SEE_COLLECTION, trailing = "chevron-right",
-                            style = PixelButtonStyle.Primary, caps = true, enabled = on, action = done)
+                            style = PixelButtonStyle.Primary, caps = true, enabled = on) { onward() }
                     }
                     val beside: @Composable () -> Unit = { PixelHStack(spacing = Space.gap) { buttons() } }
                     FirstThatFits(Modifier.pad(Edges.Horizontal, Space.screen).alpha(ready.value)
@@ -241,6 +273,8 @@ private const val DEVELOPED_MS = 1300L
 private const val SHIMMER_MS = 600
 private const val SHIMMER_TAIL_MS = 50L
 private const val READY_MS = 300
+/** The reveal giving way to a new trophy's moment (iOS: `.easeInOut(duration: 0.4)`). */
+private const val TROPHY_FADE_MS = 400
 
 /** The look's card: the box at its own size with its stamp twinkling, the name, the time it took and
  *  the day first finished. */

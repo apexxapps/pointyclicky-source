@@ -95,6 +95,12 @@ object Installer {
         return freeOffer.mapNotNull(Catalog::game)
     }
 
+    /** A free game picked (Home's welcome, THE END's first card): the offer is used up, and it starts coming in. */
+    fun pick(game: Game, library: Library) {
+        endWelcome()
+        AppWork.launch("download") { download(game, library) }
+    }
+
     /** The offer is used up: a game was picked, or no thanks. */
     fun endWelcome() { Prefs.set(WELCOME_KEY, true); welcomeUsed = true }
     val welcomeOver: Boolean get() = Prefs.bool(WELCOME_KEY)

@@ -85,9 +85,8 @@ fun HomeView(setTab: (AppTab) -> Unit, play: (Game, Int?) -> Unit, open: (Game) 
     val picked = pickedID?.let(Catalog::game)
     /** A free game picked from the welcome: the offer is used up, and it starts coming in. */
     fun pick(game: Game) {
-        Installer.endWelcome()
         pickedID = game.id
-        AppWork.launch("download") { Installer.download(game, library) }
+        Installer.pick(game, library)
     }
     // What the empty card says: the one game there, or how to start.
     val games = library.games

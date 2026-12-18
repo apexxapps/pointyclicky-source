@@ -3,11 +3,14 @@ package app.apexx.pointyclicky.play
 
 import android.graphics.Bitmap
 import android.graphics.PointF
+import app.apexx.pointyclicky.app.AppWork
 import app.apexx.pointyclicky.engine.TouchState
 import app.apexx.pointyclicky.hints.GameState
 import app.apexx.pointyclicky.models.DetectedCopy
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.Paths
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 
 /** What the touch layer sends to whatever is running the game.
@@ -19,6 +22,27 @@ enum class PointerButton { Left, Right }
 data class EngineSave(val slot: Int, val name: String, val date: Instant?, val playTime: Double, val thumbnail: Bitmap?) {
     /** The same save under another name (one the library already knew). */
     fun named(name: String) = copy(name = name)
+}
+
+/** A read of the engine with a limit (the boot card's state read, PlayView): its answer, or null if
+ *  it hasn't come within `limitMs`. A read is a job the engine runs at its next poll; one not yet
+ *  answered is the one waited on next time, never a second beside it (recce 18 Dec 2026, C4); once it
+ *  answers, late or not, the next asks afresh. The read runs on the app's scope (iOS's unstructured
+ *  Task: a wait that gives up never cancels it). Main thread only. A read that fails is no answer. */
+class BoundedRead<T> {
+    /** An answer, so a read whose value is null is told from none in time. */
+    class Answer<T>(val value: T)
+    private var pending: CompletableDeferred<Answer<T>?>? = null
+
+    suspend fun answer(limitMs: Long, work: suspend () -> T): Answer<T>? {
+        val job = pending ?: CompletableDeferred<Answer<T>?>().also { d ->
+            pending = d
+            AppWork.launch("a bounded read") {
+                try { d.complete(Answer(work())) } finally { d.complete(null); pending = null }
+            }
+        }
+        return withTimeoutOrNull(limitMs) { job.await() }
+    }
 }
 
 /** The game in play, behind one interface (iOS's protocol): the play screen never knows which

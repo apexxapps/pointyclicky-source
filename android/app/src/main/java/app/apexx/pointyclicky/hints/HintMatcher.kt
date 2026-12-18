@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.apexx.pointyclicky.models.Completion
 
 /** The comparison: the Book (what the game needs) against the Journal (what the player has done)
  *  gives the frontier, the steps open right now, in the Book's order. The hint screen shows the
@@ -15,7 +16,7 @@ import androidx.compose.runtime.setValue
  *  others in the same commit.
  *
  *  Branches (docs/HINTS.md, "Branches"): a fork is undecided until its deciding step is done,
- *  then leaning, locked or off; facts are read on every reading; a step whose `lost_when` holds is
+ *  then leaning, locked or off; facts are read on every reading in control; a step whose `lost_when` holds is
  *  lost (never done by implication); chapters that close pass their open steps (never told as
  *  finished). Off the routes the book covers, there is no NEXT and the sheet says so (`offRoute`). */
 class HintMatcher(
@@ -32,9 +33,11 @@ class HintMatcher(
 
     // MARK: Feeding it
 
-    /** Every reading comes here, cutscenes included, so `watching` is always current. Steps are
-     *  ticked only while the player is in control, in the game proper. Returns what the reading did
-     *  to THE END (EndEvent), the one edge the play screen acts on. */
+    /** Every reading comes here, cutscenes included, so `watching` is always current. Evidence is
+     *  read while the player is in control in the game proper, and at THE END (docs/HINTS.md, "When
+     *  evidence is read"). Everything decided here (done, forks, facts, lost, passed) goes in the
+     *  journal, so a save's journal is scored the same way later without the game running. Returns
+     *  what the reading did to THE END (EndEvent), the one edge the play screen acts on. */
     fun update(reading: GameState): EndEvent? {
         // The book says how its game keeps flags (Loom's bits in the variables).
         val s = reading.copy(bitsInVars = book.bitsInVars)
@@ -60,14 +63,23 @@ class HintMatcher(
                 return EndEvent.NewPlaythrough
             }
         }
-        // A cutscene moves nothing on; nor does a title or difficulty menu.
-        if (s.inCutscene || !inGame) return event
+        // Nothing is read before the game proper (a title or difficulty menu: the game's flags
+        // aren't set up yet, and a "flag is 0" step would pass). A cutscene waits for control to
+        // come back: it may show what isn't the player's yet (an intro, a flashback, a room ahead,
+        // a flag it sets and clears). The finale is the one cutscene control never comes back
+        // from, and its state is final: from THE END on, while the end still holds, each reading
+        // is read for what was done (its steps tick by their own evidence; nothing is decided
+        // about the route), so the bar is full by the steps exactly at the ending.
+        val finale = s.inCutscene && atEnd
+        if ((s.inCutscene && !finale) || !inGame) return event
         val before = journal
         var j = journal
-        // Facts: settled at a new game, read every time (the latest reading wins).
-        val facts = j.facts.toMutableMap()
-        for (fact in book.facts) facts[fact.id] = holds(fact.`when`, j.copy(facts = facts))
-        j = j.copy(facts = facts)
+        // Facts: settled at a new game, read on every reading in control (the latest reading wins).
+        if (!finale) {
+            val facts = j.facts.toMutableMap()
+            for (fact in book.facts) facts[fact.id] = holds(fact.`when`, j.copy(facts = facts))
+            j = j.copy(facts = facts)
+        }
         // Evidence: every step whose done_when holds, on any branch.
         for (step in book.steps) {
             if (step.id in j.done || !holds(step.doneWhen, j)) continue
@@ -75,8 +87,19 @@ class HintMatcher(
             log("done ${step.id}")
         }
         j = imply(j)
-        // Forks: undecided until the deciding step is done; then the branch whose `when` holds
-        // (locked at once, or once `lockedWhen` holds), or off. Locked never changes.
+        // The route (forks, lost steps) is decided only in control: a finale decides nothing.
+        if (!finale) j = decideRoute(j)
+        j = closeChapters(j)
+        if (j != before) { journal = j; persist() }
+        return event
+    }
+
+    /** The route, from a reading in control: forks are undecided until the deciding step is done;
+     *  then the branch whose `when` holds (locked at once, or once `lockedWhen` holds), or off.
+     *  Locked never changes. Lost: no longer possible in this playthrough (until its own evidence
+     *  turns up). */
+    private fun decideRoute(start: Journal): Journal {
+        var j = start
         for (fork in book.forks) {
             if (j.forks[fork.id]?.locked == true) continue
             val branch = fork.branches.firstOrNull { holds(it.`when`, j) }?.id
@@ -90,28 +113,58 @@ class HintMatcher(
             j = j.copy(forks = j.forks + (fork.id to Journal.Fork(branch, locked)))
         }
         book.forks.firstNotNullOfOrNull { j.forks[it.id]?.branch }?.let { j = j.copy(path = it) }   // (what 1.4.5 reads)
-        // Lost: no longer possible in this playthrough (until its own evidence turns up).
         for (step in book.steps) {
             if (step.id in j.done || step.id in j.lost) continue
             val lost = step.lostWhen ?: continue
             if (holds(lost, j)) { j = j.copy(lost = j.lost + step.id); log("lost ${step.id}") }
         }
-        // In a game whose chapters only go forward, a step done in a later chapter closes the
-        // chapters before it: their open steps are passed. Only steps that apply count.
-        if (book.chaptersClose) {
-            val jj = j
-            val furthest = book.steps.filter { it.id in jj.done && applies(it, jj) }.mapNotNull { chapterIndex[it.chapter] }.maxOrNull() ?: 0
-            for (step in book.steps) {
-                if (applies(step, j) && step.id !in j.done && step.id !in j.lost && step.id !in j.passed &&
-                    (chapterIndex[step.chapter] ?: furthest) < furthest) {
-                    j = j.copy(passed = j.passed + step.id)
-                    log("passed ${step.id} (its chapter is over)")
-                }
+        return j
+    }
+
+    /** In a game whose chapters only go forward, a step done in a later chapter closes the chapters
+     *  before it: their open steps are passed (the player may never have done them), so they're never
+     *  told as finished. Only steps that apply count (another branch's step, done by an item every
+     *  route gains, closes nothing). */
+    private fun closeChapters(start: Journal): Journal {
+        if (!book.chaptersClose) return start
+        var j = start
+        val furthest = book.steps.filter { it.id in start.done && applies(it, start) }.mapNotNull { chapterIndex[it.chapter] }.maxOrNull() ?: 0
+        for (step in book.steps) {
+            if (applies(step, j) && step.id !in j.done && step.id !in j.lost && step.id !in j.passed &&
+                (chapterIndex[step.chapter] ?: furthest) < furthest) {
+                j = j.copy(passed = j.passed + step.id)
+                log("passed ${step.id} (its chapter is over)")
             }
         }
-        if (j != before) { journal = j; persist() }
-        return event
+        return j
     }
+
+    /** A saved journal judged in hindsight (SaveStory, at every rescore: each launch and each book
+     *  that arrives or changes). At or past THE END by what it kept (Completion.reached: the flag held
+     *  live, or proved by the rooms, facts and branches it saw), its steps whose evidence is the end
+     *  flag (the full bar's law: the last step's `done_when` is `end.when`) are done by that same rule,
+     *  with what they need and the chapters they close, as at the finale's reading (docs/HINTS.md,
+     *  "When evidence is read"). So an old journal that saw the ending (Monkey Island's over the
+     *  credits, before its wedding and root beer were read in the finale) reads 100% because its steps
+     *  are done, never by an override; one short of the end is unchanged. Nothing is decided about the
+     *  route (no live reading). Returns whether THE END is reached. */
+    fun readInHindsight(): Boolean {
+        val end = book.end ?: return false
+        if (!Completion.reached(journal, book)) return false
+        var j = journal
+        for (step in book.steps) {
+            if (step.doneWhen != end.`when` || !applies(step, j) || step.id in j.done) continue
+            j = j.copy(done = j.done + step.id, lost = j.lost - step.id, passed = j.passed - step.id, latest = step.id)
+        }
+        j = imply(j)
+        j = closeChapters(j)
+        if (j != journal) journal = j
+        return true
+    }
+
+    /** Past THE END, and the end still holds now (its rooms by where the player stands): the finale. */
+    private val atEnd: Boolean
+        get() = journal.ended == true && book.end?.let { holds(it.`when`, live = true) } == true
 
     /** What a reading did to THE END (Completion): reached it, or, once past it, the game began a
      *  new playthrough of its own. */

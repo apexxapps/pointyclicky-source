@@ -23,7 +23,7 @@ import java.io.File
  *    free     Home on a first launch: the free games, from the top
  *    perfection, perfection-todo  Library › PERFECTION, earned and short of it
  *    rewind   Monkey Island 2's Rewind page from Library (its moments, the timeline)
- *    theend   Library's shelf with THE END stamped on finished games' boxes
+ *    theend   Library (the store set's THE END shot, from 1.7.0, adds `-the-end`: the film cabinet)
  *  (iOS's `library` and `play` are the big screens' sets: DECISIONS.md, 9 Dec 2026) */
 object Shot {
     /** The launch flags each shot stands for. */

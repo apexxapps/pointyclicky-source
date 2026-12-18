@@ -94,11 +94,12 @@ object Downloads {
      *  a version ("_1_4_"), so they never rule a game out, and a dotted version ("2.00b") is no
      *  number at all. A number is never a match on its own, nor is a little word ("the"): King's
      *  Quest VII (2.00b) was Broken Sword II by its "the" and its version's 2 (12 Dec 2026). No game
-     *  is the answer for a game we don't play. The cases: content/guess-cases.json (GameSearchTest). */
-    fun guess(name: String): Game? {
+     *  is the answer for a game we don't play. The cases: content/guess-cases.json (GameSearchTest,
+     *  against the checkout's game list: `among`, as iOS's MatcherTest gives it). */
+    fun guess(name: String, among: List<Game> = Catalog.all): Game? {
         val n = parse(name)
         var best: Pair<Game, Int>? = null
-        for (game in Catalog.all) {
+        for (game in among) {
             val t = parse(game.title)
             val titleNumber = t.second.firstOrNull()
             if (titleNumber != null && titleNumber !in n.second) continue

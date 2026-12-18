@@ -497,9 +497,18 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     // Hold the boot card until the game itself is on screen, not ScummVM's own splash.
     LaunchedEffect(Unit) {
         val start = System.currentTimeMillis()
+        val read = BoundedRead<GameState?>()
         while (!engineUp) {
             // Null until the engine exists; null for ever for engines without state (the timer).
-            if (engine.captureState() != null) { engineUp = true; break }
+            // A read is a job the engine runs at its next poll: one that never answers (Kyrandia's
+            // Continue that sat on the card, 9 Dec 2026: "never came up in 40 seconds", which only a
+            // read that never returned can do, as the fallback below comes at 8 s) no longer holds the
+            // card: after two seconds it's let go and the fallback timer counts on, the same read
+            // waited on next time round (one at a time: BoundedRead).
+            val answer = read.answer(STATE_READ_LIMIT) { engine.captureState() }
+            if (answer == null) Log.i("play", "a state read didn't answer in ${STATE_READ_LIMIT / 1000} s (${PTScummVM.sessionDescription})")
+            else if (answer.value != null) engineUp = true
+            if (engineUp) break
             if (System.currentTimeMillis() - start > if (engine.supportsState) 8000 else 3500) { engineUp = true; break }
             delay(200)
         }
@@ -796,6 +805,8 @@ private const val EDGE_STRIP = 16f
 /** The longest a boot card waits for the engine to answer (iOS: PlayView.bootLimit): a first start
  *  after an update unpacks the engine's data, and a game with MT-32 music loads its ROMs first. */
 private const val BOOT_LIMIT = 40_000L
+/** The longest the boot card waits on one state read before the fallback timer counts on (BoundedRead). */
+private const val STATE_READ_LIMIT = 2_000L
 /** The longest leaving waits for its last save before the screen goes regardless (iOS: leaveLimit). */
 private const val LEAVE_LIMIT = 15_000L
 /** The store's bridge shot (Shot.swift): Monkey Island 2's first room you play in, the cursor in the night sky. */

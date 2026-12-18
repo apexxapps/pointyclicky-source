@@ -128,23 +128,28 @@ fun PixelProgressBar(progress: Double, modifier: Modifier = Modifier, color: Col
 /** One block of the bar is this wide, with a one-pixel gap. */
 private const val BLOCK = 3f
 
-/** The one CONTINUE / PLAY button (Home and a game's page): big, full width, with the caret
- *  blinking on the button in its ink (12 Nov 2026; back on 10 Dec: "feels dynamic and
+/** The one CONTINUE / PLAY button (Home, a game's page, THE END's first card): big, full width, with
+ *  the caret blinking on the button in its ink (12 Nov 2026; back on 10 Dec: "feels dynamic and
  *  alive"). PLAY AGAIN once the playthrough has reached its ending, with no caret: `again` asks
- *  (StartAgainDialog: a new game, every save kept; THE END). While the game is coming in there's
- *  nothing to play: the button is the download's bar (13 Nov 2026). */
+ *  (StartAgainDialog: a new game, every save kept; THE END). A free game not on the device
+ *  (`bringIn`): PLAY starts it coming in instead of playing it (Installer.pick). While the game is
+ *  coming in there's nothing to play: the button is the download's bar (13 Nov 2026). */
 @Composable
-fun ContinueButton(game: Game, play: (Game, Int?) -> Unit, again: (() -> Unit)? = null) {
+fun ContinueButton(game: Game, play: (Game, Int?) -> Unit, again: (() -> Unit)? = null, bringIn: (() -> Unit)? = null) {
     val library = LocalLibrary.current; val theme = LocalTheme.current
     if (Installs.stage[game.id] != null) { InstallBar(game); return }
     if (again != null && library.playthroughFinished(game)) {
         PixelButton(EndWords.PLAY_AGAIN.uppercase(), icon = "play", style = PixelButtonStyle.Primary, fullWidth = true, big = true, action = again)
         return
     }
-    val save = library.continueSave(game)
     Box(contentAlignment = Alignment.CenterStart) {
-        PixelButton(if (save != null) "CONTINUE" else "PLAY", trailing = "chevron-right", style = PixelButtonStyle.Primary, fullWidth = true, big = true) {
-            play(game, save?.slot)
+        if (bringIn != null && !library.isOnDevice(game)) {
+            PixelButton("PLAY", trailing = "chevron-right", style = PixelButtonStyle.Primary, fullWidth = true, big = true, action = bringIn)
+        } else {
+            val save = library.continueSave(game)
+            PixelButton(if (save != null) "CONTINUE" else "PLAY", trailing = "chevron-right", style = PixelButtonStyle.Primary, fullWidth = true, big = true) {
+                play(game, save?.slot)
+            }
         }
         BlinkCursor(Modifier.pad(Edges.Leading, Space.header), color = theme.ink)
     }

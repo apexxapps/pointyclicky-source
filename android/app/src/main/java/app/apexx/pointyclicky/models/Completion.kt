@@ -18,12 +18,21 @@ import kotlin.math.min
  *  cutscenes included (a finale is one), and keeps it in the journal (`Journal.ended`), so it travels
  *  with each save (HintMatcher.update). No engine code is involved: every game runs the same.
  *
+ *  The full bar (18 Dec 2026): 100% is the whole journey, so a player who sees the ending has
+ *  reached it, because the steps tick, never by an override. The matcher reads evidence while the
+ *  player is in control and at THE END (the finale's state is final: its steps tick there by their
+ *  own evidence), and each book's last step has the end flag as its evidence, so the bar is full
+ *  exactly at the ending and never before (docs/HINTS.md, "When evidence is read"; check.py, books.py
+ *  and frontier.py hold every book to it).
+ *
  *  Completed in hindsight: at each launch and whenever a book arrives or changes (Library.rescore),
  *  a save whose own journal is past the end flag stamps the game with that save's date, without the
  *  celebration (`SaveStory.ended`, Library.endingsInHindsight). A save without its own journal (one
  *  imported from elsewhere) is never judged, and a save just before the end never counts. Prefer a
  *  false negative to a false positive: a saved journal proves the end only by what it kept itself
- *  (`proved`), never by a live value it can't hold.
+ *  (`proved`), never by a live value it can't hold. The same reading settles its progress: past the
+ *  end, its last step (whose evidence is the end flag) is done with what it needs, so the bar is full
+ *  by its steps (HintMatcher.readInHindsight).
  *
  *  Completion is the player's, not the installation's, library's or a save's (9 Dec 2026):
  *  one record per game (`Game.id`, which every edition of the game shares), its first date and every
@@ -52,8 +61,9 @@ object Completion {
         }
     }
 
-    /** A finish just made, for its celebration (TheEndCard), once: `again` on a replay. */
-    data class Finish(val gameID: String, val at: Instant, val again: Boolean)
+    /** A finish just made, for its celebration (TheEndCard), once: `again` on a replay; `before`, how
+     *  many games were finished before it (a new trophy is a milestone crossed since: Trophy.won). */
+    data class Finish(val gameID: String, val at: Instant, val again: Boolean, val before: Int)
 
     /** completions.json, written whole each time (a handful of records). */
     object Store {
@@ -71,7 +81,8 @@ object Completion {
     }
 
     /** A playthrough's progress as shown: 100% (a full bar) only once it has reached the ending;
-     *  short of that, however many steps are ticked, it reads 99% at most. */
+     *  short of that, however many steps are ticked, it reads 99% at most. A guard only: at THE END
+     *  the steps themselves read 100% (the full bar, above). */
     fun shown(progress: Double, finished: Boolean): Double = if (finished) 1.0 else min(progress, 0.99)
 
     /** Whether a saved journal proves the end flag by itself: the rooms it saw, the facts and

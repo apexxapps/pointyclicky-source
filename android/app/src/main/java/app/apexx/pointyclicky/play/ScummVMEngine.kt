@@ -176,8 +176,9 @@ class ScummVMEngine(
         val b = if (button == PointerButton.Left) Button.LEFT else Button.RIGHT
         vm.button(b, true, at.x.toInt(), at.y.toInt())
         // Engines poll; a same-frame press and release can be missed. ScummVM's own tap handler
-        // leaves 50 ms between the two, so we do the same.
-        scope.launch { delay(60); vm.button(b, false, at.x.toInt(), at.y.toInt()) }
+        // leaves 50 ms between the two; we leave a little more (`tapHold`).
+        val hold = tapHold(game.id)
+        scope.launch { delay(hold); vm.button(b, false, at.x.toInt(), at.y.toInt()) }
     }
 
     override fun press(button: PointerButton, down: Boolean, at: PointF) =
@@ -259,6 +260,14 @@ class ScummVMEngine(
     }
 
     companion object {
+        /** How long a tap holds the button down, in ms: 60 for every game but one. Full Throttle's road
+         *  fights (INSANE) read the button as it is right then (scumm/input.cpp, GID_FT with INSANE
+         *  active: the event manager's button state), once a frame at 12 frames a second (83 ms;
+         *  insane.cpp processMouse), so a 60 ms tap could fall between two frames and the punch be lost.
+         *  100 ms always spans a frame; a click still never opens the coin, which waits for the button
+         *  held through `delay(Var[306])`, 8 jiffies (133 ms; FT's g22 and g31). */
+        fun tapHold(gameID: String): Long = if (gameID == "ft") 100L else 60L
+
         private var latestStart = 0
 
         /** Once at launch: the engine's whole filesystem is the app's own storage (Paths'

@@ -4,7 +4,9 @@ package app.apexx.pointyclicky.screens
 import app.apexx.pointyclicky.components.EndStamped
 import app.apexx.pointyclicky.components.EndWords
 import app.apexx.pointyclicky.components.FilmRecord
+import app.apexx.pointyclicky.components.Trophy
 import app.apexx.pointyclicky.components.TrophyCabinet
+import app.apexx.pointyclicky.components.TrophyMoment
 import app.apexx.pointyclicky.app.PlatformWords
 import app.apexx.pointyclicky.app.AppWork
 import androidx.compose.foundation.clickable
@@ -91,7 +93,7 @@ fun Pane(scroll: ScrollState = rememberScrollState(), modifier: Modifier = Modif
  *  collection is to the best version of everything (PerfectionView; 13 Nov 2026). Only
  *  PERFECTION keeps a score on its tab. */
 @Composable
-fun LibraryView(setTab: (AppTab) -> Unit, open: (Game) -> Unit) {
+fun LibraryView(setTab: (AppTab) -> Unit, play: (Game, Int?) -> Unit, open: (Game) -> Unit) {
     val theme = LocalTheme.current; val library = LocalLibrary.current
     // Dev: `-the-end` and `-perfection` open on that tab (with `-tab library`); `-film-record <game>`
     // (with `-the-end`): that frame opened, for screenshots.
@@ -126,7 +128,7 @@ fun LibraryView(setTab: (AppTab) -> Unit, open: (Game) -> Unit) {
             PixelTabs(listOf("shelf" to "My games", "theEnd" to EndWords.TAB, "perfection" to perfection.tabLabel), pane, { pane = it },
                 star = if (perfection.earned) "perfection" else null)
             if (pane == "perfection") PerfectionView(perfection, open)
-            else if (pane == "theEnd") TrophyCabinet(library.finishedGames) { record = it.id }
+            else if (pane == "theEnd") TrophyCabinet(library.finishedGames, { record = it.id }, play)
             else if (library.games.isEmpty() && arriving.isEmpty()) {
                 PixelVStack(alignment = Alignment.Start, spacing = Space.screen) {
                     PixelText("Nothing here yet. Add a game you own, or pick one from the Hall of Fame.", color = theme.muted)
@@ -140,6 +142,9 @@ fun LibraryView(setTab: (AppTab) -> Unit, open: (Game) -> Unit) {
         }
     }
     record?.let(Catalog::game)?.let { FilmRecord(it) { record = null } }
+    // Dev: `-trophy-up <n>`: the new trophy's moment for the finish that made n (TrophyMoment), for screenshots.
+    var trophyUp by remember { mutableStateOf(DevArgs.value("-trophy-up")?.toIntOrNull()?.let { Trophy.won(it - 1, it) }) }
+    trophyUp?.let { TrophyMoment(it) { trophyUp = null } }
     }
 }
 
