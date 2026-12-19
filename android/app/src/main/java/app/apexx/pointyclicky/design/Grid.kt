@@ -128,7 +128,10 @@ fun PixelColumns(
 }
 
 /** The glow under the game's picture in play: the lit screen in a dark room. The one soft thing
- *  in the app, and the only place a shadow blurs (the platform's own, as iOS's). */
+ *  in the app, and the only place a shadow blurs (the platform's own, as iOS's). Never on anything
+ *  drawn over the picture, so never darkening it: Compose's shadow is an elevation shadow, drawn
+ *  behind its box and outside its shape, so the lines and vignette inside the box cast none (iOS
+ *  puts it on the game's surface alone for the same end, 1.7.3). */
 @Composable
 fun Modifier.pixelGlow(): Modifier =
     shadow(ui(6f), ambientColor = Palette.black.copy(alpha = 0.7f), spotColor = Palette.black.copy(alpha = 0.7f))

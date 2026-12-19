@@ -180,13 +180,24 @@ class HintMatcher(
             for (step in book.steps) {
                 if (step.id !in j.done) continue
                 for (need in step.needs.done) {
-                    if (need in j.done || need in j.lost) continue
+                    if (need in j.done || need in j.lost || !heldFor(need, j)) continue
                     j = j.copy(done = j.done + need, passed = j.passed - need); implied = true
                     log("done $need (implied by ${step.id})")
                 }
             }
         }
         return j
+    }
+
+    /** A step done by holding things (`done_when.holds`: Lure's knife and bottle, taken together) is
+     *  implied done by a step that needs it only if each of them has been held in this playthrough,
+     *  where the journal keeps that (Journal.held, from a new game on): a later step can need just one
+     *  of them (Lure's mead, the bottle), and the knife never taken was told as taken, its puzzle never
+     *  shown (Max, 19 Dec 2026). A journal that doesn't keep it implies as ever. */
+    private fun heldFor(id: String, j: Journal): Boolean {
+        val held = j.held ?: return true
+        val step = book.steps.firstOrNull { it.id == id } ?: return true
+        return held.containsAll(step.doneWhen.holds)
     }
 
     // MARK: Conditions

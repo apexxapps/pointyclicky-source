@@ -27,6 +27,9 @@ data class Journal(
     val lastRoom: Int = -1,
     val inventory: List<String> = emptyList(),          // what the player holds now
     val everHeld: List<String> = emptyList(),           // in order first seen
+    /** The game's own numbers for everything held in this playthrough (HintMatcher.heldFor), kept from a new
+     *  game on (1.7.4): null in a journal begun before, which never learns it (what it held before is unknown). */
+    val held: Set<Int>? = null,
     val tried: List<Tried> = emptyList(),               // last sentences the player attempted
     val lines: List<String> = emptyList(),              // recent dialogue seen
     val told: Map<String, List<String>> = emptyMap(),   // step id -> nudges and hints already given
@@ -68,6 +71,7 @@ data class Journal(
             if (s.roomName.isNotEmpty() && j.roomNames[s.room.toString()] != s.roomName) j = j.copy(roomNames = j.roomNames + (s.room.toString() to s.roomName))
             if (j.lastRoom != s.room) j = j.copy(lastRoom = s.room)
         }
+        j.held?.let { held -> if (!held.containsAll(s.inventoryIds)) j = j.copy(held = held + s.inventoryIds) }
         if (j.inventory != s.inventory) {
             j = j.copy(inventory = s.inventory, everHeld = j.everHeld + s.inventory.filter { it !in j.everHeld }.distinct())
         }
@@ -96,6 +100,7 @@ data class Journal(
         })
         put("roomNames", Json.obj(roomNames)); put("lastRoom", lastRoom)
         put("inventory", Json.array(inventory)); put("everHeld", Json.array(everHeld))
+        held?.let { put("held", Json.array(it.sorted())) }
         put("tried", Json.array(tried.map { JSONObject().put("room", it.room).put("sentence", it.sentence) }))
         put("lines", Json.array(lines))
         put("told", JSONObject().apply { told.forEach { (k, v) -> put(k, Json.array(v)) } })
@@ -145,7 +150,7 @@ data class Journal(
                 done = Json.strings(o.arr("done")).toSet(), rungs = rungs,
                 visitedRooms = Json.ints(o.arr("visitedRooms")).toSet(), roomNames = Json.stringMap(o.obj("roomNames")),
                 lastRoom = o.int("lastRoom") ?: -1, inventory = Json.strings(o.arr("inventory")),
-                everHeld = Json.strings(o.arr("everHeld")),
+                everHeld = Json.strings(o.arr("everHeld")), held = o.arr("held")?.let { Json.ints(it).toSet() },
                 tried = Json.objects(o.arr("tried")).map { Tried(it.optInt("room"), it.optString("sentence")) },
                 lines = Json.strings(o.arr("lines")), told = told, path = o.str("path"), forks = forks, facts = facts,
                 lost = Json.strings(o.arr("lost")).toSet(), passed = Json.strings(o.arr("passed")).toSet(),

@@ -172,12 +172,22 @@ final class HintMatcher {
         while implied {
             implied = false
             for step in book.steps where j.done.contains(step.id) {
-                for need in step.needs.done where !j.done.contains(need) && !j.lost.contains(need) {
+                for need in step.needs.done where !j.done.contains(need) && !j.lost.contains(need) && heldFor(need, j) {
                     j.done.insert(need); j.passed.remove(need); implied = true
                     NSLog("hints: done %@ (implied by %@)", need, step.id)
                 }
             }
         }
+    }
+
+    /// A step done by holding things (`done_when.holds`: Lure's knife and bottle, taken together) is
+    /// implied done by a step that needs it only if each of them has been held in this playthrough,
+    /// where the journal keeps that (Journal.held, from a new game on): a later step can need just one
+    /// of them (Lure's mead, the bottle), and the knife never taken was told as taken, its puzzle never
+    /// shown (Max, 19 Dec 2026). A journal that doesn't keep it implies as ever.
+    private func heldFor(_ id: String, _ j: Journal) -> Bool {
+        guard let held = j.held, let step = book.steps.first(where: { $0.id == id }) else { return true }
+        return step.doneWhen.holds.allSatisfy(held.contains)
     }
 
     // MARK: Conditions

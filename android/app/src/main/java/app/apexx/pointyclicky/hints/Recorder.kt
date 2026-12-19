@@ -19,7 +19,7 @@ class Recorder private constructor(val game: String, journal: Journal, private v
         /** The live journal. `fresh` starts a new one: a new game has done nothing yet, and its
          *  run clock starts at nothing. */
         fun live(game: String, fresh: Boolean): Recorder {
-            val r = Recorder(game, if (fresh) Journal(run = 0.0) else Journal.load(game), true)
+            val r = Recorder(game, if (fresh) Journal(run = 0.0, held = emptySet()) else Journal.load(game), true)
             if (fresh) {
                 // The old run's live journal is copied aside before the blank one replaces it.
                 Catalog.game(game)?.let { SaveHistory.keepLiveJournal(it) }
@@ -38,7 +38,10 @@ class Recorder private constructor(val game: String, journal: Journal, private v
     /** The game started again (`fromStart`: its run clock starts at nothing), or a save with no
      *  journal came in (no clock). Hints NudgeAI already wrote are kept. */
     fun reset(fromStart: Boolean) {
-        journal = Journal(told = journal.told, rungs = journal.rungs, run = if (fromStart) 0.0 else null)
+        journal = Journal(
+            told = journal.told, rungs = journal.rungs, run = if (fromStart) 0.0 else null,
+            held = if (fromStart) emptySet() else null,     // only a playthrough seen from its start knows everything it held
+        )
         restartClock()
         persist()
         Log.i("journal", "reset")

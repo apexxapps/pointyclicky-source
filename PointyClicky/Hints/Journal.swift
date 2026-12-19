@@ -30,6 +30,9 @@ struct Journal: Codable, Equatable {
     var lastRoom: Int = -1
     var inventory: [String] = []               // what the player holds now
     var everHeld: [String] = []                // in order first seen
+    /// The game's own numbers for everything held in this playthrough (HintMatcher.heldFor), kept from a new
+    /// game on (1.7.4): nil in a journal begun before, which never learns it (what it held before is unknown).
+    var held: Set<Int>?
     var tried: [Tried] = []                    // last sentences the player attempted
     var lines: [String] = []                   // recent dialogue seen
     var told: [String: [String]] = [:]         // step id -> nudges and hints already given (the model reads these, so it never repeats itself)
@@ -62,7 +65,7 @@ struct Journal: Codable, Equatable {
         func get<T: Decodable>(_ key: CodingKeys, _ empty: T) -> T { (try? c.decodeIfPresent(T.self, forKey: key)) ?? empty }
         done = get(.done, []); rungs = get(.rungs, [:]); visitedRooms = get(.visitedRooms, [])
         roomNames = get(.roomNames, [:]); lastRoom = get(.lastRoom, -1); inventory = get(.inventory, [])
-        everHeld = get(.everHeld, []); tried = get(.tried, []); lines = get(.lines, []); told = get(.told, [:])
+        everHeld = get(.everHeld, []); held = get(.held, nil); tried = get(.tried, []); lines = get(.lines, []); told = get(.told, [:])
         path = get(.path, nil); latest = get(.latest, nil); run = get(.run, nil); seam = get(.seam, nil); ended = get(.ended, nil)
         forks = get(.forks, [:]); facts = get(.facts, [:]); lost = get(.lost, []); passed = get(.passed, [])
         // (Older copies also carry `played`, the game's total at the save: not
@@ -90,6 +93,7 @@ struct Journal: Codable, Equatable {
             if !s.roomName.isEmpty, roomNames[String(s.room)] != s.roomName { roomNames[String(s.room)] = s.roomName; changed = true }
             if lastRoom != s.room { lastRoom = s.room; changed = true }
         }
+        if held != nil, !Set(s.inventoryIds).isSubset(of: held!) { held!.formUnion(s.inventoryIds); changed = true }
         if inventory != s.inventory {
             inventory = s.inventory
             for item in s.inventory where !everHeld.contains(item) { everHeld.append(item) }

@@ -20,6 +20,7 @@ final class Recorder {
         journal = fresh ? Journal() : Journal.load(game: game)
         if fresh {
             journal.run = 0
+            journal.held = []
             // The old run's live journal is copied aside before the blank one replaces it.
             if let g = Catalog.game(game) { SaveHistory.keepLiveJournal(of: g) }
             journal.save(game: game)
@@ -46,6 +47,7 @@ final class Recorder {
         fresh.told = journal.told
         fresh.rungs = journal.rungs
         fresh.run = fromStart ? 0 : nil
+        fresh.held = fromStart ? [] : nil       // only a playthrough seen from its start knows everything it held
         journal = fresh
         restartClock()
         persist()

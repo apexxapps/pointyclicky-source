@@ -360,9 +360,11 @@ bool PTSciProbe::capture(PTScummProbe::State &out, const Wanted &wanted) {
 
 	// The player's turn: User (global 80) takes the hero's moves and the
 	// player's clicks or typing; a game's handsOff turns both off. A game with
-	// no such User is read as always the player's.
+	// no such User is read as always the player's. Gabriel Knight 2's handsOn
+	// never sets controls (it has no walking hero): only its input says, as
+	// ScummVM's own GuestAdditions::userHasControl reads it.
 	reg_t user = g.global(kGlobalVarUser);
-	int controls = g.number(user, "controls", 1);
+	int controls = vm()->getGameId() == GID_GK2 ? 1 : g.number(user, "controls", 1);
 	int input = g.number(user, "input", g.number(user, "canInput", 1));
 	out.inCutscene = !(controls && input);
 
