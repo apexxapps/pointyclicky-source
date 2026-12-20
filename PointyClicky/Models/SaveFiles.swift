@@ -310,7 +310,7 @@ enum SkyIndex {
 /// the game, so a stamp written before the cut still matches (`mismatch`).
 enum Edition {
     nonisolated static func fingerprint(_ game: Game) -> String {
-        let keys = Set(game.signatureFiles + (Installer.required[game.id] ?? []).flatMap { $0.split(separator: "|").map(String.init) })
+        let keys = Set(game.signatureFiles + game.required.flatMap { $0.split(separator: "|").map(String.init) })
         var out: [String] = []
         if let e = FileManager.default.enumerator(at: Paths.game(for: game), includingPropertiesForKeys: [.fileSizeKey]) {
             for case let url as URL in e where keys.contains(url.lastPathComponent.lowercased()) {
@@ -340,11 +340,28 @@ enum Edition {
         try? print.write(to: url(game), atomically: true, encoding: .utf8)
     }
 
-    /// True when there are saves from a different copy than the one installed now.
+    /// True when there are saves from a different copy than the one installed now: a file both
+    /// name differs. A file only one names isn't a different copy: one that came in later (a
+    /// mended copy: Library.missingParts), or one the game list has named since (`required`
+    /// comes with the feed). Nothing in common at all is a different copy.
     static func mismatch(_ game: Game) -> Bool {
         guard let saved = try? String(contentsOf: url(game), encoding: .utf8) else { return false }
         let now = fingerprint(game)
-        return !now.isEmpty && packsByName(saved) != now
+        guard !now.isEmpty else { return false }
+        let was = byName(packsByName(saved)), has = byName(now)
+        let both = Set(was.keys).intersection(has.keys)
+        return both.isEmpty || both.contains { was[$0] != has[$0] }
+    }
+
+    /// A compared stamp's lines by file name ("name size", or a cut pack's name alone).
+    nonisolated private static func byName(_ stamp: String) -> [String: String] {
+        var out: [String: String] = [:]
+        for line in stamp.split(separator: "\n").map(String.init) {
+            if let space = line.lastIndex(of: " "), line[line.index(after: space)...].allSatisfy(\.isNumber) {
+                out[String(line[..<space])] = String(line[line.index(after: space)...])
+            } else { out[line] = "" }
+        }
+        return out
     }
 }
 

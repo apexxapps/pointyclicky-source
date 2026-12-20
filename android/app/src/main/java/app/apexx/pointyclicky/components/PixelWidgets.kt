@@ -672,14 +672,16 @@ fun Modifier.pixelScrollBar(state: ScrollState): Modifier {
 fun PixelDialog(
     title: String, width: Float = Space.dialog, kind: OverlayKind = OverlayKind.Card, note: String? = null, mark: (@Composable () -> Unit)? = null, action: Pair<String, () -> Unit>? = null,
     footer: (@Composable () -> Unit)? = null, close: (() -> Unit)? = null, closeEnabled: Boolean = true, outsideCloses: Boolean = true,
-    tabs: (@Composable () -> Unit)? = null, icon: String? = null, content: @Composable () -> Unit,
+    tabs: (@Composable () -> Unit)? = null, icon: String? = null,
+    /** What NudgeAI's answer had behind it (SourceDots), at the bar's right end: the recap, a hint. */
+    source: AnswerSource? = null, content: @Composable () -> Unit,
 ) {
     val theme = LocalTheme.current
     Column(Modifier.uiScanlines().pixelShadow(depth = 2f).pixelPanel(fill = theme.panel).clipToBounds()
         .pixels(maxWidth = if (kind == OverlayKind.Sheet) minOf(width, Space.sheet) else width)) {
         val notes = mark != null || note != null || action != null
         @Composable fun bar(withNotes: Boolean) = TitleBar(title, if (withNotes) note else null, if (withNotes) mark else null,
-            if (withNotes) action else null, close, closeEnabled, outsideCloses, tabs, icon)
+            if (withNotes) action else null, close, closeEnabled, outsideCloses, tabs, icon, source)
         if (close != null && notes) {
             // The note and action beside the ✕ where they fit; else on their own line under the bar.
             FirstThatFits(Modifier.fillMaxWidth(), probe = { bar(true) }, first = { bar(true) }, then = {
@@ -705,7 +707,8 @@ fun PixelDialog(
  *  eight, so this puts their cap height on the bar's centre (STYLE.md, "One optical centre"). */
 @Composable
 private fun TitleBar(title: String, note: String?, mark: (@Composable () -> Unit)?, action: Pair<String, () -> Unit>?,
-                     close: (() -> Unit)?, closeEnabled: Boolean, outsideCloses: Boolean, tabs: (@Composable () -> Unit)?, icon: String?) {
+                     close: (() -> Unit)?, closeEnabled: Boolean, outsideCloses: Boolean, tabs: (@Composable () -> Unit)?, icon: String?,
+                     source: AnswerSource?) {
     val theme = LocalTheme.current
     val words = theme.ink
     val down = Space.row
@@ -727,6 +730,7 @@ private fun TitleBar(title: String, note: String?, mark: (@Composable () -> Unit
         if (mark != null) Box(padded) { mark() }
         if (note != null) PixelText(note, padded.smallOnBarCentre(), face = PixelFace.Small, color = words, maxLines = 1, softWrap = false)
         if (action != null) ChipButton(action, padded.smallOnBarCentre())
+        if (source != null) SourceDots(source, words, padded)
         if (close != null) Box(padded) { CloseButton(color = words, outside = outsideCloses, enabled = closeEnabled, action = close) }
     }
 }

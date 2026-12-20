@@ -136,7 +136,9 @@ public:
     const std::string &wantedGameId() const { return _wanted; }
 
     // Input (game pixels are the shell's: it maps them before calling pointer()).
-    void key(int keycode, int ascii, bool down);
+    /// `modifiers`: Common::KeyState's flags held with it (KBD_CTRL 1, KBD_ALT 2, KBD_SHIFT 4): a game's own
+    /// shortcut (GameShortcut: Leisure Suit Larry's Alt+X). The type box sends none.
+    void key(int keycode, int ascii, bool down, int modifiers = 0);
     void releaseAllKeys();
     void pause(bool paused);
     void quit();

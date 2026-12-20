@@ -61,9 +61,10 @@ interface GameEngine {
     fun click(button: PointerButton, at: PointF)
     /** Press or release a button without the other half (a held button). */
     fun press(button: PointerButton, down: Boolean, at: PointF)
-    /** One half of a key press (ScummVM's Common::KeyCode, and the character it types or 0): what
-     *  the type box sends (Typing.kt paces the two halves). */
-    fun key(code: Int, ascii: Int, down: Boolean)
+    /** One half of a key press (ScummVM's Common::KeyCode, the character it types or 0, and the
+     *  modifier keys held: Common::KeyState's flags, GameShortcut.CTRL/ALT/SHIFT, for a game's own
+     *  shortcut, GameShortcut). The type box sends none (Typing.kt paces the halves). */
+    fun key(code: Int, ascii: Int, down: Boolean, modifiers: Int = 0)
     /** Lets go of every key held down (the dev rig's keys, a key the type box has down): the game
      *  paused or the app left the front. */
     fun releaseKeys()

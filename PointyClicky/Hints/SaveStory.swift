@@ -87,9 +87,13 @@ extension SaveStory {
     /// has a readable one ("wood-street" reads "Wood street"; "room 12" is no name).
     private static func engineName(_ journal: Journal) -> String? {
         guard journal.lastRoom >= 0, let raw = journal.roomNames[String(journal.lastRoom)] else { return nil }
+        return readableRoom(raw).map(capitalised)
+    }
+
+    /// An engine's room name as words, if it is one ("wood-street": "wood street"; "room 12" is no name). The recap's too.
+    static func readableRoom(_ raw: String) -> String? {
         let name = raw.replacingOccurrences(of: "[-_]+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
-        guard name.count > 2, name.rangeOfCharacter(from: .letters) != nil else { return nil }
-        return capitalised(name)
+        return name.count > 2 && name.rangeOfCharacter(from: .letters) != nil ? name : nil
     }
 
     /// The book's places run lower case mid-sentence ("the laundry"); a card line starts with a capital.

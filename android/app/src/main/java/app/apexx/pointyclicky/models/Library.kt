@@ -52,6 +52,11 @@ class Library {
     var cabinetArrival by mutableStateOf<String?>(null)
     /** The playthrough that last reached a game's ending, and when (playthroughFinished). */
     var finished by mutableStateOf<Map<String, Instant>>(emptyMap()); private set
+    /** An installed copy's first required file, or disc's file, that's absent or empty
+     *  (Installer.missingPart), by game id, as the last scan or install found it. A copy that came in
+     *  before a game's required list said so (The Curse of Monkey Island without its voices, before
+     *  1.7.0: Jon, 19 Dec 2026) is mended by Upgrades. */
+    var missingParts by mutableStateOf<Map<String, String>>(emptyMap()); private set
 
     private val store = LibraryStore()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -109,8 +114,10 @@ class Library {
             Trim.onceForInstalled(game)
             // Its files in Game/: anything left beside the game's folders goes (Paths.sweepLoose).
             val own = Paths.game(game)
-            if (Installer.detect(own, listOf(game)) != null && Installer.missing(game, own) == null &&
-                Paths.sweepLoose(Paths.root(game)) > 0) sizeCache.remove(game.id)
+            val detected = Installer.detect(own, listOf(game)) != null
+            val part = if (detected) Installer.missingPart(game, own) else null
+            if (missingParts[game.id] != part) missingParts = if (part == null) missingParts - game.id else missingParts + (game.id to part)
+            if (part == null && detected && Paths.sweepLoose(Paths.root(game)) > 0) sizeCache.remove(game.id)
             if (Addons.missing(game).isNotEmpty()) scope.launch(Dispatchers.IO) { Addons.fetch(game) }
             val new = !isOnDevice(game)
             // (A folder that took its game's name is recorded under it: `filed` goes by the record.)
@@ -425,6 +432,12 @@ class Library {
         } ?: InstalledGame(game.id, now, folder, null, 0.0, true, origin = origin, placedAt = if (origin == null) null else now, language = origin?.language)
         owned = owned + (game.id to entry)
         persist()
+        // New files may have mended a copy that lacked one (Upgrades' mend, or Add it again).
+        if (origin != null && missingParts[game.id] != null) {
+            val own = Paths.game(game)
+            val part = if (Installer.detect(own, listOf(game)) != null) Installer.missingPart(game, own) else null
+            missingParts = if (part == null) missingParts - game.id else missingParts + (game.id to part)
+        }
     }
 
     // MARK: Your version

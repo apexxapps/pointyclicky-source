@@ -79,9 +79,13 @@ data class SaveStory(
         private fun engineName(journal: Journal): String? {
             if (journal.lastRoom < 0) return null
             val raw = journal.roomNames[journal.lastRoom.toString()] ?: return null
+            return readableRoom(raw)?.let(::capitalised)
+        }
+
+        /** An engine's room name as words, if it is one ("wood-street": "wood street"; "room 12" is no name). The recap's too. */
+        fun readableRoom(raw: String): String? {
             val name = raw.replace(Regex("[-_]+"), " ").trim()
-            if (name.length <= 2 || name.none { it.isLetter() }) return null
-            return capitalised(name)
+            return if (name.length > 2 && name.any { it.isLetter() }) name else null
         }
 
         private fun capitalised(s: String) = s.take(1).uppercase() + s.drop(1)

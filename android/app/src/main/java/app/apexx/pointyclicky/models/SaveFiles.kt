@@ -260,7 +260,7 @@ object SkyIndex {
  *  not the game, so a stamp written before the cut still matches (`mismatch`). */
 object Edition {
     fun fingerprint(game: Game): String {
-        val keys = (game.signatureFiles + (Installer.required[game.id] ?: emptyList()).flatMap { it.split("|") }).toSet()
+        val keys = (game.signatureFiles + game.required.flatMap { it.split("|") }).toSet()
         val out = Paths.game(game).walkTopDown().filter { it.isFile && it.name.lowercase() in keys }
             .map { "${it.name.lowercase()} ${it.length()}" }.toList()
         return packsByName(out.joinToString("\n"))
@@ -285,12 +285,31 @@ object Edition {
         Paths.writeAtomically(file(game), print.toByteArray())
     }
 
-    /** True when there are saves from a different copy than the one installed now. */
+    /** True when there are saves from a different copy than the one installed now: a file both
+     *  name differs. A file only one names isn't a different copy: one that came in later (a
+     *  mended copy: Library.missingParts), or one the game list has named since (`required`
+     *  comes with the feed). Nothing in common at all is a different copy. */
     fun mismatch(game: Game): Boolean {
         val saved = runCatching { file(game).readText() }.getOrNull() ?: return false
         val now = fingerprint(game)
-        return now.isNotEmpty() && packsByName(saved) != now
+        if (now.isEmpty()) return false
+        return differs(packsByName(saved), now)
     }
+
+    /** Two compared stamps name a different copy (`mismatch`'s rule, apart for its test). */
+    internal fun differs(was: String, has: String): Boolean {
+        val a = byName(was); val b = byName(has)
+        val both = a.keys intersect b.keys
+        return both.isEmpty() || both.any { a[it] != b[it] }
+    }
+
+    /** A compared stamp's lines by file name ("name size", or a cut pack's name alone). */
+    private fun byName(stamp: String): Map<String, String> =
+        stamp.split("\n").filter { it.isNotEmpty() }.associate { line ->
+            val space = line.lastIndexOf(' ')
+            val tail = if (space >= 0) line.substring(space + 1) else ""
+            if (space >= 0 && tail.all(Char::isDigit)) line.substring(0, space) to tail else line to ""
+        }
 }
 
 /** Every save the app writes over is kept first: the slot's old file and its journal go to

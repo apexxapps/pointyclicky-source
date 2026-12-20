@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.apexx.pointyclicky.models.GameLanguage
 import app.apexx.pointyclicky.BuildConfig
+import app.apexx.pointyclicky.components.AnswerSource
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.services.AppLinks
 import app.apexx.pointyclicky.services.Plus
@@ -43,7 +44,7 @@ class NudgeAI(
         val index: Int get() = ordinal
     }
 
-    data class Reply(val text: String, val cost: Double)
+    data class Reply(val text: String, val cost: Double, val source: AnswerSource)
 
     /** `reason` is the server's word for why (docs/HINTS.md); `fellBack`: this phone couldn't
      *  prove itself and the subscription was sent instead. */
@@ -143,15 +144,16 @@ class NudgeAI(
                 FreePuzzles.heard(game, access.getInt("left"), access.optInt("of", FreePuzzles.of), step)
         }
         Log.i("nudgeai", "$what via ${json.optString("via", "server")} (${json.optString("model", "?")}) cost=$cost")
-        return Reply(text, cost)
+        return Reply(text, cost, AnswerSource.of(json.optString("model").ifEmpty { null }))
     }
 
-    private class Sent(val body: ByteArray, val code: Int, val headers: Map<String, String>, val fellBack: Boolean)
+    class Sent(val body: ByteArray, val code: Int, val headers: Map<String, String>, val fellBack: Boolean)
 
     /** The request, proven by the Keystore key (AppProof); or, when this phone can't prove itself,
      *  by the subscription alone (`X-PC-Proof: subscription; <why>`), so a paying player is never
-     *  stopped by a key. The game's Hint Pass, when held, goes with it either way (X-PC-Play-Pass). */
-    private suspend fun send(payload: ByteArray, game: String): Sent {
+     *  stopped by a key. The game's Hint Pass, when held, goes with it either way (X-PC-Play-Pass).
+     *  A hint's, or a recap's (`path`). */
+    suspend fun send(payload: ByteArray, game: String, path: String = "v1/hint"): Sent {
         val headers = linkedMapOf("Content-Type" to "application/json", "X-PC-Platform" to "android")
         var fellBack: String? = if (AppProof.forcedFallback) "forced" else null     // dev: `-proof-fallback`
         if (fellBack == null) {
@@ -165,7 +167,7 @@ class NudgeAI(
         headers += AppProof.fallback(fellBack, passFor = game).first
         // The server may hand a busy model's question down to the next one (about 32 s at worst).
         return withContext(Dispatchers.IO) {
-            val c = URL(AppLinks.server.trimEnd('/') + "/v1/hint").openConnection() as HttpURLConnection
+            val c = URL(AppLinks.server.trimEnd('/') + "/" + path).openConnection() as HttpURLConnection
             c.requestMethod = "POST"; c.connectTimeout = 40_000; c.readTimeout = 40_000; c.doOutput = true
             headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
             c.outputStream.use { it.write(payload) }

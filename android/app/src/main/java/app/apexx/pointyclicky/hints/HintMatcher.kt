@@ -238,6 +238,19 @@ class HintMatcher(
         return true
     }
 
+    /** THE STORY SO FAR as the book has it (walkthroughs/STORY.md): the furthest step settled with
+     *  every step before it settled too (lost ones aside), and the story of the nearest step at or
+     *  before it that has one, within `reach` steps. Null when there's none that near, or when the
+     *  playthrough has run more than `reach` steps ahead of that point out of the book's order (the
+     *  stored story would leave too much out): the recap is then NudgeAI's, written live when asked. */
+    fun storedStory(reach: Int): String? {
+        val steps = book.steps.filter { applies(it) && it.id !in journal.lost }
+        val firstOpen = steps.indexOfFirst { !settled(it.id) }
+        val end = (if (firstOpen < 0) steps.size else firstOpen) - 1
+        if (end < 0 || steps.drop(end + 1).count { it.id in journal.done } > reach) return null
+        return steps.subList(maxOf(0, end - reach + 1), end + 1).asReversed().firstNotNullOfOrNull { it.story }
+    }
+
     /** Done, or passed with its chapter: nothing more to do there. */
     private fun settled(id: String) = id in journal.done || id in journal.passed
     private fun closed(id: String) = settled(id) || id in journal.lost

@@ -30,12 +30,36 @@ enum Upgrades {
         let savesCarry: Bool
         /// The same edition, re-made (a new master in the private collection).
         var sameEdition: Bool { from?.id == to.id }
+        /// The copy here lacks a file it needs (Library.missingParts): the offer mends it.
+        var mends: String? = nil
     }
 
     /// The upgrade on offer for a game on this device, if any.
     static func offer(for game: Game, in library: Library) -> Offer? {
         guard library.isOnDevice(game), let versions = game.versions else { return nil }
         let here = library.edition(of: game)
+        // A copy missing a file it needs, by the route that can bring it whole: GOG's own copy
+        // if the player owns it there, else the private collection's (Jon, 19 Dec 2026: The
+        // Curse of Monkey Island had come in without its voices before 1.7.0 checked for them).
+        let part = library.missingParts[game.id]
+        if let part {
+            /// Saves carry to the same edition, or by a path the game list records; with no edition known here, they're kept.
+            func carries(to: GameEdition) -> Bool { here.map { $0.id == to.id || $0.savesCarry(to: to) } ?? true }
+            if GOGAccount.shared.canInstall(game), let to = versions.gogBest ?? here {
+                return Offer(route: .gog, from: here, to: to, master: nil, savesCarry: carries(to: to), mends: part)
+            }
+            if let master = Extras.shared.master(for: game), let to = versions.edition(master.edition) {
+                return Offer(route: .privateCollection, from: here, to: to, master: master.version, savesCarry: carries(to: to), mends: part)
+            }
+        }
+        // Any better copy on offer brings the whole game too, so it says what it mends.
+        var better = betterCopy(for: game, here: here, versions: versions, in: library)
+        better?.mends = part
+        return better
+    }
+
+    /// A better copy than the one here, by the player's routes (the private collection, GOG).
+    private static func betterCopy(for game: Game, here: GameEdition?, versions: GameVersions, in library: Library) -> Offer? {
         // The private collection, only to those who have it.
         if let master = Extras.shared.master(for: game), let to = versions.edition(master.edition) {
             let origin = library.origin(of: game)
@@ -65,6 +89,11 @@ enum Upgrades {
     /// What the notice says: what's better, and what happens to the saves.
     static func message(_ offer: Offer, for game: Game, in library: Library) -> String {
         let what: String
+        if let part = offer.mends {
+            let from = offer.route == .gog ? "You own it on GOG, so we can download a complete copy again." : "The private collection has a complete copy."
+            return [missingWords(game, part), from, savesLine(offer, for: game, in: library)]
+                .compactMap { $0 }.joined(separator: " ")
+        }
         switch offer.route {
         case .privateCollection:
             what = offer.sameEdition
@@ -74,6 +103,17 @@ enum Upgrades {
             what = "You own the \(offer.to.name) on GOG."
         }
         return [what, savesLine(offer, for: game, in: library)].compactMap { $0 }.joined(separator: " ")
+    }
+
+    /// A copy missing a file it needs, said one way wherever it's said (the mending offer, the page's own notice).
+    static func missingWords(_ game: Game, _ part: String) -> String {
+        "Your copy of \(game.shortTitle) is missing \(part), a file the game needs. Without it, parts of the game won't play."
+    }
+    /// The missing file's notice title, the offer's and the page's alike.
+    static func missingTitle(_ game: Game) -> String { "Part of \(game.shortTitle) is missing" }
+    /// With no route of ours to bring the copy whole: the player's own files again (the page's picker).
+    static func addAgainWords(_ game: Game, _ part: String) -> String {
+        missingWords(game, part) + " Add the game again from its download or discs. Your saves stay."
     }
 
     /// What happens to the saves, if there are any: the one wording wherever an
@@ -133,7 +173,7 @@ enum Upgrades {
     // MARK: Home: once
 
     private static let shownKey = "upgradeShown"
-    private static func key(_ game: Game, _ offer: Offer) -> String { "\(game.id):\(offer.to.id):\(offer.master ?? "")" }
+    private static func key(_ game: Game, _ offer: Offer) -> String { "\(game.id):\(offer.to.id):\(offer.master ?? "")" + (offer.mends.map { ":mends:\($0)" } ?? "") }
 
     /// The first upgrade on offer that Home hasn't shown yet.
     static func forHome(_ library: Library) -> (game: Game, offer: Offer)? {

@@ -36,7 +36,8 @@ struct HomeView: View {
         let masters = Extras.shared.grant?.masters?.map { "\($0.key)=\($0.value.version)" }.sorted().joined(separator: ",") ?? ""
         let copies = library.games.map { "\($0.id):\(library.edition(of: $0)?.id ?? "?")" }.joined(separator: ",")
         let gog = GOGAccount.shared.ownedGames.map(\.id).joined(separator: ",")
-        return "\(masters)|\(GOGAccount.shared.connected):\(gog)|\(copies)"
+        let missing = library.missingParts.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ",")
+        return "\(masters)|\(GOGAccount.shared.connected):\(gog)|\(copies)|\(missing)"
     }
 
     @Environment(\.layout) private var layout

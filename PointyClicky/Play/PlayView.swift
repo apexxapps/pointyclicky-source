@@ -35,6 +35,8 @@ struct PlayView: View {
     var engine: any GameEngine { session.engine }
     @State var booted = false                           // card done and the engine drawing the game
     @State private var continuing = false               // Continue is still opening the save: the card stays up
+    /// The recap over a game just continued (RecapCard): up, its words once they've come.
+    @State private var recap: RecapUp?
     @State private var cardDone = false
     @State private var engineUp = false
     @State private var outcome = Outcome()               // success / failure haptic for saves and loads
@@ -171,6 +173,11 @@ struct PlayView: View {
                     // No pointer, no click while the type box is open, nor, upright, while a dialog is up over the game.
                     // Nor in fight mode: every touch is the keypad's then (FightPad), never the pointer.
                     .allowsHitTesting(typist == nil && !fighting && !(stage.deck && dialogUp))
+                // A mouse or trackpad (an iPad's): over the picture, taking the pointer only, never a finger.
+                PointerSurface(engine: engine, minHold: ScummVMEngine.tapHold(game.id))
+                    .frame(width: stage.picture.width, height: stage.picture.height)
+                    .position(x: stage.picture.midX, y: stage.picture.midY)
+                    .allowsHitTesting(booted && typist == nil && !fighting && dialog == nil && !session.paused && panel == nil)
                 // Fight mode over the game: the keypad's nine keys on the picture alone (FightPad).
                 if fighting, !stage.deck {
                     FightPad(solid: false, faint: Fight.levels[min(max(fightLevel, 0), Fight.levels.count - 1)], press: fightKey)
@@ -206,6 +213,11 @@ struct PlayView: View {
                 // On a big screen NudgeAI sits beside the running game: Menu still pauses with it open.
                 // One dialog at a time (`dialog`): what's up decides, never two stacked.
                 switch dialog {
+                case .recap: upstairs(stage) {
+                    RecapCard(game: game, text: recap?.text, source: recap?.source, width: stage.framed ? PlayRules.pauseCard : Space.wideDialog,
+                              ask: recap?.offer.map { asking in { writeRecap(asking) } },
+                              hint: hints == nil ? nil : { endRecap(); show(.hint) }) { endRecap() }
+                }
                 case .paused: upstairs(stage) { pauseMenu(stage) }
                 case .settings: settingsDialog
                 case .failedLoad: if booted { upstairs(stage) { failedLoadDialog } }
@@ -270,13 +282,14 @@ struct PlayView: View {
         // Leaving the app. The play screen is presented in its own controller
         // (Orientation), where SwiftUI's scenePhase never changes, so it
         // listens to the app itself.
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            NSLog("play: leaving the front; saving and pausing")
-            leaveApp()
-        }
-        // Bank the time played so far: an app closed from the switcher never reaches quit().
+        // Only in the background (the home screen, another app, the switcher): an autosave, then the
+        // pause, the pause menu waiting when the player is back. Not in front but still on screen
+        // (Control Center, a banner, an iPad's menu bar pulled down by its pointer) is no leaving:
+        // play goes on, not a beat lost (19 Dec 2026).
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            session.bankTime(library)
+            NSLog("play: in the background; saving and pausing")
+            leaveApp()
+            session.bankTime(library)      // an app closed from the switcher never reaches quit()
         }
         .onAppear {
             // The game's own Save and Restore buttons (Sierra's, and any engine that
@@ -315,6 +328,7 @@ struct PlayView: View {
                         case "skip": engine.skip()
                         case "rewind": rewinding = true
                         case "pause": session.pause()
+                        case "recap": showRecap()                 // as the pause menu's The story so far
                         case "resume": session.resume()
                         case "tray": setActions(!showActions)
                         case "fight": if Fight.games.contains(game.id) { toggleFight() }
@@ -389,6 +403,14 @@ struct PlayView: View {
         }
         .task(id: booted) { if booted { await refreshAmbient() } }
         .task(id: booted) { if booted { await watchState() } }
+        // A keyboard of the player's own: its keys to the game while play is in front (HardKeys).
+        .task(id: booted) {
+            guard booted else { return }
+            EngineMouse.quiet()          // a mouse plays through PointerSurface alone
+            let keys = HardKeys(engine: engine) { [self] in typist == nil && dialog == nil && !session.paused && panel == nil }
+            while (try? await Task.sleep(for: .seconds(3600))) != nil {}      // until play ends (the task is cancelled)
+            keys.stop()
+        }
         // Hold the boot card until the game itself is on screen, not ScummVM's
         // own start-up splash (longer now that the MT-32 ROMs load first).
         .task {
@@ -420,7 +442,19 @@ struct PlayView: View {
             if let slot = session.slot, engine.supportsSaves {
                 resumeOK = false
                 continuing = true
-                if await continueFrom(slot) { loadedSave() } else { failedSlot = slot }
+                // Away a while (Recap.away), the story so far, from that save's own journal: up by itself
+                // when its words are here already, else offered (not with no way to reach NudgeAI).
+                var away = library.saves(for: game).first { $0.slot == slot }.map { Date.now.timeIntervalSince($0.date) >= Recap.away } ?? false
+                #if DEBUG
+                if DevArgs.has("-recap-away") { away = true }
+                #endif
+                let found = away ? Journal.load(game: game.id, slot: slot).flatMap { Recap.find(game, journal: $0, nudgeAI: session.nudgeAI) } : nil
+                if await continueFrom(slot) {
+                    loadedSave()
+                    if let found { greetWithRecap(found) }
+                } else {
+                    failedSlot = slot
+                }
                 continuing = false
             }
             booted = cardDone && engineUp
@@ -478,7 +512,11 @@ struct PlayView: View {
     private func setActions(_ open: Bool) { withAnimation(PlayRules.actionsMotion) { showActions = open } }
 
     /// First contact with the game: the tray folds away.
-    private func touched() { if showActions { setActions(false) } }
+    /// And the game's cursor is back, if a mouse left it hidden off the picture (PointerSurface).
+    private func touched() {
+        if showActions { setActions(false) }
+        engine.setCursorHidden(fighting)
+    }
 
     private func surface(scale: CGFloat) -> some View {
         EngineSurface(engine: engine)
@@ -662,6 +700,7 @@ struct PlayView: View {
             tray.append(PlayButton(icon: "folder", label: "Quickload") { Task { await quickload() } })
         }
         if engine.canSkip { tray.append(PlayButton(icon: "skip", label: "Skip") { engine.skip() }) }
+        for s in GameShortcut.of(game.id) { tray.append(PlayButton(icon: s.icon, label: s.label) { engine.press(s) }) }
         return PlayButtons(
             // On the deck, Menu opens its dialog upstairs over the game; the deck's mode stays as it is.
             // Menu toggles as the deck's other buttons do (13 Dec 2026): lit while its menu is
@@ -748,13 +787,16 @@ struct PlayView: View {
     /// end first (stopped, stuck), then a save that won't open, Rewind's Start again confirm, Rewind, the pause menu (on a phone
     /// not while the hint sheet paused the game: that sheet is its own), the phone's Settings
     /// (a big screen's sit beside the game or on the deck: not a dialog there).
-    private enum PlayDialog: Equatable { case stopped(early: Bool), stuck, failedLoad, startAgain, rewind, paused, settings }
+    private enum PlayDialog: Equatable { case stopped(early: Bool), stuck, failedLoad, startAgain, rewind, recap, paused, settings }
     private var dialog: PlayDialog? {
         if let early = stoppedEarly { return .stopped(early: early) }
         if stuckAtBoot, !engineUp { return .stuck }
         if failedSlot != nil { return .failedLoad }
         if rewinding, startingAgain { return .startAgain }
         if rewinding { return .rewind }
+        // A Continue's is up once the game's card has gone; until then nothing is, though play is
+        // paused for it already (the pause menu came up over the card, 19 Dec 2026).
+        if recap != nil { return booted ? .recap : nil }
         if session.paused, panel != .hint || companion { return .paused }
         if panel == .settings, !companion { return .settings }
         return nil
@@ -823,6 +865,8 @@ struct PlayView: View {
                         .disabled(library.moments(for: game).isEmpty && library.latestSave(for: game) == nil)
                 }
             }
+            // The story so far, any time (after Recap.away it opens by itself, or is offered).
+            PixelButton(RecapWords.title, icon: "book", fullWidth: true) { showRecap() }
             leaveButton
         }
     }
@@ -967,7 +1011,7 @@ struct PlayView: View {
         await session.load(slot: slot, force: !booted, verify: true, library: library)
     }
 
-    /// Leaving the app (a call, the home screen, another app): an autosave, then
+    /// Leaving the app (the home screen, another app, a call): an autosave, then
     /// pause. iOS is asked for time to finish it; it takes a fraction of a
     /// second, and we let go after five seconds whatever happens.
     private func leaveApp() {
@@ -1021,6 +1065,50 @@ struct PlayView: View {
             }
             leaveButton
         }
+    }
+
+    /// The story so far after a Continue: its words when they're here, else the offer of them.
+    private func greetWithRecap(_ found: Recap.Found) {
+        switch found {
+        case .words(let text, let source): recap = RecapUp(text: text, source: source)
+        case .unwritten(let asking):
+            guard Downloader.shared.online else { return }
+            recap = RecapUp(source: asking.source, offer: asking)
+        }
+        session.pause()
+    }
+
+    /// The story so far from the pause menu, told from where play is now: the asking is the tap itself.
+    /// Nothing to tell: the menu stays.
+    private func showRecap() {
+        let fromMenu = session.paused
+        switch Recap.find(game, journal: session.recorder.journal, nudgeAI: session.nudgeAI, matcher: hints) {
+        case .words(let text, let source)?: recap = RecapUp(fromMenu: fromMenu, text: text, source: source)
+        case .unwritten(let asking)?:
+            recap = RecapUp(fromMenu: fromMenu, source: asking.source)
+            writeRecap(asking)
+        case nil: return
+        }
+        session.pause()
+    }
+
+    /// The player asked: Thinking until the words come; if none do, the card goes, back to where it
+    /// was asked from (the game playing on after a Continue, the pause menu when asked from there).
+    private func writeRecap(_ asking: Recap.Asking) {
+        recap?.offer = nil
+        let nudgeAI = session.nudgeAI
+        Task {
+            let text = await Recap.write(asking, game, nudgeAI: nudgeAI)
+            guard recap != nil else { return }               // already played on
+            if let text { recap?.text = text } else { endRecap(play: !(recap?.fromMenu ?? false)) }
+        }
+    }
+
+    /// The recap goes: into play (its Resume, its hint), or back to the pause menu it was asked from.
+    private func endRecap(play: Bool = true) {
+        guard recap != nil else { return }
+        recap = nil
+        if play { session.resume() }
     }
 
     /// A save came in: autosaves may run again, and the room it lands in is
@@ -1147,3 +1235,5 @@ struct Outcome: Equatable {
     mutating func report(_ ok: Bool) { n += 1; self.ok = ok }
 }
 
+/// The recap up over the game (PlayView.recap): its words, nil while NudgeAI is writing them or they're only offered (`offer`).
+struct RecapUp: Equatable { var fromMenu = false; var text: String?; var source: AnswerSource?; var offer: Recap.Asking? }

@@ -128,7 +128,7 @@ enum Trim {
     static func protected(for game: Game) -> Set<String> {
         var names = Set(game.signatureFiles.map { $0.lowercased() })
         names.formUnion(game.addons.map { $0.file.lowercased() })
-        for need in Installer.required[game.id] ?? [] { for n in need.split(separator: "|") { names.insert(String(n).lowercased()) } }
+        for need in game.required { for n in need.split(separator: "|") { names.insert(String(n).lowercased()) } }
         return names.union(MT32.romNames)
     }
 

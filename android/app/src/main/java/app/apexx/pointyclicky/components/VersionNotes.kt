@@ -199,11 +199,13 @@ object WeAddNote {
 /** A better copy is ready (Upgrades): the quiet panel on the page, and the one-off card on Home. */
 @Composable
 fun UpgradeNotice(title: String, message: String, button: String, style: PixelButtonStyle = PixelButtonStyle.Secondary,
+                  /** The gold star for a better copy (QualityMark's meaning); a copy being mended wears "info". */
+                  icon: String = "star",
                   dismiss: (() -> Unit)? = null, action: () -> Unit) {
     val theme = LocalTheme.current
     PixelVStack(Modifier.fillMaxWidth().pixelPanel(fill = theme.panel).pad(Space.panel), alignment = Alignment.Start, spacing = Space.row) {
         PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Top, spacing = Space.gap) {
-            PixelIcon("star", color = theme.amber)
+            PixelIcon(icon, color = theme.amber)
             PixelVStack(Modifier.weight(1f), alignment = Alignment.Start, spacing = Space.tight) {
                 PixelText(title, color = theme.cream)
                 PixelText(message, face = PixelFace.Small, color = theme.muted)
@@ -218,9 +220,18 @@ fun UpgradeNotice(title: String, message: String, button: String, style: PixelBu
 @Composable
 fun UpgradeNotice(offer: Upgrades.Offer, game: Game, title: String, dismiss: (() -> Unit)? = null, action: () -> Unit) {
     val library = LocalLibrary.current
-    UpgradeNotice(title, Upgrades.message(offer, game, library),
-        if (offer.sameEdition) "Get the newer copy" else "Get the ${offer.to.name}", offer.buttonStyle, dismiss, action)
+    // A copy missing a file is mended, whoever calls: its own title and button (Upgrades.Offer.mends).
+    val mends = offer.mends != null
+    UpgradeNotice(if (mends) Upgrades.missingTitle(game) else title, Upgrades.message(offer, game, library),
+        if (mends) "Download the whole game" else if (offer.sameEdition) "Get the newer copy" else "Get the ${offer.to.name}",
+        offer.buttonStyle, if (mends) "info" else "star", dismiss, action)
 }
+
+/** A copy missing a file with no route of ours to bring it whole: Add it again (the page's picker;
+ *  iOS's UpgradeNotice.missing). */
+@Composable
+fun MissingPartNotice(game: Game, part: String, action: () -> Unit) =
+    UpgradeNotice(Upgrades.missingTitle(game), Upgrades.addAgainWords(game, part), "Add it again", PixelButtonStyle.Secondary, "info", action = action)
 
 /** An upgrade's button wears its download's style: green from the private collection, raised from GOG. */
 val Upgrades.Offer.buttonStyle: PixelButtonStyle

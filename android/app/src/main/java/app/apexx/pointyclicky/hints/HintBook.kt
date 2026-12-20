@@ -105,6 +105,8 @@ class HintBook(
         val hint: String,
         val solution: String,
         val doneLine: String?,
+        /** THE STORY SO FAR once it's done (walkthroughs/STORY.md), on every few steps: the recap card's (Recap). */
+        val story: String? = null,
         val doneWhen: Condition,
         val branch: String?,
         val lostWhen: Condition?,
@@ -153,7 +155,7 @@ class HintBook(
                     needs = s.obj("needs")?.let { Needs(Json.strings(it.arr("inventory")), Json.strings(it.arr("done"))) } ?: Needs(),
                     objects = Json.strings(s.arr("objects")),
                     nudge = req(s, "nudge"), hint = req(s, "hint"), solution = req(s, "solution"),
-                    doneLine = s.str("done_line"),
+                    doneLine = s.str("done_line"), story = s.str("story"),
                     doneWhen = Condition.of(s.obj("done_when")),
                     branch = s.str("branch"),
                     lostWhen = s.obj("lost_when")?.let { Condition.of(it) }?.takeIf { !it.isEmpty },

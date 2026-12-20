@@ -939,6 +939,8 @@ struct PixelDialog<Content: View>: View {
     var note: String? = nil
     /// A mark before the note (the hint screen's gold ticket, its pass held).
     var mark: AnyView? = nil
+    /// What NudgeAI's answer had behind it (SourceDots), at the bar's right end: the recap, a hint.
+    var source: AnswerSource? = nil
     /// The header chip (STYLE.md, "The header chip"): at most one per title bar, the one deed about
     /// the box's own subject, after the note; never a close (that is the ✕, the bar's section gap
     /// after it). Today only the hint screen's "Unlock hints".
@@ -1068,6 +1070,7 @@ struct PixelDialog<Content: View>: View {
             }
             Spacer(minLength: 0)
             if notes { bar(words, under: false) }
+            if let source { SourceDots(source: source, color: words) }
             if let close { CloseButton(color: words, outside: outsideCloses, action: close) }
         }
             .fixedSize(horizontal: false, vertical: true)

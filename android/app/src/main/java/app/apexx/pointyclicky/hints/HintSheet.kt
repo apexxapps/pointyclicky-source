@@ -3,6 +3,7 @@ package app.apexx.pointyclicky.hints
 
 import app.apexx.pointyclicky.app.PlatformWords
 import app.apexx.pointyclicky.app.AppWork
+import app.apexx.pointyclicky.components.AnswerSource
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.clickable
@@ -78,6 +79,8 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val said = remember { mutableStateMapOf<NudgeAI.Ask, String>() }
+    /** What the newest rung asked here had behind it (SourceDots); null for rungs kept from before. */
+    var source by remember { mutableStateOf<AnswerSource?>(null) }
     var loading by remember { mutableStateOf<NudgeAI.Ask?>(null) }
     val failed = remember { mutableStateMapOf<NudgeAI.Ask, Trouble>() }
     /** The server gives no free puzzles at all (FREE_PER_GAME off): the offer straight away. */
@@ -110,10 +113,11 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
         AppWork.launch("hint") {
             var chain: NudgeAI.Ask? = null
             try {
-                val text = nudgeAI.ask(ask, matcher).text
+                val reply = nudgeAI.ask(ask, matcher); val text = reply.text
                 // The player moved on while we waited: this answer is for a puzzle that's gone.
                 if (matcher.next?.id != step.id) return@launch
                 said[ask] = text
+                source = reply.source
                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                 matcher.record(text, step, ask)
                 // Dev: `-hints-all` fills every rung in turn, `-hints-two` the nudge and hint (screenshots).
@@ -187,7 +191,7 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
             val text = said[ask]; val why = failed[ask]
             when {
                 text != null -> words(text)
-                loading == ask -> PixelHStack(spacing = Space.gap) { PixelText("Thinking", color = theme.muted); BlinkCursor() }
+                loading == ask -> PixelHStack(spacing = Space.gap) { PixelText(HintWords.THINKING, color = theme.muted); BlinkCursor() }
                 why != null -> {
                     PixelText(why.text, face = PixelFace.Small, color = theme.red)
                     PixelHStack(spacing = Space.row) {
@@ -237,6 +241,7 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
         // (the offer is scrolled to reach PointyClicky+; the rungs after it came up with their title cut off).
         key(offer) {
         PixelDialog("Need a hand?", width = Space.wideDialog, kind = OverlayKind.Sheet, note = corner, mark = if (passHere) ({ GoldTicket() }) else null,
+            source = if (said.isEmpty()) null else source,
             action = if (!paid && !offer && matcher.offRoute == null) (PassWords.UNLOCK to { Sfx.play(Sfx.Tap); asked = true }) else null,
             footer = {
                 PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
@@ -341,4 +346,10 @@ fun NudgeAILabel() {
         PixelIcon("bulb", color = theme.cyan)
         PixelText("Powered by NudgeAI", face = PixelFace.Small, color = theme.cyan)
     }
+}
+
+/** The hint screen's own words (iOS's HintWords; its others are the big screen's panel). */
+object HintWords {
+    /** While NudgeAI writes (a rung, the recap). */
+    const val THINKING = "Thinking"
 }

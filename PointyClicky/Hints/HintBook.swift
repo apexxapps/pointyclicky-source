@@ -150,6 +150,7 @@ struct HintBook: Codable, ShelfItem {
         let hint: String
         let solution: String
         var doneLine: String? = nil  // once it's done, the save cards' story line ("You've met Largo LaGrande and ..."); books from before engine 3.1 have none
+        var story: String? = nil     // THE STORY SO FAR once it's done (walkthroughs/STORY.md), on every few steps: the recap card's (Recap)
         var doneWhen = DoneWhen()
         /// (v2) The fork branch it belongs to ("path.wits"); a v1 step's `path` is the fork `path`'s.
         var branch: String? = nil
@@ -159,7 +160,7 @@ struct HintBook: Codable, ShelfItem {
         var appliesWhen: Condition? = nil
 
         enum CodingKeys: String, CodingKey {
-            case id, chapter, path, goal, title, `as`, `where`, needs, objects, nudge, hint, solution
+            case id, chapter, path, goal, title, `as`, `where`, needs, objects, nudge, hint, solution, story
             case doneWhen = "done_when", doneLine = "done_line", branch, lostWhen = "lost_when", appliesWhen = "applies_when"
         }
 
@@ -183,6 +184,7 @@ struct HintBook: Codable, ShelfItem {
             hint = try c.decode(String.self, forKey: .hint)
             solution = try c.decode(String.self, forKey: .solution)
             doneLine = try c.decodeIfPresent(String.self, forKey: .doneLine)
+            story = try c.decodeIfPresent(String.self, forKey: .story)
             doneWhen = try c.decodeIfPresent(DoneWhen.self, forKey: .doneWhen) ?? DoneWhen()
             branch = try c.decodeIfPresent(String.self, forKey: .branch)
             lostWhen = try c.decodeIfPresent(Condition.self, forKey: .lostWhen).flatMap { $0.isEmpty ? nil : $0 }

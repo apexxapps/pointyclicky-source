@@ -8,6 +8,7 @@ import app.apexx.pointyclicky.components.LanguageWords
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.GameLanguage
 import app.apexx.pointyclicky.models.GameEdition
+import app.apexx.pointyclicky.models.GameVersions
 import app.apexx.pointyclicky.models.InstallOrigin
 import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.Library
@@ -24,7 +25,9 @@ import java.time.Instant
  *  owns it. A quiet notice on the game's page, and once on Home. Saves are never lost to it:
  *  copied aside first, or moved aside when the game list hasn't proved they load in the new one. */
 object Upgrades {
-    data class Offer(val route: Route, val from: GameEdition?, val to: GameEdition, val master: String?, val savesCarry: Boolean) {
+    data class Offer(val route: Route, val from: GameEdition?, val to: GameEdition, val master: String?, val savesCarry: Boolean,
+                     /** The copy here lacks a file it needs (Library.missingParts): the offer mends it. */
+                     val mends: String? = null) {
         enum class Route { PrivateCollection, Gog }
         /** The same edition, re-made (a new master in the private collection). */
         val sameEdition: Boolean get() = from?.id == to.id
@@ -35,6 +38,25 @@ object Upgrades {
         if (!library.isOnDevice(game)) return null
         val versions = game.versions ?: return null
         val here = library.edition(game)
+        // A copy missing a file it needs, by the route that can bring it whole: GOG's own copy
+        // if the player owns it there, else the private collection's (Jon, 19 Dec 2026: The
+        // Curse of Monkey Island had come in without its voices before 1.7.0 checked for them).
+        val part = library.missingParts[game.id]
+        if (part != null) {
+            /** Saves carry to the same edition, or by a path the game list records; with no edition known here, they're kept. */
+            fun carries(to: GameEdition) = here?.let { it.id == to.id || it.savesCarry(to) } ?: true
+            val gogTo = versions.gogBest ?: here
+            if (GOGAccount.canInstall(game) && gogTo != null) return Offer(Offer.Route.Gog, here, gogTo, null, carries(gogTo), mends = part)
+            val master = Extras.master(game)
+            val to = master?.let { versions.edition(it.edition) }
+            if (master != null && to != null) return Offer(Offer.Route.PrivateCollection, here, to, master.version, carries(to), mends = part)
+        }
+        // Any better copy on offer brings the whole game too, so it says what it mends.
+        return betterCopy(game, here, versions, library)?.copy(mends = part)
+    }
+
+    /** A better copy than the one here, by the player's routes (the private collection, GOG). */
+    private fun betterCopy(game: Game, here: GameEdition?, versions: GameVersions, library: Library): Offer? {
         // The private collection, only to those who have it.
         val master = Extras.master(game)
         val to = master?.let { versions.edition(it.edition) }
@@ -62,6 +84,10 @@ object Upgrades {
 
     /** What the notice says: what's better, and what happens to the saves. */
     fun message(offer: Offer, game: Game, library: Library): String {
+        offer.mends?.let { part ->
+            val from = if (offer.route == Offer.Route.Gog) "You own it on GOG, so we can download a complete copy again." else "The private collection has a complete copy."
+            return listOfNotNull(missingWords(game, part), from, savesLine(offer, game, library)).joinToString(" ")
+        }
         val what = when (offer.route) {
             Offer.Route.PrivateCollection -> if (offer.sameEdition) "The private collection has a newer copy of ${game.shortTitle}."
                 else "The private collection's copy of ${game.shortTitle} is now the ${offer.to.name}."
@@ -69,6 +95,15 @@ object Upgrades {
         }
         return listOfNotNull(what, savesLine(offer, game, library)).joinToString(" ")
     }
+
+    /** A copy missing a file it needs, said one way wherever it's said (the mending offer, the page's own notice). */
+    fun missingWords(game: Game, part: String) =
+        "Your copy of ${game.shortTitle} is missing $part, a file the game needs. Without it, parts of the game won't play."
+    /** The missing file's notice title, the offer's and the page's alike. */
+    fun missingTitle(game: Game) = "Part of ${game.shortTitle} is missing"
+    /** With no route of ours to bring the copy whole: the player's own files again (the page's picker). */
+    fun addAgainWords(game: Game, part: String) =
+        missingWords(game, part) + " Add the game again from its download or discs. Your saves stay."
 
     /** What happens to the saves, if there are any: the one wording wherever an upgrade is offered. */
     fun savesLine(offer: Offer, game: Game, library: Library): String? {
@@ -123,7 +158,7 @@ object Upgrades {
     // MARK: Home: once
 
     private const val SHOWN_KEY = "upgradeShown"
-    private fun key(game: Game, offer: Offer) = "${game.id}:${offer.to.id}:${offer.master ?: ""}"
+    private fun key(game: Game, offer: Offer) = "${game.id}:${offer.to.id}:${offer.master ?: ""}" + (offer.mends?.let { ":mends:$it" } ?: "")
     private fun shown(): MutableSet<String> = runCatching { JSONArray(Prefs.string(SHOWN_KEY) ?: "[]").let { a -> (0 until a.length()).map(a::getString).toMutableSet() } }.getOrDefault(HashSet())
 
     /** The first upgrade on offer that Home hasn't shown yet. */

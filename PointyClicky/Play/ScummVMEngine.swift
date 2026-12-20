@@ -215,7 +215,7 @@ final class ScummVMEngine: GameEngine {
         vm.button(button == .left ? .left : .right, down: down, x: Int32(p.x), y: Int32(p.y))
     }
 
-    func key(_ code: Int, ascii: Int, down: Bool) { vm.key(Int32(code), ascii: Int32(ascii), down: down) }
+    func key(_ code: Int, ascii: Int, down: Bool, modifiers: Int) { vm.key(Int32(code), ascii: Int32(ascii), down: down, modifiers: Int32(modifiers)) }
 
     func releaseKeys() { vm.releaseAllKeys() }
 

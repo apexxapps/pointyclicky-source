@@ -21,7 +21,7 @@ final class NudgeAI {
         case next           // Just Tell Me: exactly what to do, straight to the point
     }
 
-    struct Reply { let text: String; let cost: Double }
+    struct Reply { let text: String; let cost: Double; let source: AnswerSource }
     enum Failure: Error, LocalizedError {
         /// `reason` is the server's word for why (docs/HINTS.md, "When something
         /// fails"); `fellBack`: this phone couldn't prove itself and the
@@ -132,7 +132,7 @@ final class NudgeAI {
         NSLog("nudgeai: %@ via %@ (%@) cost=$%.5f total=$%.4f", "\(what)", json["via"] as? String ?? "server",
               json["model"] as? String ?? "?", cost, spent + cost)
         #endif
-        return Reply(text: text, cost: cost)
+        return Reply(text: text, cost: cost, source: AnswerSource(model: json["model"] as? String))
     }
 
     /// Gone a moment later, usually: worth one more go before saying anything.
@@ -169,9 +169,9 @@ final class NudgeAI {
     /// The request, proven by App Attest; or, when this phone can't prove
     /// itself, by the subscription alone (`X-PC-Proof: subscription; <why>`),
     /// so a paying player is never stopped by a key. Also says whether it fell back.
-    /// The game's Hint Pass, when held, goes with it either way (X-PC-Pass).
-    private func send(_ payload: Data, game: String) async throws -> (Data, Int, HTTPURLResponse?, Bool) {
-        var req = URLRequest(url: AppLinks.server.appendingPathComponent("v1/hint"))
+    /// The game's Hint Pass, when held, goes with it either way (X-PC-Pass). A hint's, or a recap's (`path`).
+    func send(_ payload: Data, game: String, path: String = "v1/hint") async throws -> (Data, Int, HTTPURLResponse?, Bool) {
+        var req = URLRequest(url: AppLinks.server.appendingPathComponent(path))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var fellBack: String?

@@ -120,7 +120,8 @@ fun HomeView(setTab: (AppTab) -> Unit, play: (Game, Int?) -> Unit, open: (Game) 
     // Look again whenever one lands, and show at most one, once.
     val upgradeInputs = (Extras.grant?.masters?.map { "${it.key}=${it.value.version}" }?.sorted()?.joinToString(",") ?: "") + "|" +
         "${GOGAccount.connected}:${GOGAccount.ownedGames.joinToString(",") { it.id }}|" +
-        library.games.joinToString(",") { "${it.id}:${library.edition(it)?.id ?: "?"}" }
+        library.games.joinToString(",") { "${it.id}:${library.edition(it)?.id ?: "?"}" } + "|" +
+        library.missingParts.map { "${it.key}=${it.value}" }.sorted().joinToString(",")
     LaunchedEffect(upgradeInputs) {
         if (upgrade == null) upgrade = Upgrades.forHome(library)?.first?.id
         if (upgrade != null) Shot.reach(Shot.Mark.Upgrade)

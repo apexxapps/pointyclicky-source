@@ -475,7 +475,7 @@ void Host::probeEngineFeatures(int tries) {
     });
 }
 
-void Host::key(int keycode, int ascii, bool down) {
+void Host::key(int keycode, int ascii, bool down, int modifiers) {
     if (!_running || (down && _paused)) return;    // nothing new is held under a pause
     auto held = _heldKeys.find(keycode);
     if (down == (held != _heldKeys.end())) return;
@@ -485,7 +485,7 @@ void Host::key(int keycode, int ascii, bool down) {
         if (!alive || !g_system || !g_system->getEventManager()) return;
         Common::Event event;
         event.type = down ? Common::EVENT_KEYDOWN : Common::EVENT_KEYUP;
-        event.kbd = Common::KeyState((Common::KeyCode)keycode, (uint16)ascii);
+        event.kbd = Common::KeyState((Common::KeyCode)keycode, (uint16)ascii, (byte)modifiers);
         g_system->getEventManager()->pushEvent(event);
     });
 }

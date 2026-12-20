@@ -60,6 +60,7 @@ import app.apexx.pointyclicky.components.SizeLine
 import app.apexx.pointyclicky.components.SizeWords
 import app.apexx.pointyclicky.components.UntrackedNote
 import app.apexx.pointyclicky.components.UpgradeNotice
+import app.apexx.pointyclicky.components.MissingPartNotice
 import app.apexx.pointyclicky.components.WeAddNote
 import app.apexx.pointyclicky.components.WhatMakesItBest
 import app.apexx.pointyclicky.components.YourVersionNote
@@ -175,6 +176,10 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
                 // A better copy than this one, by a route the player has: quiet, under the button.
                 if (upgrade != null && !comingIn) UpgradeNotice(upgrade, game, "A better copy is ready") {
                     AppWork.launch("upgrade") { Upgrades.start(upgrade, game, library) }
+                } else if (onDevice && !comingIn) library.missingParts[game.id]?.let { part ->
+                    // Missing a file it needs, and no route of ours to bring it whole (Upgrades mends the
+                    // rest): the player's own files again, through the page's picker. Saves stay (place).
+                    MissingPartNotice(game, part) { addFiles() }
                 }
                 // What it's rated, and the player's own stars: any game, here or not (GameRatings).
                 GameRatings(game)

@@ -310,7 +310,7 @@ FNR(jstring, mixerStatus)(JNIEnv *e, jclass) {
     return e->NewStringUTF(g_host && g_host->isRunning() ? pt::engine::mixerStatus().c_str() : "no mixer");
 }
 
-FN(key)(JNIEnv *, jclass, jint keycode, jint ascii, jboolean down) { g_host->key(keycode, ascii, down); }
+FN(key)(JNIEnv *, jclass, jint keycode, jint ascii, jboolean down, jint modifiers) { g_host->key(keycode, ascii, down, modifiers); }
 FN(releaseAllKeys)(JNIEnv *, jclass) { g_host->releaseAllKeys(); }
 /// A press and its release 50 ms later (the Platform's keyPress; Escape skips through the game's keymap).
 FN(sendKey)(JNIEnv *, jclass, jint keycode, jint ascii) {

@@ -66,9 +66,10 @@ protocol GameEngine: AnyObject, Observable {
     func click(_ button: PointerButton, at p: CGPoint)
     /// Press or release a button without the other half (a held button).
     func press(_ button: PointerButton, down: Bool, at p: CGPoint)
-    /// One half of a key press (ScummVM's Common::KeyCode, and the character it
-    /// types or 0): what the type box sends (Typing.swift paces the two halves).
-    func key(_ code: Int, ascii: Int, down: Bool)
+    /// One half of a key press (ScummVM's Common::KeyCode, the character it types or 0, and the
+    /// modifier keys held: Common::KeyState's flags, GameShortcut.ctrl/alt/shift, for a game's own shortcut,
+    /// GameShortcut). The type box sends none (`key(_:ascii:down:)`; Typing.swift paces the halves).
+    func key(_ code: Int, ascii: Int, down: Bool, modifiers: Int)
     /// Lets go of every key held down (the dev rig's keys, a key the type box
     /// has down): the game paused or the app left the front.
     func releaseKeys()
@@ -171,4 +172,9 @@ enum EngineFactory {
     static func canPlay(_ game: Game) -> Bool {
         FileManager.default.fileExists(atPath: Paths.game(for: game).path)
     }
+}
+
+extension GameEngine {
+    /// A key with no modifiers held: the type box's.
+    func key(_ code: Int, ascii: Int, down: Bool) { key(code, ascii: ascii, down: down, modifiers: 0) }
 }

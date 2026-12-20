@@ -181,6 +181,10 @@ struct GameDetailView: View {
                 UpgradeNotice(offer: offer, game: game, library: library, title: "A better copy is ready") {
                     Task { await Upgrades.start(offer, for: game, in: library) }
                 }
+            } else if onDevice, !comingIn, let part = library.missingParts[game.id] {
+                // Missing a file it needs, and no route of ours to bring it whole (Upgrades mends the
+                // rest): the player's own files again, through the page's picker. Saves stay (place).
+                UpgradeNotice.missing(game, part: part) { picking = true }
             }
             // What it's rated, and the player's own stars: any game, here or not (GameRatings).
             GameRatings(game: game)

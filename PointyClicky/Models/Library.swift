@@ -21,6 +21,10 @@ final class Library {
     var cabinetArrival: String?
     /// The playthrough that last reached a game's ending, and when (playthroughFinished).
     private(set) var finished: [String: Date] = [:]
+    /// An installed copy's first required file, or disc's file, that's absent or empty
+    /// (Installer.missingPart), by game id, as the last scan or install found it. A copy that came in before a game's required list said so (The Curse
+    /// of Monkey Island without its voices, before 1.7.0: Jon, 19 Dec 2026) is mended by Upgrades.
+    private(set) var missingParts: [String: String] = [:]
 
     private let store = LibraryStore()
 
@@ -99,8 +103,10 @@ final class Library {
             Trim.onceForInstalled(game)
             // Its files in Game/: anything left beside the game's folders goes (Paths.sweepLoose).
             let own = Paths.game(for: game)
-            if Installer.detect(in: own, among: [game]) != nil, Installer.missing(for: game, in: own) == nil,
-               Paths.sweepLoose(Paths.root(for: game)) > 0 { sizeCache[game.id] = nil }
+            let detected = Installer.detect(in: own, among: [game]) != nil
+            let part = detected ? Installer.missingPart(for: game, in: own) : nil
+            if missingParts[game.id] != part { missingParts[game.id] = part }
+            if part == nil, detected, Paths.sweepLoose(Paths.root(for: game)) > 0 { sizeCache[game.id] = nil }
             if !Addons.missing(for: game).isEmpty { Task { await Addons.fetch(for: game) } }
             let new = !isOnDevice(game)
             // (A folder that took its game's name is recorded under it: `filed` goes by the record.)
@@ -484,6 +490,11 @@ final class Library {
                                            placedAt: origin == nil ? nil : .now, language: origin?.language)
         }
         persist()
+        // New files may have mended a copy that lacked one (Upgrades' mend, or Add it again).
+        if origin != nil, missingParts[game.id] != nil {
+            let own = Paths.game(for: game)
+            missingParts[game.id] = Installer.detect(in: own, among: [game]) != nil ? Installer.missingPart(for: game, in: own) : nil
+        }
     }
 
     // MARK: Your version

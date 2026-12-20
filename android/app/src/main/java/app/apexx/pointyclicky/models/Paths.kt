@@ -33,9 +33,12 @@ import java.nio.file.StandardCopyOption
 object Paths {
     lateinit var appSupport: File; internal set      // (internal: a test's scratch folder)
     lateinit var documents: File; private set
+    /** The app's caches: what losing costs only a fetch or a recap (Recap's kept ones). */
+    lateinit var caches: File; private set
 
     fun start(context: Context) {
         appSupport = context.filesDir
+        caches = context.cacheDir
         documents = context.getExternalFilesDir(null) ?: File(context.filesDir, "Documents")
     }
 

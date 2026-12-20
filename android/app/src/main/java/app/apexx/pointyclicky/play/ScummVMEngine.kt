@@ -184,7 +184,7 @@ class ScummVMEngine(
     override fun press(button: PointerButton, down: Boolean, at: PointF) =
         vm.button(if (button == PointerButton.Left) Button.LEFT else Button.RIGHT, down, at.x.toInt(), at.y.toInt())
 
-    override fun key(code: Int, ascii: Int, down: Boolean) = vm.key(code, ascii, down)
+    override fun key(code: Int, ascii: Int, down: Boolean, modifiers: Int) = vm.key(code, ascii, down, modifiers)
 
     override fun releaseKeys() = vm.releaseAllKeys()
 

@@ -96,7 +96,7 @@ object Trim {
     fun protectedNames(game: Game): Set<String> {
         val names = game.signatureFiles.map { it.lowercase() }.toMutableSet()
         names += game.addons.map { it.file.lowercase() }
-        for (need in Installer.required[game.id] ?: emptyList()) for (n in need.split("|")) names += n.lowercase()
+        for (need in game.required) for (n in need.split("|")) names += n.lowercase()
         return names + MT32.romNames
     }
 

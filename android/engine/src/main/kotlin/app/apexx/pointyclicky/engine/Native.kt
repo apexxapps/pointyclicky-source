@@ -51,7 +51,7 @@ internal object Native {
     @JvmStatic external fun speechPlaying(): Boolean
     @JvmStatic external fun musicPlaying(): Boolean
     @JvmStatic external fun mixerStatus(): String
-    @JvmStatic external fun key(keycode: Int, ascii: Int, down: Boolean)
+    @JvmStatic external fun key(keycode: Int, ascii: Int, down: Boolean, modifiers: Int)
     @JvmStatic external fun releaseAllKeys()
     @JvmStatic external fun sendKey(keycode: Int, ascii: Int)
     @JvmStatic external fun setGameAsked(on: Boolean)

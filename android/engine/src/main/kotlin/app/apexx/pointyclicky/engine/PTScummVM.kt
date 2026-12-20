@@ -85,7 +85,9 @@ object PTScummVM {
 
     fun keyEscape() = sendKey(Key.ESCAPE, 27)
     fun sendKey(keycode: Int, ascii: Int) = Native.sendKey(keycode, ascii)
-    fun key(keycode: Int, ascii: Int, down: Boolean) = Native.key(keycode, ascii, down)
+    /** One half of a key press, with the modifier keys held (Common::KeyState's flags: KBD_CTRL 1, KBD_ALT 2,
+     *  KBD_SHIFT 4): a game's own shortcut, as Leisure Suit Larry's Alt+X skips its age quiz (GameShortcut). */
+    fun key(keycode: Int, ascii: Int, down: Boolean, modifiers: Int = 0) = Native.key(keycode, ascii, down, modifiers)
     fun releaseAllKeys() = Native.releaseAllKeys()
     /** One look as a finger lifts (GameEngine.touchState, for TouchLayer): Grim's coat and hand, and
      *  whether a line is being said that a tap should skip (pt::engine::touchState; TouchState's bits).

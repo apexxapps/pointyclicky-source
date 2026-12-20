@@ -818,7 +818,9 @@ static void PTScummVMHostRun() {
 }
 
 - (void)moveToX:(int)x y:(int)y {
-    if (!_isRunning) return;
+    // Not while suspended: the suspend loop reads one event each 100 ms, so a pointer's stream of
+    // moves would bury the resume behind them (a mouse on an iPad, 19 Dec 2026: play never came back).
+    if (!_isRunning || _paused) return;
     CGPoint p = [self windowPoint:x y:y];
     [self.engineView addEvent:InternalEvent(kInputTouchMoved, (int)p.x, (int)p.y)];
 }
@@ -846,6 +848,10 @@ static void PTScummVMHostRun() {
 /// held key can't use). Queued as an engine-thread job, so it lands between two
 /// frames, in order with everything else the host sends.
 - (void)key:(int)keycode ascii:(int)ascii down:(BOOL)down {
+    [self key:keycode ascii:ascii down:down modifiers:0];
+}
+
+- (void)key:(int)keycode ascii:(int)ascii down:(BOOL)down modifiers:(int)modifiers {
     if (!_isRunning || (down && _paused)) return;    // nothing new is held under a pause
     auto held = _heldKeys.find(keycode);
     if (down == (held != _heldKeys.end())) return;
@@ -855,7 +861,7 @@ static void PTScummVMHostRun() {
         if (!alive || !g_system || !g_system->getEventManager()) return;
         Common::Event event;
         event.type = down ? Common::EVENT_KEYDOWN : Common::EVENT_KEYUP;
-        event.kbd = Common::KeyState((Common::KeyCode)keycode, (uint16)ascii);
+        event.kbd = Common::KeyState((Common::KeyCode)keycode, (uint16)ascii, (byte)modifiers);
         g_system->getEventManager()->pushEvent(event);
     }];
 }

@@ -134,6 +134,21 @@ data class Game(
     val mt32Match: Map<String, String> = emptyMap(),
     /** `keep`: the only files this game needs (Trim): glob patterns relative to the game's root. */
     val keep: List<String> = emptyList(),
+    /** `required`: files the game can't start without, beyond the one that recognised it
+     *  (`a|b` means either), from ScummVM's own detection tables. Installer.missing refuses a
+     *  copy without one and the library flags an installed copy that lost one (Upgrades).
+     *  The Curse of Monkey Island's first spoken line opens its font and voices
+     *  (nut_renderer.cpp, dimuse_bndmgr.cpp): a copy without them played its opening and stopped.
+     *  In the game list, beside `keep` (which must keep every one: tools/feed/build.py checks),
+     *  so a missing file is mended by publishing the feed, for iOS and Android alike. */
+    val required: List<String> = emptyList(),
+    /** `discs`: for a game on several discs, the file each disc brings once they are one folder
+     *  (DiscImage.merge names it with the disc's number; `a|b` means either, by language).
+     *  Without one the game would stop at the disc change, so the player is asked for every
+     *  disc together (Installer.missingDisc). Discworld II's engine asks for english2.smp when
+     *  the story moves to the second disc; The Curse of Monkey Island's second voice file
+     *  speaks from Part Three on (Jon, 19 Dec 2026). */
+    val discs: List<String> = emptyList(),
     /** `addons`: official free extras the app adds to every copy (Addons). */
     val addons: List<Addons.Addon> = emptyList(),
     /** `critic`: the critics' score out of 100 (the master list's own column: MobyGames' critics
@@ -264,6 +279,7 @@ data class Game(
                 mt32 = mt32Raw is JSONObject || mt32Raw == true,
                 mt32Match = (mt32Raw as? JSONObject)?.let(Json::stringMap) ?: emptyMap(),
                 keep = Json.strings(o.arr("keep")),
+                required = Json.strings(o.arr("required")), discs = Json.strings(o.arr("discs")),
                 addons = Json.objects(o.arr("addons")).map(Addons.Addon::decode),
                 critic = o.int("critic"),
                 room = o.dbl("room")?.toFloat() ?: 1f,

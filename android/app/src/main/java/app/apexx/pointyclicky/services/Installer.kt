@@ -62,7 +62,7 @@ object Installer {
         class DiscPart(f: String) : InstallError("The .cue file needs $f with it. Pick them together and try again.")
         class UnreadImage(n: String) : InstallError("PointyClicky can't read disc images like $n yet. An .iso works, and so does a .bin with its .cue.")
         class DamagedImage(n: String) : InstallError("$n is damaged or cut short, so nothing was added. Copy the disc again.")
-        /** A game on several discs, with only some of them (Installer.onDiscs): the title and how many it comes on. */
+        /** A game on several discs, with only some of them (Game.discs): the title and how many it comes on. */
         class OtherDiscs(g: String, n: Int) : InstallError("$g comes on $n discs, and PointyClicky needs them all. Nothing was added. Try again and pick the files from every disc in one go. Each .cue goes with its .bin.")
         /** In place, but ScummVM's own detection doesn't recognise the copy, so it could never start (verified). */
         class NotPlayable(g: String) : InstallError("PointyClicky found $g, but not every file it needs to play it. It wasn't added. Try again with the game's complete files.")
@@ -641,8 +641,7 @@ object Installer {
                 if (Installs.isStopped(game.id)) continue
                 val gone = missing(game, folder)
                 if (gone != null) { problem = InstallError.MissingFiles(gone); continue }
-                val discs = onDiscs[game.id]
-                if (discs != null && missingDisc(game, folder) != null) { problem = InstallError.OtherDiscs(game.shortTitle, discs.size); continue }
+                if (missingDisc(game, folder) != null) { problem = InstallError.OtherDiscs(game.shortTitle, game.discs.size); continue }
                 try {
                     // The disc's audio tracks go in with a game that plays them, and with no other.
                     if (game.id in takers) {
@@ -816,33 +815,11 @@ object Installer {
 
     // MARK: What a game needs
 
-    /** Files a game can't start without, beyond the one that recognised it. `a|b` means either.
-     *  From ScummVM's own detection tables. */
-    val required: Map<String, List<String>> = mapOf(
-        "sky" to listOf("sky.dsk", "sky.dnr"), "queen" to listOf("queen.1|queen.1c"), "drascula" to listOf("packet.001"),
-        "lure" to listOf("disk2.vga", "disk3.vga", "disk4.vga"),
-        // (Discworld for the PlayStation: index.dat where the PC has index, or the one archive its German and Japanese discs keep everything in.)
-        "dreamweb" to listOf("dreamweb.r00"), "dw" to listOf("dw.scn|dw.gra|index.dat|discwld.lfd"), "dw2" to listOf("dw2.scn"),
-        "sword1" to listOf("swordres.rif", "scripts.clu|scripts.clm", "text.clu|text.clm"), "sword2" to listOf("general.clu"),
-        // (The Curse of Monkey Island: the first line spoken opens the font and the voices (nut_renderer.cpp,
-        // dimuse_bndmgr.cpp); a copy without them played its opening and stopped there. The demos' voices are voice.bun.)
-        "comi" to listOf("font1.nut", "voxdisk1.bun|voice.bun"),
-    )
-
-    /** Games that come on several discs, with a file each disc brings once they are one folder
-     *  (DiscImage.merge names it with the disc's number; `a|b` means either, by language). From
-     *  ScummVM's detection tables: Discworld II's CD copies need english1.smp, its engine asks for
-     *  the second disc's english2.smp when the story moves there. Without one, the game would stop
-     *  at the disc change, so it isn't filed: the player is asked for every disc together. */
-    val onDiscs: Map<String, List<String>> = mapOf(
-        "dw2" to listOf("english1.smp|us1.smp|french1.smp|german1.smp|japanese1.smp", "english2.smp|us2.smp|french2.smp|german2.smp|japanese2.smp"),
-    )
-
-    /** The first disc (from 1) whose file is absent or empty, for a game in `onDiscs`. */
+    /** The first disc (from 1) whose file is absent or empty, for a game with `discs` (Game.discs). */
     fun missingDisc(game: Game, folder: File): Int? {
-        val discs = onDiscs[game.id] ?: return null
+        if (game.discs.isEmpty()) return null
         val sizes = fileSizes(folder)
-        val i = discs.indexOfFirst { lacks(it, sizes) }
+        val i = game.discs.indexOfFirst { lacks(it, sizes) }
         return if (i < 0) null else i + 1
     }
 
@@ -920,12 +897,19 @@ object Installer {
      *  monkey.000 needs monkey.001, ft.la0 needs ft.la1. */
     fun missing(game: Game, folder: File): String? {
         val sizes = fileSizes(folder)
-        val needs = (required[game.id] ?: emptyList()).toMutableList()
+        val needs = game.required.toMutableList()
         for (sig in game.signatureFiles) if (sizes[sig] != null) {
             if (sig.endsWith(".000")) needs += sig.dropLast(3) + "001"
             if (sig.endsWith(".la0")) needs += sig.dropLast(1) + "1"
         }
         return needs.firstOrNull { lacks(it, sizes) }?.replace("|", " or ")
+    }
+
+    /** What an installed copy lacks, for the library's scan (Library.missingParts): its first
+     *  required file, else the file of the first disc it hasn't got, in the player's words. */
+    fun missingPart(game: Game, folder: File): String? {
+        missing(game, folder)?.let { return it }
+        return missingDisc(game, folder)?.let { game.discs[it - 1].replace("|", " or ") }
     }
 
     /** Every game inside an unpacked import: file names first, then ScummVM's own detection,

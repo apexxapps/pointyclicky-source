@@ -253,12 +253,14 @@ struct UpgradeNotice: View {
     let button: String
     /// The download's own style (Upgrades.Offer.buttonStyle).
     var style: PixelButtonStyle = .secondary
+    /// The gold star for a better copy (QualityMark's meaning); a copy being mended wears "info".
+    var icon = "star"
     var dismiss: (() -> Void)? = nil
     let action: () -> Void
     var body: some View {
         PixelVStack(alignment: .leading, spacing: Space.row) {
             PixelHStack(alignment: .top, spacing: Space.gap) {
-                PixelIcon("star", color: theme.amber)
+                PixelIcon(icon, color: theme.amber)
                 PixelVStack(alignment: .leading, spacing: Space.tight) {
                     PixelText(title, color: theme.cream).fixedSize(horizontal: false, vertical: true)
                     PixelText(message, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
@@ -287,9 +289,16 @@ extension UpgradeNotice {
     /// and the way to dismiss it are the caller's.
     @MainActor init(offer: Upgrades.Offer, game: Game, library: Library, title: String,
                     dismiss: (() -> Void)? = nil, action: @escaping () -> Void) {
-        self.init(title: title, message: Upgrades.message(offer, for: game, in: library),
-                  button: offer.sameEdition ? "Get the newer copy" : "Get the \(offer.to.name)",
-                  style: offer.buttonStyle, dismiss: dismiss, action: action)
+        // A copy missing a file is mended, whoever calls: its own title and button (Upgrades.Offer.mends).
+        self.init(title: offer.mends != nil ? Upgrades.missingTitle(game) : title, message: Upgrades.message(offer, for: game, in: library),
+                  button: offer.mends != nil ? "Download the whole game" : offer.sameEdition ? "Get the newer copy" : "Get the \(offer.to.name)",
+                  style: offer.buttonStyle, icon: offer.mends != nil ? "info" : "star", dismiss: dismiss, action: action)
+    }
+
+    /// A copy missing a file with no route of ours to bring it whole: Add it again (the page's picker).
+    @MainActor static func missing(_ game: Game, part: String, action: @escaping () -> Void) -> UpgradeNotice {
+        UpgradeNotice(title: Upgrades.missingTitle(game), message: Upgrades.addAgainWords(game, part),
+                      button: "Add it again", style: .secondary, icon: "info", action: action)
     }
 }
 

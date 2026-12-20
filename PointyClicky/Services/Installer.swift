@@ -18,7 +18,7 @@ enum Installer {
         case notHandedOver(String)
         /// The finished download failed its check twice (Downloader): thrown away, never installed.
         case damagedDownload(String)
-        /// A game on several discs, with only some of them (Installer.onDiscs): the title and how many it comes on.
+        /// A game on several discs, with only some of them (Game.discs): the title and how many it comes on.
         case otherDiscs(String, Int)
         /// In place, but ScummVM's own detection doesn't recognise the copy, so it could never start (verified).
         case notPlayable(String)
@@ -639,7 +639,7 @@ enum Installer {
             // Stopped by the player while it unpacked: nothing is placed (Installs.stop).
             if Installs.isStopped(hit.game.id) { continue }
             if let gone = missing(for: hit.game, in: hit.folder) { problem = .missingFiles(gone); continue }
-            if let discs = onDiscs[hit.game.id], missingDisc(for: hit.game, in: hit.folder) != nil { problem = .otherDiscs(hit.game.shortTitle, discs.count); continue }
+            if missingDisc(for: hit.game, in: hit.folder) != nil { problem = .otherDiscs(hit.game.shortTitle, hit.game.discs.count); continue }
             do {
                 // The disc's audio tracks go in with a game that plays them, and with no other.
                 if cdAudio[hit.game.id] != nil, !hasTracks(hit.folder) {
@@ -830,33 +830,11 @@ enum Installer {
         return e.reduce(Int64(0)) { sum, u in sum + Int64(((u as? URL).flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]) }?.fileSize) ?? 0) }
     }
 
-    /// Files a game can't start without, beyond the one that recognised it.
-    /// `a|b` means either. From ScummVM's own detection tables.
-    nonisolated static let required: [String: [String]] = [
-        "sky": ["sky.dsk", "sky.dnr"], "queen": ["queen.1|queen.1c"], "drascula": ["packet.001"],
-        "lure": ["disk2.vga", "disk3.vga", "disk4.vga"],
-        // (Discworld for the PlayStation: index.dat where the PC has index, or the one archive its German and Japanese discs keep everything in.)
-        "dreamweb": ["dreamweb.r00"], "dw": ["dw.scn|dw.gra|index.dat|discwld.lfd"], "dw2": ["dw2.scn"],
-        "sword1": ["swordres.rif", "scripts.clu|scripts.clm", "text.clu|text.clm"], "sword2": ["general.clu"],
-        // (The Curse of Monkey Island: the first line spoken opens the font and the voices (nut_renderer.cpp,
-        // dimuse_bndmgr.cpp); a copy without them played its opening and stopped there. The demos' voices are voice.bun.)
-        "comi": ["font1.nut", "voxdisk1.bun|voice.bun"],
-    ]
-
-    /// Games that come on several discs, with a file each disc brings once they are one folder
-    /// (DiscImage.merge names it with the disc's number; `a|b` means either, by language). From
-    /// ScummVM's detection tables: Discworld II's CD copies need english1.smp, its engine asks
-    /// for the second disc's english2.smp when the story moves there. Without one, the game would
-    /// stop at the disc change, so it isn't filed: the player is asked for every disc together.
-    nonisolated static let onDiscs: [String: [String]] = [
-        "dw2": ["english1.smp|us1.smp|french1.smp|german1.smp|japanese1.smp", "english2.smp|us2.smp|french2.smp|german2.smp|japanese2.smp"],
-    ]
-
-    /// The first disc (from 1) whose file is absent or empty, for a game in `onDiscs`.
+    /// The first disc (from 1) whose file is absent or empty, for a game with `discs` (Game.discs).
     nonisolated static func missingDisc(for game: Game, in folder: URL) -> Int? {
-        guard let discs = onDiscs[game.id] else { return nil }
+        guard !game.discs.isEmpty else { return nil }
         let sizes = fileSizes(in: folder)
-        return discs.firstIndex { lacks($0, sizes) }.map { $0 + 1 }
+        return game.discs.firstIndex { lacks($0, sizes) }.map { $0 + 1 }
     }
 
     /// Files an engine opens as the game starts, beyond what its detection checks, for the copies
@@ -929,13 +907,20 @@ enum Installer {
     /// come as pairs: monkey.000 needs monkey.001, ft.la0 needs ft.la1.
     nonisolated static func missing(for game: Game, in folder: URL) -> String? {
         let sizes = fileSizes(in: folder)
-        var needs = required[game.id] ?? []
+        var needs = game.required
         for sig in game.signatureFiles where sizes[sig] != nil {
             if sig.hasSuffix(".000") { needs.append(String(sig.dropLast(3)) + "001") }
             if sig.hasSuffix(".la0") { needs.append(String(sig.dropLast(1)) + "1") }
         }
         return needs.first { lacks($0, sizes) }
             .map { $0.replacingOccurrences(of: "|", with: " or ") }
+    }
+
+    /// What an installed copy lacks, for the library's scan (Library.missingParts): its first
+    /// required file, else the file of the first disc it hasn't got, in the player's words.
+    nonisolated static func missingPart(for game: Game, in folder: URL) -> String? {
+        if let gone = missing(for: game, in: folder) { return gone }
+        return missingDisc(for: game, in: folder).map { game.discs[$0 - 1].replacingOccurrences(of: "|", with: " or ") }
     }
 
     /// Whether none of a need's names (`a|b`) is there with something in it.

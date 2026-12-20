@@ -42,6 +42,8 @@ struct HintSheet: View {
 
     /// What each rung says, once fetched (nudge, hint, answer).
     @State private var said: [NudgeAI.Ask: String] = [:]
+    /// What the newest rung asked here had behind it (SourceDots); nil for rungs kept from before.
+    @State private var source: AnswerSource?
     @State private var loading: NudgeAI.Ask?
     @State private var failed: [NudgeAI.Ask: Trouble] = [:]   // why NudgeAI didn't answer, per rung
     /// The server gives no free puzzles at all (FREE_PER_GAME off): the offer straight away.
@@ -91,7 +93,7 @@ struct HintSheet: View {
 
     /// The sheet (over the game) or the panel (beside it): the same dialog.
     private var dialog: some View {
-        PixelDialog(title: "Need a hand?", width: beside ? .infinity : Space.wideDialog, kind: .sheet, note: corner.note, mark: corner.ticket ? AnyView(GoldTicket()) : nil,
+        PixelDialog(title: "Need a hand?", width: beside ? .infinity : Space.wideDialog, kind: .sheet, note: corner.note, mark: corner.ticket ? AnyView(GoldTicket()) : nil, source: said.isEmpty ? nil : source,
                     action: !paid && !offer && matcher.offRoute == nil ? (label: PassWords.unlock, run: { Sfx.play(.tap); asked = true }) : nil,
                     // The ✕ in the bar is the way out, over the game and beside it (tapping outside, or the bulb,
                     // also closes; from an offer that was asked for, it goes back to the rungs).
@@ -197,7 +199,7 @@ struct HintSheet: View {
                 words(text)
             } else if loading == ask {
                 PixelHStack(spacing: Space.gap) {
-                    PixelText("Thinking", color: theme.muted)
+                    PixelText(HintWords.thinking, color: theme.muted)
                     BlinkCursor()
                 }
             } else if let why = failed[ask] {
@@ -350,10 +352,11 @@ struct HintSheet: View {
         Task {
             defer { loading = nil }
             do {
-                let text = try await nudgeAI.ask(ask, matcher: matcher).text
+                let reply = try await nudgeAI.ask(ask, matcher: matcher), text = reply.text
                 // The player moved on while we waited: this answer is for a puzzle that's gone.
                 guard matcher.next?.id == step.id else { return }
                 said[ask] = text
+                source = reply.source
                 matcher.record(text, for: step, rung: ask)
                 // Dev: `-hints-all` fills every rung in turn, `-hints-two` the nudge and hint (screenshots).
                 let fill = DevArgs.has("-hints-all") ? 3 : DevArgs.has("-hints-two") ? 2 : 1
@@ -448,4 +451,6 @@ enum HintWords {
     static let movedOn = "YOU'VE MOVED ON"
     static let movedOnLine = "The game has gone past the puzzle these hints were for."
     static let askAgain = "Ask about where I am"
+    /// While NudgeAI writes (a rung, the recap).
+    static let thinking = "Thinking"
 }

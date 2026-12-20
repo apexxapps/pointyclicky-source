@@ -235,6 +235,18 @@ final class HintMatcher {
         return true
     }
 
+    /// THE STORY SO FAR as the book has it (walkthroughs/STORY.md): the furthest step settled with
+    /// every step before it settled too (lost ones aside), and the story of the nearest step at or
+    /// before it that has one, within `reach` steps. Nil when there's none that near, or when the
+    /// playthrough has run more than `reach` steps ahead of that point out of the book's order (the
+    /// stored story would leave too much out): the recap is then NudgeAI's, written live when asked.
+    func storedStory(reach: Int) -> String? {
+        let steps = book.steps.filter { applies($0) && !journal.lost.contains($0.id) }
+        let end = (steps.firstIndex { !settled($0.id) } ?? steps.count) - 1
+        guard end >= 0, steps[(end + 1)...].filter({ journal.done.contains($0.id) }).count <= reach else { return nil }
+        return steps[max(0, end - reach + 1)...end].reversed().lazy.compactMap(\.story).first
+    }
+
     /// Done, or passed with its chapter: nothing more to do there.
     private func settled(_ id: String) -> Bool { journal.done.contains(id) || journal.passed.contains(id) }
     private func closed(_ id: String) -> Bool { settled(id) || journal.lost.contains(id) }

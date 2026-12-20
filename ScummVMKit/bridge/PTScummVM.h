@@ -156,6 +156,9 @@ static const int PTScummVMNoGame = -3;
 /// character or 0. A down for a key already held, or an up for one that
 /// isn't, is ignored.
 - (void)key:(int)keycode ascii:(int)ascii down:(BOOL)down;
+/// The same, with modifier keys held with it (Common::KeyState's flags: KBD_CTRL 1, KBD_ALT 2, KBD_SHIFT 4; GameShortcut):
+/// a game's own shortcut, as Leisure Suit Larry's Alt+X skips its age quiz (GameShortcut).
+- (void)key:(int)keycode ascii:(int)ascii down:(BOOL)down modifiers:(int)modifiers;
 /// Lets go of every key held with key:ascii:down:. Also done by pause:YES and
 /// when the session ends, so a held key never outlives the touch that held it.
 - (void)releaseAllKeys;

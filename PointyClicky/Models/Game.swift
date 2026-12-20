@@ -68,7 +68,7 @@ struct GOGProduct: Codable, Hashable {
 
 struct Game: Identifiable, Codable, Hashable {
     /// catalog.json: keys with sensible defaults (cover = "cover-<id>", engine, nativeSize as [w, h]).
-    private enum Keys: String, CodingKey { case id, title, year, developer, synopsis, hook, cover, source, signatureFiles, engine, hasVoice, hours, buyNote, savesNote, storeHow = "store_how", layout, nativeSize, saves, ownMenuUntilEngineSaves, continueMode = "continue", skip, awardString, gogFiles = "gog_files", gogAlso = "gog_also", experimental, gog, youGet = "you_get", versions, adds, addsOnly = "adds_only", renderer, keep, addons, mt32, critic, room, endFrame }
+    private enum Keys: String, CodingKey { case id, title, year, developer, synopsis, hook, cover, source, signatureFiles, engine, hasVoice, hours, buyNote, savesNote, storeHow = "store_how", layout, nativeSize, saves, ownMenuUntilEngineSaves, continueMode = "continue", skip, awardString, gogFiles = "gog_files", gogAlso = "gog_also", experimental, gog, youGet = "you_get", versions, adds, addsOnly = "adds_only", renderer, keep, required, discs, addons, mt32, critic, room, endFrame }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: Keys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -110,6 +110,8 @@ struct Game: Identifiable, Codable, Hashable {
         if let only = try? c.decodeIfPresent([String: String].self, forKey: .mt32) { mt32 = true; mt32Match = only }
         else { mt32 = (try? c.decodeIfPresent(Bool.self, forKey: .mt32)) ?? false }
         keep = try c.decodeIfPresent([String].self, forKey: .keep) ?? []
+        required = try c.decodeIfPresent([String].self, forKey: .required) ?? []
+        discs = try c.decodeIfPresent([String].self, forKey: .discs) ?? []
         addons = try c.decodeIfPresent([Addons.Addon].self, forKey: .addons) ?? []
         critic = try? c.decodeIfPresent(Int.self, forKey: .critic)
         endFrame = try? c.decodeIfPresent(String.self, forKey: .endFrame)
@@ -136,6 +138,8 @@ struct Game: Identifiable, Codable, Hashable {
         if experimental { try c.encode(true, forKey: .experimental) }
         if !mt32Match.isEmpty { try c.encode(mt32Match, forKey: .mt32) } else if mt32 { try c.encode(true, forKey: .mt32) }
         if !keep.isEmpty { try c.encode(keep, forKey: .keep) }
+        if !required.isEmpty { try c.encode(required, forKey: .required) }
+        if !discs.isEmpty { try c.encode(discs, forKey: .discs) }
         if !addons.isEmpty { try c.encode(addons, forKey: .addons) }
         try c.encodeIfPresent(critic, forKey: .critic)
         try c.encodeIfPresent(endFrame, forKey: .endFrame)
@@ -293,6 +297,21 @@ struct Game: Identifiable, Codable, Hashable {
     /// to the game's root, the first naming the edition's own file. Absent:
     /// everything but the junk. Also what a GOG download fetches (GOGContent).
     var keep: [String] = []
+    /// `required`: files the game can't start without, beyond the one that recognised it
+    /// (`a|b` means either), from ScummVM's own detection tables. Installer.missing refuses a
+    /// copy without one and the library flags an installed copy that lost one (Upgrades).
+    /// The Curse of Monkey Island's first spoken line opens its font and voices
+    /// (nut_renderer.cpp, dimuse_bndmgr.cpp): a copy without them played its opening and stopped.
+    /// In the game list, beside `keep` (which must keep every one: tools/feed/build.py checks),
+    /// so a missing file is mended by publishing the feed, for iOS and Android alike.
+    var required: [String] = []
+    /// `discs`: for a game on several discs, the file each disc brings once they are one folder
+    /// (DiscImage.merge names it with the disc's number; `a|b` means either, by language).
+    /// Without one the game would stop at the disc change, so the player is asked for every
+    /// disc together (Installer.missingDisc). Discworld II's engine asks for english2.smp when
+    /// the story moves to the second disc; The Curse of Monkey Island's second voice file
+    /// speaks from Part Three on (Jon, 19 Dec 2026).
+    var discs: [String] = []
     /// `addons`: official free extras the app adds to every copy (Addons):
     /// Blade Runner's subtitles from the ScummVM project.
     var addons: [Addons.Addon] = []

@@ -81,6 +81,10 @@ import app.apexx.pointyclicky.engine.PTScummVM
 import app.apexx.pointyclicky.hints.GameState
 import app.apexx.pointyclicky.hints.HintMatcher
 import app.apexx.pointyclicky.hints.HintSheet
+import app.apexx.pointyclicky.hints.Journal
+import app.apexx.pointyclicky.hints.Recap
+import app.apexx.pointyclicky.components.AnswerSource
+import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.hints.Progress
 import app.apexx.pointyclicky.models.Format
 import app.apexx.pointyclicky.models.LocalLibrary
@@ -124,6 +128,8 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
 
     var booted by remember { mutableStateOf(false) }            // card done and the engine drawing the game
     var continuing by remember { mutableStateOf(false) }        // Continue is still opening the save: the card stays up
+    /** The recap over a game just continued, or asked for from the pause menu (RecapCard): up, its words once they've come. */
+    var recap by remember { mutableStateOf<RecapUp?>(null) }
     var cardDone by remember { mutableStateOf(false) }
     var engineUp by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<Notice?>(null) }
@@ -174,6 +180,52 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
 
     /** A save came in: autosaves may run again, and the room it lands in is where you are. */
     fun loadedSave() { resumeOK = true; roomSeen = null; roomCheckpointDue = false; session.noteCanSave(false) }
+
+    /** The story so far after a Continue: its words when they're here, else the offer of them. */
+    fun greetWithRecap(found: Recap.Found) {
+        when (found) {
+            is Recap.Found.Words -> recap = RecapUp(text = found.text, source = found.source)
+            is Recap.Found.Unwritten -> {
+                if (!Installs.online) return
+                recap = RecapUp(source = found.asking.source, offer = found.asking)
+            }
+        }
+        session.pause()
+    }
+
+    /** The recap goes: into play (its Resume, its hint), or back to the pause menu it was asked from. */
+    fun endRecap(play: Boolean = true) {
+        if (recap == null) return
+        recap = null
+        if (play) session.resume()
+    }
+
+    /** The player asked: Thinking until the words come; if none do, the card goes, back to where it
+     *  was asked from (the game playing on after a Continue, the pause menu when asked from there). */
+    fun writeRecap(asking: Recap.Asking) {
+        recap = recap?.copy(offer = null)
+        val nudgeAI = session.nudgeAI
+        AppWork.launch("the story so far") {
+            val text = Recap.write(asking, game, nudgeAI)
+            val up = recap ?: return@launch                  // already played on
+            if (text != null) recap = up.copy(text = text) else endRecap(play = !up.fromMenu)
+        }
+    }
+
+    /** The story so far from the pause menu, told from where play is now: the asking is the tap itself.
+     *  Nothing to tell: the menu stays. */
+    fun showRecap() {
+        val fromMenu = session.paused
+        when (val found = Recap.find(game, session.recorder.journal, session.nudgeAI, hints)) {
+            is Recap.Found.Words -> recap = RecapUp(fromMenu = fromMenu, text = found.text, source = found.source)
+            is Recap.Found.Unwritten -> {
+                recap = RecapUp(fromMenu = fromMenu, source = found.asking.source)
+                writeRecap(found.asking)
+            }
+            null -> return
+        }
+        session.pause()
+    }
 
     /** The next of the five rotating autosaves: never twice within `minGap` seconds. */
     suspend fun autosave(minGap: Long = 15, wait: Double = 0.0): Boolean {
@@ -358,6 +410,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
             rewinding -> rewinding = false
             panel == SidePanel.Settings && !session.paused -> show(null)
             failedSlot != null || stoppedEarly != null -> {}
+            recap != null -> endRecap()          // Back is the recap's Resume (android/DECISIONS.md, 20 Dec 2026)
             session.paused -> session.resume()
             else -> session.pause()
         }
@@ -395,7 +448,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         if (DevArgs.has("-typebox")) scope.launch { delay(6000); openTypeBox() }   // view-only: opens this screen's own box
         DevArgs.value("-type-steps")?.let { steps -> AppWork.launch("dev -type-steps") { runTypeSteps(steps, { typist }, ::openTypeBox) } }
         // `-steps-live` (LiveSteps): the type box's steps as they are written to the dev mailbox's
-        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `skip`, `rewind`, `pause`, `resume`, `tray`, `fight`, `hints`, `type`, `settings`, `menu` or `quit` presses that button,
+        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `skip`, `rewind`, `pause`, `recap`, `resume`, `tray`, `fight`, `hints`, `type`, `settings`, `menu` or `quit` presses that button,
         // `settings:controls` opens Settings on its Controls tab, `settings:close` shuts them, `hints:close` shuts NudgeAI,
         // `sound:<music|speech|effects>:<step>` sets a mixer step as its steps do,
         // `glow:N` sets Behind the game's step as the Settings' steps do,
@@ -411,6 +464,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                     "rewind" -> rewinding = true
                     "type" -> openTypeBox()
                     "pause" -> session.pause()
+                    "recap" -> showRecap()                 // as the pause menu's The story so far
                     "resume" -> session.resume()
                     "tray" -> showActions = !showActions
                     "fight" -> if (game.id in Fight.GAMES) toggleFight()
@@ -521,7 +575,15 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         val slot = session.slot
         if (slot != null && engine.supportsSaves) {
             resumeOK = false; continuing = true
-            if (continueFrom(slot)) loadedSave() else failedSlot = slot
+            // Away a while (Recap.AWAY_MS), the story so far, from that save's own journal: up by itself
+            // when its words are here already, else offered (not with no way to reach NudgeAI).
+            val saved = library.saves(game).firstOrNull { it.slot == slot }
+            val away = DevArgs.has("-recap-away") || (saved != null && System.currentTimeMillis() - saved.date.toEpochMilli() >= Recap.AWAY_MS)
+            val found = if (away) Journal.load(game.id, slot)?.let { Recap.find(game, it, session.nudgeAI) } else null
+            if (continueFrom(slot)) {
+                loadedSave()
+                found?.let(::greetWithRecap)
+            } else failedSlot = slot
             continuing = false
         }
         booted = cardDone && engineUp
@@ -615,8 +677,9 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                     add(PlayButton("folder", "Quickload") { AppWork.launch("quickload") { quickload() } })
                 }
                 if (engine.canSkip) add(PlayButton("skip", "Skip") { engine.skip() })
+                for (shortcut in GameShortcut.of(game.id)) add(PlayButton(shortcut.icon, shortcut.label) { engine.press(shortcut) })
             }
-            val menuUp = pauseMenuUp(session.paused, panel, rewinding, failedSlot != null, stoppedEarly != null, stuckAtBoot && !engineUp)
+            val menuUp = pauseMenuUp(session.paused, panel, rewinding, failedSlot != null, stoppedEarly != null, stuckAtBoot && !engineUp, recap != null)
             val b = PlayButtons(
                 // Menu toggles (13 Dec 2026): lit while its menu is up, tapped again it resumes;
                 // on a phone the menu's dim covers it, and Back resumes.
@@ -690,6 +753,8 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                                         label = "Rewind, load a saved game") { rewinding = true }
                                 }
                             }
+                            // The story so far, any time (after Recap.AWAY_MS it opens by itself, or is offered).
+                            PixelButton(RecapWords.TITLE, icon = "book", fullWidth = true) { showRecap() }
                             // It only pauses (13 Dec 2026): Behind the game, Subtitles and Controls
                             // moved to the cog's Settings.
                             PixelButton("Leave game", icon = "door", style = PixelButtonStyle.Ghost, fullWidth = true) { quit() }
@@ -705,6 +770,13 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                         }
                     }
                 }
+            }
+            // THE STORY SO FAR: a Continue's is up once the game's card has gone (until then nothing is,
+            // though play is paused for it already: the pause menu came up over the card, 19 Dec            // 2026); one dialog at a time, after the game's end, a stuck start, a failed save and Rewind.
+            val up = recap
+            if (up != null && booted && !quitting && !rewinding && failedSlot == null && stoppedEarly == null && !(stuckAtBoot && !engineUp)) {
+                RecapCard(game, up.text, up.source, ask = up.offer?.let { asking -> { writeRecap(asking) } },
+                    hint = if (hints == null) null else ({ endRecap(); show(SidePanel.Hint) })) { endRecap() }
             }
             // A phone's Settings: over the game like the pause menu (the Overlay law), the game running
             // under the dim, which holds its input; its ✕ (or a tap on the dim) goes back to it.
@@ -786,9 +858,11 @@ enum class SidePanel {
 
 /** The pause menu is the dialog up over the game (iOS's PlayView `dialog` == .paused): the game
  *  paused, not by the hint sheet (that sheet is its own), and nothing that goes before it (the
- *  game's end, a stuck start, a save that won't open, Rewind). */
-internal fun pauseMenuUp(paused: Boolean, panel: SidePanel?, rewinding: Boolean, failedLoad: Boolean, stopped: Boolean, stuck: Boolean): Boolean =
-    paused && panel != SidePanel.Hint && !rewinding && !failedLoad && !stopped && !stuck
+ *  game's end, a stuck start, a save that won't open, Rewind, THE STORY SO FAR: before a Continue's
+ *  card is up, nothing is). */
+internal fun pauseMenuUp(paused: Boolean, panel: SidePanel?, rewinding: Boolean, failedLoad: Boolean, stopped: Boolean, stuck: Boolean,
+                         recap: Boolean = false): Boolean =
+    paused && panel != SidePanel.Hint && !rewinding && !failedLoad && !stopped && !stuck && !recap
 
 /** Centred in the gutter beside the picture (`gutter` in device pixels), as iOS's FightKeysLevel's
  *  `position(x: p.maxX + p.minX / 2)`: the content's own width taken from the gutter, half each side. */
@@ -813,3 +887,6 @@ private const val LEAVE_LIMIT = 15_000L
 private const val SHOT_BRIDGE_ROOM = 7
 private val SHOT_SKY = PointF(112f, 30f)
 private const val SHOT_SETTLE = 8000L
+
+/** The recap up over the game (PlayView's `recap`): its words, null while NudgeAI is writing them or they're only offered (`offer`). */
+private data class RecapUp(val fromMenu: Boolean = false, val text: String? = null, val source: AnswerSource? = null, val offer: Recap.Asking? = null)
