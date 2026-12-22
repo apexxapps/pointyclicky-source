@@ -6,13 +6,12 @@ import AuthenticationServices
 /// The GOG account, everywhere it appears (5 Dec 2026: "All Games is game-led, Got the
 /// files? is file-led"): Setup's panel (who is signed in, connect, disconnect) and GOG's own
 /// sign-in page (full screen, a plain iOS screen). The games the account owns are listed in one
-/// place only, Add › Games › Your GOG; each installs from its own page. A screen shows
-/// `GOGFlow` over itself to sign in.
+/// place only, Add › Games › Your GOG; each installs from its own page. Any screen's button
+/// starts the sign-in with `GOGSignIn.shared.start()`.
 
 /// Setup's GOG panel, at the top of Setup.
 struct GOGPanel: View {
     @Environment(\.theme) private var theme
-    let connect: () -> Void
     private var gog: GOGAccount { GOGAccount.shared }
 
     var body: some View {
@@ -33,69 +32,94 @@ struct GOGPanel: View {
                 }
                 PixelText("Connect your GOG account and the games you own install with a tap, no downloading by hand. You sign in on GOG's own page; PointyClicky never sees your password.", color: theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                PixelButton("Connect your GOG account", icon: "external", style: .secondary, fullWidth: true) { connect() }
+                PixelButton("Connect your GOG account", icon: "external", style: .secondary, fullWidth: true) { GOGSignIn.shared.start() }
             }
         }
     }
 }
 
-/// GOG's sign-in, over the screen that asked: Connecting…, or that it didn't work. Once
-/// connected it closes, and the screen shows what it shows connected (Your GOG: the games).
+/// GOG's sign-in, from the button to Connected: the app's, not a screen's. A player with
+/// two-step sign-in leaves for the code and comes back, and any screen may be drawn again
+/// meanwhile (a new game list, or a picture it was missing: Feed.revision). The sign-in used to live in the
+/// screen that asked, so a screen drawn again under GOG's page took it along: the code GOG
+/// handed over reached no one and the page closed on "Connect" as if nothing had happened.
+@MainActor @Observable
+final class GOGSignIn {
+    static let shared = GOGSignIn()
+    private init() {}
+
+    enum Stage { case idle, page, connecting, failed }
+    private(set) var stage = Stage.idle
+    /// GOG's page, while it is up.
+    @ObservationIgnored private weak var page: UIViewController?
+
+    /// Opens GOG's page over whatever is on screen.
+    func start() {
+        guard page == nil, stage != .connecting else { return }
+        guard let top = Orientation.top else { failed(); return }
+        let nav = GOGSignInController.page(big: PixelScale.isBig(top.view.window?.bounds.size ?? .zero)) { self.finished($0) }
+        stage = .page
+        page = nav
+        top.present(nav, animated: true)
+        if nav.presentingViewController == nil { page = nil; failed() }      // refused: said, never a dead button
+    }
+
+    /// Never mind, after a failure.
+    func close() { stage = .idle }
+
+    /// The page has closed itself (GOGSignInController.finish).
+    private func finished(_ outcome: GOGSignInController.Outcome) {
+        page = nil
+        switch outcome {
+        case .code(let code): stage = .connecting; Task { await swap(code) }
+        case .cancelled: stage = .idle
+        case .failed: failed()
+        }
+    }
+
+    private func swap(_ code: String) async {
+        guard await GOGAccount.shared.connect(code: code) else { failed(); return }
+        NSLog("GOG: connected")
+        Sfx.play(.confirm)
+        stage = .idle
+    }
+
+    private func failed() {
+        NSLog("GOG: the sign-in failed")
+        Sfx.play(.error)
+        stage = .failed
+    }
+}
+
+/// What the sign-in says in our own look, over every screen (RootView): Connecting…, or that it
+/// didn't work. Once connected it goes, and the screen under it shows what it shows connected
+/// (Your GOG: the games).
 struct GOGFlow: View {
     @Environment(\.theme) private var theme
-    let close: () -> Void
-    @State private var failed = false
-    @State private var swapping = false
-    /// GOG's page is up, full screen; it opens as the sign-in step starts.
-    @State private var pageOpen = true
-    private var gog: GOGAccount { GOGAccount.shared }
+    private var signIn: GOGSignIn { GOGSignIn.shared }
 
     /// The button that starts it, wherever it's offered (Games' Your GOG).
     static let connectWord = "Connect GOG"
 
-    var body: some View { signIn }
-
-    // MARK: Sign in
-
-    /// GOG's page runs full screen as a plain iOS screen (`GOGSignInPage`); this side
-    /// only shows what comes after it: Connecting…, or that it didn't work.
-    private var signIn: some View {
-        ZStack {
-            if swapping || failed {
-                Overlay {
-                    PixelDialog(title: "Sign in to GOG", kind: .sheet, footer: swapping ? nil : AnyView(PixelVStack(alignment: .leading, spacing: Space.header) {
-                        PixelButton("Try again", icon: "external", style: .primary, fullWidth: true) { failed = false; pageOpen = true }
-                        PixelButton("Never mind", style: .ghost, fullWidth: true, action: close)
-                    })) {
-                        PixelVStack(alignment: .leading, spacing: Space.header) {
-                            if swapping {
-                                PixelHStack(spacing: Space.gap) { BlinkCursor(); PixelText("Connecting…", color: theme.muted) }
-                            } else {
-                                PixelText("GOG didn't let that through. Try again.", color: theme.red)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
+    var body: some View {
+        let swapping = signIn.stage == .connecting
+        if swapping || signIn.stage == .failed {
+            Overlay {
+                PixelDialog(title: "Sign in to GOG", kind: .sheet, footer: swapping ? nil : AnyView(PixelVStack(alignment: .leading, spacing: Space.header) {
+                    PixelButton("Try again", icon: "external", style: .primary, fullWidth: true) { signIn.start() }
+                    PixelButton("Never mind", style: .ghost, fullWidth: true) { signIn.close() }
+                })) {
+                    PixelVStack(alignment: .leading, spacing: Space.header) {
+                        if swapping {
+                            PixelHStack(spacing: Space.gap) { BlinkCursor(); PixelText("Connecting…", color: theme.muted) }
+                        } else {
+                            PixelText("GOG didn't let that through. Try again.", color: theme.red)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
             }
         }
-        .background {
-            GOGSignInPage(open: pageOpen) { outcome in
-                pageOpen = false
-                switch outcome {
-                case .code(let code): swapping = true; Task { await swap(code) }
-                case .cancelled: close()
-                case .failed: Sfx.play(.error); failed = true
-                }
-            }
-        }
-    }
-
-    private func swap(_ code: String) async {
-        swapping = true
-        let ok = await gog.connect(code: code)
-        if ok { Sfx.play(.confirm); close() } else { Sfx.play(.error); failed = true }
-        swapping = false
     }
 }
 
@@ -121,79 +145,12 @@ struct GOGFlow: View {
 /// answer carries a login token the page then signs in with, and GOG's own redirect with
 /// the code follows, caught as above.
 ///
-/// Presented the UIKit way from an invisible anchor in GOGFlow, once that is
-/// in the window (a SwiftUI fullScreenCover hides the status bar and carries
-/// the app's dark scheme in). Over full screen, not .fullScreen: the app stays
-/// in the window underneath, so nothing in it "appears" again when the page
-/// goes (RootView's start-up task would re-sync the feed and rebuild every
-/// screen, this flow with it).
-struct GOGSignInPage: UIViewControllerRepresentable {
-    enum Outcome { case code(String), cancelled, failed }
-    let open: Bool
-    let done: @MainActor (Outcome) -> Void
-
-    func makeUIViewController(context: Context) -> Anchor { Anchor() }
-
-    func updateUIViewController(_ anchor: Anchor, context: Context) {
-        anchor.done = done
-        anchor.wanted = open
-        anchor.sync()
-    }
-
-    final class Anchor: UIViewController {
-        var wanted = false
-        var done: @MainActor (Outcome) -> Void = { _ in }
-        private weak var shown: UIViewController?
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            sync()
-        }
-
-        func sync() {
-            if wanted, shown == nil, view.window != nil {
-                let nav = UINavigationController(rootViewController: GOGSignInController { [weak self] in self?.finish($0) })
-                nav.modalPresentationStyle = .overFullScreen
-                nav.modalPresentationCapturesStatusBarAppearance = true
-                // The app is dark by its Info.plist, so no trait says what the system
-                // is set to. GOG's page is always light: the bar matches the page.
-                nav.overrideUserInterfaceStyle = .light
-                // A big screen: the bar round GOG's page is ours, so it is the app's dark (the studio's                // review, 9 Dec 2026); GOG's page itself stays as GOG draws it. The phone's as ever.
-                if PixelScale.isBig(view.window?.bounds.size ?? .zero) { Self.darken(nav) }
-                present(nav, animated: true)
-                shown = nav
-            } else if !wanted, let page = shown {
-                page.dismiss(animated: true)
-                shown = nil
-            }
-        }
-
-        /// The bar in the app's dark, its words and Cancel cream, the status bar light on it.
-        private static func darken(_ nav: UINavigationController) {
-            let bar = UINavigationBarAppearance()
-            bar.configureWithOpaqueBackground()
-            bar.backgroundColor = UIColor(Palette.ink)
-            bar.shadowColor = UIColor(Palette.edgeLight)
-            bar.titleTextAttributes = [.foregroundColor: UIColor(Palette.cream)]
-            nav.navigationBar.standardAppearance = bar
-            nav.navigationBar.scrollEdgeAppearance = bar
-            nav.navigationBar.compactAppearance = bar
-            nav.navigationBar.tintColor = UIColor(Palette.amber)
-            nav.navigationBar.overrideUserInterfaceStyle = .dark
-            nav.navigationBar.barStyle = .black
-        }
-
-        /// The page has closed itself (see GOGSignInController.finish).
-        private func finish(_ outcome: Outcome) {
-            wanted = false
-            shown = nil
-            done(outcome)
-        }
-    }
-}
-
+/// Presented the UIKit way, by GOGSignIn, over whatever is on top (a SwiftUI fullScreenCover hides
+/// the status bar and carries the app's dark scheme in). Over full screen, not .fullScreen: the
+/// app stays in the window underneath, so nothing in it "appears" again when the page goes.
 final class GOGSignInController: UIViewController, WKNavigationDelegate, WKUIDelegate, ASWebAuthenticationPresentationContextProviding {
-    private let done: @MainActor (GOGSignInPage.Outcome) -> Void
+    enum Outcome { case code(String), cancelled, failed }
+    private let done: @MainActor (Outcome) -> Void
     private let web: WKWebView
     private let spinner = UIActivityIndicatorView(style: .medium)
     private var loading: NSKeyValueObservation?
@@ -223,7 +180,35 @@ final class GOGSignInController: UIViewController, WKNavigationDelegate, WKUIDel
     m.name='viewport';m.content='width=device-width, initial-scale=1, maximum-scale=1';})();
     """
 
-    init(done: @escaping @MainActor (GOGSignInPage.Outcome) -> Void) {
+    /// The screen, bar and all, ready to present. `big`: on a big screen.
+    static func page(big: Bool, done: @escaping @MainActor (Outcome) -> Void) -> UINavigationController {
+        let nav = UINavigationController(rootViewController: GOGSignInController(done: done))
+        nav.modalPresentationStyle = .overFullScreen
+        nav.modalPresentationCapturesStatusBarAppearance = true
+        // The app is dark by its Info.plist, so no trait says what the system
+        // is set to. GOG's page is always light: the bar matches the page.
+        nav.overrideUserInterfaceStyle = .light
+        // A big screen: the bar round GOG's page is ours, so it is the app's dark (the studio's        // review, 9 Dec 2026); GOG's page itself stays as GOG draws it. The phone's as ever.
+        if big { darken(nav) }
+        return nav
+    }
+
+    /// The bar in the app's dark, its words and Cancel cream, the status bar light on it.
+    private static func darken(_ nav: UINavigationController) {
+        let bar = UINavigationBarAppearance()
+        bar.configureWithOpaqueBackground()
+        bar.backgroundColor = UIColor(Palette.ink)
+        bar.shadowColor = UIColor(Palette.edgeLight)
+        bar.titleTextAttributes = [.foregroundColor: UIColor(Palette.cream)]
+        nav.navigationBar.standardAppearance = bar
+        nav.navigationBar.scrollEdgeAppearance = bar
+        nav.navigationBar.compactAppearance = bar
+        nav.navigationBar.tintColor = UIColor(Palette.amber)
+        nav.navigationBar.overrideUserInterfaceStyle = .dark
+        nav.navigationBar.barStyle = .black
+    }
+
+    private init(done: @escaping @MainActor (Outcome) -> Void) {
         self.done = done
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -255,13 +240,15 @@ final class GOGSignInController: UIViewController, WKNavigationDelegate, WKUIDel
                 self.navigationItem.rightBarButtonItem = on ? UIBarButtonItem(customView: self.spinner) : nil
             }
         }
+        #if DEBUG
+        if let stand = GOGStandIn.now { web.loadHTMLString(stand.page, baseURL: URL(string: "https://login.gog.com")); return }
+        #endif
         web.load(URLRequest(url: GOGAccount.loginURL))
     }
 
     /// Back to the app, whatever happened; the pixel side takes it from there.
-    /// The page closes itself, so Cancel always works, even if the screen
-    /// under it was rebuilt meanwhile (a new feed redraws every screen).
-    private func finish(_ outcome: GOGSignInPage.Outcome) {
+    /// The page closes itself, so Cancel always works.
+    private func finish(_ outcome: Outcome) {
         guard !finished else { return }
         finished = true
         external?.end()

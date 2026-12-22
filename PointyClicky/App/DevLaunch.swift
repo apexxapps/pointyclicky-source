@@ -99,6 +99,11 @@ enum DevLaunch {
                 }
             }
         }
+        // `-gog-signin` presses Connect GOG once the screen asked for is up (`-setup`, `-tab add
+        // -filter gog`, or `-game <id> -gog`); `-gog-stand-in` answers in GOG's place (GOGStandIn).
+        if DevArgs.has("-gog-signin") {
+            Task { try? await Task.sleep(for: .seconds(1)); GOGSignIn.shared.start() }
+        }
         // `-gog-test` runs the GOG account's checks that need no sign-in and writes gog-test.txt.
         if DevArgs.has("-gog-test") { GOGAccountTest.run() }
         // `-set-language <game>:<code>` picks a language the copy here holds, as its page's Language

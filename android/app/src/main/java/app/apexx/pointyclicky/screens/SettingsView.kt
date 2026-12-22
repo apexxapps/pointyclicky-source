@@ -81,7 +81,6 @@ fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     var askingCode by rememberSaveable { mutableStateOf(false) }
     var confirmWipe by rememberSaveable { mutableStateOf(false) }
-    var signingIn by remember { mutableStateOf(false) }
     var removingROM by remember { mutableStateOf<MT32Slot?>(null) }
     var choosingLanguage by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
@@ -94,19 +93,18 @@ fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
     LaunchedEffect(playTop) { if (focusPlay && !focusMT32 && !focusPurchases && playTop >= 0) scroll.animateScrollTo(playTop) }
     // Once the page is laid out: to MT-32 sound (ScrollViewReader's scrollTo).
     LaunchedEffect(mt32Top) { if (focusMT32 && mt32Top >= 0) scroll.animateScrollTo(mt32Top) }
-    LaunchedEffect(Unit) {                                       // dev: GOG's sign-in, or the preferred language's choice
-        if (DevArgs.has("-gog-signin")) signingIn = true
+    LaunchedEffect(Unit) {                                       // dev: the preferred language's choice
         if (DevArgs.has("-preferred-language")) choosingLanguage = true
     }
     val previewPrice = if (BuildConfig.DEBUG) Plus.previewPrice else null
-    val covered = askingCode || removingROM != null || confirmWipe || signingIn || choosingLanguage
+    val covered = askingCode || removingROM != null || confirmWipe || choosingLanguage
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
             PixelVStack(Modifier.fillMaxWidth().verticalScroll(scroll).pad(Edges.Horizontal, Space.screen).pad(Edges.Top, Space.header),
                 alignment = Alignment.Start, spacing = Space.screen) {
                 ScreenTitle(SetupWords.TITLE)
-                Box(Modifier.fillMaxWidth().pixelCard()) { GOGPanel { signingIn = true } }
+                Box(Modifier.fillMaxWidth().pixelCard()) { GOGPanel() }
                 Language { choosingLanguage = true }
                 // While you play: Behind the game (the glow around a game, in steps to black) and Subtitles.
                 WhileYouPlay(Modifier.pixelCard().onGloballyPositioned { playTop = it.positionInParent().y.toInt() })
@@ -140,7 +138,6 @@ fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
             AppWork.launch("reset to a fresh install") { library.resetToFreshInstall() }
             Sfx.play(Sfx.Confirm); confirmWipe = false; back()
         }
-        if (signingIn) GOGFlow { signingIn = false }
         if (choosingLanguage) PreferredLanguageDialog { choosingLanguage = false }
     }
 }

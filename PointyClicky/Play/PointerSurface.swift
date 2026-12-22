@@ -1,7 +1,158 @@
-// Android: none yet (a mouse, trackpad or keyboard of the player's own is iOS only for now: android/DECISIONS.md, 20 Dec 2026)
+// Android: play/PointerSurface.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 import UIKit
 import GameController
+
+/// What a real mouse over the picture does to the game, as pure rules (Android's MouseRules, whose
+/// PointerSurfaceTest holds them). The game's cursor goes where the pointer is; the left and right
+/// buttons are the game's, one at a time, each half sent as it happens; off the picture the game's
+/// cursor goes, so there's never two. `minHold`: the least a click holds the button down, in ms
+/// (ScummVMEngine.tapHold): a quick click on a real mouse can be shorter than a game polls.
+/// (Android's `back` has no twin: no iPad says a right click as Back.)
+struct MouseRules {
+    enum Act: Equatable {
+        case hover(CGPoint)
+        case press(PointerButton, CGPoint)
+        /// Let go, `after` ms from now.
+        case release(PointerButton, CGPoint, after: Int)
+        /// The game's cursor hidden (the pointer is off the picture) or back.
+        case away(Bool)
+    }
+
+    let minHold: Int
+    private var held: (button: PointerButton, since: Date)?
+    /// Every button has been up since the last press: only then does one go down again.
+    private var armed = true
+    /// The pointer is over the picture (the last word on it: a finger's touch takes it back).
+    private var over = false
+    /// The game's cursor is hidden for the pointer's being elsewhere.
+    private(set) var away = false
+    /// Where the pointer last was over the picture, in game pixels.
+    private var at = CGPoint.zero
+
+    init(minHold: Int) { self.minHold = minHold }
+
+    /// The button the mouse is holding down.
+    var holding: PointerButton? { held?.button }
+
+    /// The mouse moved, or a button did: where it is (game pixels), whether that's over the picture,
+    /// and which buttons are down. `fresh`: the first button of a press has just gone down.
+    mutating func event(_ p: CGPoint, inside: Bool, left: Bool = false, right: Bool = false, fresh: Bool = false, now: Date = .now) -> [Act] {
+        var acts: [Act] = []
+        let any = left || right, was = held
+        if fresh || !any { armed = true }
+        if let was {
+            at = p; acts.append(.hover(p))                       // a drag
+            if !(was.button == .right ? right : left) { letGo(now, &acts); if any { armed = false } }
+        }
+        guard held == nil else { return acts }
+        if inside {
+            over = true
+            if was == nil { at = p; acts.append(.hover(p)) }
+            show(true, &acts)
+            if any, armed {
+                let b: PointerButton = right ? .right : .left
+                held = (b, now); armed = false
+                acts.append(.press(b, at))
+            }
+        } else if over || was != nil { over = false; show(false, &acts) }
+        return acts
+    }
+
+    /// The mouse stops playing (a menu opens, play ends): nothing stays held, and the game's cursor
+    /// goes with the pointer.
+    mutating func leave(now: Date = .now) -> [Act] {
+        var acts: [Act] = []
+        letGo(now, &acts)
+        if over { over = false; show(false, &acts) }
+        return acts
+    }
+
+    /// A finger takes over: nothing stays held, and the game's cursor is back for it.
+    mutating func finger(now: Date = .now) -> [Act] {
+        var acts: [Act] = []
+        letGo(now, &acts)
+        over = false; show(true, &acts)
+        return acts
+    }
+
+    private mutating func letGo(_ now: Date, _ acts: inout [Act]) {
+        guard let h = held else { return }
+        held = nil; armed = false
+        acts.append(.release(h.button, at, after: max(0, minHold - Int(now.timeIntervalSince(h.since) * 1000))))
+    }
+    private mutating func show(_ shown: Bool, _ acts: inout [Act]) {
+        guard away == shown else { return }
+        away = !shown; acts.append(.away(away))
+    }
+}
+
+/// The mouse of one play screen: the rules above, their answers sent to the game, and the game's
+/// cursor, which the finger's trackpad (TouchLayer) and the mouse move alike, so each carries on
+/// from where the other left it. The one writer of whether the game's cursor is kept off the screen
+/// (a mouse off the picture; a fight, where every touch is the keypad's); otherwise it shows or
+/// not as the game has it (pt_cursor.h).
+@MainActor
+final class PlayMouse {
+    private let engine: any GameEngine
+    private var rules: MouseRules
+    /// Where the game's cursor is, in game pixels.
+    var cursor = CGPoint(x: 160, y: 100)
+    var fighting = false { didSet { hide() } }
+    /// A quick click's button, still to be let go (`minHold`): till then the pointer's moves wait, so
+    /// the click ends where it was made and the cursor goes on from there, never back to it.
+    private var letGo: DispatchWorkItem?
+
+    init(engine: any GameEngine, minHold: Int) { self.engine = engine; rules = MouseRules(minHold: minHold) }
+
+    /// A mouse's move or button, `p` in game pixels (MouseRules.event).
+    func event(_ p: CGPoint, inside: Bool, left: Bool = false, right: Bool = false, fresh: Bool = false) {
+        act(rules.event(p, inside: inside, left: left, right: right, fresh: fresh))
+    }
+    func leave() { act(rules.leave()) }
+    func finger() { act(rules.finger()) }
+    var holding: PointerButton? { rules.holding }
+
+    /// The game in play: whether its cursor is kept off the screen, said once whatever was said before
+    /// (the bridge forgets each session's hiding as it ends: pt::cursorSessionEnded).
+    func boot() { hide() }
+
+    private func hide() { engine.setCursorHidden(fighting || rules.away) }
+
+    private func act(_ acts: [MouseRules.Act]) {
+        for a in acts {
+            switch a {
+            case .hover(let p): cursor = p; if letGo == nil { engine.hover(at: p) }
+            case .press(let b, let p):
+                if let up = letGo { up.perform(); up.cancel() }       // the click before, first
+                engine.press(b, down: true, at: p)
+            case .release(let b, let p, let after):
+                let up = DispatchWorkItem { [self] in
+                    letGo = nil
+                    engine.press(b, down: false, at: p)
+                    if cursor != p { engine.hover(at: cursor) }
+                }
+                letGo = up
+                if after > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(after), execute: up) } else { up.perform() }
+            case .away: hide()
+            }
+        }
+    }
+}
+
+#if DEBUG
+extension PlayMouse {
+    /// `mouse:in:160/100:left` (`-steps-live`): the pointer over the picture there, left held; with no
+    /// button named, none is held; `out`: beside the picture. What PointerSurface tells for a real one.
+    func step(_ line: String) {
+        let p = line.split(separator: ":").map(String.init)
+        let v = p.count > 2 ? p[2].split(separator: "/").compactMap { Double($0) } : []
+        guard v.count == 2 else { NSLog("mouse step: ? %@", line); return }
+        let b = p.count > 3 ? p[3] : ""
+        event(CGPoint(x: v[0], y: v[1]), inside: p[1] == "in", left: b == "left", right: b == "right", fresh: !b.isEmpty && holding == nil)
+    }
+}
+#endif
 
 /// A real pointer over the game (a mouse or trackpad on an iPad: Bluetooth, the Magic Keyboard):
 /// the game's own cursor goes where it is, its left and right buttons are the game's (/// 19 Dec 2026). The same two-button mouse as the on-screen trackpad (TouchLayer), held in the
@@ -10,27 +161,19 @@ import GameController
 /// under it. An iPhone has no pointer of its own (a mouse there is an accessibility setting's
 /// taps), so there this is never reached.
 struct PointerSurface: UIViewRepresentable {
-    let engine: any GameEngine
-    /// The least a click holds the button down, in ms (ScummVMEngine.tapHold): a quick click on a
-    /// real mouse can be shorter than a game polls.
-    let minHold: Int
+    let mouse: PlayMouse
+    let native: CGSize
 
-    func makeUIView(context: Context) -> PointerView {
-        let v = PointerView()
-        v.engine = engine; v.minHold = minHold
-        return v
-    }
-    func updateUIView(_ v: PointerView, context: Context) { v.engine = engine; v.minHold = minHold }
+    func makeUIView(context: Context) -> PointerView { PointerView(mouse: mouse, native: native) }
+    func updateUIView(_ v: PointerView, context: Context) {}
 
     final class PointerView: UIView, UIPointerInteractionDelegate {
-        var engine: (any GameEngine)?
-        var minHold = 60
-        private var down: (button: PointerButton, at: Date)?
-        /// The game's cursor shown for the pointer (hidden while the pointer is off the picture).
-        private var showing = true
+        private let mouse: PlayMouse
+        private let native: CGSize
 
-        override init(frame: CGRect) {
-            super.init(frame: frame)
+        init(mouse: PlayMouse, native: CGSize) {
+            self.mouse = mouse; self.native = native
+            super.init(frame: .zero)
             backgroundColor = .clear
             addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
             addInteraction(UIPointerInteraction(delegate: self))
@@ -49,53 +192,36 @@ struct PointerSurface: UIViewRepresentable {
 
         func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? { .hidden() }
 
-        /// A point in this view, in the game's pixels.
+        /// A point in this view, in the game's pixels, never past its edges.
         private func game(_ p: CGPoint) -> CGPoint {
-            guard let size = engine?.nativeSize, bounds.width > 0, bounds.height > 0 else { return .zero }
-            return CGPoint(x: min(max(0, p.x / bounds.width * size.width), size.width - 1),
-                           y: min(max(0, p.y / bounds.height * size.height), size.height - 1))
+            guard bounds.width > 0, bounds.height > 0 else { return mouse.cursor }
+            return CGPoint(x: min(max(0, p.x / bounds.width * native.width), native.width - 1),
+                           y: min(max(0, p.y / bounds.height * native.height), native.height - 1))
         }
 
-        /// In over the picture: the game's cursor is the pointer. Out: it goes, so there's never two (the
-        /// iPad's own is back over everything else), and it isn't left on the picture's edge.
+        /// The pointer moving with no button held (with one, it's the touch's: `told`).
         @objc private func hovered(_ g: UIHoverGestureRecognizer) {
-            let at = g.location(in: self), inside = bounds.contains(at)
+            let at = g.location(in: self), inside = (g.state == .began || g.state == .changed) && bounds.contains(at)
             #if DEBUG
             if DevArgs.has("-pointer-log") { NSLog("pointer: hover state=%d at %.0f,%.0f %@", g.state.rawValue, at.x, at.y, inside ? "in" : "out") }
             #endif
-            if (g.state == .began || g.state == .changed) && inside {
-                if !showing { engine?.setCursorHidden(false); showing = true }
-                engine?.hover(at: game(at))
-            } else if showing, down == nil {
-                engine?.setCursorHidden(true); showing = false
-            }
+            if mouse.holding == nil { mouse.event(game(at), inside: inside) }
         }
 
-        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-            guard let t = touches.first, t.type == .indirectPointer, down == nil, let event else { return }
-            let button: PointerButton = event.buttonMask.contains(.secondary) ? .right : .left
-            let p = game(t.location(in: self))
-            engine?.hover(at: p)
-            engine?.press(button, down: true, at: p)
-            down = (button, .now)
-        }
-        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        /// A button's touch: where it is and what's down, as MouseRules hears it.
+        private func told(_ touches: Set<UITouch>, _ event: UIEvent?, fresh: Bool = false, up: Bool = false) {
             guard let t = touches.first, t.type == .indirectPointer else { return }
-            engine?.hover(at: game(t.location(in: self)))        // a drag
+            let p = t.location(in: self), mask = up ? [] : event?.buttonMask ?? []
+            // A drag that names no button is still the one it began with; a press, the left.
+            let silent = !up && mask.isEmpty, was = mouse.holding
+            mouse.event(game(p), inside: bounds.contains(p),
+                        left: mask.contains(.primary) || silent && was != .right, right: mask.contains(.secondary) || silent && was == .right,
+                        fresh: fresh)
         }
-        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { release(touches) }
-        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { release(touches) }
-
-        private func release(_ touches: Set<UITouch>) {
-            guard let held = down, let t = touches.first else { return }
-            down = nil
-            let p = game(t.location(in: self)), engine = engine
-            let wait = max(0, minHold - Int(Date.now.timeIntervalSince(held.at) * 1000))
-            Task { @MainActor in
-                if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
-                engine?.press(held.button, down: false, at: p)
-            }
-        }
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { told(touches, event, fresh: true) }
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { told(touches, event) }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { told(touches, event, up: true) }
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { told(touches, event, up: true) }
     }
 }
 

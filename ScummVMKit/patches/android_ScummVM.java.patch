@@ -1,6 +1,14 @@
 --- a/backends/platform/android/org/scummvm/scummvm/ScummVM.java
 +++ b/backends/platform/android/org/scummvm/scummvm/ScummVM.java
-@@ -155,6 +155,22 @@
+@@ -58,6 +58,7 @@
+ 	private EGLSurface _egl_surface = EGL10.EGL_NO_SURFACE;
+ 
+ 	private SurfaceHolder _surface_holder;
++	private int _surface_width, _surface_height;	// the last one's size
+ 	private int bitsPerPixel;
+ 
+ 	private boolean _assetsUpdated;
+@@ -155,6 +156,22 @@
  		_asset_manager = asset_manager;
  		_sem_surface = new Object();
  		_svm_destroyed_callback = scummVMDestroyedCallback;
@@ -23,7 +31,16 @@
  		holder.addCallback(this);
  	}
  
-@@ -196,6 +212,10 @@
+@@ -186,6 +203,8 @@
+ 		setSurface(width, height, bitsPerPixel);
+ 
+ 		synchronized(_sem_surface) {
++			_surface_width = width;
++			_surface_height = height;
+ 			_surface_holder = holder;
+ 			_sem_surface.notifyAll();
+ 		}
+@@ -196,13 +215,18 @@
  		Log.d(LOG_TAG, "surfaceDestroyed");
  
  		synchronized(_sem_surface) {
@@ -34,7 +51,16 @@
  			_surface_holder = null;
  			_sem_surface.notifyAll();
  		}
-@@ -220,7 +240,9 @@
+ 
+ 		// Don't call when EGL is not init:
+ 		// this avoids polluting the static variables with obsolete values
+-		if (_egl != null) {
++		// Hosted: the last size stays, for a picture made off the screen (initSurface).
++		if (_egl != null && !hosted()) {
+ 			// clear values for the native code
+ 			setSurface(0, 0, 0);
+ 		}
+@@ -220,7 +244,9 @@
  		try {
  			// wait for the surfaceChanged callback
  			synchronized(_sem_surface) {
@@ -45,7 +71,7 @@
  					_sem_surface.wait();
  			}
  
-@@ -234,7 +256,14 @@
+@@ -234,7 +260,14 @@
  		create(_asset_manager, _egl, _egl_display,
  				_assetsUpdated);
  
@@ -61,3 +87,51 @@
  
  		destroy();
  
+@@ -285,7 +318,10 @@
+ 	 */
+ 	@Keep
+ 	final protected EGLSurface initSurface() throws Exception {
+-		_egl_surface = _egl.eglCreateWindowSurface(_egl_display, _egl_config,
++		if (hosted())
++			_egl_surface = hostedSurface();
++		else
++			_egl_surface = _egl.eglCreateWindowSurface(_egl_display, _egl_config,
+ 													_surface_holder, null);
+ 
+ 		if (_egl_surface == EGL10.EGL_NO_SURFACE)
+@@ -305,6 +341,35 @@
+ 						gl.glGetString(GL10.GL_VENDOR)));
+ 
+ 		return _egl_surface;
++	}
++
++	/**
++	 * Hosted: the play screen's surface; while there is none (the app left the front
++	 * as a game was coming up), one of the same size off the screen, so the engine
++	 * carries on to its next poll, where the host's pause or quit waits for it. The
++	 * play screen's own replaces it when it is back (surfaceChanged, resizeSurface).
++	 */
++	private EGLSurface hostedSurface() throws InterruptedException {
++		synchronized(_sem_surface) {
++			while (true) {
++				EGLSurface surface = EGL10.EGL_NO_SURFACE;
++				if (_surface_holder != null) {
++					try {
++						surface = _egl.eglCreateWindowSurface(_egl_display, _egl_config, _surface_holder, null);
++					} catch (RuntimeException e) {	// on its way out: surfaceDestroyed() is about to say so
++						Log.w(LOG_TAG, "The surface has gone", e);
++					}
++				}
++				if (surface == null || surface == EGL10.EGL_NO_SURFACE) {
++					Log.i(LOG_TAG, "No surface: drawing off the screen until there is one");
++					surface = _egl.eglCreatePbufferSurface(_egl_display, _egl_config, new int[] {
++						EGL10.EGL_WIDTH, _surface_width, EGL10.EGL_HEIGHT, _surface_height, EGL10.EGL_NONE });
++				}
++				if (surface != null && surface != EGL10.EGL_NO_SURFACE)
++					return surface;
++				_sem_surface.wait();	// this device draws only to a screen
++			}
++		}
+ 	}
+ 
+ 	/** @noinspection unused

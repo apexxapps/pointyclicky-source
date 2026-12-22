@@ -70,7 +70,6 @@ fun GOGGuide(game: Game, store: String, url: String, price: String?, playNow: ()
     var ready by remember { mutableStateOf(false) }
     var installing by remember { mutableStateOf(false) }
     var fellBack by remember { mutableStateOf(false) }
-    var signingIn by remember { mutableStateOf(false) }
     /** "No thanks, I'll download it myself each time": the old way, remembered. */
     var byHand by remember { mutableStateOf(Prefs.bool(BY_HAND_KEY)) }
     /** Buying needs a GOG sign-in anyway, so connecting comes first (10 Nov 2026). */
@@ -123,7 +122,7 @@ fun GOGGuide(game: Game, store: String, url: String, price: String?, playNow: ()
         PixelDialog("From $store to here", kind = OverlayKind.Sheet, close = close, footer = if (ready && !askToConnect) null else ({
             PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
                 if (askToConnect) {
-                    PixelButton("Sign in to GOG", icon = "external", style = PixelButtonStyle.Primary, fullWidth = true, big = true) { signingIn = true }
+                    PixelButton("Sign in to GOG", icon = "external", style = PixelButtonStyle.Primary, fullWidth = true, big = true) { GOGSignIn.start() }
                     PixelButton("No thanks, I'll download it myself each time", style = PixelButtonStyle.Ghost, fullWidth = true) { Prefs.set(BY_HAND_KEY, true); byHand = true }
                 } else {
                     PixelButton("Buy ${game.shortTitle} on $store", icon = "external", detail = price,
@@ -155,7 +154,6 @@ fun GOGGuide(game: Game, store: String, url: String, price: String?, playNow: ()
             }
         }
     }
-    if (signingIn) GOGFlow { signingIn = false }
 }
 
 /** Android's twin of DownloadsFolderPanel: no folder to watch, so the file is picked once it's

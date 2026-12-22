@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.apexx.pointyclicky.hints.GameState
 import app.apexx.pointyclicky.hints.HintBook
 import app.apexx.pointyclicky.hints.HintMatcher
 import app.apexx.pointyclicky.hints.Journal
@@ -19,6 +20,7 @@ import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.Paths
 import app.apexx.pointyclicky.models.SaveFiles
 import app.apexx.pointyclicky.models.Stopwatch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -107,7 +109,30 @@ class PlaySession(
     /** Work that needs the engine running under a pause. */
     private var holds = 0
 
-    private fun apply() = engine.pause(paused && holds == 0)
+    /** The engine is held still: paused, and nothing needs it running. */
+    private var held = false
+    /** When it was last let go (nanoTime). */
+    private var letGo = System.nanoTime()
+
+    private fun apply() {
+        val hold = paused && holds == 0
+        if (held && !hold) { letGo = System.nanoTime(); hints?.letGo() }
+        held = hold
+        engine.pause(hold)
+    }
+
+    /** Seconds since `start` (nanoTime) as a game coming up counts them (the boot card's limits, a
+     *  Continue's readings): only while the game runs, from nothing again once it's let go. The app
+     *  left as a game came up held the game and not the clocks, and the player came back to
+     *  "Couldn't open that save" (21 Dec 2026). */
+    fun ran(start: Long): Double = if (held) 0.0 else (System.nanoTime() - maxOf(start, letGo)) / 1e9
+
+    /** Waits until the game is let go; false if the work was cancelled first (the screen went), as
+     *  iOS's: the load then ends there, never as a save that didn't open. */
+    private suspend fun letGoes(): Boolean {
+        while (held) try { delay(100) } catch (_: CancellationException) { return false }
+        return true
+    }
 
     /** Held keys go first: Manny never walks on under a menu or while the app is away. */
     fun pause() { engine.releaseKeys(); paused = true; clock.stop(); recorder.clock(false); apply() }
@@ -245,14 +270,20 @@ class PlaySession(
             if (library.journalLoaded(game, slot)) recorder.reload() else recorder.reset(fromStart = false)
             return true
         }
+        // A Continue under a pause (the app left as the game came up) waits for the player.
         if (verify && game.continueMode == ContinueMode.AfterSkip) {
-            engine.skip(); delay(1500); engine.skip(); delay(1500)
+            repeat(2) { if (!letGoes()) return false; engine.skip(); delay(1500) }
         }
-        val before = if (verify) engine.captureState()?.room ?: -1 else -1
+        if (verify && !letGoes()) return false
+        // Every reading bounded (BoundedRead), so a Continue is truly never past the boot card's limit.
+        val read = BoundedRead<GameState?>()
+        suspend fun room(): Int? = read.answer(READ_LIMIT) { engine.captureState() }?.value?.room
+        val before = if (verify) room() ?: -1 else -1
         var ok = engine.load(slot, force)
         // Simon the Sorcerer refuses a load during its intro and cutscenes: Skip and ask again.
         var tries = 0
         while (!ok && verify && game.continueMode == ContinueMode.WhenAllowed && tries < 10) {
+            if (!letGoes()) return false
             tries += 1
             engine.skip()
             delay(2500)
@@ -262,12 +293,18 @@ class PlaySession(
         if (verify && engine.supportsState) {
             val saved = Journal.load(game.id, slot)?.lastRoom ?: -1
             val asked = System.nanoTime()
-            fun since() = (System.nanoTime() - asked) / 1e9
+            // Judged by SCENE_READINGS answers, not by the clock: six seconds on a phone that answers
+            // at once, longer on one so busy that a load which took hasn't shown yet (never past the
+            // boot card's limit). Only the running game's count, from the first again once it's let go (`ran`).
+            // A read that doesn't answer within READ_LIMIT counts as a reading.
             var moved = false
-            while (!moved && since() < 6) {
+            var readings = 0
+            while (!moved && readings < SCENE_READINGS && ran(asked) * 1000 < BOOT_LIMIT) {
+                if (held) { if (!letGoes()) return false; readings = 0 }
+                readings += 1
                 delay(250)
-                val room = engine.captureState()?.room
-                if (room != null && room > 0 && (room != before || (room == saved && since() > 1))) moved = true
+                val room = room()
+                if (room != null && room > 0 && (room != before || (room == saved && ran(asked) > 1))) moved = true
             }
             if (!moved) return false
         }
@@ -278,5 +315,14 @@ class PlaySession(
     companion object {
         /** iOS names a quicksave with UIDevice's model ("iPhone"); the Android twin says "Phone". */
         const val DEVICE = "Phone"
+        /** How many readings, a quarter of a second apart, a Continue's scene has to change in. */
+        private const val SCENE_READINGS = 24
+        /** The longest a game coming up is waited on, in running time (`ran`), ms: the boot card, a
+         *  Continue's readings. A first start after an update unpacks the engine's data, and a game with
+         *  MT-32 music loads its ROMs first. */
+        const val BOOT_LIMIT = 40_000L
+        /** The longest one state read is waited on (BoundedRead), ms: the boot card's (its fallback timer
+         *  then counts on), a Continue's (a miss is a reading), the hint panel's (it shows what it has). */
+        const val READ_LIMIT = 2_000L
     }
 }

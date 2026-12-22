@@ -39,7 +39,14 @@
 #include "PTToonProbe.h"
 #include "PTSagaProbe.h"
 
+#include "PTRunningEngine.h"
 #include "pt_host.h"
+#include "pt_cursor.h"
+
+// ScummVM's singletons live in the engine library (DECLARE_SINGLETON): declared here, never defined
+// (as pt_cursor.cpp's CursorMan).
+template<> Common::ConfigManager *Common::Singleton<Common::ConfigManager>::_singleton;
+template<> EngineManager *Common::Singleton<EngineManager>::_singleton;
 
 #include <algorithm>
 #include <cstdio>
@@ -66,7 +73,6 @@ PT_ROOM_ADAPTERS(PT_ROOM_DECLARE)
 #undef PT_ROOM_DECLARE
 }
 
-extern bool pt_engineInRun;
 extern bool pt_launcherRefused;   // base_main_no_launcher.patch: a start that would have opened ScummVM's launcher
 // What a hosted engine tells its host (pt_deferredSave, pt_deferredSaveFailed, pt_gameAskedHandler)
 // is declared once, in engines/engine.h (engine_host_signals.patch), included above.
@@ -204,7 +210,13 @@ State fromProbe(const PTScummProbe::State &st) {
     s.recentText = st.recentText;
     s.sentence = st.sentence;
     s.verbs = st.verbs;
-    s.inCutscene = st.inCutscene;
+    // In control is what the engine itself takes input by: userPut > 0 (verbs.cpp's checks).
+    // The probe's cutscene stack isn't: a SCUMM close-up is opened inside cutscene() and hands
+    // the player the cursor there (Monkey Island 2's coffin, room 19: stack 1, userPut 1), so
+    // the stack alone read every close-up as a cutscene and the hint panel had nothing to solve.
+    s.inCutscene = true;
+    for (const auto &v : st.vars)
+        if (v.first == "userPut") s.inCutscene = v.second <= 0;
     s.vars = st.vars;
     return s;
 }
@@ -376,12 +388,14 @@ void Host::startGame(const std::string &gameIdIn, const std::string &dataPath, c
     _running = true;
     _paused = false;
     _quitSent = false;
+    featuresKnown = false;   // not known again until this game's engine is in play (the play screen waits on it before Continue)
     supportsSaves = false;
     supportsState = false;
-    maximumSaveSlot = 0;   // unknown again until this game's engine is up (the play screen waits on it before Continue)
+    maximumSaveSlot = 0;
     pt_launcherRefused = false;
+    _session++;
     _p.launch(args);
-    probeEngineFeatures(0);
+    probeEngineFeatures(_session);
 }
 
 void Host::sessionEnded(int code) {
@@ -394,6 +408,7 @@ void Host::sessionEnded(int code) {
     // Nothing suspended carries into the next session (its boot would wait on a resume no one sends).
     if (_paused) { _paused = false; _p.suspend(false); }
     _heldKeys.clear();                   // the engine is gone, and its idea of what's held with it
+    cursorSessionEnded();                // and the game's cursor hidden by us (pt_cursor.h)
     failPendingJobs();
     auto completion = std::move(_completion);
     _completion = nullptr;
@@ -461,16 +476,23 @@ void Host::runOnEngineWhenSettled(Job job) {
     });
 }
 
-void Host::probeEngineFeatures(int tries) {
-    runOnEngine([this, tries](bool alive) {
+void Host::probeEngineFeatures(unsigned session) {
+    // Asked twice a second until the engine is in play, for as long as this session lasts: an engine
+    // can reach play late (the app left as it came up), and the boot card counts running time only
+    // (PlaySession.ran). A start queued behind this session has its own probe: this one stops.
+    if (!_running || session != _session) return;
+    runOnEngine([this, session](bool alive) {
         if (!alive) return;
         bool saves = false, state = false; int maxSlot = 0;
         if (engine::features(saves, maxSlot, state)) {
             _p.log("sound: at start " + engine::soundReport());   // the player's mixer, as the ini gave it
             if (muteWhenUp) _p.log(std::string("dev: muted (ini mute=true, mixer muted=") + (engine::muteAll() ? "1" : "0") + ")");
-            _p.toMain([=]() { supportsSaves = saves; maximumSaveSlot = maxSlot; supportsState = state; });
-        } else if (tries + 1 < 80) {                         // 40 s, as long as play's boot card waits (PlayView's boot limit)
-            _p.toMainAfter(500, [this, tries]() { probeEngineFeatures(tries + 1); });
+            _p.toMain([=]() {
+                if (session != _session) return;
+                supportsSaves = saves; maximumSaveSlot = maxSlot; supportsState = state; featuresKnown = true;
+            });
+        } else {
+            _p.toMainAfter(500, [this, session]() { probeEngineFeatures(session); });
         }
     });
 }
@@ -784,14 +806,15 @@ void Host::giveObject(int o, int r) { runOnEngine([=](bool alive) { if (!alive |
 
 namespace engine {
 
-bool inPlay() { return g_engine && pt_engineInRun; }
+bool inPlay() { return pt_engineInPlay(); }
+bool canPause() { return inPlay(); }
 
 void setSubtitles(bool on) {
     ConfMan.setBool("subtitles", on);
     // Never both off: no subtitles means the voices speak, unless the player's mixer has Speech at Off
     // (the app then sends Subtitles on: SubtitlesSetting.shown).
     ConfMan.setBool("speech_mute", ConfMan.getInt("speech_volume") <= 0);
-    if (g_engine) g_engine->syncSoundSettings();
+    if (inPlay()) g_engine->syncSoundSettings();   // (an engine still starting reads them itself)
 }
 
 std::string setVolumes(int music, int speech, int sfx) {
@@ -809,7 +832,7 @@ std::string setVolumes(int music, int speech, int sfx) {
         m->setVolumeForSoundType(Audio::Mixer::kSpeechSoundType, speech);
         m->setVolumeForSoundType(Audio::Mixer::kSFXSoundType, sfx);
     }
-    if (g_engine) g_engine->syncSoundSettings();
+    if (inPlay()) g_engine->syncSoundSettings();   // (an engine still starting reads them itself)
     return soundReport();
 }
 
@@ -828,11 +851,11 @@ std::string soundReport() {
 }
 
 bool supportsSavesNow() {
-    return g_engine && g_engine->hasFeature(Engine::kSupportsSavingDuringRuntime);
+    return inPlay() && g_engine->hasFeature(Engine::kSupportsSavingDuringRuntime);
 }
 
 bool features(bool &saves, int &maxSlot, bool &state) {
-    if (!g_engine) return false;
+    if (!inPlay()) return false;   // no reader knows its game before run(): asked then, it says no for the whole session
     MetaEngine *me = g_engine->getMetaEngine();
     saves = me && me->hasFeature(MetaEngine::kSupportsListSaves) && g_engine->hasFeature(Engine::kSupportsSavingDuringRuntime);
     maxSlot = me ? me->getMaximumSaveSlot() : 0;
@@ -849,6 +872,8 @@ bool saveAllowed(std::string &why) {
     if (PTSword2Probe::inConversation()) { why = "Broken Sword II is inside a conversation"; return false; }
     // Lure of the Temptress: never at Diermot's death or on its Restart/Restore screen (PTLureProbe::saveRefused).
     if (const char *lure = PTLureProbe::saveRefused()) { why = lure; return false; }
+    // EcoQuest II: never while the game's own Save is off, as at the shaman's painted patterns (PTSciProbe::saveRefused).
+    if (const char *sci = PTSciProbe::saveRefused()) { why = sci; return false; }
     return true;
 }
 

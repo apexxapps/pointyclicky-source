@@ -83,7 +83,7 @@ interface GameEngine {
     val canSkip: Boolean
     fun skip()
     fun pause(paused: Boolean)
-    /** The game's pointer hidden (fight mode, Fight) or shown again. */
+    /** The game's cursor kept off the screen (PlayMouse), or as the game itself has it. */
     fun setCursorHidden(hidden: Boolean)
     /** Subtitles on or off from the game's next line (Subtitles, Setup and the in-game Settings). */
     fun setSubtitles(on: Boolean)
@@ -104,8 +104,10 @@ interface GameEngine {
 
     /** Saving through the engine's own slots, drawn with our UI. */
     val supportsSaves: Boolean
-    /** The engine's highest save slot (SaveFiles lays its slots out under it). */
+    /** The engine's highest save slot (SaveFiles lays its slots out under it; 0: none). */
     val maxSaveSlot: Int
+    /** What the engine can do (supportsSaves, maxSaveSlot, supportsState) is known: false until it is in play. */
+    val featuresKnown: Boolean
     suspend fun listSaves(): List<EngineSave>
     suspend fun canSaveNow(): Boolean
     /** Would the game take a load now? Some scenes refuse every load while you're in them (Monkey

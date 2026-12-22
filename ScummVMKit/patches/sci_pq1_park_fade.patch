@@ -1,0 +1,52 @@
+diff --git a/engines/sci/engine/script_patches.cpp b/engines/sci/engine/script_patches.cpp
+index 329bfb0..a801494 100644
+--- a/engines/sci/engine/script_patches.cpp
++++ b/engines/sci/engine/script_patches.cpp
+@@ -14800,10 +14800,47 @@ static const uint16 pq1vgaPatchNrsSpeedThrottle2[] = {
+ 	PATCH_END
+ };
+ 
++// In the park drug bust, room 46, stopping the buyer (Simms) and letting the
++//  messages time out can leave the game waiting forever without control.
++//
++// comeOut plays sound 455 with a loop of 1. In state 6, stopEm fades that same
++//  sound with itself as the client and waits to be cued, but 455 ends on its own
++//  after some thirty seconds. Fading a sound that has ended does nothing in SSCI:
++//  the driver only records the fade in the sound's node, a node that isn't in the
++//  play list is never processed, and Sound:check doesn't ask about a sound without
++//  a handle. The cue never comes, in SSCI as in ScummVM.
++//
++// We fix this by still fading the sound but waiting on the script's own timer.
++//  The default fade takes five and a half seconds, so nothing is cut short.
++//
++// Applies to: English Floppy
++// Responsible method: stopEm:changeState(6)
++static const uint16 pq1vgaSignatureParkFadeLockup[] = {
++	0x38, SIG_SELECTOR16(fade),          // pushi fade
++	0x78,                                // push1
++	0x7c,                                // pushSelf
++	0x81, 0x64,                          // lag 64
++	SIG_MAGICDWORD,
++	0x4a, 0x06,                          // send 06 [ music fade: self ]
++	0x32, SIG_UINT16(0x003e),            // jmp 003e [ end of method ]
++	SIG_END
++};
++
++static const uint16 pq1vgaPatchParkFadeLockup[] = {
++	PATCH_ADDTOOFFSET(+3),
++	0x76,                                // push0
++	0x81, 0x64,                          // lag 64
++	0x4a, 0x04,                          // send 04 [ music fade: ]
++	0x35, 0x06,                          // ldi 06
++	0x65, 0x1c,                          // aTop seconds [ falls through, state 7 won't match ]
++	PATCH_END
++};
++
+ //          script, description,                                         signature                            patch
+ static const SciScriptPatcherEntry pq1vgaSignatures[] = {
+ 	{  true,    30, "float outside carol's (1/2)",                    7, pq1vgaSignatureFloatOutsideCarols1,  pq1vgaPatchFloatOutsideCarols1 },
+ 	{  true,    30, "float outside carol's (2/2)",                    1, pq1vgaSignatureFloatOutsideCarols2,  pq1vgaPatchFloatOutsideCarols2 },
++	{  true,    46, "park fade lockup",                               1, pq1vgaSignatureParkFadeLockup,       pq1vgaPatchParkFadeLockup },
+ 	{  true,   152, "getting stuck while briefing is about to start", 1, pq1vgaSignatureBriefingGettingStuck, pq1vgaPatchBriefingGettingStuck },
+ 	{  true,   156, "poker winner message",                           1, pq1vgaSignaturePokerWinnerMessage,   pq1vgaPatchPokerWinnerMessage },
+ 	{  true,   341, "put gun in locker bug",                          1, pq1vgaSignaturePutGunInLockerBug,    pq1vgaPatchPutGunInLockerBug },

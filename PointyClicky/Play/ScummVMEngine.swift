@@ -187,11 +187,20 @@ final class ScummVMEngine: GameEngine {
 
     // MARK: GameEngine
 
+    /// `-pointer-log`: what the game is sent, whoever sent it (a finger or a mouse).
+    private func pointerLog(_ what: @autoclosure () -> String) {
+        #if DEBUG
+        if DevArgs.has("-pointer-log") { NSLog("pointer: game %@", what()) }
+        #endif
+    }
+
     func hover(at p: CGPoint) {
+        pointerLog("at \(Int(p.x)),\(Int(p.y))")
         vm.moveTo(x: Int32(p.x), y: Int32(p.y))
     }
 
     func click(_ button: PointerButton, at p: CGPoint) {
+        pointerLog("CLICK \(button) \(Int(p.x)),\(Int(p.y))")
         let b: PTScummVMButton = button == .left ? .left : .right
         vm.button(b, down: true, x: Int32(p.x), y: Int32(p.y))
         // Engines poll; a same-frame press/release can be missed. ScummVM's own
@@ -212,6 +221,7 @@ final class ScummVMEngine: GameEngine {
     nonisolated static func tapHold(_ gameID: String) -> Int { gameID == "ft" ? 100 : 60 }
 
     func press(_ button: PointerButton, down: Bool, at p: CGPoint) {
+        pointerLog("\(button) \(down ? "DOWN" : "UP") \(Int(p.x)),\(Int(p.y))")
         vm.button(button == .left ? .left : .right, down: down, x: Int32(p.x), y: Int32(p.y))
     }
 
@@ -224,8 +234,10 @@ final class ScummVMEngine: GameEngine {
     }
 
     func skipLine() { vm.skipLine() }
-    /// The game's pointer hidden (fight mode) or shown again.
-    func setCursorHidden(_ hidden: Bool) { vm.setCursorHidden(hidden) }
+    func setCursorHidden(_ hidden: Bool) {
+        pointerLog(hidden ? "cursor HIDDEN" : "cursor the game's own")
+        vm.setCursorHidden(hidden)
+    }
 
     var hasCoat: Bool { game.engineID == "grim" }
 
@@ -297,6 +309,7 @@ final class ScummVMEngine: GameEngine {
     }
 
     var maxSaveSlot: Int { vm.maximumSaveSlot }
+    var featuresKnown: Bool { vm.featuresKnown }
 
     /// A game's saves as its engine lists them, with no game running: names and
     /// pictures for saves that arrived from elsewhere. Empty while any game plays.
@@ -356,7 +369,7 @@ extension GameState {
                        rect: o.rect.isNull ? .null : o.rect.offsetBy(dx: -left, dy: 0), state: Int(o.state))
             },
             inventory: st.inventory, recentText: st.recentText, sentence: st.sentence,
-            inCutscene: st.inCutscene || (vars["userPut"].map { $0 <= 0 } ?? false),
+            inCutscene: st.inCutscene,
             vars: vars)
         inventoryIds = st.inventoryIds.map(\.intValue)
     }

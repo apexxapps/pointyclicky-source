@@ -155,13 +155,19 @@ object GOGAccount {
 
     // MARK: Connecting
 
-    /** The code from GOG's sign-in page, swapped for tokens; then who it is and what they own. */
+    /** The code from GOG's sign-in page, swapped for tokens; then who it is and what they own.
+     *  False when GOG said no at any step (GOGFlow says so). */
     suspend fun connect(code: String): Boolean {
+        GOGStandIn.now?.let { stand ->               // nothing is asked of GOG
+            delay(3000)
+            if (stand.accepts) { fake = true; username = "guybrush"; fillFake(); lost = false }
+            return stand.accepts
+        }
         val reply = runCatching { getJSON(tokenURL(code), auth = false) }.getOrNull() ?: return false
         keep(Tokens.reply(reply))
         lost = false
         refresh()
-        return true
+        return connected        // GOG can turn the new tokens down at once (freshTokens): that's no sign-in
     }
 
     fun disconnect() {

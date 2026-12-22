@@ -110,6 +110,36 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750017354",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "EcoQuest Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.ecoquest",
+      "referenceName" : "Hint Pass: ecoquest",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750069002",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "The Feeble Files Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.feeble",
+      "referenceName" : "Hint Pass: feeble",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750092949",
       "localizations" : [
         {
@@ -350,6 +380,21 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750073226",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Conquests of Longbow Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.longbow",
+      "referenceName" : "Hint Pass: longbow",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750084309",
       "localizations" : [
         {
@@ -360,6 +405,21 @@
       ],
       "productID" : "app.apexx.pointyclicky.pass.loom",
       "referenceName" : "Hint Pass: loom",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750009380",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Leisure Suit Larry 1 Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.lsl1sci",
+      "referenceName" : "Hint Pass: lsl1sci",
       "type" : "NonConsumable"
     },
     {
@@ -470,6 +530,81 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750042656",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Police Quest 1 Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.pq1sci",
+      "referenceName" : "Hint Pass: pq1sci",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750073860",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Police Quest 3 Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.pq3",
+      "referenceName" : "Hint Pass: pq3",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750099291",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Quest for Glory I Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.qfg1vga",
+      "referenceName" : "Hint Pass: qfg1vga",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750050529",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Quest for Glory III Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.qfg3",
+      "referenceName" : "Hint Pass: qfg3",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750012224",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Quest for Glory IV Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.qfg4",
+      "referenceName" : "Hint Pass: qfg4",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750026697",
       "localizations" : [
         {
@@ -540,6 +675,21 @@
       ],
       "productID" : "app.apexx.pointyclicky.pass.sky",
       "referenceName" : "Hint Pass: sky",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750079031",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Space Quest I Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.sq1sci",
+      "referenceName" : "Hint Pass: sq1sci",
       "type" : "NonConsumable"
     },
     {
@@ -645,6 +795,21 @@
       ],
       "productID" : "app.apexx.pointyclicky.pass.toon",
       "referenceName" : "Hint Pass: toon",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750034587",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Woodruff Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.woodruff",
+      "referenceName" : "Hint Pass: woodruff",
       "type" : "NonConsumable"
     },
     {

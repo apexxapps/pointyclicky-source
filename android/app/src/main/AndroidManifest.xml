@@ -77,11 +77,15 @@
             </intent-filter>
         </activity>
         <!-- The game in play (Twin's mapping R2): landscape, never recreated under a running engine
-             (configChanges), immersive and into the cutout (PlayActivity). Not exported. -->
+             (configChanges), immersive and into the cutout (PlayActivity). Not exported.
+             enableOnBackInvokedCallback off: Back comes as a key, which says whether a mouse sent it
+             (some phones' right click: PlayMouse.back); play always takes Back itself, so there is
+             no predictive animation to lose. -->
         <activity
             android:name=".play.PlayActivity"
             android:exported="false"
             android:screenOrientation="landscape"
+            android:enableOnBackInvokedCallback="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
             android:theme="@style/PointyClicky"
             tools:ignore="LockedOrientationActivity,DiscouragedApi" />

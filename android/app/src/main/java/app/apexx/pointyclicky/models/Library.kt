@@ -69,7 +69,8 @@ class Library {
     fun savesInOwnMenu(game: Game) = game.savesInOwnMenu(game.id in engineSaves)
     /** Continue can open a save (Game.canContinue, with what its engine said). */
     fun canContinue(game: Game) = game.canContinue(game.id in engineSaves)
-    /** Noted once the engine is up (`maxSlot` 0: not known yet). */
+    /** Noted once the engine is in play and has said what it can do (GameEngine.featuresKnown; `maxSlot`
+     *  0: no slots, or not known): where its slots end, and whether it saves the game during play. */
     fun remember(maxSlot: Int, saves: Boolean, gameID: String) {
         if (maxSlot <= 0) return
         SaveFiles.remember(maxSlot, gameID)

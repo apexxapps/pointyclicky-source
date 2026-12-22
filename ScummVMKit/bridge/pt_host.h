@@ -153,12 +153,14 @@ public:
     /// Engine thread: everything queued so far (the backend's poll calls this).
     void runJobs();
 
-    // Features, known once the engine is up.
+    // Features: what this session's engine can do, known once it is in play (featuresKnown). Each start
+    // sets them back; the probe asks until the engine is in play, however long the session lasts.
+    bool featuresKnown = false;
     bool supportsSaves = false, supportsState = false;
-    int maximumSaveSlot = 0;
+    int maximumSaveSlot = 0;                  // MetaEngine::getMaximumSaveSlot (0: no slots)
     std::string lastEngineMessage;
     /// Debug builds' silent dev launches (the app's DevArgs.muted; set before a start): the
-    /// mixer is muted the moment the engine is up (the features probe's news, engine::muteAll),
+    /// mixer is muted the moment the engine is in play (the features probe's news, engine::muteAll),
     /// over the ini's `mute=true` for an engine that never reads it. iOS's PTScummVM.muteWhenUp.
     bool muteWhenUp = false;
 
@@ -206,7 +208,7 @@ public:
     Platform &platform() { return _p; }
 
 private:
-    void probeEngineFeatures(int tries);
+    void probeEngineFeatures(unsigned session);
     void completeWhenSettled(std::function<void(bool)> done, int savedSlot);
     void noteEngineMessage();
     void failPendingJobs();
@@ -214,6 +216,7 @@ private:
     Platform &_p;
     std::string _root;
     bool _running = false, _paused = false, _quitSent = false, _broken = false;
+    unsigned _session = 0;               // counts starts: what a session's own probe goes by
     std::string _gameId, _wanted, _savePath;
     std::function<void(int)> _completion;
     std::function<void()> _queuedStart;
@@ -227,8 +230,15 @@ private:
 
 namespace engine {
 
-/// engine->run() is on the stack (base_main_engine_in_run.patch): saving, loading and room reads wait for it.
+/// engine->run() is on the stack (base_main_engine_in_run.patch), past ScummVM's splash (PTRunningEngine.h):
+/// saving, loading, room reads and a pause wait for it. Before its run ScummVM purges the queued events,
+/// and the splash is shown from inside the first game's init, with nothing yet made for a pause to pause
+/// (Lure crashed at both, 21 Dec 2026).
 bool inPlay();
+/// Whether a poll now is one the engine can be paused at: = inPlay, for now (a seam of its own, so the
+/// rule can part from inPlay's without the shells changing). Both shells take a pause at the first poll
+/// where this holds.
+bool canPause();
 /// The one answer to "can the game save right now?"; false says why.
 bool saveAllowed(std::string &why);
 /// A save's name as an engine keeps it: printable ASCII only (pt_host.cpp says why).
@@ -256,7 +266,7 @@ bool saveWritten(int slot, std::string &name);
 /// chooser answers slot 1). Sierra's games, Drascula, DreamWeb, The 7th Guest.
 void setGameAskedHandler(void (*handler)(int save));
 std::string takeEngineMessage();
-/// supports saves, max slot, supports state; false while no engine object exists.
+/// supports saves, max slot, supports state; false until the engine is in play (the shells' probes ask again).
 bool features(bool &saves, int &maxSlot, bool &state);
 bool supportsSavesNow();
 /// Subtitles on or off while a game runs (Setup's and the in-game Settings'

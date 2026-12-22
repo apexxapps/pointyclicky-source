@@ -1,12 +1,15 @@
 // Twin: PointyClickyApp.swift's Orientation and PlayHostController (the play screen's own controller)
 package app.apexx.pointyclicky.play
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import app.apexx.pointyclicky.services.Sfx
 import android.util.Log
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -81,11 +84,24 @@ object PlayHost {
  *  that Android ended while a game was open comes back without a session: this closes at once and
  *  the shelf has Continue (android/DECISIONS.md, PLAN.md risk 3). */
 class PlayActivity : ComponentActivity() {
+    /** A mouse or trackpad of the player's own (PointerSurface). */
+    private var mouse: PlayMouse? = null
+
+    /** Whose touch it is, said before the screen hears it. */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean { mouse?.hears(ev); return super.dispatchTouchEvent(ev) }
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean { mouse?.hears(ev); return super.dispatchGenericMotionEvent(ev) }
+    /** Some phones send a mouse's right button as Back: over the picture it's the game's (PlayMouse.back). */
+    // androidx's ComponentActivity marks its own dispatchKeyEvent override @RestrictTo (its library group),
+    // yet it's Activity's public API, overridden here as every Activity may.
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = mouse?.back(event) == true || super.dispatchKeyEvent(event)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Sfx.volumeKeys(this)
         val session = PlayHost.session ?: run { finish(); return }
         PlayHost.shown(this, session)
+        val mouse = PlayMouse(session.engine, ScummVMEngine.tapHold(session.game.id)).also { this.mouse = it }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -97,7 +113,7 @@ class PlayActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalLibrary provides Library.shared) {
                     // The shelf is portrait only, so the phone is upright as the player taps Play:
                     // the logo swings as on iOS (no swing on a recreation, already turned).
-                    PlayView(session, portraitHeld = savedInstanceState == null) { PlayHost.dismiss(this, session) }
+                    PlayView(session, mouse, portraitHeld = savedInstanceState == null) { PlayHost.dismiss(this, session) }
                 }
             }
         }

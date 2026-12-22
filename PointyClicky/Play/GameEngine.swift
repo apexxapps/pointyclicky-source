@@ -83,7 +83,7 @@ protocol GameEngine: AnyObject, Observable {
     /// The game's own skip-line input (by engine: pt::engine::lineSkip,
     /// docs/SKIPLINE.md); nothing if no line is up by then.
     func skipLine()
-    /// The game's pointer hidden (fight mode, Fight) or shown again.
+    /// The game's cursor kept off the screen (PlayMouse), or as the game itself has it.
     func setCursorHidden(_ hidden: Bool)
     /// Grim Fandango: puts away what Manny holds (the 1998 game's P).
     func grimPutAway()
@@ -109,8 +109,10 @@ protocol GameEngine: AnyObject, Observable {
 
     /// Saving through the engine's own slots, drawn with our UI.
     var supportsSaves: Bool { get }
-    /// The engine's highest save slot (SaveFiles lays its slots out under it).
+    /// The engine's highest save slot (SaveFiles lays its slots out under it; 0: none).
     var maxSaveSlot: Int { get }
+    /// What the engine can do (supportsSaves, maxSaveSlot, supportsState) is known: false until it is in play.
+    var featuresKnown: Bool { get }
     func listSaves() async -> [EngineSave]
     func canSaveNow() async -> Bool
     /// Would the game take a load now? Some scenes refuse every load while you're in them

@@ -60,6 +60,9 @@ struct HintSheet: View {
     /// panel open). Said, with a way to ask about where you are now, instead of the words vanishing.
     @State private var movedOn = false
 
+    /// The next puzzle, and whether it can be shown (HintMatcher.ready): what the rungs follow.
+    private struct Sight: Equatable { let next: String?, ready: Bool }
+
     private var free: FreePuzzles { FreePuzzles.shared }
     private var gameID: String { matcher.book.game }
     /// Unlimited here: PointyClicky+, or this game's Hint Pass.
@@ -82,7 +85,9 @@ struct HintSheet: View {
         }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: said.count) { old, new in new > old }
         .sensoryFeedback(.success, trigger: yours) { _, new in new != nil }
-        .onChange(of: matcher.next?.id) { _, _ in
+        .onChange(of: Sight(next: matcher.next?.id, ready: matcher.ready != nil)) { was, now in
+            // The same puzzle, now in sight (the fresh reading is in, or control is back): its nudge.
+            if was.next == now.next { if now.ready, said.isEmpty, failed.isEmpty { open() }; return }
             // Beside the running game, words already given (or on their way) stay until the player asks again.
             if beside, !offer, loading != nil || !said.isEmpty || !failed.isEmpty { movedOn = true; return }
             said = [:]; failed = [:]; open()
@@ -135,39 +140,54 @@ struct HintSheet: View {
             locked
         } else if movedOn {
             movedOnNote
+        } else if let step = matcher.ready {
+            puzzle(step)
+        } else if matcher.looking {
+            thinking
         } else if matcher.watching {
             words("Nothing to solve yet. Hints come back when you're in control.")
         } else if matcher.state.room < 0 {
             words("Hints wake up once the game is running.")
         } else if matcher.offRoute != nil {
             offRoute
-        } else if let step = matcher.next {
-            // Beside the game (an iPad) the puzzle and its three rungs a little further apart.
-            PixelVStack(alignment: .leading, spacing: beside ? Space.panel : Space.header) {
-                // Nothing left to solve in this room: say so before the puzzle elsewhere,
-                // so an earlier puzzle never looks like a mistake (11 Nov 2026).
-                if !matcher.isHere(step) {
-                    PixelVStack(alignment: .leading, spacing: Space.tight) {
-                        PixelText("NOTHING TO SOLVE HERE YET", face: .small, color: theme.amber)
-                        PixelText(matcher.place(of: step).map { "Your next puzzle: \($0)." } ?? "Your next puzzle is somewhere else.",
-                                  color: theme.cream)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                // Which puzzle, by its spoiler-free title: proof it knows where you are.
-                if let title = step.title {
-                    PixelText(title.uppercased(), face: .display, color: theme.cream)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                // Three numbered steps, in order; the next closed one is the button
-                // (13 Nov 2026). Free: a puzzle not yet counted waits for a
-                // tap on the nudge, so opening never spends one.
-                rung(.nudge, "Nudge", closed: "Give me a nudge", step)
-                rung(.hint, "Hint", closed: "A little more help", spoken: "Show the hint", step)
-                rung(.next, "Just tell me", closed: "The answer, straight", spoken: "Show the answer", step)
-            }
         } else {
             words("Nothing open right now. Try another screen, or just explore.")
+        }
+    }
+
+    /// While a reading or NudgeAI's words are on their way.
+    private var thinking: some View {
+        PixelHStack(spacing: Space.gap) {
+            PixelText(HintWords.thinking, color: theme.muted)
+            BlinkCursor()
+        }
+    }
+
+    /// The puzzle in front of you: where it is if not here, its title, its three rungs.
+    private func puzzle(_ step: HintBook.Step) -> some View {
+        // Beside the game (an iPad) the puzzle and its three rungs a little further apart.
+        PixelVStack(alignment: .leading, spacing: beside ? Space.panel : Space.header) {
+            // Nothing left to solve in this room: say so before the puzzle elsewhere,
+            // so an earlier puzzle never looks like a mistake (11 Nov 2026).
+            if !matcher.isHere(step) {
+                PixelVStack(alignment: .leading, spacing: Space.tight) {
+                    PixelText("NOTHING TO SOLVE HERE YET", face: .small, color: theme.amber)
+                    PixelText(matcher.place(of: step).map { "Your next puzzle: \($0)." } ?? "Your next puzzle is somewhere else.",
+                              color: theme.cream)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            // Which puzzle, by its spoiler-free title: proof it knows where you are.
+            if let title = step.title {
+                PixelText(title.uppercased(), face: .display, color: theme.cream)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // Three numbered steps, in order; the next closed one is the button
+            // (13 Nov 2026). Free: a puzzle not yet counted waits for a
+            // tap on the nudge, so opening never spends one.
+            rung(.nudge, "Nudge", closed: "Give me a nudge", step)
+            rung(.hint, "Hint", closed: "A little more help", spoken: "Show the hint", step)
+            rung(.next, "Just tell me", closed: "The answer, straight", spoken: "Show the answer", step)
         }
     }
 
@@ -198,10 +218,7 @@ struct HintSheet: View {
             if let text = said[ask] {
                 words(text)
             } else if loading == ask {
-                PixelHStack(spacing: Space.gap) {
-                    PixelText(HintWords.thinking, color: theme.muted)
-                    BlinkCursor()
-                }
+                thinking
             } else if let why = failed[ask] {
                 PixelText(why.text, face: .small, color: theme.red).fixedSize(horizontal: false, vertical: true)
                 // Side by side; one under the other where they don't fit (the panel beside the game).
@@ -337,7 +354,7 @@ struct HintSheet: View {
     /// Opening is the gesture: what NudgeAI already said about this puzzle comes
     /// back, and the nudge is fetched if it hasn't been.
     private func open() {
-        guard !offer, let step = matcher.next else { return }
+        guard !offer, let step = matcher.ready else { return }
         let kept = matcher.rungs(for: step)
         for ask in NudgeAI.Ask.allCases { if let text = kept[ask] { said[ask] = text } }
         // Free: only a puzzle already counted in this game is asked straight away.

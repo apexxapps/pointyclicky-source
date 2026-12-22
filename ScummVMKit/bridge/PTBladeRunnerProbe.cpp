@@ -30,6 +30,7 @@
 #include "bladerunner/mouse.h"
 #include "bladerunner/crimes_database.h"
 #include "bladerunner/settings.h"
+#include "bladerunner/ui/kia.h"
 #include "bladerunner/game_constants.h"
 #undef private
 #undef protected
@@ -103,12 +104,18 @@ bool PTBladeRunnerProbe::capture(PTScummProbe::State &out) {
 	}
 
 	// In control as the walkthrough rig counts it: the game has handed McCoy over,
-	// the pointer is live and no video plays.
+	// the pointer is live and no video plays. Never on the KIA's own load page (`_forceOpen`:
+	// McCoy died, or the credits are over): the game that was is behind it, and none is played
+	// until a save or a new game is picked.
 	bool control = e->_gameIsRunning && e->playerHasControl() && !e->_vqaIsPlaying
-		&& !(e->_mouse && e->_mouse->isDisabled());
+		&& !(e->_mouse && e->_mouse->isDisabled()) && !(e->_kia && e->_kia->_forceOpen);
 	out.inCutscene = !control;
 	out.vars.push_back({"chapter", e->_settings ? e->_settings->getChapter() : 0});
 	out.vars.push_back({"set", e->_scene->getSetId()});
+	// The story is over: ScriptBase::Game_Over, which every ending runs after its last outtake
+	// and nothing else does (a death opens the KIA's load page), sets it, and it holds through
+	// the credits until the engine starts afresh. No save keeps it.
+	out.vars.push_back({"ended", e->_gameOver ? 1 : 0});
 	return true;
 }
 

@@ -41,6 +41,7 @@ class HintMatcher(
     fun update(reading: GameState): EndEvent? {
         // The book says how its game keeps flags (Loom's bits in the variables).
         val s = reading.copy(bitsInVars = book.bitsInVars)
+        outSince = if (s.inCutscene) outSince ?: System.currentTimeMillis() else null
         state = s
         var event: EndEvent? = null
         val end = book.end
@@ -366,9 +367,24 @@ class HintMatcher(
      *  Book knows (9 Nov 2026). */
     val started: Boolean get() = journal.done.isNotEmpty() || inGame
 
-    /** The player isn't in control: a cutscene or the credits, or the game proper hasn't begun.
-     *  The one rule: the hint screen and the bulb's stuck timer both read it. */
-    val watching: Boolean get() = state.inCutscene || (state.room >= 0 && !started)
+    /** The player isn't in control, and it's no idle beat: a cutscene or the credits, or the game
+     *  proper hasn't begun. The hint screen reads it. */
+    val watching: Boolean get() = (outSince?.let { System.currentTimeMillis() - it >= IDLE_BEAT } ?: false) || (state.room >= 0 && !started)
+
+    /** Since when each reading has said the player isn't in control; null: they are. */
+    private var outSince: Long? = null
+    /** The game is let go after a pause (PlaySession.apply): the beat counts from the next reading,
+     *  never across the pause (it aged under the pause menu, and coming back the hint screen said
+     *  "Nothing to solve yet" to someone in front of a puzzle). */
+    fun letGo() { outSince = null }
+
+    /** A fresh reading is on its way: the hint panel has just opened (PlayView's show). */
+    var looking by mutableStateOf(false)
+
+    /** The puzzle the hint screen can show now: `next`, once a fresh reading says the player is in
+     *  control of a running game. The one condition for its words and for asking NudgeAI, so a hint
+     *  is never asked for that the screen isn't showing. */
+    val ready: HintBook.Step? get() = if (looking || watching || state.room < 0) null else next
 
     /** Standing, or having stood, in a room the Book knows. */
     private val inGame: Boolean get() = (journal.visitedRooms + state.room).any { it in bookRooms }
@@ -428,4 +444,12 @@ class HintMatcher(
 
     private fun persist() = recorder.persist()
     private fun log(s: String) { runCatching { Log.i("hints", s) } }
+
+    private companion object {
+        /** How long "not in control" has to last before it's believed. The games' own idle beats read the
+         *  same as a cutscene: an instant in the goblin games, two to seven seconds while Zanthia thinks
+         *  aloud (measured, 21 Dec 2026), and the hint screen said "Nothing to solve yet" to someone
+         *  standing in front of a puzzle. */
+        const val IDLE_BEAT = 8_000L
+    }
 }

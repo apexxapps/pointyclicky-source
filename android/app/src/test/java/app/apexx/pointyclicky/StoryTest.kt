@@ -59,10 +59,10 @@ class StoryTest {
         assertFalse(Edition.differs("pack.bun", "pack.bun\na.dat 10"))         // a cut pack, by name alone
     }
 
-    @Test fun larrysSkipQuizHoldsAltAndShift() {
+    @Test fun larrysSkipQuizHoldsCtrlAndAlt() {
         assertEquals(1, GameShortcut.CTRL); assertEquals(2, GameShortcut.ALT); assertEquals(4, GameShortcut.SHIFT)   // common/keyboard.h
         val skip = GameShortcut.of("lsl1sci").single()
-        assertEquals(120, skip.code); assertEquals(GameShortcut.ALT or GameShortcut.SHIFT, skip.modifiers)
+        assertEquals(120, skip.code); assertEquals(GameShortcut.CTRL or GameShortcut.ALT, skip.modifiers)   // script 720 asks Ctrl as well as Alt+X
         assertTrue(GameShortcut.of("monkey").isEmpty())
     }
 

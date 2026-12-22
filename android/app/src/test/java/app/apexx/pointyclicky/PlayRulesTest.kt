@@ -7,6 +7,7 @@ import app.apexx.pointyclicky.components.overlayClear
 import app.apexx.pointyclicky.design.PlayRules
 import app.apexx.pointyclicky.models.SoundSetting
 import app.apexx.pointyclicky.play.SidePanel
+import app.apexx.pointyclicky.play.dialogUp
 import app.apexx.pointyclicky.play.pauseMenuUp
 import app.apexx.pointyclicky.services.Prefs
 import org.junit.Assert.assertEquals
@@ -40,6 +41,17 @@ class PlayRulesTest {
         assertFalse(pauseMenuUp(true, SidePanel.Hint, false, false, false, false))
         assertFalse(pauseMenuUp(true, null, true, false, false, false))
         assertFalse(pauseMenuUp(false, null, false, false, false, false))
+    }
+
+    /** iOS's PlayView `dialog`: a stuck start is a dialog (a mouse doesn't play under it); THE STORY SO
+     *  FAR is one only once the card has gone, and until then nothing is. */
+    @Test fun dialogIsIOSs() {
+        assertTrue(dialogUp(false, stuck = true, false, false, false, booted = true, paused = false, panel = null))
+        assertFalse(dialogUp(false, false, false, false, recap = true, booted = false, paused = true, panel = null))
+        assertTrue(dialogUp(false, false, false, false, recap = true, booted = true, paused = false, panel = null))
+        assertFalse(dialogUp(false, false, false, false, false, booted = true, paused = true, panel = SidePanel.Hint))
+        assertTrue(dialogUp(false, false, false, false, false, booted = true, paused = false, panel = SidePanel.Settings))
+        assertFalse(dialogUp(false, false, false, false, false, booted = true, paused = false, panel = null))
     }
 
     @Test fun fightKeysAreTheKeypads() {

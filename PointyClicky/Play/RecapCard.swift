@@ -72,4 +72,6 @@ enum RecapWords {
     static let offer = "It's been a while. Want a reminder of where you'd got to?"
     static let play = "Resume"
     static let hint = "Get a hint"
+    static let notYet = "Your story has only just begun. It fills in as you play."
+    static let unreachable = "We couldn't fetch your story just now. Check you're online, then try again."
 }

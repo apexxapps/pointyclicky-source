@@ -40,8 +40,7 @@ struct SettingsView: View {
         }
         .environment(prompts)
         #if DEBUG
-        .onAppear {                                       // dev: GOG's sign-in, or the preferred language's choice
-            if DevArgs.has("-gog-signin") { prompts.signingIn = true }
+        .onAppear {                                       // dev: the preferred language's choice
             if DevArgs.has("-preferred-language") { prompts.choosingLanguage = true }
         }
         #endif
@@ -52,7 +51,6 @@ struct SettingsView: View {
 @MainActor @Observable private final class SetupPrompts {
     var askingCode = false
     var confirmWipe = false
-    var signingIn = false
     var removingROM: MT32.Slot?
     var choosingLanguage = false
 }
@@ -189,8 +187,7 @@ private struct PurchaseCards: View {
 // MARK: Your games
 
 private struct GOGCard: View {
-    @Environment(SetupPrompts.self) private var prompts
-    var body: some View { GOGPanel { prompts.signingIn = true }.pixelCard() }
+    var body: some View { GOGPanel().pixelCard() }
 }
 
 private struct MT32Card: View {
@@ -450,7 +447,7 @@ private struct PurchasesCard: View {
 
 // MARK: What the cards open
 
-/// Over the page: the code prompt, MT-32's removal, the wipe, GOG's sign-in, the language.
+/// Over the page: the code prompt, MT-32's removal, the wipe, the language.
 private struct SetupPromptLayer: View {
     @Environment(SetupPrompts.self) private var prompts
 
@@ -458,7 +455,6 @@ private struct SetupPromptLayer: View {
         if prompts.askingCode { CodePrompt() }
         if let slot = prompts.removingROM { RemoveROMPrompt(slot: slot) }
         if prompts.confirmWipe { WipePrompt() }
-        if prompts.signingIn { GOGFlow { prompts.signingIn = false } }
         if prompts.choosingLanguage { PreferredLanguageDialog { prompts.choosingLanguage = false } }
     }
 }

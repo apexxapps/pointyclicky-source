@@ -34,7 +34,7 @@ struct PlayView: View {
     @State var session: PlaySession
     var engine: any GameEngine { session.engine }
     @State var booted = false                           // card done and the engine drawing the game
-    @State private var continuing = false               // Continue is still opening the save: the card stays up
+    @State private var continuing = false               // a Continue is still to come or opening the save: the card stays up
     /// The recap over a game just continued (RecapCard): up, its words once they've come.
     @State private var recap: RecapUp?
     @State private var cardDone = false
@@ -90,6 +90,8 @@ struct PlayView: View {
     @State private var deckFeel = DeckFeel()
     /// The panel paused the game as it opened (SidePanel.pausesOnPhone), so shutting it resumes.
     @State private var panelPaused = false
+    /// The hint panel's fresh reading as it opens (`show`): the panel moving on cancels it.
+    @State private var hintReading: Task<Void, Never>?
     /// Whether autosaves may be written. Off while a Continue hasn't been
     /// confirmed to load, so a failed load never rotates over the real resume point.
     @State var resumeOK = true
@@ -106,11 +108,8 @@ struct PlayView: View {
     @State private var noGame = false
     /// The engine never answered while the card was up (the studio's Pixel, 1 Dec 2026: a
     /// start that waited for ever on a session that never ended). The card never waits
-    /// for ever: after `bootLimit` it says so plainly, with a way back.
+    /// for ever: after PlaySession.bootLimit it says so plainly, with a way back.
     @State private var stuckAtBoot = false
-    /// The longest a boot card waits for the engine to answer: a first start after an update
-    /// unpacks the engine's data and a game with MT-32 music loads its ROMs first.
-    static let bootLimit: Duration = .seconds(40)
 
     /// The longest leaving waits for its last save before the screen goes regardless.
     static let leaveLimit: Duration = .seconds(15)
@@ -163,7 +162,7 @@ struct PlayView: View {
                 // never by where it lands. Every game, Grim too. The HUD sits above it.
                 // Upright over the Adventure Deck it is the deck's surface alone (                // 11 Dec 2026): the game's half takes no touch, so a line is skipped by the pad's tap.
                 let pad = stage.deck ? stage.deckArea : CGRect(origin: .zero, size: stage.window)
-                TouchLayer(engine: engine, scale: TouchLayer.speed(picture: scale, native: engine.nativeSize, bigScreen: stage.bigScreen),
+                TouchLayer(engine: engine, mouse: session.mouse, scale: TouchLayer.speed(picture: scale, native: engine.nativeSize, bigScreen: stage.bigScreen),
                            onTouch: touched, contact: stage.deck ? { deckFeel.take($0) } : { _ in }, twoClicks: stage.deck,
                            pinch: stage.zooms.map { z in { pinched($0, z) } })
                     .frame(width: pad.width, height: pad.height)
@@ -174,10 +173,11 @@ struct PlayView: View {
                     // Nor in fight mode: every touch is the keypad's then (FightPad), never the pointer.
                     .allowsHitTesting(typist == nil && !fighting && !(stage.deck && dialogUp))
                 // A mouse or trackpad (an iPad's): over the picture, taking the pointer only, never a finger.
-                PointerSurface(engine: engine, minHold: ScummVMEngine.tapHold(game.id))
+                PointerSurface(mouse: session.mouse, native: engine.nativeSize)
                     .frame(width: stage.picture.width, height: stage.picture.height)
                     .position(x: stage.picture.midX, y: stage.picture.midY)
-                    .allowsHitTesting(booted && typist == nil && !fighting && dialog == nil && !session.paused && panel == nil)
+                    .allowsHitTesting(mousePlays)
+                    .onChange(of: mousePlays) { _, plays in if !plays { session.mouse.leave() } }   // nothing stays held under a menu
                 // Fight mode over the game: the keypad's nine keys on the picture alone (FightPad).
                 if fighting, !stage.deck {
                     FightPad(solid: false, faint: Fight.levels[min(max(fightLevel, 0), Fight.levels.count - 1)], press: fightKey)
@@ -291,6 +291,10 @@ struct PlayView: View {
             leaveApp()
             session.bankTime(library)      // an app closed from the switcher never reaches quit()
         }
+        // Left as the game came up, it goes on coming up: no pause menu over the card, nothing yet to pause.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            if !booted, session.paused, recap == nil { session.resume() }
+        }
         .onAppear {
             // The game's own Save and Restore buttons (Sierra's, and any engine that
             // would open a save screen the app never shows) are the tray's Quicksave
@@ -311,8 +315,9 @@ struct PlayView: View {
             if DevArgs.has("-typebox") { Task { try? await Task.sleep(for: .seconds(6)); openTypeBox() } }
             if let steps = DevArgs.value("-type-steps") { Task { await runTypeSteps(steps) } }
             // `-steps-live` (LiveSteps): the type box's steps as they are written to
-            // Documents/live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `skip`, `rewind`, `pause`, `resume`, `tray`, `fight`, `hints`, `type`, `settings`, `menu` or `quit` presses that button,
+            // Documents/live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `skip`, `rewind`, `pause`, `resume`, `tray`, `fight`, `hints`, `type`, `shortcut` (the game's own key in Actions: GameShortcut), `settings`, `menu` or `quit` presses that button,
             // `settings:controls` opens Settings on its Controls tab, `settings:close` shuts them, `hints:close` shuts NudgeAI,
+            // `mouse:<in|out>:<x>/<y>[:left|:right]` is one event of a real mouse, in game pixels (PlayMouse.step),
             // `sound:<music|speech|effects>:<step>` sets a mixer step as its steps do,
             // `deck:dimple`, `deck:ripple` or `deck:rest` holds the Adventure Deck's look (DeckFeel.hold),
             // `glow:N` sets Behind the game's step as the Settings' steps do,
@@ -335,6 +340,7 @@ struct PlayView: View {
                         case "hints": if panel != .hint { playButtons().hint?.action() }   // as the bulb opens them
                         case "hints:close": if panel == .hint { show(nil) }
                         case "type": openTypeBox()
+                        case "shortcut": if let s = GameShortcut.of(game.id).first { engine.press(s) }   // the game's own key, as its Actions key presses it
                         case "settings": if panel != .settings { playButtons().settings.action() }   // as the cog opens them
                         case "menu": playButtons().menu.action()       // the Menu button itself (it toggles)
                         case "settings:controls": show(.settings); Task { try? await Task.sleep(for: .milliseconds(300)); settingsTab = .controls }
@@ -345,6 +351,7 @@ struct PlayView: View {
                             if parts.count == 3, let c = SoundSetting.Channel(rawValue: parts[1]), let n = Int(parts[2]) {
                                 UserDefaults.standard.set(n, forKey: c.key); engine.applySound()
                             }
+                        case _ where line.hasPrefix("mouse:"): session.mouse.step(line)
                         case _ where line.hasPrefix("deck:"): deckFeel.hold(String(line.dropFirst(5)))
                         case _ where line.hasPrefix("glow:"): glow = Int(line.dropFirst(5)) ?? glow
                         case "scanlines:off": UserDefaults.standard.set(ScanlinesSetting.off, forKey: ScanlinesSetting.key)
@@ -407,14 +414,20 @@ struct PlayView: View {
         .task(id: booted) {
             guard booted else { return }
             EngineMouse.quiet()          // a mouse plays through PointerSurface alone
-            let keys = HardKeys(engine: engine) { [self] in typist == nil && dialog == nil && !session.paused && panel == nil }
+            session.mouse.boot()
+            let keys = HardKeys(engine: engine) { [self] in nothingOver }
             while (try? await Task.sleep(for: .seconds(3600))) != nil {}      // until play ends (the task is cancelled)
             keys.stop()
         }
         // Hold the boot card until the game itself is on screen, not ScummVM's
         // own start-up splash (longer now that the MT-32 ROMs load first).
         .task {
-            let start = Date.now
+            // A Continue is on its way from the start, not from the moment it asks: in between, the card
+            // finishing (or, on Android, the game coming up behind a finished card) called the game booted,
+            // the load lost its `force` and MI2's "Check one" refused it (the app left as the game came up,
+            // 21 Dec 2026: "Couldn't open that save").
+            continuing = session.slot != nil
+            var start = ContinuousClock.now
             let read = BoundedRead<GameState?>()
             while !engineUp {
                 // Nil until the engine exists; nil forever for engines without state support (fallback timer).
@@ -423,25 +436,30 @@ struct PlayView: View {
                 // read that never returned can do, as the fallback below comes at 8 s) no longer holds the
                 // card: after two seconds it's let go and the fallback timer counts on, the same read
                 // waited on next time round (one at a time: BoundedRead).
-                switch await read.answer(within: .seconds(2), { await engine.captureState() }) {
+                switch await read.answer(within: PlaySession.readLimit, { await engine.captureState() }) {
                 case .some(.some): engineUp = true
                 case .some(.none): break
-                case .none: NSLog("play: a state read didn't answer in 2 s (%@)", PTScummVM.shared.sessionDescription)
+                case .none: NSLog("play: a state read didn't answer in %@ (%@)", "\(PlaySession.readLimit)", PTScummVM.shared.sessionDescription)
                 }
                 if engineUp { break }
-                if Date.now.timeIntervalSince(start) > (engine.supportsState ? 8 : 3.5) { engineUp = true; break }
+                // The screen went first, or the game stopped (engineEnded says so): nothing left to wait for.
+                if Task.isCancelled || engine.exitCode != nil { return }
+                // The fallback counts from the engine being in play, which is when what it can do is known
+                // (a slow start used to run out the clock first, and Continue asked an engine not yet there).
+                if !engine.featuresKnown { start = .now }
+                if session.ran(since: start) > .seconds(engine.supportsState ? 8 : 3.5) { engineUp = true; break }
                 try? await Task.sleep(for: .milliseconds(200))
             }
             // What the engine can do (supportsSaves, maxSaveSlot) arrives a moment
             // after the engine itself; an engine that names its room at once (the
             // Coktel games) is "up" before it has: wait for it, so Continue isn't
             // passed over and the note below isn't lost (five seconds at most).
-            for _ in 0..<50 where engine.maxSaveSlot == 0 { try? await Task.sleep(for: .milliseconds(100)) }
+            let up = ContinuousClock.now
+            while !engine.featuresKnown, session.ran(since: up) < .seconds(5), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
             // Continue: load the save now, while the card still covers the
             // game's own opening, and hold the card until the scene has changed.
             if let slot = session.slot, engine.supportsSaves {
                 resumeOK = false
-                continuing = true
                 // Away a while (Recap.away), the story so far, from that save's own journal: up by itself
                 // when its words are here already, else offered (not with no way to reach NudgeAI).
                 var away = library.saves(for: game).first { $0.slot == slot }.map { Date.now.timeIntervalSince($0.date) >= Recap.away } ?? false
@@ -455,8 +473,8 @@ struct PlayView: View {
                 } else {
                     failedSlot = slot
                 }
-                continuing = false
             }
+            continuing = false
             booted = cardDone && engineUp
             // Where this engine's save slots end (SaveFiles lays them out under it),
             // and whether it saves the game during play (library.savesInOwnMenu).
@@ -464,9 +482,10 @@ struct PlayView: View {
         }
         // The card never waits for ever: an engine that hasn't answered by the limit is stuck.
         .task {
-            try? await Task.sleep(for: Self.bootLimit)
-            guard !engineUp, !quitting, stoppedEarly == nil else { return }
-            NSLog("play: the engine never came up in %@ (%@)", "\(Self.bootLimit)", PTScummVM.shared.sessionDescription)
+            let start = ContinuousClock.now
+            while session.ran(since: start) < PlaySession.bootLimit, !engineUp, !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
+            guard !engineUp, !quitting, stoppedEarly == nil, !Task.isCancelled else { return }
+            NSLog("play: the engine never came up in %@ (%@)", "\(PlaySession.bootLimit)", PTScummVM.shared.sessionDescription)
             stuckAtBoot = true
             booted = true
         }
@@ -482,15 +501,34 @@ struct PlayView: View {
         // The one transaction for the whole move (G5): the box, the game and every key in it
         // together, none left to an implicit animation of its own.
         withAnimation(SidePanel.motion) { panel = next }
+        hintReading?.cancel(); hintReading = nil
         if panelPaused, next?.pausesOnPhone != true || companion { panelPaused = false; session.resume() }
-        if let next, next.pausesOnPhone, !companion, !session.paused { session.pause(); panelPaused = true }
         switch next {
         case .settings: settingsTab = .options   // the Settings always open on Options (13 Dec 2026)
         case .hint:
-            // A fresh reading as NudgeAI opens, so "Right here" is where you are now.
-            Task { if let hints, engine.supportsState, let state = await engine.captureState() { session.recorder.observe(state); hints.update(state) } }
+            // A fresh reading as NudgeAI opens, so "Right here" is where you are now. The game
+            // waits only once it's in: not in control, it's read again, the game running on, until control
+            // is back or the matcher believes it (HintMatcher.idleBeat; an idle beat needs the game to end it).
+            // Each read bounded (BoundedRead): one that never answers lets the sheet show what it has.
+            guard let hints, engine.supportsState else { pauseForPanel(); return }
+            hints.looking = true
+            hintReading = Task {
+                let read = BoundedRead<GameState?>()
+                while !Task.isCancelled {
+                    if case let state?? = await read.answer(within: PlaySession.readLimit, { await engine.captureState() }) { take(state) }
+                    guard hints.state.inCutscene, !hints.watching, panel == .hint else { break }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                hints.looking = false
+                if !Task.isCancelled { pauseForPanel() }
+            }
         case nil: break
         }
+    }
+
+    /// The open panel pauses a phone's game, if it's one that does.
+    private func pauseForPanel() {
+        if panel?.pausesOnPhone == true, !companion, !session.paused { session.pause(); panelPaused = true }
     }
 
     /// The bulb and the cog: their own panel shuts, any other opens in its place.
@@ -502,7 +540,7 @@ struct PlayView: View {
         setActions(false)
         if !fighting { shutTypeBox(); show(nil) }
         fighting.toggle()
-        engine.setCursorHidden(fighting)   // no pointer in a fight: every touch is the keypad's
+        session.mouse.fighting = fighting  // no pointer in a fight: every touch is the keypad's
     }
 
     /// A keypad key down or up, straight to the game (FightPad).
@@ -512,11 +550,13 @@ struct PlayView: View {
     private func setActions(_ open: Bool) { withAnimation(PlayRules.actionsMotion) { showActions = open } }
 
     /// First contact with the game: the tray folds away.
-    /// And the game's cursor is back, if a mouse left it hidden off the picture (PointerSurface).
-    private func touched() {
-        if showActions { setActions(false) }
-        engine.setCursorHidden(fighting)
-    }
+    private func touched() { if showActions { setActions(false) } }
+
+    /// Nothing is over the game: no type box, dialog, pause or panel. A keyboard of the player's own
+    /// types into it then (HardKeys), and a real mouse plays (`mousePlays`).
+    private var nothingOver: Bool { typist == nil && dialog == nil && !session.paused && panel == nil }
+    /// A real mouse plays while nothing is over the game and no fight has every touch (PointerSurface).
+    private var mousePlays: Bool { booted && !fighting && nothingOver }
 
     private func surface(scale: CGFloat) -> some View {
         EngineSurface(engine: engine)
@@ -557,18 +597,23 @@ struct PlayView: View {
         await sampleAmbient()
     }
 
+    /// One full reading: to the journal, then the hints, and THE END's doings if it brought them.
+    private func take(_ state: GameState) {
+        session.recorder.observe(state)
+        switch hints?.update(state) {
+        case .reached: library.markEnding(game)                    // THE END, reached live (Completion)
+        case .newPlaythrough: library.newPlaythrough(game)        // the game's own restart after it
+        case nil: break
+        }
+    }
+
     /// Keeps the journal (every game) and the hints (walkthrough games) in
     /// step with the game: a state reading every two seconds.
     private func watchState() async {
         while !Task.isCancelled {
             if !session.paused {
                 if engine.supportsState, let state = await engine.captureState() {
-                    session.recorder.observe(state)
-                    switch hints?.update(state) {
-                    case .reached: library.markEnding(game)                    // THE END, reached live (Completion)
-                    case .newPlaythrough: library.newPlaythrough(game)        // the game's own restart after it
-                    case nil: break
-                    }
+                    take(state)
                 } else if case let room = await engine.currentRoom(), room >= 0 {
                     // Engines without the full reader: just the room, which is all a room map needs.
                     var state = GameState(); state.room = room
@@ -1049,6 +1094,7 @@ struct PlayView: View {
         PixelVStack(alignment: .leading, spacing: Space.row) {
             if let older = olderSaves.first {
                 PixelButton("Try the save before", icon: "folder", style: .primary, fullWidth: true) {
+                    session.resume()       // left while the last one failed: a load is asked of a running game
                     Task {
                         if await continueFrom(older) { loadedSave(); failedSlot = nil; await resetAmbient() }
                         else { failedSlot = older }
@@ -1079,7 +1125,7 @@ struct PlayView: View {
     }
 
     /// The story so far from the pause menu, told from where play is now: the asking is the tap itself.
-    /// Nothing to tell: the menu stays.
+    /// Nothing to tell yet (a game just begun): the card says so, never a button that does nothing.
     private func showRecap() {
         let fromMenu = session.paused
         switch Recap.find(game, journal: session.recorder.journal, nudgeAI: session.nudgeAI, matcher: hints) {
@@ -1087,20 +1133,23 @@ struct PlayView: View {
         case .unwritten(let asking)?:
             recap = RecapUp(fromMenu: fromMenu, source: asking.source)
             writeRecap(asking)
-        case nil: return
+        case nil: recap = RecapUp(fromMenu: fromMenu, text: RecapWords.notYet)
         }
         session.pause()
     }
 
-    /// The player asked: Thinking until the words come; if none do, the card goes, back to where it
-    /// was asked from (the game playing on after a Continue, the pause menu when asked from there).
+    /// The player asked: Thinking until the words come; if none do, after a Continue the card goes and
+    /// the game plays on, and from the pause menu it says they couldn't be fetched.
     private func writeRecap(_ asking: Recap.Asking) {
         recap?.offer = nil
         let nudgeAI = session.nudgeAI
         Task {
             let text = await Recap.write(asking, game, nudgeAI: nudgeAI)
             guard recap != nil else { return }               // already played on
-            if let text { recap?.text = text } else { endRecap(play: !(recap?.fromMenu ?? false)) }
+            // None came: asked from the menu, the card says so (a tap always answers); after a Continue, play on.
+            if let text { recap?.text = text }
+            else if recap?.fromMenu == true { recap?.text = RecapWords.unreachable; recap?.source = nil }
+            else { endRecap() }
         }
     }
 

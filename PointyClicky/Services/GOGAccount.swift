@@ -8,7 +8,7 @@ import Security
 /// bought while the GOG screen is open installs on its own.
 ///
 /// The route is the one Heroic, Playnite and lgogdownloader use: GOG Galaxy's
-/// own client id, signed in on GOG's own page (GOGSignInPage / GOGSignInController: we never see the
+/// own client id, signed in on GOG's own page (GOGSignIn, GOGSignInController: we never see the
 /// password), the code it hands back swapped for tokens. Tokens live in the
 /// Keychain on this device and nowhere else; nothing goes through our server.
 /// Everything here is a way in, never the only one: when GOG has no Mac file
@@ -127,12 +127,20 @@ final class GOGAccount {
     // MARK: Connecting
 
     /// The code from GOG's sign-in page, swapped for tokens; then who it is and what they own.
+    /// False when GOG said no at any step (GOGFlow says so).
     func connect(code: String) async -> Bool {
+        #if DEBUG
+        if let stand = GOGStandIn.now {              // nothing is asked of GOG
+            try? await Task.sleep(for: .seconds(3))
+            if stand.accepts { fake = true; username = "guybrush"; fillFake(); lost = false }
+            return stand.accepts
+        }
+        #endif
         guard let reply: TokenReply = try? await get(Self.tokenURL(code: code), auth: false) else { return false }
         keep(reply.tokens())
         lost = false
         await refresh()
-        return true
+        return connected        // GOG can turn the new tokens down at once (freshTokens): that's no sign-in
     }
 
     func disconnect() {

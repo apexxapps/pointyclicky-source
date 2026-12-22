@@ -9,27 +9,29 @@
 #include "common/system.h"
 #include "common/events.h"
 #include "common/keyboard.h"
-#include "graphics/cursorman.h"   // fight mode hides the pointer (setCursorHidden; the header copy in ScummVMKit/include)
+#include "common/log.h"
 
 #include <jni.h>
 #include <android/log.h>
 #include <string>
 #include <vector>
 #include <atomic>
+#include <chrono>
 #include <thread>
 
 #include "pt_host.h"
+#include "pt_cursor.h"
 
 // The hosted Android backend (android_android.h.patch): declared here as the
 // iOS bridge declares pt_engineInRun, so the shell needs no backend header.
 extern bool android_hosted;
-typedef void (*AndroidHostErrorHandler)(const char *message);
 typedef void (*AndroidHostRunHandler)();
-extern AndroidHostErrorHandler android_hostErrorHandler;
 extern AndroidHostRunHandler android_hostRunHandler;
 void android_hostPushEvent(const Common::Event &event);
 // The save manager before a first game (android_host_savefile.patch): engine thread.
 void android_hostEnsureSavefileManager();
+// A play screen made again while paused, taken up and the paused picture drawn on it (android_screen_back.patch).
+void android_hostScreenBack();
 
 namespace {
 
@@ -42,6 +44,8 @@ pt::Host *g_host = nullptr;
 /// one engine this process has, so no game starts again until the app is opened afresh (iOS's
 /// PTScummVM.broken, kept by its shell as this one is).
 static std::atomic<bool> g_broken{false};
+/// Whether the game should be paused: said on the main thread, done on the engine's (suspendWhileAsked).
+std::atomic<bool> g_pauseAsked{false};
 
 JNIEnv *env() {
     JNIEnv *e = nullptr;
@@ -207,7 +211,7 @@ struct AndroidPlatform : pt::Platform {
         toMainAfter(50, [push]() { if (g_host && g_host->isRunning()) push(false); });
     }
     void quitEvent() override { env()->CallStaticVoidMethod(g_native, m_quitEvent); }
-    void suspend(bool paused) override { env()->CallStaticVoidMethod(g_native, m_suspend, (jboolean)paused); }
+    void suspend(bool paused) override { g_pauseAsked = paused; }   // suspendWhileAsked, at the next poll
     void runIdle(std::function<void()> fn) override {
         auto *p = new std::function<void()>(std::move(fn));
         env()->CallStaticVoidMethod(g_native, m_postIdle, (jlong)(intptr_t)p);
@@ -216,6 +220,43 @@ struct AndroidPlatform : pt::Platform {
 };
 
 AndroidPlatform g_platform;
+
+/// Engine thread, at a poll: a pause asked for is taken here and held until it's lifted, with the
+/// host's jobs still run, as iOS's suspendLoop does. The backend's setPause runs the engine's own
+/// pause and resume code on whichever thread calls it, so never the main one: a pause just after a
+/// load opened Lure's files under its loading thread, and a SCUMM resume drew with no GL context
+/// (21 Dec 2026). A job that polls while paused comes back in here and waits for the resume too.
+/// Only where the engine can be paused (pt::engine::canPause); a later poll takes it. The play screen
+/// made again while paused (the app back in front) gets the paused picture at once, drawn here on the
+/// engine's thread, as iOS's stays behind the pause menu: it was black until Resume (21 Dec 2026).
+void suspendWhileAsked() {
+    static bool suspended = false;
+    if (!suspended && !pt::engine::canPause()) return;
+    auto setPause = [](bool on) { suspended = on; env()->CallStaticVoidMethod(g_native, m_suspend, (jboolean)on); };
+    while (g_pauseAsked) {
+        if (!suspended) setPause(true);
+        g_system->delayMillis(100);
+        g_host->runJobs();
+        android_hostScreenBack();
+    }
+    if (suspended) setPause(false);
+}
+
+/// Any thread: ScummVM's error(), heard as it is logged, before anything else it does. The app stays up
+/// and says the game stopped; the thread is parked for good (iOS: OSystem_iOS7::fatalError). Not by
+/// ScummVM's own error handler (android_hostErrorHandler), which every engine swaps for its own as it is
+/// made (engines/engine.cpp): an error in a game then ended in exit(1), the app gone without a word (21 Dec 2026).
+void errorHeard(LogMessageType::Type type, int, uint32, const char *message) {
+    if (type != LogMessageType::kError) return;
+    std::string text = message ? message : "ScummVM fatal error";
+    if (g_system) g_system->logMessage(type, text.c_str());
+    g_broken = true;
+    // The parked game's sound stops with it, never playing on under the menus (pt_host.h, silence):
+    // off the main thread and this one, as iOS's shell does (the thread that stopped may hold the mixer's lock).
+    std::thread([]() { pt::engine::silence(); }).detach();
+    g_platform.toMain([text]() { g_host->fatal(text); });
+    for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
+}
 
 } // namespace
 
@@ -244,15 +285,8 @@ FN(nativeInit)(JNIEnv *e, jclass cls, jstring root) {
     g_host->setRoot(str(e, root));
     g_host->chrooted = false;                 // Android's filesystem factory reads real paths
     android_hosted = true;
-    android_hostRunHandler = []() { if (g_host) g_host->runJobs(); };
-    android_hostErrorHandler = [](const char *message) {
-        std::string text = message ? message : "ScummVM fatal error";
-        g_broken = true;
-        // The parked game's sound stops with it, never playing on under the menus (pt_host.h, silence):
-        // off the main thread and this one, as iOS's shell does (the thread that stopped may hold the mixer's lock).
-        std::thread([]() { pt::engine::silence(); }).detach();
-        g_platform.toMain([text]() { g_host->fatal(text); });
-    };
+    android_hostRunHandler = []() { if (g_host) { g_host->runJobs(); suspendWhileAsked(); } };
+    Common::setLogWatcher(errorHeard);
 }
 
 FN(runMain)(JNIEnv *, jclass, jlong ptr) {
@@ -293,11 +327,13 @@ FN(setBookValues)(JNIEnv *e, jclass, jobjectArray kv) { g_host->bookValues = pai
 FN(setMuteWhenUp)(JNIEnv *, jclass, jboolean on) { g_host->muteWhenUp = on; }
 
 FNR(jboolean, isRunning)(JNIEnv *, jclass) { return g_host && g_host->isRunning(); }
+FNR(jboolean, isPaused)(JNIEnv *, jclass) { return g_host && g_host->paused(); }
 FNR(jboolean, isBroken)(JNIEnv *, jclass) { return g_broken.load(); }
 FNR(jstring, sessionDescription)(JNIEnv *e, jclass) { return e->NewStringUTF(g_host ? g_host->describe().c_str() : "no host"); }
 FNR(jboolean, flagsInVariables)(JNIEnv *e, jclass, jstring gameId, jint version, jstring platform) {
     return pt::flagsInVariables(str(e, gameId), version, str(e, platform));
 }
+FNR(jboolean, featuresKnown)(JNIEnv *, jclass) { return g_host && g_host->featuresKnown; }
 FNR(jboolean, supportsSaves)(JNIEnv *, jclass) { return g_host && g_host->supportsSaves; }
 FNR(jboolean, supportsState)(JNIEnv *, jclass) { return g_host && g_host->supportsState; }
 FNR(jint, maximumSaveSlot)(JNIEnv *, jclass) { return g_host ? g_host->maximumSaveSlot : 0; }
@@ -338,15 +374,13 @@ FN(setVolumes)(JNIEnv *, jclass, jint music, jint speech, jint effects) {
     int m = music, s = speech, f = effects;
     g_host->runOnEngine([m, s, f](bool alive) { if (alive) g_platform.log("sound: " + pt::engine::setVolumes(m, s, f)); });
 }
-/// The game's pointer hidden (fight mode: every touch is the keypad's; Fight) or shown again (iOS:
-/// PTScummVM setCursorHidden:). Hidden and locked so (the game's own cursor changes can't show it
-/// mid-fight); unlocked and shown after.
+/// The game's cursor kept off the screen (a fight; a mouse off the picture: PlayMouse), or as the game
+/// itself has it (pt::engine::setCursorHidden, pt_cursor.h; iOS: PTScummVM setCursorHidden:).
 FN(setCursorHidden)(JNIEnv *, jclass, jboolean hidden) {
     bool h = hidden;
     g_host->runOnEngine([h](bool alive) {
         if (!alive || !pt::engine::inPlay()) return;
-        if (h) { CursorMan.showMouse(false); CursorMan.lock(true); }
-        else { CursorMan.lock(false); CursorMan.showMouse(true); }
+        pt::engine::setCursorHidden(h);
     });
 }
 FN(quit)(JNIEnv *, jclass) { g_host->quit(); }

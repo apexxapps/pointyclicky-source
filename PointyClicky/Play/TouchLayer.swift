@@ -20,8 +20,12 @@ import SwiftUI
 /// one only once the fingers' span has changed by `Wide.pinchThreshold`: less is still a
 /// two-finger tap; and from then that touch moves nothing and clicks nothing. While two fingers
 /// are down and it isn't yet clear which, the pointer waits (a pinch never moves it).
+///
+/// Fingers only: a real mouse or trackpad plays over the picture alone (PointerSurface), and a
+/// click of its beside it folds the tray and never reaches the game.
 struct TouchLayer: View {
     let engine: any GameEngine
+    let mouse: PlayMouse           // the game's cursor, a finger's and a real mouse's alike
     let scale: CGFloat             // points per game pixel the pointer moves (TouchLayer.speed)
     var onTouch: () -> Void = {}   // first contact: the HUD folds its tray away
     /// Where the fingers are and what they did, for a surface that draws them (the Adventure
@@ -32,7 +36,8 @@ struct TouchLayer: View {
     /// Where play has two layouts (PixelScale.canImmerse): pinches, told as they go (nil: there are none, two fingers are the right button).
     var pinch: ((TouchLayer.Pinch) -> Void)? = nil
 
-    @State private var cursor = CGPoint(x: 160, y: 100)   // in game pixels
+    private var cursor: CGPoint { get { mouse.cursor } nonmutating set { mouse.cursor = newValue } }   // in game pixels
+    @State private var clicked = false                    // a real mouse's button is down here
     @State private var tracking = false
     @State private var fingers = 0                        // most fingers down at once in this touch
     @State private var primary: SpatialEventCollection.Event.ID?
@@ -109,10 +114,13 @@ struct TouchLayer: View {
     private var trackpad: some Gesture {
         SpatialEventGesture(coordinateSpace: .local)
             .onChanged { events in
-                let active = events.filter { $0.phase == .active }
+                let click = events.contains { $0.kind == .pointer && $0.phase == .active }
+                if click, !clicked { onTouch() }
+                clicked = click
+                let active = events.filter { $0.phase == .active && $0.kind != .pointer }
                 if !tracking {
                     guard let first = active.first else { return }
-                    tracking = true; onTouch()
+                    tracking = true; onTouch(); mouse.finger()
                     primary = first.id; last = first.location; start = first.location
                     startedAt = .now; cursorAtStart = cursor
                     // Grim's coat only (to keep the pointer still while it's open): no other game is asked as a finger lands.
@@ -154,6 +162,8 @@ struct TouchLayer: View {
                 last = p
             }
             .onEnded { _ in
+                clicked = false
+                guard tracking else { return }           // a real mouse's click
                 holdTask?.cancel(); hoverTask?.cancel()
                 contact(.lifted)
                 defer { tracking = false; primary = nil; last = nil; down = nil; moved = false; fingers = 0; start = nil; span0 = nil; pinching = false }

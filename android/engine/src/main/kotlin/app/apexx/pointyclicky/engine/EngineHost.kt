@@ -53,6 +53,7 @@ internal object EngineHost {
     }
 
     fun quitEvent() { thread?.pushEvent(JE_QUIT, 0, 0, 0, 0, 0, 0) }
+    /** Engine thread only (pt_jni.cpp, suspendWhileAsked): it runs the engine's own pause and resume code. */
     fun suspend(paused: Boolean) { thread?.setPause(paused) }
 
     fun pointer(x: Int, y: Int) { thread?.pushEvent(JE_MOUSE_MOVE, x, y, 0, 0, 0, 0) }

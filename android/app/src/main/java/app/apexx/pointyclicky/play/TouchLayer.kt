@@ -5,13 +5,17 @@ import app.apexx.pointyclicky.app.AppWork
 import android.graphics.PointF
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import app.apexx.pointyclicky.engine.TouchState
@@ -158,10 +162,12 @@ class Trackpad(val width: Int, val height: Int) {
 
 /** The trackpad over the whole play screen, glow and all (14 Nov 2026): it moves the
  *  pointer by how far a finger slides, never by where it lands. `scale`: device pixels per game
- *  pixel. `onTouch`: first contact (the HUD folds its tray away). */
+ *  pixel. `onTouch`: first contact (the HUD folds its tray away). `mouse`: a player's own mouse or
+ *  trackpad, which plays over the picture alone (`surface`: PointerSurface) and does nothing beside it. */
 @Composable
-fun TouchLayer(engine: GameEngine, scale: Float, modifier: Modifier = Modifier, onTouch: () -> Unit = {}) {
-    val pad = remember(engine) { Trackpad(engine.nativeWidth, engine.nativeHeight) }
+fun TouchLayer(engine: GameEngine, scale: Float, mouse: PlayMouse, modifier: Modifier = Modifier, onTouch: () -> Unit = {},
+               surface: @Composable BoxScope.() -> Unit) {
+    val pad = remember(engine) { Trackpad(engine.nativeWidth, engine.nativeHeight).also { mouse.pad = it } }
     pad.scale = scale
     val scope = rememberCoroutineScope()
     val view = LocalView.current
@@ -170,7 +176,7 @@ fun TouchLayer(engine: GameEngine, scale: Float, modifier: Modifier = Modifier, 
     fun feel(c: Int) { view.performHapticFeedback(c) }
     LaunchedEffect(engine) { engine.hover(pad.cursor.f) }      // mid-picture: sent before the engine runs, so dropped, as on iOS (held: docs/revamp/held.md)
 
-    Box(modifier.fillMaxSize().pointerInput(engine) {
+    Box(modifier.fillMaxSize().pointerHoverIcon(if (mouse.holding) noArrow() else PointerIcon.Default).pointerInput(engine) {
         awaitPointerEventScope {
             var hold: Job? = null
             var hover: Job? = null
@@ -179,8 +185,12 @@ fun TouchLayer(engine: GameEngine, scale: Float, modifier: Modifier = Modifier, 
                 val event = awaitPointerEvent()
                 val downs = event.changes.filter { it.pressed }
                 event.changes.forEach { it.consume() }
+                // A mouse's: PointerSurface's over the picture; beside it only the tray folds. Never
+                // the finger's: a mouse nudged while a finger steers isn't its lift.
+                if (mouse.speaking) { if (event.type == PointerEventType.Press) onTouch(); continue }
                 if (!pad.tracking) {
                     val first = downs.firstOrNull() ?: continue
+                    mouse.finger()
                     primary = first.id
                     pad.begin(Trackpad.Pt(first.position.x, first.position.y), System.currentTimeMillis())
                     onTouch()
@@ -238,7 +248,7 @@ fun TouchLayer(engine: GameEngine, scale: Float, modifier: Modifier = Modifier, 
                 }
             }
         }
-    })
+    }, content = surface)
 }
 
 private val Trackpad.Pt.f: PointF get() = PointF(x, y)

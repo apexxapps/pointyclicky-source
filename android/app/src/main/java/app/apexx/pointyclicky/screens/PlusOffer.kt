@@ -186,11 +186,14 @@ object PassWords {
     const val FAILED = "That purchase didn't go through. Try again."
     const val PENDING = "Waiting for approval. Your $NAME unlocks then."
     const val PLUS_PENDING = "Waiting for approval. PointyClicky+ starts then."
-    /** The button that asks the store again for what this account has bought (the offer and
-     *  Setup): iOS's words, which name no mechanism. A rung that couldn't confirm a purchase has
-     *  the same action under Android's own name, and the sentences that send the player to it
-     *  (PlatformWords.CHECK_STORE and TRY_CHECK_STORE; two names for one action: held.md, E4). */
+    /** The button that asks the store again for what this account has bought (the offer, Setup,
+     *  and a rung that couldn't confirm a purchase), and the sentence that sends the player to it. */
     const val RESTORE = "Restore purchases"
+    const val TRY_RESTORE = "Try $RESTORE."
+    /** A hint refused while the phone holds PointyClicky+, or this game's pass: the server didn't
+     *  take it (a refund it has heard of, a token it couldn't read). */
+    const val PLUS_UNCONFIRMED = "Couldn't confirm your PointyClicky+ subscription. $TRY_RESTORE"
+    const val PASS_UNCONFIRMED = "Couldn't confirm your $NAME for this game. $TRY_RESTORE"
     /** The third way, as it always was. */
     const val WALKTHROUGH = "Or read the free walkthrough on pointyclicky.app"
     /** "three puzzles in each game are free", for Setup's words about PointyClicky+. */

@@ -118,10 +118,11 @@ plus Oboe, NDK r29), then `build-lib-android.sh` (the same `engines.sh`, the sam
 switches) into `libscummvm-android-arm64.a` with its `config.h`, guarded (Grim Mouse,
 `pt_state.o`, `JNI_OnLoad`, `android_hosted`, no `ios7_` object), and ScummVM's own Java
 glue copied into `android/engine`. That module's CMake links the archive with the bridge's
-portable core (`bridge/pt_host.*`, shared with `PTScummVM.mm`), the readers and the JNI
+portable core (`bridge/pt_host.*` and `bridge/pt_cursor.*`, shared with `PTScummVM.mm`), the readers and the JNI
 shell into `libscummvm.so` (16 KB pages). The hosted mode (`android_hosted`): one engine
 thread for the process, `scummvm_main()` once per session, host jobs at every poll and
-while paused, fatal errors reported and parked, keys through the backend's own queue, the
+while paused, fatal errors heard by the shell's log watcher (`errorHeard`, `Common::setLogWatcher`)
+and the engine thread parked, keys through the backend's own queue, the
 engines' own key bindings (not Android's AC_BACK for Skip).
 
 **Never build from `~/Developer/pointyclicky-build/scummvm`.** That shared tree
@@ -136,7 +137,8 @@ then `grim_edition.patch` (written on top of Grim Mouse's files), then
 everything else; the others apply to the pristine tree on their own and give
 the same tree in any order (checked 17 Nov 2026), alphabetical in the list. A
 new patch goes into `PATCHES` where it belongs; if it is made on top of another
-patch, after that one.
+patch, after that one. `JOBS=6` in front of either script limits how many files
+compile at once (every core by default).
 
 What the script runs underneath, step by step:
 
@@ -192,7 +194,8 @@ the library's own accessors makes a stale copy read nothing rather than garbage
 copies from the 2026.4.0 tree (no patch touches either engine's headers), so the
 library needed no rebuild. What each reads is the game's `probe.md` in
 walkthroughs/games/<game>/. Blade Runner: the scene, McCoy's clues (names from the
-CLUES text), the game flags (`b<n>`) and globals (`v<n>`); its layout check is
+CLUES text), the game flags (`b<n>`) and globals (`v<n>`), and by name `ended` (an
+ending has played: `_gameOver`, 21 Dec 2026); its layout check is
 GAMEINFO.DAT's counts (288 clues, 800 flags, 100 globals). The Longest Journey: the
 room as level * 100 + location (the stark room adapter's `* 256` is no longer
 asked: the bridge's currentRoom reads the reader), the inventory switched on (the
@@ -721,6 +724,19 @@ If you re-run the header dependency check after touching the bridge:
   listing then needs no refusal in the JNI shell (which calls it first; its
   refusal is gone, Twin, 29 Nov). Written on top of
   `android_android.cpp/.h.patch`.
+- `android_screen_back.patch` (21 Dec 2026): `android_hostScreenBack()`. Android
+  makes the play screen's surface again when the app comes back, and a paused
+  engine never took it up (pollEvent's step does, and the host holds the engine
+  inside its pause), so the pause menu sat over black until Resume. Called by the
+  JNI shell while it holds the pause (pt_jni.cpp, suspendWhileAsked): on the
+  engine's thread, a new surface is taken up (`resizeSurface`), the game's last
+  picture drawn on it (`AndroidGraphicsManager::redrawPaused`: a 2D game's; a 3D
+  engine draws its own), and the engine told `EVENT_SCREEN_CHANGED` at its next
+  poll, as before. ScummVM.java's `surfaceChanged` now tells the native side under
+  the surface lock, after the holder, so the engine never takes the change up in
+  the gap and draws off the screen. Written on top of `android_android.cpp/.h.patch`,
+  `android_host_savefile.patch`, `android_events.cpp.patch` and
+  `android_ScummVM.java.patch`.
 - `lure_adlib_volume.patch` (4 Dec 2026), Lure of the Temptress on AdLib: each
   sound resource's volume (80h neutral; the game's sound list has quiet and loud
   versions of some sounds, e.g. 2, 4, 8 and C8h) was applied only on the MT-32
@@ -765,6 +781,20 @@ If you re-run the header dependency check after touching the bridge:
   stopped with "Send to invalid selector 0x2f4 (screen_left)" in KQ7CD::replay; found by the
   1.6.9 sign-off). `canSaveGameStateCurrently` refuses saves there for KQ7, so the last good
   save stays the one Continue loads. docs/excellent/kq7.md.
+- `sci_release_reads.patch`, `release_lookups.patch` (21 Dec 2026): our libraries play on
+  where an official ScummVM release plays on; see "A development build's checks" below.
+- `sci_qfg4_revenant.patch` (21 Dec 2026): Quest for Glory IV. A revenant's blow (room 810,
+  script 830: headButt, attackHigh and attackLow, `doit`) reads temp 1, the stamina it costs,
+  without having set it. The entry in SCI's own table of uninitialised reads fakes it as 0.
+  1.8.0 and earlier stopped with THE GAME STOPPED in the forest as the first such blow landed.
+- `sci_pq1_park_fade.patch` (21 Dec 2026): a script patch (script 46). Police Quest 1's drug
+  bust in the park: `stopEm` fades the sting (sound 455, played once) and waits for the fade
+  to cue it, but if the lines are left to time out 455 has ended by itself and nothing ever
+  does: no control, for good. Not ScummVM's doing: Sierra's interpreter (SCIDHUV.EXE,
+  disassembled) only writes the fade into the sound's node, processes nodes only while they
+  play, and the scripts' Sound asks for no cue once its handle is gone. So `kDoSoundFade`
+  stays as it is, and the script waits on its own six-second timer instead (the fade takes
+  five and a half).
 - The `toon_*.patch` files (13 Dec 2026), Toonstruck (Project Excellence,
   docs/excellent/toonstruck.md; our own patches, carried for good: ScummVM won't take them):
   - `toon_vent_hang.patch` (#13250): a click made while a scene animation script
@@ -789,6 +819,31 @@ If you re-run the header dependency check after touching the bridge:
     is clear; after it, Drew says the book's usual line.
   - `toon_subtitle_typo.patch` (#16153): "repsonsible" in the original English text is
     corrected to "responsible" as a text resource loads (same length, offsets kept).
+
+### A development build's checks
+
+ScummVM's `RELEASE_BUILD` (configure's `--enable-release`) turns off checks meant for its
+developers. We don't define it: it also changes what headers the bridge compiles say
+(`common/path.h`'s warnings, `kyra/script.h`'s own bounds check, which is *kinder* to a player
+in a development build) and other things we don't want. Instead each check that could stop a
+player's game is released by its own patch, unless `PT_STRICT` is defined. Only the walkthrough
+rig defines it (`walkthroughs/rig/build.sh`), so a game's own bug still stops there and gets
+its workaround. All of v2026.4.0's uses in what we build were read on 21 Dec 2026:
+
+| Where | A development build | Ours |
+|---|---|---|
+| `engines/sci/engine/vm.cpp`, `read_var` | a script reading a temp it never set, not in the workarounds: `error()`, the game stops | 0 and a warning (`sci_release_reads.patch`) |
+| `engines/sci/graphics/celobj32.cpp` | bounds asserts in SCI32's scalers and uncompressed reader | none (`sci_release_reads.patch`) |
+| `common/hashmap.h`, `getVal` | a missing key: `error()` | the default value (`release_lookups.patch`) |
+| `common/util.h`, `CLIP` | asserts the limits are in order | none (`release_lookups.patch`) |
+| `common/hashmap.h`, after growing | asserts the count | left: fails only on damaged memory |
+| `common/path.h/.cpp`, `gui_options.cpp`, `zlib.cpp`, `advancedDetector.cpp` | warnings and debug lines | left: nothing stops |
+| `common/engine_data.cpp`, `commandLine.cpp`, `graphics/opengl/shader.cpp` | extra folders searched | left: a source tree's folders, never on a phone |
+| `engines/kyra/script/script.h`, `kyra_v1.h` | a stack read past the end gives 0 | left: kinder than a release |
+| `version.cpp`, `about.cpp` | version text | left |
+
+Neither patched header changes a class's layout. ScummVM's plain `assert()`s are compiled into
+its releases as they are into ours. A new ScummVM: grep `RELEASE_BUILD` again.
 
 Every backend change is behind `bool iOS7_hosted` (declared in `ios7_common.h`,
 set to `true` by `PTScummVM`), so the stock standalone ScummVM app is unaffected.

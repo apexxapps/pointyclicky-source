@@ -1,4 +1,4 @@
-// Android: none yet (a mouse, trackpad or keyboard of the player's own is iOS only for now: android/DECISIONS.md, 20 Dec 2026)
+// Android: none yet (a keyboard of the player's own is iOS only for now: android/DECISIONS.md, 20 Dec 2026)
 import GameController
 
 /// A keyboard of the player's own (Bluetooth, a Magic Keyboard, an iPad's keyboard case): its keys

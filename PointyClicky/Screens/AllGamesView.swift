@@ -28,8 +28,6 @@ struct AllGamesView: View {
     @FocusState private var searching: Bool
     /// Brings the search field back into view (the pane's scroll is Add's).
     let toTop: () -> Void
-    /// Opens GOG's sign-in (Add's GOG flow).
-    let connectGOG: () -> Void
     /// Told the games the wall shows now, as it changes (an iPad's panel keeps to them).
     var showing: ([String]) -> Void = { _ in }
     private var gog: GOGAccount { GOGAccount.shared }
@@ -97,7 +95,7 @@ struct AllGamesView: View {
         PixelText(Self.countLine(all.count, filter: filter, topRated: topRated, starter: library.games.isEmpty), color: theme.muted)
             .fixedSize(horizontal: false, vertical: true)
         if filter == .gog, !gog.connected {
-            PixelButton(GOGFlow.connectWord, icon: "external", style: .primary, fullWidth: true) { connectGOG() }
+            PixelButton(GOGFlow.connectWord, icon: "external", style: .primary, fullWidth: true) { GOGSignIn.shared.start() }
         } else if filter == .gog, shelf.isEmpty {
             PixelButton(Self.toWallWord, icon: "chevron-right", style: .secondary, fullWidth: true) { filter = .hallOfFame }
         } else if filter != .all {

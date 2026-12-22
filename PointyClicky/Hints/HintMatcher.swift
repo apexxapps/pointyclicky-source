@@ -55,6 +55,7 @@ final class HintMatcher {
         // The book says how its game keeps flags (Loom's bits in the variables).
         var s = reading
         s.bitsInVars = book.bitsInVars
+        outSince = s.inCutscene ? outSince ?? .now : nil
         state = s
         var event: EndEvent?
         if let end = book.end {
@@ -370,11 +371,30 @@ final class HintMatcher {
     /// is nothing to hint, in every game (9 Nov 2026).
     var started: Bool { !journal.done.isEmpty || inGame }
 
-    /// The player isn't in control: a cutscene or the credits, or the game
+    /// The player isn't in control, and it's no idle beat: a cutscene or the credits, or the game
     /// proper hasn't begun (a title or difficulty menu). Nothing to hint and
     /// nobody is stuck (9 Nov 2026). The hint screen reads it. (A game that can't say its room yet
     /// isn't watching: the hint screen says hints wake up once it's running.)
-    var watching: Bool { state.inCutscene || (state.room >= 0 && !started) }
+    var watching: Bool { outSince.map { Date.now.timeIntervalSince($0) >= Self.idleBeat } ?? false || (state.room >= 0 && !started) }
+
+    /// Since when each reading has said the player isn't in control; nil: they are.
+    @ObservationIgnored private var outSince: Date?
+    /// The game is let go after a pause (PlaySession.apply): the beat counts from the next reading,
+    /// never across the pause (it aged under the pause menu, and coming back the hint screen said
+    /// "Nothing to solve yet" to someone in front of a puzzle).
+    func letGo() { outSince = nil }
+    /// How long that has to last before it's believed. The games' own idle beats read the same as a cutscene:
+    /// an instant in the goblin games, two to seven seconds while Zanthia thinks aloud (measured, 21 Dec 2026),
+    /// and the hint screen said "Nothing to solve yet" to someone standing in front of a puzzle.
+    private static let idleBeat: TimeInterval = 8
+
+    /// A fresh reading is on its way: the hint panel has just opened (PlayView.show).
+    var looking = false
+
+    /// The puzzle the hint screen can show now: `next`, once a fresh reading says the player is in
+    /// control of a running game. The one condition for its words and for asking NudgeAI, so a hint
+    /// is never asked for that the screen isn't showing.
+    var ready: HintBook.Step? { looking || watching || state.room < 0 ? nil : next }
 
     /// Standing, or having stood, in a room the Book knows.
     private var inGame: Bool { !bookRooms.isDisjoint(with: journal.visitedRooms.union([state.room])) }

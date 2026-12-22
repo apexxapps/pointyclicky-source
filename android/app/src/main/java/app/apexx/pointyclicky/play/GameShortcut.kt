@@ -7,8 +7,8 @@ import kotlinx.coroutines.delay
 /** A game's own key shortcut that matters to play, with no key of ours to reach it
  *  (Typing into a game: nothing is a dead end; docs/DESIGN.md). It sits in the Actions
  *  tray for its game alone, and a tap presses it as the original's keyboard did.
- *  Jon, 19 Dec 2026: Leisure Suit Larry's Alt+X skips its age quiz, and our Type box
- *  has no Alt.
+ *  Jon, 19 Dec 2026: Leisure Suit Larry's Ctrl+Alt+X skips its age quiz, and our Type box
+ *  has no Ctrl or Alt.
  *
  *  `code`, `ascii`, `modifiers`: ScummVM's Common::KeyCode, the character it types, and the
  *  modifiers held: Common::KBD_* (common/keyboard.h). */
@@ -21,10 +21,11 @@ data class GameShortcut(val label: String, val icon: String, val code: Int, val 
 
         /** By the game list's id. */
         val all: Map<String, List<GameShortcut>> = mapOf(
-            // The age quiz's way past: Alt+X (players remember Alt+Shift+X; Shift held too covers
-            // both, as the game reads Alt+letter as its IBM scancode whatever the case: ScummVM's
-            // sci/event.cpp, altify).
-            "lsl1sci" to listOf(GameShortcut("Skip quiz", "keys", 120, 120, ALT or SHIFT)),
+            // The age quiz's way past is Ctrl+Alt+X: the quiz (script 720, its handleEvent) takes
+            // Alt+X's IBM scancode (0x2D00: ScummVM's sci/event.cpp, altify) only with Ctrl held
+            // too. 1.8.0's Alt+Shift+X never had Ctrl (Jon, 21 Dec 2026). (Alt+Shift+X is the
+            // 1987 AGI original's; that version isn't on our list.)
+            "lsl1sci" to listOf(GameShortcut("Skip quiz", "keys", 120, 120, CTRL or ALT)),
         )
 
         fun of(gameID: String): List<GameShortcut> = all[gameID] ?: emptyList()

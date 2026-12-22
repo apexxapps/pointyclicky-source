@@ -236,6 +236,7 @@ class ScummVMEngine(
         get() = vm.gameAskedHandler
         set(v) { vm.gameAskedHandler = v }
     override val maxSaveSlot: Int get() = vm.maximumSaveSlot
+    override val featuresKnown: Boolean get() = vm.featuresKnown
 
     /** The running game's saves; none once retired (a different game's engine would answer). */
     override suspend fun listSaves(): List<EngineSave> = if (retired) emptyList() else vm.listSaves().map(::engineSave)
@@ -298,7 +299,7 @@ class ScummVMEngine(
                     GameState.Object(o.id, o.name, o.rect?.let { RectF(it).apply { offset(-left, 0f) } }, o.state)
                 },
                 inventory = st.inventory, inventoryIds = st.inventoryIds, recentText = st.recentText, sentence = st.sentence,
-                inCutscene = st.inCutscene || (st.vars["userPut"]?.let { it <= 0 } ?: false),
+                inCutscene = st.inCutscene,
                 vars = st.vars,
                 raw = st.rawVars ?: emptyList(), bits = st.bits ?: ByteArray(0), objectStates = st.objectStates ?: ByteArray(0),
                 owners = st.owners ?: ByteArray(0), awards = st.stringBytes ?: ByteArray(0),

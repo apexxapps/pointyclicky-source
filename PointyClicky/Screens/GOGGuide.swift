@@ -26,7 +26,6 @@ struct GOGGuide: View {
     @State private var opened = Date()
     @State private var installing = false   // a GOG install this screen started
     @State private var fellBack = false     // GOG had nothing we can open: Downloads, as before
-    @State private var signingIn = false
     /// "No thanks, I'll download it myself each time": the old way, remembered.
     @AppStorage("gogByHand") private var byHand = false
     /// Buying needs a GOG sign-in anyway, so connecting comes first (10 Nov 2026).
@@ -54,7 +53,6 @@ struct GOGGuide: View {
                 }
             }
         }
-        .overlay { if signingIn { GOGFlow { signingIn = false } } }
         .task {
             if gog.connected { _ = await gog.pick(for: game) }     // does GOG have a file we can open?
             var tick = 0
@@ -86,7 +84,7 @@ struct GOGGuide: View {
     private var buttons: some View {
         PixelVStack(alignment: .leading, spacing: Space.header) {
             if askToConnect {
-                PixelButton("Sign in to GOG", icon: "external", style: .primary, fullWidth: true, big: true) { signingIn = true }
+                PixelButton("Sign in to GOG", icon: "external", style: .primary, fullWidth: true, big: true) { GOGSignIn.shared.start() }
                 PixelButton("No thanks, I'll download it myself each time", style: .ghost, fullWidth: true) { byHand = true }
             } else {
                 PixelButton("Buy \(game.shortTitle) on \(store)", icon: "external", detail: price, style: found || Installs.shared.stage[game.id] != nil ? .secondary : .primary, fullWidth: true) { openURL(url) }

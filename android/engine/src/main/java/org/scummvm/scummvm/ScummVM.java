@@ -58,6 +58,7 @@ public abstract class ScummVM implements SurfaceHolder.Callback,
 	private EGLSurface _egl_surface = EGL10.EGL_NO_SURFACE;
 
 	private SurfaceHolder _surface_holder;
+	private int _surface_width, _surface_height;	// the last one's size
 	private int bitsPerPixel;
 
 	private boolean _assetsUpdated;
@@ -196,13 +197,17 @@ public abstract class ScummVM implements SurfaceHolder.Callback,
 		Log.d(LOG_TAG, String.format(Locale.ROOT, "surfaceChanged: %dx%d (%d: %dbpp)",
 										width, height, format, bitsPerPixel));
 
-		// store values for the native code
-		// make sure to do it before notifying the lock
-		// as it leads to a race condition otherwise
-		setSurface(width, height, bitsPerPixel);
-
 		synchronized(_sem_surface) {
+			_surface_width = width;
+			_surface_height = height;
 			_surface_holder = holder;
+			// store values for the native code
+			// make sure to do it before notifying the lock
+			// as it leads to a race condition otherwise
+			// Hosted: and after the holder, under the lock: the engine thread takes
+			// a new surface as soon as it sees the change (hostScreenBack), and
+			// must find this holder, never the gap that makes one off the screen.
+			setSurface(width, height, bitsPerPixel);
 			_sem_surface.notifyAll();
 		}
 	}
@@ -222,7 +227,8 @@ public abstract class ScummVM implements SurfaceHolder.Callback,
 
 		// Don't call when EGL is not init:
 		// this avoids polluting the static variables with obsolete values
-		if (_egl != null) {
+		// Hosted: the last size stays, for a picture made off the screen (initSurface).
+		if (_egl != null && !hosted()) {
 			// clear values for the native code
 			setSurface(0, 0, 0);
 		}
@@ -314,7 +320,10 @@ public abstract class ScummVM implements SurfaceHolder.Callback,
 	 */
 	@Keep
 	final protected EGLSurface initSurface() throws Exception {
-		_egl_surface = _egl.eglCreateWindowSurface(_egl_display, _egl_config,
+		if (hosted())
+			_egl_surface = hostedSurface();
+		else
+			_egl_surface = _egl.eglCreateWindowSurface(_egl_display, _egl_config,
 													_surface_holder, null);
 
 		if (_egl_surface == EGL10.EGL_NO_SURFACE)
@@ -334,6 +343,35 @@ public abstract class ScummVM implements SurfaceHolder.Callback,
 						gl.glGetString(GL10.GL_VENDOR)));
 
 		return _egl_surface;
+	}
+
+	/**
+	 * Hosted: the play screen's surface; while there is none (the app left the front
+	 * as a game was coming up), one of the same size off the screen, so the engine
+	 * carries on to its next poll, where the host's pause or quit waits for it. The
+	 * play screen's own replaces it when it is back (surfaceChanged, resizeSurface).
+	 */
+	private EGLSurface hostedSurface() throws InterruptedException {
+		synchronized(_sem_surface) {
+			while (true) {
+				EGLSurface surface = EGL10.EGL_NO_SURFACE;
+				if (_surface_holder != null) {
+					try {
+						surface = _egl.eglCreateWindowSurface(_egl_display, _egl_config, _surface_holder, null);
+					} catch (RuntimeException e) {	// on its way out: surfaceDestroyed() is about to say so
+						Log.w(LOG_TAG, "The surface has gone", e);
+					}
+				}
+				if (surface == null || surface == EGL10.EGL_NO_SURFACE) {
+					Log.i(LOG_TAG, "No surface: drawing off the screen until there is one");
+					surface = _egl.eglCreatePbufferSurface(_egl_display, _egl_config, new int[] {
+						EGL10.EGL_WIDTH, _surface_width, EGL10.EGL_HEIGHT, _surface_height, EGL10.EGL_NONE });
+				}
+				if (surface != null && surface != EGL10.EGL_NO_SURFACE)
+					return surface;
+				_sem_surface.wait();	// this device draws only to a screen
+			}
+		}
 	}
 
 	/** @noinspection unused

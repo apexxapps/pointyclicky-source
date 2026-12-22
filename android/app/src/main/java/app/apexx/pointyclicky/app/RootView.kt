@@ -53,6 +53,8 @@ import app.apexx.pointyclicky.models.Toast
 import app.apexx.pointyclicky.components.LocalOpenRoute
 import app.apexx.pointyclicky.components.MT32OfferDialog
 import app.apexx.pointyclicky.screens.AddGamesView
+import app.apexx.pointyclicky.screens.GOGFlow
+import app.apexx.pointyclicky.screens.GOGSignIn
 import app.apexx.pointyclicky.screens.GameDetailView
 import app.apexx.pointyclicky.screens.LicencesView
 import app.apexx.pointyclicky.screens.ReviewSheet
@@ -254,7 +256,8 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
             // shelf ends at the keyboard's top (Twin's mapping: a bar that steps aside for the keyboard).
             val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             key(Feed.revision) {      // a new feed redraws every screen from it
-                Box(Modifier.fillMaxSize().background(theme.ink)) {
+                // Hidden from TalkBack while GOG's sign-in covers it.
+                Box(Modifier.fillMaxSize().background(theme.ink).then(if (GOGSignIn.stage != GOGSignIn.Stage.Idle) Modifier.clearAndSetSemantics {} else Modifier)) {
                     app.apexx.pointyclicky.design.PixelVStack(Modifier.fillMaxSize(), spacing = 0f) {
                         Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding().then(if (path.isEmpty() && !typing) Modifier else Modifier.navigationBarsPadding()).imePadding()) {
                             val top = path.lastOrNull()
@@ -302,6 +305,9 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                     MT32Harvest.offer?.let { offer -> if (Toast.message == null && Installs.stage.isEmpty()) MT32OfferDialog(offer) }
                 }
             }
+            // GOG's sign-in, whichever screen started it: GOG's page, Connecting…, or that it didn't work.
+            // Out here, clear of the screens a new feed draws again.
+            GOGFlow()
         }
     }
 }

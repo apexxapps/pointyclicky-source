@@ -1,0 +1,35 @@
+diff --git a/common/hashmap.h b/common/hashmap.h
+index 44f43b2..666384b 100644
+--- a/common/hashmap.h
++++ b/common/hashmap.h
+@@ -645,7 +645,7 @@ Val &HashMap<Key, Val, HashFunc, EqualFunc>::getVal(const Key &key) {
+ 		// So for now only returns an error in non-release builds. Once we are confident all the
+ 		// code has been updated to use the correct function we can remove the RELEASE_BUILD
+ 		// special case.
+-#ifdef RELEASE_BUILD
++#if defined(RELEASE_BUILD) || !defined(PT_STRICT) // PointyClicky: as a release does
+ 		return _defaultVal;
+ #else
+ 		unknownKeyError(key);
+@@ -659,7 +659,7 @@ const Val &HashMap<Key, Val, HashFunc, EqualFunc>::getVal(const Key &key) const
+ 		return _storage[ctr]->_value;
+ 	else
+ 		// See comment in non-const getVal() above.
+-#ifdef RELEASE_BUILD
++#if defined(RELEASE_BUILD) || !defined(PT_STRICT) // PointyClicky: as a release does
+ 		return _defaultVal;
+ #else
+ 		unknownKeyError(key);
+diff --git a/common/util.h b/common/util.h
+index cd7af9d..ff0ed01 100644
+--- a/common/util.h
++++ b/common/util.h
+@@ -68,7 +68,7 @@ template<typename T> inline T MAX(T a, T b)	{ return (a > b) ? a : b; }
+ /** Template method to clip the value @p v so that it remains between @p amin and @p amax. */
+ template<typename T> inline T CLIP(T v, T amin, T amax)
+ 	{
+-#if !defined(RELEASE_BUILD)
++#if !defined(RELEASE_BUILD) && defined(PT_STRICT) // PointyClicky: as a release does
+ 		// Debug builds use this assert to pinpoint
+ 		// any problematic cases, where amin and amax
+ 		// are incorrectly ordered

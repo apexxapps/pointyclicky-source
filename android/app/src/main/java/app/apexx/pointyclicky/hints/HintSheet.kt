@@ -128,7 +128,7 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
                 // This game's free puzzles are used: FreePuzzles knows, and the panel turns to the offer.
                 // Unless the phone holds PointyClicky+ or the game's pass and the server didn't take it:
                 // no offer shows then (it's bought), so the rung says so, with the store asked again.
-                if (paid) failed[ask] = Trouble(if (Plus.holdsPass(gameID)) PlatformWords.PASS_UNCONFIRMED else PlatformWords.PLUS_UNCONFIRMED, restore = true)
+                if (paid) failed[ask] = Trouble(if (Plus.holdsPass(gameID)) PassWords.PASS_UNCONFIRMED else PassWords.PLUS_UNCONFIRMED, restore = true)
             } catch (e: NudgeAI.Failure.Http) {
                 if (e.code == 402 && e.reason == "subscription" && !e.fellBack && !Plus.unlimited(gameID)) plusOnly = true   // a server that gives no free puzzles: the offer
                 else failed[ask] = explain(e)
@@ -146,7 +146,7 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
      *  asked straight away. */
     fun open() {
         if (offer) return
-        val step = matcher.next ?: return
+        val step = matcher.ready ?: return
         val kept = matcher.rungs(step)
         for (a in NudgeAI.Ask.entries) kept[a]?.let { said[a] = it }
         val paidFor = Plus.unlimited(gameID) || FreePuzzles.isCounted(gameID, step.id) || DevArgs.has("-hints-two") || DevArgs.has("-hints-all")
@@ -154,6 +154,9 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
     }
 
     LaunchedEffect(matcher.next?.id) { said.clear(); failed.clear(); open() }
+    // The same puzzle, now in sight (the fresh reading is in, or control is back): its nudge.
+    val ready = matcher.ready != null
+    LaunchedEffect(ready) { if (ready && said.isEmpty() && failed.isEmpty()) open() }
     var wasOffer by remember { mutableStateOf(offer) }
     LaunchedEffect(offer) { if (wasOffer && !offer) open(); wasOffer = offer }   // the pass bought, or subscribed
 
@@ -179,6 +182,9 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
 
     @Composable fun words(text: String) = PixelText(text, color = theme.cream)
 
+    /** While a reading or NudgeAI's words are on their way. */
+    @Composable fun thinking() = PixelHStack(spacing = Space.gap) { PixelText(HintWords.THINKING, color = theme.muted); BlinkCursor() }
+
     /** The next rung to open: every one before it has said its piece, and nothing is on its way. */
     fun reachable(ask: NudgeAI.Ask) = loading == null && NudgeAI.Ask.entries.filter { it.index < ask.index }.all { said[it] != null }
 
@@ -191,12 +197,12 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
             val text = said[ask]; val why = failed[ask]
             when {
                 text != null -> words(text)
-                loading == ask -> PixelHStack(spacing = Space.gap) { PixelText(HintWords.THINKING, color = theme.muted); BlinkCursor() }
+                loading == ask -> thinking()
                 why != null -> {
                     PixelText(why.text, face = PixelFace.Small, color = theme.red)
                     PixelHStack(spacing = Space.row) {
                         PixelButton("Try again", icon = "clock", style = PixelButtonStyle.Secondary) { fetch(ask, step) }
-                        if (why.restore) PixelButton(PlatformWords.CHECK_STORE, style = PixelButtonStyle.Secondary) {
+                        if (why.restore) PixelButton(PassWords.RESTORE, style = PixelButtonStyle.Secondary) {
                             AppWork.launch("PointyClicky+ restore") { Plus.restore(); fetch(ask, step) }
                         }
                     }
@@ -256,7 +262,7 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
             // Room under the last rung, so its bevel never meets the bottom of the scrolling content
             // (the offer ends in a line of words and needs none: it fits a small phone without scrolling).
             PixelVStack(Modifier.fillMaxWidth().pad(Edges.Bottom, if (offer) 0f else Space.row), alignment = Alignment.Start, spacing = if (offer) Space.row else Space.header) {
-                val step = matcher.next
+                val step = matcher.ready
                 when {
                     offer -> {
                         // The headline; or, in its place, a purchase that failed or is waiting (the two ways keep their words).
@@ -266,14 +272,6 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
                         // Dev: `-plus-preview £2.99` shows PointyClicky+'s price here too when no store answers (as Setup's card does).
                         HintOffer(game, previewPrice = if (BuildConfig.DEBUG) Plus.previewPrice else null, yours = yours, get = get)
                         link(PassWords.WALKTHROUGH, AppLinks.page("walkthroughs/${game.id}"))
-                    }
-                    matcher.watching -> words("Nothing to solve yet. Hints come back when you're in control.")
-                    matcher.state.room < 0 -> words("Hints wake up once the game is running.")
-                    matcher.offRoute != null -> {
-                        PixelText("OFF OUR WALKTHROUGH'S ROUTE", face = PixelFace.Small, color = theme.amber)
-                        PixelText("YOU'VE FOUND ANOTHER WAY", face = PixelFace.Display, color = theme.cream)
-                        words("Your game has gone a way our walkthrough doesn't follow. That means NudgeAI can't tell which puzzle comes next, and it won't guess. This doesn't use a free puzzle.")
-                        link("The full walkthrough on pointyclicky.app", AppLinks.page("walkthroughs/${game.id}"))
                     }
                     step != null -> {
                         // Nothing left to solve in this room: say so before the puzzle elsewhere.
@@ -287,6 +285,15 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
                         rung(NudgeAI.Ask.Hint, "Hint", "A little more help", step, spoken = "Show the hint")
                         rung(NudgeAI.Ask.Next, "Just tell me", "The answer, straight", step, spoken = "Show the answer")
                     }
+                    matcher.looking -> thinking()
+                    matcher.watching -> words("Nothing to solve yet. Hints come back when you're in control.")
+                    matcher.state.room < 0 -> words("Hints wake up once the game is running.")
+                    matcher.offRoute != null -> {
+                        PixelText("OFF OUR WALKTHROUGH'S ROUTE", face = PixelFace.Small, color = theme.amber)
+                        PixelText("YOU'VE FOUND ANOTHER WAY", face = PixelFace.Display, color = theme.cream)
+                        words("Your game has gone a way our walkthrough doesn't follow. That means NudgeAI can't tell which puzzle comes next, and it won't guess. This doesn't use a free puzzle.")
+                        link("The full walkthrough on pointyclicky.app", AppLinks.page("walkthroughs/${game.id}"))
+                    }
                     else -> words("Nothing open right now. Try another screen, or just explore.")
                 }
             }
@@ -295,7 +302,7 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
     }
 }
 
-/** What went wrong, in a line, and whether asking the store again (PlatformWords.CHECK_STORE) could fix it. */
+/** What went wrong, in a line, and whether Restore purchases could fix it. */
 data class Trouble(val text: String, val restore: Boolean = false) {
     companion object {
         /** The server's "empty" and the app's own empty answer say the same. */
@@ -304,7 +311,7 @@ data class Trouble(val text: String, val restore: Boolean = false) {
 }
 
 /** Why NudgeAI didn't answer, one cause per line. By now it has already tried once more by itself
- *  (NudgeAI.worthRetrying). "This iPhone" is "This phone" (DECISIONS.md); a line naming App Attest or iOS's Restore purchases is PlatformWords' Android twin. */
+ *  (NudgeAI.worthRetrying). "This iPhone" is "This phone" (DECISIONS.md); a line naming App Attest is PlatformWords' Android twin. */
 fun explain(error: Exception): Trouble {
     when (error) {
         is UnknownHostException, is ConnectException -> return Trouble("No connection. NudgeAI needs the internet.")
@@ -313,7 +320,7 @@ fun explain(error: Exception): Trouble {
             val code = error.code; val reason = error.reason; val fellBack = error.fellBack
             when {
                 code == 402 && fellBack -> return Trouble(PlatformWords.NO_PROOF_NO_PLUS, true)
-                code == 402 -> return Trouble(PlatformWords.PLUS_UNCONFIRMED, true)
+                code == 402 -> return Trouble(PassWords.PLUS_UNCONFIRMED, true)
                 code == 401 && fellBack && Plus.locked -> return Trouble(PlatformWords.NO_PROOF_FREE, true)
                 code == 401 && fellBack -> return Trouble(PlatformWords.NO_PROOF_NO_PLUS_SENT, true)
                 code == 401 -> return Trouble("NudgeAI couldn't check this copy of the app. Try again in a moment.")

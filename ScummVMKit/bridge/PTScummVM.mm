@@ -17,7 +17,6 @@
 #include "common/keyboard.h"
 #include "common/savefile.h"
 #include "common/system.h"
-#include "graphics/cursorman.h"
 #include "engines/engine.h"
 #include "engines/metaengine.h"
 #include "engines/savestate.h"
@@ -43,6 +42,10 @@
 // detection, the mixer's reads, the ini of a start. This file keeps the iOS shell:
 // the view, the session and its engine-thread queue, the ObjC shapes.
 #include "pt_host.h"
+#include "pt_cursor.h"
+
+// ConfMan's instance lives in the engine library (DECLARE_SINGLETON): declared here, never defined (as pt_host.cpp's).
+template<> Common::ConfigManager *Common::Singleton<Common::ConfigManager>::_singleton;
 
 #import "PTScummVM.h"
 
@@ -344,6 +347,8 @@ static NSArray<PTSaveInfo *> *savesFrom(const std::vector<pt::Save> &saves) {
     BOOL _paused;
     BOOL _quitSent;                      // one kInputHostQuit per session, never one for the next
     BOOL _broken;                        // a fatal error parked the engine thread for good
+    NSUInteger _session;                 // counts starts: what a session's own features probe goes by
+    BOOL _suspendPending;                // -suspend's 50 ms retry is waiting (one at a time)
     NSString *_lastEngineMessage;
     void (^_gameAskedHandler)(BOOL);
     std::map<int, int> _heldKeys;        // key:ascii:down: keys now down (keycode -> ascii); main thread
@@ -352,6 +357,7 @@ static NSArray<PTSaveInfo *> *savesFrom(const std::vector<pt::Save> &saves) {
 @synthesize isRunning = _isRunning;
 @synthesize supportsSaves = _supportsSaves;
 @synthesize maximumSaveSlot = _maximumSaveSlot;
+@synthesize featuresKnown = _featuresKnown;
 @synthesize supportsState = _supportsState;
 @synthesize lastEngineMessage = _lastEngineMessage;
 
@@ -617,9 +623,11 @@ static NSString *chrootPath(NSString *absolute) {
     _isRunning = YES;
     _paused = NO;
     _quitSent = NO;
+    _featuresKnown = NO;    // not known again until this game's engine is in play (PlayView waits on it before Continue)
     _supportsSaves = NO;
     _supportsState = NO;
-    _maximumSaveSlot = 0;   // unknown again until this game's engine is up (PlayView waits on it before Continue)
+    _maximumSaveSlot = 0;
+    _session++;
 
     PTScummVMGameView *view = (PTScummVMGameView *)self.gameView;
     __block PTScummVM *me = self;
@@ -652,6 +660,7 @@ static NSString *chrootPath(NSString *absolute) {
     // Nothing suspended carries into the next session (its boot would wait on a resume no one sends).
     if (_paused) { _paused = NO; [self.engineView applicationResume]; }
     _heldKeys.clear();                   // the engine is gone, and its idea of what's held with it
+    pt::cursorSessionEnded();            // and the game's cursor hidden by us (pt_cursor.h)
     [self failPendingJobs];
     void (^completion)(int) = _completion;
     _completion = nil;
@@ -775,12 +784,15 @@ static void PTScummVMHostRun() {
     }];
 }
 
-/// `supportsSaves` needs the Engine object, which exists only once the game
-/// has booted; poll for it a few times after launch.
+/// What the engine can do is known only once it is in play (pt::engine::features): asked twice a
+/// second until then, for as long as this session lasts (pt::Host::probeEngineFeatures, the same rule).
+/// An engine can reach play late (the app left as it came up), and the boot card counts running time
+/// only (PlaySession.ran). A start queued behind this session has its own probe: this one stops.
 - (void)probeEngineFeatures {
-    __block int tries = 0;
+    NSUInteger session = _session;
     __block void (^probe)(void) = nil;
     probe = [^{
+        if (!self->_isRunning || self->_session != session) { [probe release]; return; }
         [self runOnEngine:^(BOOL alive) {
             if (!alive) { [probe release]; return; }
             bool supports = false, state = false;
@@ -792,15 +804,16 @@ static void PTScummVMHostRun() {
                 if (self.muteWhenUp) NSLog(@"dev: muted (ini mute=true, mixer muted=%d)", pt::engine::muteAll() ? 1 : 0);
 #endif
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    self->_supportsSaves = supports;
-                    self->_maximumSaveSlot = maxSlot;
-                    self->_supportsState = state;
+                    if (self->_session == session) {
+                        self->_supportsSaves = supports;
+                        self->_maximumSaveSlot = maxSlot;
+                        self->_supportsState = state;
+                        self->_featuresKnown = YES;
+                    }
                     [probe release];
                 });
-            } else if (++tries < 80) {                           // 40 s, as long as play's boot card waits (PlayView.bootLimit)
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), probe);
             } else {
-                dispatch_async(dispatch_get_main_queue(), ^{ [probe release]; });
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), probe);
             }
         }];
     } copy];
@@ -881,10 +894,7 @@ static void PTScummVMHostRun() {
 
 - (void)setCursorHidden:(BOOL)hidden {
     [self runOnEngine:^(BOOL alive) {
-        // Hidden and locked so (the game's own cursor changes can't show it mid-fight); unlocked and shown after.
-        if (!alive || !engineInPlay()) return;
-        if (hidden) { CursorMan.showMouse(false); CursorMan.lock(true); }
-        else { CursorMan.lock(false); CursorMan.showMouse(true); }
+        if (alive && engineInPlay()) pt::engine::setCursorHidden(hidden);
     }];
 }
 
@@ -920,6 +930,19 @@ static void PTScummVMHostRun() {
     }];
 }
 
+/// The engine loops in suspendLoop(), audio stopped, from its next poll: once it can be paused
+/// (pt::engine::canPause), asked again until then unless the pause is lifted first (main thread, as pause: is).
+/// One retry waits at a time (`_suspendPending`): a pause, resume and pause in one tick never starts a second.
+- (void)suspend {
+    if (!_isRunning || !_paused || _suspendPending) return;
+    if (pt::engine::canPause()) { [self.engineView applicationSuspend]; return; }
+    _suspendPending = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+        self->_suspendPending = NO;
+        [self suspend];
+    });
+}
+
 - (void)pause:(BOOL)paused {
     // A session told to quit is never suspended again: a pause that arrives after
     // the quit (a leave-the-app save finishing late) would hold it short of the
@@ -928,7 +951,7 @@ static void PTScummVMHostRun() {
     if (paused) [self releaseAllKeys];          // Manny never walks on under the pause menu
     _paused = paused;
     if (paused)
-        [self.engineView applicationSuspend];    // engine loops in suspendLoop(), audio stopped
+        [self suspend];
     else {
         [self.engineView applicationResume];
         BOOL pending;                            // jobs queued while suspended: make sure they get their turn
@@ -1142,7 +1165,7 @@ static BOOL requestSave(int slot, const std::string &desc) {
     [self runOnEngineWhenSettled:^(BOOL alive) {
         if (!alive) { dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); }); return; }
         if (requestSave(slot, desc)) { [self completeWhenSettled:completion savedSlot:slot]; return; }
-        if (!g_engine || !g_engine->hasFeature(Engine::kSupportsSavingDuringRuntime)) {
+        if (!pt::engine::supportsSavesNow()) {
             dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
             return;
         }

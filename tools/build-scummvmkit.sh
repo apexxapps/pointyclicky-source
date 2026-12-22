@@ -20,6 +20,7 @@
 #   DEPS_ROOT codec libs from ScummVMKit/build-deps.sh, as <root>/{sim,dev}
 #             (default: the set the libraries have been built with since 11 Nov;
 #             built fresh into the work dir if that folder is gone).
+#   JOBS      how many compiles at once (default: every core).
 set -euo pipefail
 
 KIT=$(cd "$(dirname "$0")/../ScummVMKit" && pwd)
@@ -36,7 +37,8 @@ DEPS_ROOT=${DEPS_ROOT:-$BUILD_ROOT/mi1wma/deps}
 # hosted mode (26 Nov 2026): they touch only the Android backend and configure's
 # Android branch, so the iOS libraries are the same with or without them; one
 # list, one tree, for both (tools/build-scummvmkit-android.sh). Two more are written on top of
-# others (29 Nov 2026): android_host_savefile.patch on android_android.cpp/.h.patch, and
+# others (29 Nov 2026): android_host_savefile.patch on android_android.cpp/.h.patch (android_screen_back.patch,
+# 21 Dec 2026, on those, android_events.cpp.patch and android_ScummVM.java.patch), and
 # log_ceiling.patch on that and on ios7_osys_main.cpp/.h.patch and ios7_osys_video.mm.patch;
 # the alphabet already puts each after what it stands on. scumm_mise_subtitles.patch (6 Dec
 # 2026) is written on top of scumm_se_repeated_speech.patch, so it follows it; ios7_audio_route.patch
@@ -58,6 +60,7 @@ PATCHES=(
   android_events.cpp.patch
   android_host_savefile.patch
   android_jni-android.cpp.patch
+  android_screen_back.patch
   base_main_engine_in_run.patch
   base_main_no_launcher.patch
   bladerunner_fixes.patch
@@ -85,12 +88,16 @@ PATCHES=(
   module.mk.patch
   mt32_lcd_off.patch
   pt_state.patch
+  release_lookups.patch
   saveload.cpp.patch
   sci_kq7_pathing.patch
   sci_kq7_videos.patch
   sci_kq7_randcycle.patch
   sci_kq7_system_rooms.patch
   sci_live_subtitles.patch
+  sci_pq1_park_fade.patch
+  sci_qfg4_revenant.patch
+  sci_release_reads.patch
   script.cpp.patch
   scumm.cpp.patch
   scumm.h.patch

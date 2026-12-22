@@ -1,0 +1,136 @@
+--- a/backends/graphics/android/android-graphics.cpp
++++ b/backends/graphics/android/android-graphics.cpp
+@@ -144,6 +144,13 @@
+ }
+ 
+ 
++void AndroidGraphicsManager::redrawPaused() {
++	if (!_gameScreen)
++		return;
++	_forceRedraw = true;
++	updateScreen();
++}
++
+ void AndroidGraphicsManager::updateScreen() {
+ 	//ENTER();
+ 
+--- a/backends/graphics/android/android-graphics.h
++++ b/backends/graphics/android/android-graphics.h
+@@ -36,6 +36,9 @@
+ 	void initSurface();
+ 	void deinitSurface();
+ 	void resizeSurface();
++	// PointyClicky: the game's last picture drawn again (a new surface while the
++	// engine is paused). Only a picture the backend holds; a 3D engine's is its own.
++	void redrawPaused();
+ 
+ 	WindowedGraphicsManager::Insets getSafeAreaInsets() const override;
+ 
+--- a/backends/platform/android/android.cpp
++++ b/backends/platform/android/android.cpp
+@@ -206,6 +206,7 @@
+ 
+ OSystem_Android::OSystem_Android() :
+ 	_screen_changeid(0),
++	_hostScreenChanged(false),
+ 	_virtkeybd_on(false),
+ 	_event_queue_lock(nullptr),
+ 	_touch_pt_down(),
+@@ -336,8 +337,27 @@
+ 	OSystem_Android *system = dynamic_cast<OSystem_Android *>(g_system);
+ 	if (system)
+ 		system->hostEnsureSavefileManager();
++}
++
++void OSystem_Android::hostScreenBack() {
++	if (_screen_changeid == JNI::surface_changeid || JNI::egl_surface_width <= 0 || JNI::egl_surface_height <= 0)
++		return;
++	// pollEvent's own step for a new surface, then the paused picture on it.
++	_screen_changeid = JNI::surface_changeid;
++	AndroidGraphicsManager *graphics = dynamic_cast<AndroidGraphicsManager *>(_graphicsManager);
++	if (!graphics)
++		return;
++	graphics->resizeSurface();
++	graphics->redrawPaused();
++	_hostScreenChanged = true;
+ }
+ 
++void android_hostScreenBack() {
++	OSystem_Android *system = dynamic_cast<OSystem_Android *>(g_system);
++	if (system)
++		system->hostScreenBack();
++}
++
+ void OSystem_Android::initBackend() {
+ 	ENTER();
+ 
+--- a/backends/platform/android/android.h
++++ b/backends/platform/android/android.h
+@@ -118,6 +118,11 @@
+ // it, and only a session's start calls that), so the host can list a game's
+ // saves at any time: the twin of iOS7_hostEnsureSavefileManager. Engine thread.
+ void android_hostEnsureSavefileManager();
++// Hosted: while the host holds a game paused (engine thread, at its poll), a play
++// screen made again (the app back in front) is taken up at once and the paused
++// picture drawn on it, as iOS's stays behind the pause menu; the engine still
++// hears EVENT_SCREEN_CHANGED at its next poll. Nothing while the screen is the same.
++void android_hostScreenBack();
+ 
+ class OSystem_Android : public ModularGraphicsBackend, public ModularMixerBackend, Common::EventSource {
+ private:
+@@ -152,6 +157,7 @@
+ 	};
+ 
+ 	int _screen_changeid;
++	bool _hostScreenChanged;   // PointyClicky: taken up while paused, told at the next poll
+ 
+ 	pthread_t _main_thread;
+ 
+@@ -231,6 +237,7 @@
+ 
+ 	void initBackend() override;
+ 	void hostEnsureSavefileManager();   // PointyClicky, see android_hostEnsureSavefileManager
++	void hostScreenBack();              // PointyClicky, see android_hostScreenBack
+ 	void engineInit() override;
+ 	void engineDone() override;
+ 
+--- a/backends/platform/android/events.cpp
++++ b/backends/platform/android/events.cpp
+@@ -1457,6 +1457,12 @@
+ 	//ENTER();
+ 
+ 	if (pthread_self() == _main_thread) {
++		// Hosted: a surface taken up while paused (hostScreenBack) is told now.
++		if (_hostScreenChanged) {
++			_hostScreenChanged = false;
++			event.type = Common::EVENT_SCREEN_CHANGED;
++			return true;
++		}
+ 		if (_screen_changeid != JNI::surface_changeid) {
+ 			_screen_changeid = JNI::surface_changeid;
+ 			// If we lose the surface, don't deinit as we lose the EGL context and this may lead to crashes
+--- a/backends/platform/android/org/scummvm/scummvm/ScummVM.java
++++ b/backends/platform/android/org/scummvm/scummvm/ScummVM.java
+@@ -197,15 +197,17 @@
+ 		Log.d(LOG_TAG, String.format(Locale.ROOT, "surfaceChanged: %dx%d (%d: %dbpp)",
+ 										width, height, format, bitsPerPixel));
+ 
+-		// store values for the native code
+-		// make sure to do it before notifying the lock
+-		// as it leads to a race condition otherwise
+-		setSurface(width, height, bitsPerPixel);
+-
+ 		synchronized(_sem_surface) {
+ 			_surface_width = width;
+ 			_surface_height = height;
+ 			_surface_holder = holder;
++			// store values for the native code
++			// make sure to do it before notifying the lock
++			// as it leads to a race condition otherwise
++			// Hosted: and after the holder, under the lock: the engine thread takes
++			// a new surface as soon as it sees the change (hostScreenBack), and
++			// must find this holder, never the gap that makes one off the screen.
++			setSurface(width, height, bitsPerPixel);
+ 			_sem_surface.notifyAll();
+ 		}
+ 	}

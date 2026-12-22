@@ -22,7 +22,8 @@ bool available();
 
 /// The state, in PTScummProbe's shape: room (the scene, kScene*), McCoy's
 /// clues (Blade Runner's only inventory: names from the game's CLUES text,
-/// numbers kClue*), and whether the player is in control.
+/// numbers kClue*), whether the player is in control, and by name the chapter,
+/// the set and `ended` (1 from the end of an ending through its credits).
 bool capture(PTScummProbe::State &out);
 
 /// What a Book's done_when names: the global variables (v<n>, `_gameVars`)

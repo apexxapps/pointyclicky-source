@@ -19,6 +19,8 @@ final class PlaySession {
         self.game = game; self.slot = slot; self.copy = copy; self.language = language; self.startLanguage = startLanguage
     }
     @ObservationIgnored lazy var engine: any GameEngine = EngineFactory.make(for: game, continuing: slot, copy: copy, language: startLanguage)
+    /// The game's cursor, a finger's and a real mouse's alike (PointerSurface).
+    @ObservationIgnored lazy var mouse = PlayMouse(engine: engine, minHold: ScummVMEngine.tapHold(game.id))
     // Continue picks the journal up where it was; a fresh start wipes it.
     @ObservationIgnored lazy var recorder = Recorder(game: game.id, fresh: slot == nil)
     @ObservationIgnored lazy var hints: HintMatcher? = HintBook.load(for: game.id).map { HintMatcher(book: $0, recorder: recorder, otherLanguage: language != .english) }
@@ -88,7 +90,36 @@ final class PlaySession {
     /// under the menu, a Rewind load, the last save and listing on quit).
     @ObservationIgnored private var holds = 0
 
-    private func apply() { engine.pause(paused && holds == 0) }
+    /// The engine is held still: paused, and nothing needs it running.
+    @ObservationIgnored private var held = false
+    /// When it was last let go.
+    @ObservationIgnored private var letGo = ContinuousClock.now
+
+    private func apply() {
+        let hold = paused && holds == 0
+        if held, !hold { letGo = .now; hints?.letGo() }
+        held = hold
+        engine.pause(hold)
+    }
+
+    /// The longest a game coming up is waited on, in running time (`ran`): the boot card, a Continue's
+    /// readings. A first start after an update unpacks the engine's data, and a game with MT-32 music
+    /// loads its ROMs first.
+    static let bootLimit: Duration = .seconds(40)
+    /// The longest one state read is waited on (BoundedRead): the boot card's (its fallback timer then
+    /// counts on), a Continue's (a miss is a reading), the hint panel's (it shows what it has).
+    static let readLimit: Duration = .seconds(2)
+
+    /// Time since `start` as a game coming up counts it (the boot card's limits, a Continue's readings):
+    /// only while the game runs, from nothing again once it's let go. The app left as a game came up held
+    /// the game and not the clocks, and the player came back to "Couldn't open that save" (21 Dec 2026).
+    func ran(since start: ContinuousClock.Instant) -> Duration { held ? .zero : .now - max(start, letGo) }
+
+    /// Waits until the game is let go; false if the screen went first.
+    func letGoes() async -> Bool {
+        while held, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+        return !held
+    }
 
     /// Held keys (Grim's walking) go first: Manny never walks on under a menu,
     /// a sheet, or while the app is away (the engine may stay awake to save).
@@ -229,6 +260,9 @@ final class PlaySession {
         }
     }
 
+    /// How many readings, a quarter of a second apart, a Continue's scene has to change in.
+    private static let sceneReadings = 24
+
     /// Every load goes this way (Continue, quickload, Rewind): the
     /// save's journal becomes the live one; a save without one starts the
     /// journal again. `verify` (Continue) also waits for the scene to change,
@@ -241,16 +275,24 @@ final class PlaySession {
             if library.journalLoaded(game, slot: slot) { recorder.reload() } else { recorder.reset(fromStart: false) }
             return true
         }
+        // A Continue under a pause (the app left as the game came up) waits for the player.
         if verify, game.continueMode == .afterSkip {
-            engine.skip(); try? await Task.sleep(for: .milliseconds(1500))
-            engine.skip(); try? await Task.sleep(for: .milliseconds(1500))
+            for _ in 0..<2 {
+                guard await letGoes() else { return false }
+                engine.skip(); try? await Task.sleep(for: .milliseconds(1500))
+            }
         }
-        let before = verify ? (await engine.captureState()?.room ?? -1) : -1
+        if verify, await !letGoes() { return false }
+        // Every reading bounded (BoundedRead), so a Continue is truly never past the boot card's limit.
+        let read = BoundedRead<GameState?>()
+        func room() async -> Int? { await read.answer(within: Self.readLimit) { [engine] in await engine.captureState() }??.room }
+        let before = verify ? (await room() ?? -1) : -1
         var ok = await engine.load(slot: slot, force: force)
         // Simon the Sorcerer refuses a load during its intro and cutscenes, as the
         // original's own quick load did: get past it (Skip) and ask again.
         var tries = 0
         while !ok, verify, game.continueMode == .whenAllowed, tries < 10 {
+            guard await letGoes() else { return false }
             tries += 1
             engine.skip()
             try? await Task.sleep(for: .milliseconds(2500))
@@ -259,14 +301,21 @@ final class PlaySession {
         guard ok else { return false }
         if verify, engine.supportsState {
             // It took if the scene changed, or (a save made in the very room the
-            // game boots into) the game is in the room that save's journal recorded.
+            // game boots into) the game is in the room that save's journal recorded. Judged by
+            // `sceneReadings` answers, not by the clock: six seconds on a phone that answers at once,
+            // longer on one so busy that a load which took hasn't shown yet (never past the boot card's limit).
+            // Only the running game's count, from the first again once it's let go (`ran`). A read that
+            // doesn't answer within `readLimit` counts as a reading.
             let saved = Journal.load(game: game.id, slot: slot)?.lastRoom ?? -1
-            let asked = Date.now
+            let asked = ContinuousClock.now
             var moved = false
-            while !moved, Date.now.timeIntervalSince(asked) < 6 {
+            var readings = 0
+            while !moved, readings < Self.sceneReadings, ran(since: asked) < Self.bootLimit {
+                if held { guard await letGoes() else { return false }; readings = 0 }
+                readings += 1
                 try? await Task.sleep(for: .milliseconds(250))
-                if let room = await engine.captureState()?.room, room > 0,
-                   room != before || (room == saved && Date.now.timeIntervalSince(asked) > 1) { moved = true }
+                if let room = await room(), room > 0,
+                   room != before || (room == saved && ran(since: asked) > .seconds(1)) { moved = true }
             }
             guard moved else { return false }
         }

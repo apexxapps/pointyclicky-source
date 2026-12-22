@@ -71,7 +71,8 @@ object PTScummVM {
     }
 
     fun moveTo(x: Int, y: Int) {
-        if (!isRunning) return
+        // Not while suspended (as iOS's): a mouse's stream of moves would wait and all play out on the resume.
+        if (!isRunning || Native.isPaused()) return
         val (wx, wy) = window(x, y)
         EngineHost.pointer(wx, wy)
     }
@@ -104,7 +105,7 @@ object PTScummVM {
     fun setSubtitles(on: Boolean) = Native.setSubtitles(on)
     /** The mixer in the running game, ScummVM's 0-256 (pt::engine::setVolumes): music, speech, effects. */
     fun setVolumes(music: Int, speech: Int, effects: Int) = Native.setVolumes(music, speech, effects)
-    /** The game's pointer hidden (fight mode, Fight) or shown again: CursorMan, locked while hidden. */
+    /** The game's cursor kept off the screen (PlayMouse), or as the game itself has it (pt_cursor.h). */
     fun setCursorHidden(hidden: Boolean) = Native.setCursorHidden(hidden)
     fun quit() = Native.quit()
     /** The session's state in one line, for the log (a start that waits, a boot that never came up),
@@ -116,6 +117,9 @@ object PTScummVM {
 
     val supportsSaves: Boolean get() = Native.supportsSaves()
     val maximumSaveSlot: Int get() = Native.maximumSaveSlot()
+    /** What this session's engine can do (supportsSaves, maximumSaveSlot, supportsState) is known: false
+     *  from each start until its engine is in play (pt::Host's probe asks until then, all session). */
+    val featuresKnown: Boolean get() = Native.featuresKnown()
     val lastEngineMessage: String? get() = Native.lastEngineMessage()?.let(Native::game)
     /** A game's own Save or Restore button, where it would open ScummVM's save chooser (never
      *  shown here): called on the main thread (true its Save, false its Restore), and the game

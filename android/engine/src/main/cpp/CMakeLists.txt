@@ -10,6 +10,7 @@ get_filename_component(KIT ${KIT} ABSOLUTE)
 add_library(scummvm SHARED
     pt_jni.cpp
     ${KIT}/bridge/pt_host.cpp
+    ${KIT}/bridge/pt_cursor.cpp
     ${KIT}/bridge/PTAgosProbe.cpp
     ${KIT}/bridge/PTBladeRunnerProbe.cpp
     ${KIT}/bridge/PTCruiseProbe.cpp

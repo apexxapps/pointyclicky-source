@@ -73,11 +73,16 @@ enum Orientation {
         if mask != AppDelegate.orientationLock { lock(mask) }
     }
 
+    /// The controller on top of everything: what a full screen is presented from.
+    static var top: UIViewController? {
+        var top = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        return top
+    }
+
     /// Presents `content` full screen in landscape (a big screen: any way), from whatever is on top.
     static func present<V: View>(_ content: V, onDismissed: @escaping () -> Void = {}) {
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              var top = scene.keyWindow?.rootViewController else { return }
-        while let next = top.presentedViewController { top = next }
+        guard let top else { return }
         let host = PlayHostController(rootView: content)
         host.modalPresentationStyle = .fullScreen
         host.view.backgroundColor = UIColor(Theme.app.ink)
@@ -91,9 +96,7 @@ enum Orientation {
 
     /// Dismisses the play screen and lets the shelf go back to portrait (a phone).
     static func dismissPlay() {
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              var top = scene.keyWindow?.rootViewController else { return }
-        while let next = top.presentedViewController { top = next }
+        guard let top else { return }
         playing = false
         AppDelegate.orientationLock = menus
         top.dismiss(animated: false) { lock(menus) }

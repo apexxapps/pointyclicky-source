@@ -159,6 +159,9 @@ struct RootView: View {
                 MT32OfferDialog(offer: offer)
             }
         }
+        // GOG's sign-in, whichever screen started it: Connecting…, or that it didn't work.
+        // Out here, clear of the screens a new feed draws again.
+        .overlay { GOGFlow() }
         .pixelGrid()
         .animation(.easeOut(duration: 0.2), value: Toast.shared.message)
         // Every message gets its own clock, so it clears whichever pane is up.

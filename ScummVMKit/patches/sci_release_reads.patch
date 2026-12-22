@@ -1,0 +1,34 @@
+diff --git a/engines/sci/engine/vm.cpp b/engines/sci/engine/vm.cpp
+index f99d6d0..7bf10bc 100644
+--- a/engines/sci/engine/vm.cpp
++++ b/engines/sci/engine/vm.cpp
+@@ -128,8 +128,10 @@ static reg_t read_var(EngineState *s, int type, int index) {
+ 				SciCallOrigin originReply;
+ 				SciWorkaroundSolution solution = trackOriginAndFindWorkaround(index, uninitializedReadWorkarounds, &originReply);
+ 				if (solution.type == WORKAROUND_NONE) {
+-#ifdef RELEASE_BUILD
++#if defined(RELEASE_BUILD) || !defined(PT_STRICT)
+ 					// If we are running an official ScummVM release -> fake 0 in unknown cases
++					// (PointyClicky's libraries too: a player's game plays on. PT_STRICT, the
++					// walkthrough rig's, keeps the stop.)
+ 					warning("Uninitialized read for temp %d from %s", index, originReply.toString().c_str());
+ 
+ 					s->variables[type][index] = NULL_REG;
+diff --git a/engines/sci/graphics/celobj32.cpp b/engines/sci/graphics/celobj32.cpp
+index 23350bf..7f59193 100644
+--- a/engines/sci/graphics/celobj32.cpp
++++ b/engines/sci/graphics/celobj32.cpp
+@@ -34,6 +34,13 @@
+ #include "common/config-manager.h"
+ #include "common/gui_options.h"
+ 
++// PointyClicky: the scalers' and readers' extra bounds asserts below are a
++// development build's; a release plays on, and so do our libraries. (PT_STRICT,
++// the walkthrough rig's, keeps them.) Everything they guard is local to this file.
++#if !defined(RELEASE_BUILD) && !defined(PT_STRICT)
++#define RELEASE_BUILD
++#endif
++
+ namespace Sci {
+ #pragma mark CelScaler
+ 

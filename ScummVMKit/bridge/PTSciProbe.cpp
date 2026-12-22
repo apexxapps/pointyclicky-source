@@ -151,22 +151,35 @@ struct Game {
 		return scr ? scr->getLocalsBegin() : nullptr;
 	}
 
-	/// Element i of a Flags object's words (Leisure Suit Larry 6's gameFlags: an
-	/// object whose `array` is an IntArray, whose `data` is a kernel array of
-	/// 16-bit words, as Flags test: reads it); false when anything on the way isn't.
+	/// Element i of a Flags object's words; false when anything on the way isn't
+	/// what it should be. The game's own test: says where its `array` leads:
+	/// - SCI2 (Leisure Suit Larry 6's gameFlags): an IntArray, whose `data` is a
+	///   kernel array of 16-bit words;
+	/// - SCI1.1 (EcoQuest II's flags of the region Adam is in): the game's dynamic
+	///   memory itself (kernel Memory), word i at `array` + 2i as Memory's peek
+	///   reads it, up to the object's `size` in flags.
 	bool flagWord(reg_t flags, long i, reg_t &out) const {
 		reg_t arr, data;
-		if (!property(flags, "array", arr) || !property(arr, "data", data)) return false;
+		if (i < 0 || !property(flags, "array", arr) || !arr.getSegment()) return false;
+		if (seg->getSegmentType(arr.getSegment()) == SEG_TYPE_DYNMEM) {
+			const DynMem *mem = (const DynMem *)seg->getSegmentObj(arr.getSegment());
+			if (!mem || !mem->_buf || i >= (number(flags, "size", 0) + 15) / 16) return false;
+			uint32 at = arr.getOffset() + 2 * (uint32)i;
+			if (at + 2 > mem->_size) return false;
+			out = make_reg(0, g_sci->isBE() ? READ_BE_UINT16(mem->_buf + at) : READ_LE_UINT16(mem->_buf + at));
+			return true;
+		}
+		if (!property(arr, "data", data)) return false;
 		if (!data.getSegment() || seg->getSegmentType(data.getSegment()) != SEG_TYPE_ARRAY) return false;
 		ArrayTable *arrays = (ArrayTable *)seg->getSegmentObj(data.getSegment());
 		if (!arrays || !arrays->isValidEntry(data.getOffset())) return false;
 		const SciArray &a = (*arrays)[data.getOffset()];
-		if (i < 0 || i >= (long)a._size || !a._data || (a._type != kArrayTypeInt16 && a._type != kArrayTypeID)) return false;
+		if (i >= (long)a._size || !a._data || (a._type != kArrayTypeInt16 && a._type != kArrayTypeID)) return false;
 		out = ((const reg_t *)a._data)[i];
 		return true;
 	}
 
-	/// A `Wanted` value ("g134&2048", "l710.0", "g137@30&32768"): false when it
+	/// A `Wanted` value ("g134&2048", "l710.0", "g137@30&32768", "g150@2&64"): false when it
 	/// can't be read (not written that way, out of range, a script not loaded,
 	/// not a number).
 	bool read(const std::string &spec, int &out) const {
@@ -374,6 +387,15 @@ bool PTSciProbe::capture(PTScummProbe::State &out, const Wanted &wanted) {
 		if (kv.first != "inventory" && kv.first != "ego" && kv.first != "owner" && kv.first != "sets" && g.read(kv.second, v)) out.vars.push_back({kv.first, v});
 	}
 	return true;
+}
+
+const char *PTSciProbe::saveRefused() {
+	SciEngine *e = vm();
+	if (!e || e->getGameId() != GID_ECOQUEST2) return nullptr;
+	Game g;
+	// Flag 7 of the flags the game keeps from global 110, the highest bit first (script 0's proc0_2).
+	if (!game(g) || !(g.global(110).toUint16() & (0x8000 >> 7))) return nullptr;
+	return "EcoQuest II has its own Save switched off";
 }
 
 bool PTSciProbe::rawVars(std::vector<int> &vars) {

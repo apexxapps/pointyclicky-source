@@ -4,8 +4,8 @@ import Foundation
 /// A game's own key shortcut that matters to play, with no key of ours to reach it
 /// (Typing into a game: nothing is a dead end; docs/DESIGN.md). It sits in the Actions
 /// tray for its game alone, and a tap presses it as the original's keyboard did.
-/// Jon, 19 Dec 2026: Leisure Suit Larry's Alt+X skips its age quiz, and our Type box
-/// has no Alt.
+/// Jon, 19 Dec 2026: Leisure Suit Larry's Ctrl+Alt+X skips its age quiz, and our Type box
+/// has no Ctrl or Alt.
 struct GameShortcut: Equatable {
     let label: String
     let icon: String
@@ -19,10 +19,11 @@ struct GameShortcut: Equatable {
 
     /// By the game list's id.
     static let all: [String: [GameShortcut]] = [
-        // The age quiz's way past: Alt+X (players remember Alt+Shift+X; Shift held too covers
-        // both, as the game reads Alt+letter as its IBM scancode whatever the case: ScummVM's
-        // sci/event.cpp, altify).
-        "lsl1sci": [GameShortcut(label: "Skip quiz", icon: "keys", code: 120, ascii: 120, modifiers: alt | shift)],
+        // The age quiz's way past is Ctrl+Alt+X: the quiz (script 720, its handleEvent) takes
+        // Alt+X's IBM scancode (0x2D00: ScummVM's sci/event.cpp, altify) only with Ctrl held
+        // too. 1.8.0's Alt+Shift+X never had Ctrl (Jon, 21 Dec 2026). (Alt+Shift+X is the
+        // 1987 AGI original's; that version isn't on our list.)
+        "lsl1sci": [GameShortcut(label: "Skip quiz", icon: "keys", code: 120, ascii: 120, modifiers: ctrl | alt)],
     ]
 
     static func of(_ gameID: String) -> [GameShortcut] { all[gameID] ?? [] }

@@ -645,7 +645,7 @@ Val &HashMap<Key, Val, HashFunc, EqualFunc>::getVal(const Key &key) {
 		// So for now only returns an error in non-release builds. Once we are confident all the
 		// code has been updated to use the correct function we can remove the RELEASE_BUILD
 		// special case.
-#ifdef RELEASE_BUILD
+#if defined(RELEASE_BUILD) || !defined(PT_STRICT) // PointyClicky: as a release does
 		return _defaultVal;
 #else
 		unknownKeyError(key);
@@ -659,7 +659,7 @@ const Val &HashMap<Key, Val, HashFunc, EqualFunc>::getVal(const Key &key) const 
 		return _storage[ctr]->_value;
 	else
 		// See comment in non-const getVal() above.
-#ifdef RELEASE_BUILD
+#if defined(RELEASE_BUILD) || !defined(PT_STRICT) // PointyClicky: as a release does
 		return _defaultVal;
 #else
 		unknownKeyError(key);

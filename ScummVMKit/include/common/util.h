@@ -68,7 +68,7 @@ template<typename T> inline T MAX(T a, T b)	{ return (a > b) ? a : b; }
 /** Template method to clip the value @p v so that it remains between @p amin and @p amax. */
 template<typename T> inline T CLIP(T v, T amin, T amax)
 	{
-#if !defined(RELEASE_BUILD)
+#if !defined(RELEASE_BUILD) && defined(PT_STRICT) // PointyClicky: as a release does
 		// Debug builds use this assert to pinpoint
 		// any problematic cases, where amin and amax
 		// are incorrectly ordered

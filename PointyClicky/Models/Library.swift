@@ -40,8 +40,8 @@ final class Library {
     func savesInOwnMenu(_ game: Game) -> Bool { game.savesInOwnMenu(engineSaves: engineSaves.contains(game.id)) }
     /// Continue can open a save (Game.canContinue, with what its engine said).
     func canContinue(_ game: Game) -> Bool { game.canContinue(engineSaves: engineSaves.contains(game.id)) }
-    /// Noted once the engine is up (`maxSlot` 0: not known yet): where its slots
-    /// end (SaveFiles.keptSlots), and whether it saves the game during play.
+    /// Noted once the engine is in play and has said what it can do (GameEngine.featuresKnown; `maxSlot`
+    /// 0: no slots, or not known): where its slots end (SaveFiles.keptSlots), and whether it saves the game during play.
     func remember(maxSlot: Int, engineSaves saves: Bool, for gameID: String) {
         guard maxSlot > 0 else { return }
         SaveFiles.remember(maxSlot: maxSlot, for: gameID)

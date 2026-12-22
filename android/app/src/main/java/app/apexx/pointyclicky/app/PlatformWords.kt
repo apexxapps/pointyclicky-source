@@ -1,5 +1,4 @@
-// Twin: the iOS lines that name Apple's mechanisms (HintSheet.swift's Restore purchases and App
-// Attest lines, AddGamesView.swift's "from Files", the App Store's terms and name, Files, the
+// Twin: the iOS lines that name Apple's mechanisms (HintSheet.swift's App Attest lines, AddGamesView.swift's "from Files", the App Store's terms and name, Files, the
 // Downloads watch), in Android's own words, and the lines only Android has (its download
 // notification, a download that stops when the app is left). The one home for them (Twin's
 // mapping: a line naming an Apple mechanism; `twin.py words` refuses an Apple word, or one of
@@ -11,25 +10,9 @@ package app.apexx.pointyclicky.app
 import app.apexx.pointyclicky.screens.PassWords
 
 object PlatformWords {
-    /** iOS: `PassWords.restore`, on the button under a hint refused for want of a purchase.
-     *  Android asks Google Play again for this account's purchases (Plus.restore). */
-    const val CHECK_STORE = "Check Google Play"
-    /** The sentence that sends the player to that button (iOS: `PassWords.tryRestore`): said
-     *  once, for every line that names it. */
-    const val TRY_CHECK_STORE = "Try the $CHECK_STORE button."
-
     /** A hint refused (402, the proof failed and the subscription didn't confirm either).
      *  iOS: "This iPhone couldn't vouch for the app, and your PointyClicky+ couldn't be confirmed either. Try Restore purchases." */
-    const val NO_PROOF_NO_PLUS = "This phone couldn't prove the app is genuine, and your PointyClicky+ couldn't be confirmed either. $TRY_CHECK_STORE"
-
-    /** A hint refused (402): the subscription didn't confirm.
-     *  iOS: "Couldn't confirm your PointyClicky+ subscription. Try Restore purchases." (`PassWords.plusUnconfirmed`) */
-    const val PLUS_UNCONFIRMED = "Couldn't confirm your PointyClicky+ subscription. $TRY_CHECK_STORE"
-
-    /** A hint refused as this game's free puzzles being used, while the phone holds the game's pass
-     *  and the server didn't take it (a refund it has heard of, a token it couldn't read).
-     *  iOS: "Couldn't confirm your Hint Pass for this game. Try Restore purchases." (`PassWords.passUnconfirmed`) */
-    const val PASS_UNCONFIRMED = "Couldn't confirm your ${PassWords.NAME} for this game. $TRY_CHECK_STORE"
+    const val NO_PROOF_NO_PLUS = "This phone couldn't prove the app is genuine, and your PointyClicky+ couldn't be confirmed either. ${PassWords.TRY_RESTORE}"
 
     /** A free player's hint refused (401, no proof): the free puzzles can't be counted.
      *  iOS: "This iPhone couldn't vouch for the app, so its free puzzles can't be counted just now. Try again later, or PointyClicky+ works without it." */
@@ -37,7 +20,7 @@ object PlatformWords {
 
     /** A hint refused (401, no proof, and no subscription came with it).
      *  iOS: "This iPhone couldn't vouch for the app, and no PointyClicky+ came with the question. Try Restore purchases." */
-    const val NO_PROOF_NO_PLUS_SENT = "This phone couldn't prove the app is genuine, and no PointyClicky+ came with the question. $TRY_CHECK_STORE"
+    const val NO_PROOF_NO_PLUS_SENT = "This phone couldn't prove the app is genuine, and no PointyClicky+ came with the question. ${PassWords.TRY_RESTORE}"
 
     /** Under Add's Check a folder: what it takes, and where from (through the copy editor, 5 Dec 2026).
      *  iOS: "A folder, a zip, a disc image or an offline installer, from the Files app. Steam folders and whole ScummVM collections work too." (`AddGamesView.filesCaption`) */

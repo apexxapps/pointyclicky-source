@@ -17,6 +17,7 @@ import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.Paths
 import app.apexx.pointyclicky.models.standing
+import app.apexx.pointyclicky.screens.GOGSignIn
 import app.apexx.pointyclicky.services.Extras
 import app.apexx.pointyclicky.services.FolderCheck
 import app.apexx.pointyclicky.services.GOGAccount
@@ -41,9 +42,9 @@ import java.io.File
  *  Read so far: -setup -mt32 -licences -sync-test -matcher-test -unlock -reset -undo-reset
  *  -fresh-install -completed -completed-still -uncompleted -new-game -download -dl-test -dl-game -stop-after -tab -game -play -resume -plus-preview
  *  -home-upgrades -bring-back -upgrade -mt32-keep -mt32-notnow -mt32-use -mt32-remove -review
- *  -review-tell -mt32-plant -set-language -gog-install -prefer -gog-choose, and in the screens -perfection -files -import's tab -gog -readme -whats-best
- *  -ready -language -gog-ready -gog-signin -preferred-language -end-card
- *  -all-games -filter -find -typing -ask -foot -top-rated -rate, -buy-pass -buy-plus (the hint sheet's offer), and in play -typebox -type-steps -type-lower -type-hold -type-gap -type-log -vm-set -steps-live (and -mouse-steps' press). The rest of iOS's flags
+ *  -review-tell -mt32-plant -set-language -gog-install -gog-signin -gog-stand-in -prefer -gog-choose, and in the screens -perfection -files -import's tab -gog -readme -whats-best
+ *  -ready -language -gog-ready -preferred-language -end-card
+ *  -all-games -filter -find -typing -ask -foot -top-rated -rate, -buy-pass -buy-plus (the hint sheet's offer), and in play -typebox -type-steps -type-lower -type-hold -type-gap -type-log -vm-set -pointer-log -steps-live (and -mouse-steps' press). The rest of iOS's flags
  *  (-mt32-add/-fake/-download, -gog-test, -gog-token-file, -gog-own/-gog-owns, -hint-context, -detect, -import's work,
  *  -watch-downloads, -attest-check, -dump-themes) are read with the services they press. */
 object DevLaunch {
@@ -56,6 +57,9 @@ object DevLaunch {
         if (DevArgs.has("-setup")) jump.route = "setup"
         if (DevArgs.has("-mt32")) jump.route = "mt32"     // Setup, open at MT-32 sound
         if (DevArgs.has("-licences")) jump.route = "licences"
+        // `-gog-signin` presses Connect GOG once the screen asked for is up (`-setup`, `-tab add
+        // -filter gog`, or `-game <id> -gog`); `-gog-stand-in` answers in GOG's place (GOGStandIn).
+        if (DevArgs.has("-gog-signin")) scope.launch { delay(1000); GOGSignIn.start() }
         // `-attest-check` proves this install to the hint server (no hint is asked, nothing spent).
         if (DevArgs.has("-attest-check")) scope.launch { NudgeAI.checkProof() }
         if (BuildConfig.DEBUG) {

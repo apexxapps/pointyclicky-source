@@ -172,7 +172,8 @@ static const int PTScummVMNoGame = -3;
 /// click in the talk bubble, Grim the line's shut-up), asked again as it is
 /// sent: nothing happens when no line is up by then (docs/SKIPLINE.md).
 - (void)skipLine;
-/// Hides or shows the game's pointer (fight mode: every touch is the keypad's; Fight).
+/// Keeps the game's cursor off the screen (a fight; a mouse off the picture: PlayMouse), or NO:
+/// it is as the game itself has it (pt::engine::setCursorHidden, pt_cursor.h).
 - (void)setCursorHidden:(BOOL)hidden;
 
 /// Freezes the engine and its audio; NO resumes. Never once the session is quitting.
@@ -202,12 +203,16 @@ static const int PTScummVMNoGame = -3;
 
 /// Whether the last started (or running) game's engine can list and write
 /// saves (MetaEngine kSupportsListSaves + Engine kSupportsSavingDuringRuntime).
-/// Known once the engine is up or after the first listSaves:.
+/// Known once the engine is in play or after the first listSaves:.
 @property (readonly, nonatomic) BOOL supportsSaves;
 /// The running game's highest save slot (MetaEngine::getMaximumSaveSlot: 99 for
-/// most, 24 for Groovie, 95 for SAGA, 0 for an engine without saves). 0 from each
-/// start until that game's engine is up; known at the same time as supportsSaves.
+/// most, 24 for Groovie, 95 for SAGA, 0 for an engine without slots). Known with
+/// featuresKnown, as supportsSaves and supportsState.
 @property (readonly, nonatomic) NSInteger maximumSaveSlot;
+/// What this session's engine can do (supportsSaves, maximumSaveSlot, supportsState) is
+/// known: NO from each start until its engine is in play, asked twice a second until then
+/// for as long as the session lasts (pt::Host's probe, the same rule).
+@property (readonly, nonatomic) BOOL featuresKnown;
 /// Lists the saves of the running game, or of the last game started in this
 /// process when nothing runs (`startGame:` only records the target; the
 /// listing then loads the engine plugins briefly without booting anything).
@@ -277,7 +282,7 @@ static const int PTScummVMNoGame = -3;
 /// One line for the log: "speech=1 music=0 sfx=0 plain=0" (same source).
 @property (readonly, nonatomic, copy) NSString *mixerStatus;
 /// Debug builds only (ignored in Release): set before startGame:, the dev launches' silence
-/// (DevArgs.muted). The engine's mixer is muted the moment the engine is up (the features
+/// (DevArgs.muted). The engine's mixer is muted the moment the engine is in play (the features
 /// probe's news, pt::engine::muteAll), over the ini's `mute=true` for an engine that never reads it.
 @property (nonatomic) BOOL muteWhenUp;
 
@@ -285,7 +290,7 @@ static const int PTScummVMNoGame = -3;
 // ScummVMKit/README.md says what each reads)
 
 /// YES when the running game's engine can report PTGameState: it has a row in pt_host.cpp's
-/// `readers` table (ScummVMKit/README.md says what each reads). Known once the engine is up (same probe as supportsSaves).
+/// `readers` table (ScummVMKit/README.md says what each reads). Known once the engine is in play (same probe as supportsSaves).
 @property (readonly, nonatomic) BOOL supportsState;
 /// The values the game's book names that its engine keeps by name rather than
 /// in numbered arrays: key ("v89900002") -> its archive's key in the engine's

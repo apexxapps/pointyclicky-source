@@ -89,6 +89,7 @@ import app.apexx.pointyclicky.hints.Progress
 import app.apexx.pointyclicky.models.Format
 import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.models.SaveFiles
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.EaseOut
@@ -115,7 +116,7 @@ import app.apexx.pointyclicky.design.PlayRules
  *  and on leaving the app. Android's Back opens the pause menu and Back again resumes; it never
  *  leaves the game (android/DECISIONS.md Q10), and the screen's sides stay the trackpad's. */
 @Composable
-fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
+fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dismiss: () -> Unit) {
     val library = LocalLibrary.current
     val game = session.game
     val engine = session.engine
@@ -127,7 +128,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     var booted by remember { mutableStateOf(false) }            // card done and the engine drawing the game
-    var continuing by remember { mutableStateOf(false) }        // Continue is still opening the save: the card stays up
+    var continuing by remember { mutableStateOf(false) }        // a Continue is still to come or opening the save: the card stays up
     /** The recap over a game just continued, or asked for from the pause menu (RecapCard): up, its words once they've come. */
     var recap by remember { mutableStateOf<RecapUp?>(null) }
     var cardDone by remember { mutableStateOf(false) }
@@ -151,6 +152,8 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     var panel by remember { mutableStateOf<SidePanel?>(null) }
     /** The panel paused the game as it opened (SidePanel.pausesOnPhone), so shutting it resumes. */
     var panelPaused by remember { mutableStateOf(false) }
+    /** The hint panel's fresh reading as it opens (`show`): the panel moving on cancels it. */
+    var hintReading by remember { mutableStateOf<Job?>(null) }
     /** The Settings' tab: Options each time they open (13 Dec 2026). */
     var settingsTab by remember { mutableStateOf(SettingsTab.Options) }
     var ambient by remember { mutableStateOf<Bitmap?>(null) }
@@ -162,7 +165,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     var noGame by remember { mutableStateOf(false) }
     // The engine never answered while the card was up (the studio's Pixel, 1 Dec 2026: a start that
     // waited for ever on a session that never ended). The card never waits for ever: after
-    // BOOT_LIMIT it says so plainly, with a way back.
+    // PlaySession.BOOT_LIMIT it says so plainly, with a way back.
     var stuckAtBoot by remember { mutableStateOf(false) }
     // The play screen has been dismissed (once only: leaving's deadline may race its save).
     var left by remember { mutableStateOf(false) }
@@ -200,20 +203,23 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         if (play) session.resume()
     }
 
-    /** The player asked: Thinking until the words come; if none do, the card goes, back to where it
-     *  was asked from (the game playing on after a Continue, the pause menu when asked from there). */
+    /** The player asked: Thinking until the words come; if none do, after a Continue the card goes and
+     *  the game plays on, and from the pause menu it says they couldn't be fetched. */
     fun writeRecap(asking: Recap.Asking) {
         recap = recap?.copy(offer = null)
         val nudgeAI = session.nudgeAI
         AppWork.launch("the story so far") {
             val text = Recap.write(asking, game, nudgeAI)
             val up = recap ?: return@launch                  // already played on
-            if (text != null) recap = up.copy(text = text) else endRecap(play = !up.fromMenu)
+            // None came: asked from the menu, the card says so (a tap always answers); after a Continue, play on.
+            if (text != null) recap = up.copy(text = text)
+            else if (up.fromMenu) recap = up.copy(text = RecapWords.UNREACHABLE, source = null)
+            else endRecap()
         }
     }
 
     /** The story so far from the pause menu, told from where play is now: the asking is the tap itself.
-     *  Nothing to tell: the menu stays. */
+     *  Nothing to tell yet (a game just begun): the card says so, never a button that does nothing. */
     fun showRecap() {
         val fromMenu = session.paused
         when (val found = Recap.find(game, session.recorder.journal, session.nudgeAI, hints)) {
@@ -222,7 +228,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 recap = RecapUp(fromMenu = fromMenu, source = found.asking.source)
                 writeRecap(found.asking)
             }
-            null -> return
+            null -> recap = RecapUp(fromMenu = fromMenu, text = RecapWords.NOT_YET)
         }
         session.pause()
     }
@@ -292,6 +298,21 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         typist = Typist(engine) { shutTypeBox() }
     }
 
+    /** The open panel pauses the game, if it's one that does. */
+    fun pauseForPanel() {
+        if (panel?.pausesOnPhone == true && !session.paused) { session.pause(); panelPaused = true }
+    }
+
+    /** One full reading: to the journal, then the hints, and THE END's doings if it brought them. */
+    fun take(state: GameState) {
+        session.recorder.observe(state)
+        when (hints?.update(state)) {
+            HintMatcher.EndEvent.Reached -> library.markEnding(game)             // THE END, reached live (Completion)
+            HintMatcher.EndEvent.NewPlaythrough -> library.newPlaythrough(game)  // the game's own restart after it
+            null -> {}
+        }
+    }
+
     /** The one way the side panel opens, shuts and switches (every button, close and dev step comes
      *  here; null shuts it). Opening one folds the Actions row and shuts the type box. A panel that
      *  pauses a phone's game (SidePanel.pausesOnPhone) pauses it, and the game picks up again when it
@@ -300,13 +321,27 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         if (next == panel || (next == SidePanel.Hint && hints == null)) return
         if (next != null) { shutTypeBox(); showActions = false }
         panel = next
+        hintReading?.cancel(); hintReading = null
         if (panelPaused && next?.pausesOnPhone != true) { panelPaused = false; session.resume() }
-        if (next != null && next.pausesOnPhone && !session.paused) { session.pause(); panelPaused = true }
         when (next) {
             SidePanel.Settings -> settingsTab = SettingsTab.Options   // the Settings always open on Options (13 Dec 2026)
-            // A fresh reading as NudgeAI opens, so "Right here" is where you are now.
-            SidePanel.Hint -> if (hints != null && engine.supportsState) AppWork.launch("a reading for the hint sheet") {
-                engine.captureState()?.let { session.recorder.observe(it); hints.update(it) }
+            // A fresh reading as NudgeAI opens, so "Right here" is where you are now. The game
+            // waits only once it's in: not in control, it's read again, the game running on, until control
+            // is back or the matcher believes it (HintMatcher.IDLE_BEAT; an idle beat needs the game to end it).
+            // Each read bounded (BoundedRead): one that never answers lets the sheet show what it has.
+            SidePanel.Hint -> if (hints == null || !engine.supportsState) pauseForPanel() else {
+                hints.looking = true
+                hintReading = AppWork.launch("a reading for the hint sheet") {
+                    val read = BoundedRead<GameState?>()
+                    try {
+                        while (true) {
+                            read.answer(PlaySession.READ_LIMIT) { engine.captureState() }?.value?.let(::take)
+                            if (!hints.state.inCutscene || hints.watching || panel != SidePanel.Hint) break
+                            delay(100)
+                        }
+                    } finally { hints.looking = false }
+                    pauseForPanel()
+                }
             }
             null -> {}
         }
@@ -321,7 +356,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         showActions = false
         if (!fighting) { shutTypeBox(); show(null) }
         fighting = !fighting
-        engine.setCursorHidden(fighting)   // no pointer in a fight: every touch is the keypad's
+        mouse.fighting = fighting          // no pointer in a fight: every touch is the keypad's
     }
 
     /** A keypad key down or up, straight to the game (FightPad). */
@@ -377,6 +412,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     fun leaveApp() {
         if (session.paused || quitting) return
         Log.i("play", "leaving the front; saving and pausing")
+        mouse.leave()                      // no button stays held while the app is away
         session.pause(after = { if (booted && resumeOK) autosave(wait = 3.0) })
         // no twin: iOS's 5 s deadline Task that ends its background task (beginBackgroundTask); Android doesn't freeze the app at once (R5)
     }
@@ -395,6 +431,8 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { leaveApp() }
+    // Left as the game came up, it goes on coming up: no pause menu over the card, nothing yet to pause.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (!booted && session.paused && recap == null) session.resume() }
     // Bank the time played so far: a game swiped away from Recents never reaches quit().
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session.bankTime(library) }
     // A call or another app's sound: paused as leaving is (GameAudio, Twin's mapping R11).
@@ -448,11 +486,12 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         if (DevArgs.has("-typebox")) scope.launch { delay(6000); openTypeBox() }   // view-only: opens this screen's own box
         DevArgs.value("-type-steps")?.let { steps -> AppWork.launch("dev -type-steps") { runTypeSteps(steps, { typist }, ::openTypeBox) } }
         // `-steps-live` (LiveSteps): the type box's steps as they are written to the dev mailbox's
-        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `skip`, `rewind`, `pause`, `recap`, `resume`, `tray`, `fight`, `hints`, `type`, `settings`, `menu` or `quit` presses that button,
+        // live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `skip`, `rewind`, `pause`, `recap`, `resume`, `tray`, `fight`, `hints`, `type`, `shortcut` (the game's own key in Actions: GameShortcut), `settings`, `menu` or `quit` presses that button,
         // `settings:controls` opens Settings on its Controls tab, `settings:close` shuts them, `hints:close` shuts NudgeAI,
         // `sound:<music|speech|effects>:<step>` sets a mixer step as its steps do,
         // `glow:N` sets Behind the game's step as the Settings' steps do,
-        // `scanlines:off`, `scanlines:game` or `scanlines:everywhere` sets Scanlines as its Off | Game | Everywhere does.
+        // `scanlines:off`, `scanlines:game` or `scanlines:everywhere` sets Scanlines as its Off | Game | Everywhere does,
+        // `mouse:<in|out>:<x>/<y>[:left|:right]` is one event of a real mouse, in game pixels (PlayMouse.step).
         if (DevArgs.has("-steps-live")) AppWork.launch("dev -steps-live") {
             LiveSteps.follow("live-type.txt") { line ->
                 when (line) {
@@ -463,6 +502,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                     "skip" -> engine.skip()
                     "rewind" -> rewinding = true
                     "type" -> openTypeBox()
+                    "shortcut" -> GameShortcut.of(game.id).firstOrNull()?.let { engine.press(it) }   // the game's own key, as its Actions key presses it
                     "pause" -> session.pause()
                     "recap" -> showRecap()                 // as the pause menu's The story so far
                     "resume" -> session.resume()
@@ -484,6 +524,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                                 if (c != null && n != null) { SoundSetting.set(c, n); engine.applySound() }
                             }
                             else if (line.startsWith("glow:")) BackdropSetting.glow = line.drop(5).toIntOrNull() ?: BackdropSetting.glow
+                            else if (line.startsWith("mouse:")) mouse.step(line)
                             else runTypeSteps(line, { typist }, ::openTypeBox)
                 }
             }
@@ -533,8 +574,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
             delay(SHOT_SETTLE)
             fun kept(): Boolean {
                 val h = hints ?: return false
-                if (h.state.room < 0 || h.watching) return false
-                val step = h.next ?: return false
+                val step = h.ready ?: return false
                 val said = h.rungs(step)
                 return said.nudge != null && said.hint != null
             }
@@ -550,7 +590,12 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
 
     // Hold the boot card until the game itself is on screen, not ScummVM's own splash.
     LaunchedEffect(Unit) {
-        val start = System.currentTimeMillis()
+        // A Continue is on its way from the start, not from the moment it asks: in between, the game
+        // coming up behind a finished card (or the card finishing) called the game booted, the load lost
+        // its `force` and MI2's "Check one" refused it (the app left as the game came up, 21 Dec 2026:
+        // "Couldn't open that save").
+        continuing = session.slot != null
+        var start = System.nanoTime()
         val read = BoundedRead<GameState?>()
         while (!engineUp) {
             // Null until the engine exists; null for ever for engines without state (the timer).
@@ -559,22 +604,28 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
             // read that never returned can do, as the fallback below comes at 8 s) no longer holds the
             // card: after two seconds it's let go and the fallback timer counts on, the same read
             // waited on next time round (one at a time: BoundedRead).
-            val answer = read.answer(STATE_READ_LIMIT) { engine.captureState() }
-            if (answer == null) Log.i("play", "a state read didn't answer in ${STATE_READ_LIMIT / 1000} s (${PTScummVM.sessionDescription})")
+            val answer = read.answer(PlaySession.READ_LIMIT) { engine.captureState() }
+            if (answer == null) Log.i("play", "a state read didn't answer in ${PlaySession.READ_LIMIT / 1000} s (${PTScummVM.sessionDescription})")
             else if (answer.value != null) engineUp = true
             if (engineUp) break
-            if (System.currentTimeMillis() - start > if (engine.supportsState) 8000 else 3500) { engineUp = true; break }
+            // The game stopped (its LaunchedEffect says so): nothing left to wait for.
+            if (engine.exitCode != null) return@LaunchedEffect
+            // The fallback counts from the engine being in play, which is when what it can do is known
+            // (a slow start used to run out the clock first, and Continue asked an engine not yet there).
+            if (!engine.featuresKnown) start = System.nanoTime()
+            if (session.ran(start) > if (engine.supportsState) 8.0 else 3.5) { engineUp = true; break }
             delay(200)
         }
         // What the engine can do (supportsSaves, maxSaveSlot) arrives a moment after the engine
         // itself; an engine that names its room at once (the Coktel games) is "up" before it has:
         // wait for it, so Continue isn't passed over and the note below isn't lost (five seconds at most).
-        for (i in 0 until 50) { if (engine.maxSaveSlot != 0) break; delay(100) }
+        val up = System.nanoTime()
+        while (!engine.featuresKnown && session.ran(up) < 5) delay(100)
         // Continue: load the save now, while the card still covers the game's own opening, and
         // hold the card until the scene has changed.
         val slot = session.slot
         if (slot != null && engine.supportsSaves) {
-            resumeOK = false; continuing = true
+            resumeOK = false
             // Away a while (Recap.AWAY_MS), the story so far, from that save's own journal: up by itself
             // when its words are here already, else offered (not with no way to reach NudgeAI).
             val saved = library.saves(game).firstOrNull { it.slot == slot }
@@ -584,20 +635,24 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                 loadedSave()
                 found?.let(::greetWithRecap)
             } else failedSlot = slot
-            continuing = false
         }
+        continuing = false
         booted = cardDone && engineUp
         // Where this engine's save slots end, and whether it saves the game during play.
         library.remember(engine.maxSaveSlot, engine.supportsSaves, game.id)
     }
     // The card never waits for ever: an engine that hasn't answered by the limit is stuck.
     LaunchedEffect(Unit) {
-        delay(BOOT_LIMIT)
+        val start = System.nanoTime()
+        while (!engineUp && session.ran(start) * 1000 < PlaySession.BOOT_LIMIT) delay(1000)
         if (engineUp || quitting || stoppedEarly != null) return@LaunchedEffect
-        Log.i("play", "the engine never came up in ${BOOT_LIMIT / 1000} s (${PTScummVM.sessionDescription})")
+        Log.i("play", "the engine never came up in ${PlaySession.BOOT_LIMIT / 1000} s (${PTScummVM.sessionDescription})")
         stuckAtBoot = true
         booted = true
     }
+
+    // The game in play: whether its cursor is kept off the screen, said once (PlayMouse.boot).
+    LaunchedEffect(booted) { if (booted) mouse.boot() }
 
     // The backdrop in step with the scene: a sample every 10 seconds (it crossfades over 5).
     LaunchedEffect(booted) { while (booted) { sampleAmbient(); delay(10_000) } }
@@ -608,14 +663,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
         while (booted) {
             if (!session.paused) {
                 if (engine.supportsState) {
-                    engine.captureState()?.let {
-                        session.recorder.observe(it)
-                        when (hints?.update(it)) {
-                            HintMatcher.EndEvent.Reached -> library.markEnding(game)             // THE END, reached live (Completion)
-                            HintMatcher.EndEvent.NewPlaythrough -> library.newPlaythrough(game)  // the game's own restart after it
-                            null -> {}
-                        }
-                    }
+                    engine.captureState()?.let(::take)
                 } else {
                     val room = engine.currentRoom()
                     // Engines without the full reader: just the room, which is all a room map needs.
@@ -655,7 +703,13 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
             // The trackpad is the whole screen, glow and all, not only the picture (14 Nov            // 2026). The HUD sits above it. The sides are kept from Android's back gesture. (No
             // pointer, no click while the type box is open: its Overlay's dim takes every touch. Nor
             // in fight mode: every touch is the keypad's then, FightPad, never the pointer.)
-            if (!fighting) TouchLayer(engine, scale) { if (showActions) showActions = false }
+            if (!fighting) TouchLayer(engine, scale, mouse, onTouch = { if (showActions) showActions = false }) {
+                // A mouse or trackpad of the player's own: over the picture, while nothing is over the game
+                // (iOS's `nothingOver`: no type box, dialog, pause or panel).
+                val dialog = dialogUp(stoppedEarly != null, stuckAtBoot && !engineUp, failedSlot != null, rewinding, recap != null, booted, session.paused, panel)
+                if (booted && typist == null && !dialog && !session.paused && panel == null && !quitting)
+                    PointerSurface(mouse, Modifier.align(Alignment.Center).devicePixels(pw, ph))
+            }
             Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().pixels(width = EDGE_STRIP).systemGestureExclusion())
             Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().pixels(width = EDGE_STRIP).systemGestureExclusion())
             if (fighting) {
@@ -795,6 +849,7 @@ fun PlayView(session: PlaySession, portraitHeld: Boolean, dismiss: () -> Unit) {
                         PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.row) {
                             older.firstOrNull()?.let { o ->
                                 PixelButton("Try the save before", icon = "folder", style = PixelButtonStyle.Primary, fullWidth = true) {
+                                    session.resume()       // left while the last one failed: a load is asked of a running game
                                     AppWork.launch("try the save before") { if (continueFrom(o)) { loadedSave(); failedSlot = null; resetAmbient() } else failedSlot = o }
                                 }
                             }
@@ -864,6 +919,13 @@ internal fun pauseMenuUp(paused: Boolean, panel: SidePanel?, rewinding: Boolean,
                          recap: Boolean = false): Boolean =
     paused && panel != SidePanel.Hint && !rewinding && !failedLoad && !stopped && !stuck && !recap
 
+/** A dialog is up over the game (iOS's PlayView `dialog` != nil, in its order): the game's end (stopped,
+ *  stuck), a save that won't open, Rewind, THE STORY SO FAR (up once the card has gone; until then nothing
+ *  is), the pause menu (not while the hint sheet paused the game), the phone's Settings. */
+internal fun dialogUp(stopped: Boolean, stuck: Boolean, failedLoad: Boolean, rewinding: Boolean, recap: Boolean, booted: Boolean,
+                      paused: Boolean, panel: SidePanel?): Boolean =
+    stopped || stuck || failedLoad || rewinding || if (recap) booted else (paused && panel != SidePanel.Hint) || panel == SidePanel.Settings
+
 /** Centred in the gutter beside the picture (`gutter` in device pixels), as iOS's FightKeysLevel's
  *  `position(x: p.maxX + p.minX / 2)`: the content's own width taken from the gutter, half each side. */
 private fun Modifier.gutterCentred(gutter: Float): Modifier = layout { m, c ->
@@ -876,11 +938,6 @@ private data class Notice(val text: String, val icon: String, val good: Boolean,
 
 /** The sides kept from Android's back gesture, in pixels (Twin's mapping: a full-screen game). */
 private const val EDGE_STRIP = 16f
-/** The longest a boot card waits for the engine to answer (iOS: PlayView.bootLimit): a first start
- *  after an update unpacks the engine's data, and a game with MT-32 music loads its ROMs first. */
-private const val BOOT_LIMIT = 40_000L
-/** The longest the boot card waits on one state read before the fallback timer counts on (BoundedRead). */
-private const val STATE_READ_LIMIT = 2_000L
 /** The longest leaving waits for its last save before the screen goes regardless (iOS: leaveLimit). */
 private const val LEAVE_LIMIT = 15_000L
 /** The store's bridge shot (Shot.swift): Monkey Island 2's first room you play in, the cursor in the night sky. */

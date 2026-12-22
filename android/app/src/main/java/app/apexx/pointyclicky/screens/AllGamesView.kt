@@ -54,9 +54,9 @@ import kotlinx.coroutines.delay
  *  give away, Installer.freeOffer; where Add opens for a player with no games yet, "start here", *  16 Dec 2026) or Your GOG (the ones in the player's GOG library: the only
  *  list of them, 5 Dec 2026; not connected, it offers the connection; none of ours, it
  *  points to the Hall of Fame filter). `toTop` brings the search field back into view (the pane's
- *  scroll is Add's); `connectGOG` opens GOG's sign-in (Add's GOG flow). */
+ *  scroll is Add's). */
 @Composable
-fun AllGamesView(open: (Game) -> Unit, toTop: () -> Unit, connectGOG: () -> Unit) {
+fun AllGamesView(open: (Game) -> Unit, toTop: () -> Unit) {
     val theme = LocalTheme.current
     // Dev: `-find <words>` types a search; `-typing` raises the keyboard; `-ask` presses the first game's Ask;
     // `-top-rated` opens the wall top rated first; `-all-games` opens on All; `-filter hof|all|free|gog` opens it filtered.
@@ -101,7 +101,7 @@ fun AllGamesView(open: (Game) -> Unit, toTop: () -> Unit, connectGOG: () -> Unit
             // (5 Dec 2026): the others are short enough to see at a glance, A to Z.
             PixelText(AllGames.countLine(all.size, filter, topRated, starter), color = theme.muted)
             if (filter == AllGames.Filter.Gog && !gog.connected) {
-                PixelButton(GOG_CONNECT_WORD, icon = "external", style = PixelButtonStyle.Primary, fullWidth = true, action = connectGOG)
+                PixelButton(GOG_CONNECT_WORD, icon = "external", style = PixelButtonStyle.Primary, fullWidth = true) { GOGSignIn.start() }
             } else if (filter == AllGames.Filter.Gog && shelf.isEmpty()) {
                 PixelButton(AllGames.TO_WALL_WORD, icon = "chevron-right", style = PixelButtonStyle.Secondary, fullWidth = true) { filter = AllGames.Filter.HallOfFame }
             } else if (filter != AllGames.Filter.All) {

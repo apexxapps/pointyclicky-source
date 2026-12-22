@@ -231,7 +231,6 @@ fun AddGamesView(open: (Game) -> Unit) {
         listOf(Uri.fromFile(if (p.startsWith("/")) java.io.File(p) else java.io.File(app.apexx.pointyclicky.models.Paths.appSupport, p)))
     }) }
     var pickedFolder by remember { mutableStateOf(checkFolder != null) }
-    var signingIn by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) { pickedFolder = false; showing = uris } }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) { pickedFolder = true; showing = listOf(uri) } }
     // The pane's scroll is this screen's: Games scrolls back to its search.
@@ -247,7 +246,7 @@ fun AddGamesView(open: (Game) -> Unit) {
             if (pane == "games") {
                 // Every game we play, once the list is in.
                 if (Catalog.isEmpty) Fetching("the games")
-                else AllGamesView(open, toTop = { scope.launch { scroll.scrollTo(0) } }, connectGOG = { signingIn = true })   // view-only: this pane's own scroll
+                else AllGamesView(open, toTop = { scope.launch { scroll.scrollTo(0) } })   // view-only: this pane's own scroll
             } else {
                 // Files of a game the player owns, of any kind and from anywhere: a folder, a zip, an
                 // offline installer (GOG's too), a disc image, a Steam folder, a whole ScummVM
@@ -269,7 +268,6 @@ fun AddGamesView(open: (Game) -> Unit) {
         }
     }
     showing?.let { picked -> FoundList(picked, folder = pickedFolder) { showing = null } }
-    if (signingIn) GOGFlow { signingIn = false }
     }
 }
 

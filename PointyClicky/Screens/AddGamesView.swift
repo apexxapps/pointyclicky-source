@@ -15,7 +15,6 @@ struct AddGamesView: View {
     @State private var pane = Pane.games
     @State private var picking = false
     @State private var showing: [URL]?
-    @State private var signingIn = false
     @Environment(\.layout) private var layout
     var play: (Game, Int?) -> Void = { _, _ in }
     /// The iPad's: the game in the panel, and the box at the top of the wall (kept as it turns).
@@ -38,7 +37,6 @@ struct AddGamesView: View {
             if case .success(let urls) = result, !urls.isEmpty { showing = urls }
         }
         .overlay { if let picked = showing { FoundList(picked: picked) { showing = nil } } }
-        .overlay { if signingIn { GOGFlow { signingIn = false } } }
         .onAppear {
             // Dev: `-files` opens on Got the files? (and `-import`, handled by the root, lands here);
             // `-check-folder <path>` is Check a folder with that folder picked (a relative path is
@@ -150,7 +148,7 @@ struct AddGamesView: View {
     @ViewBuilder
     private func games(toTop: @escaping () -> Void) -> some View {
         if Catalog.isEmpty { fetching("the games") } else {
-            AllGamesView(toTop: toTop, connectGOG: { signingIn = true }, showing: { onWall = $0 })
+            AllGamesView(toTop: toTop, showing: { onWall = $0 })
         }
     }
 }

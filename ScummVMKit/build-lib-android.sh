@@ -58,7 +58,7 @@ done
 grep -q '^#define USE_FLAC' config.h && grep -q '^#define USE_VORBIS' config.h && grep -q '^#define USE_MAD' config.h \
   && grep -q '^#define USE_JPEG' config.h && grep -q '^#define USE_FREETYPE2' config.h \
   || { echo "configure did not pick up the codecs in $deps (see config.log)" >&2; exit 1; }
-make -j"$(sysctl -n hw.ncpu)" libscummvm.so
+make -j"${JOBS:-$(sysctl -n hw.ncpu)}" libscummvm.so
 
 # The link line's every object and per-module archive, into one archive with the
 # codecs and Oboe (an MRI script: llvm-ar's way to merge archives).

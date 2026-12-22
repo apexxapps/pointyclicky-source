@@ -66,7 +66,7 @@ for e in $(printf '%s' "$ENGINES" | tr ',' ' '); do
   E=$(printf '%s' "$e" | tr '[:lower:]' '[:upper:]')
   grep -qE "^ENABLE_$E = " config.mk || { echo "engine $e is not enabled (see config.log)" >&2; exit 1; }
 done
-make -j"$(sysctl -n hw.ncpu)" AR="$(xcrun -f ar) cr" RANLIB="$(xcrun -f ranlib)" STRIP="$(xcrun -f strip)" scummvm
+make -j"${JOBS:-$(sysctl -n hw.ncpu)}" AR="$(xcrun -f ar) cr" RANLIB="$(xcrun -f ranlib)" STRIP="$(xcrun -f strip)" scummvm
 
 # The Makefile only knows how to link an executable. Take its exact link line
 # (every .o and per-module .a) and archive it, minus main() in ios7_main.o,

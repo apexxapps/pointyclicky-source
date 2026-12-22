@@ -81,4 +81,6 @@ object RecapWords {
     const val OFFER = "It's been a while. Want a reminder of where you'd got to?"
     const val PLAY = "Resume"
     const val HINT = "Get a hint"
+    const val NOT_YET = "Your story has only just begun. It fills in as you play."
+    const val UNREACHABLE = "We couldn't fetch your story just now. Check you're online, then try again."
 }
