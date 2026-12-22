@@ -162,7 +162,7 @@ struct PlayView: View {
                 // never by where it lands. Every game, Grim too. The HUD sits above it.
                 // Upright over the Adventure Deck it is the deck's surface alone (                // 11 Dec 2026): the game's half takes no touch, so a line is skipped by the pad's tap.
                 let pad = stage.deck ? stage.deckArea : CGRect(origin: .zero, size: stage.window)
-                TouchLayer(engine: engine, mouse: session.mouse, scale: TouchLayer.speed(picture: scale, native: engine.nativeSize, bigScreen: stage.bigScreen),
+                TouchLayer(engine: engine, mouse: session.mouse, scale: TouchLayer.speed(picture: scale, native: engine.nativeSize, bigScreen: stage.bigScreen, pad: stage.deck ? pad.height : nil),
                            onTouch: touched, contact: stage.deck ? { deckFeel.take($0) } : { _ in }, twoClicks: stage.deck,
                            pinch: stage.zooms.map { z in { pinched($0, z) } })
                     .frame(width: pad.width, height: pad.height)
@@ -640,7 +640,7 @@ struct PlayView: View {
     /// The corner buttons sit centred in the dead space either side of the
     /// game, not hugging the screen edges. `gutter` is that space's width; `top`, the
     /// picture's distance from the top (a picture stepped down beside its buttons: they
-    /// stand level with it).
+    /// stand a step in from its top and bottom, BesidePicture).
     /// Where the pinch exists (the closed Duo's cover, the iPhone SE) the corners slide out and in with it as the
     /// border's buttons do (PlayPinch), in the same order: Menu, Actions, Settings, Hint.
     /// Always there (off their edges in Immersive), so coming back they slide in, never appear.
@@ -682,7 +682,7 @@ struct PlayView: View {
             }
         }
         .pad(.vertical, Space.hud)
-        .levelWithPicture(top)
+        .besidePicture(top)
     }
 
     /// Framed (a big screen on its side, docs/ipad/PLAN.md step 8; the rules, PlayRules): the

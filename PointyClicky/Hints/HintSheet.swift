@@ -178,9 +178,16 @@ struct HintSheet: View {
                 }
             }
             // Which puzzle, by its spoiler-free title: proof it knows where you are.
+            // In the Adventure Deck there's no title bar for the source dots: they stand at the title's end.
             if let title = step.title {
-                PixelText(title.uppercased(), face: .display, color: theme.cream)
-                    .fixedSize(horizontal: false, vertical: true)
+                PixelHStack(alignment: .top, spacing: Space.gap) {
+                    PixelText(title.uppercased(), face: .display, color: theme.cream)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if chromeless, !said.isEmpty, let source {
+                        PixelSpacer()
+                        SourceDots(source: source, color: theme.cream)
+                    }
+                }
             }
             // Three numbered steps, in order; the next closed one is the button
             // (13 Nov 2026). Free: a puzzle not yet counted waits for a

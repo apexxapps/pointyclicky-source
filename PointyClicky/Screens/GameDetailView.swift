@@ -470,7 +470,12 @@ private struct GetActions: View {
                 // Owned on a connected GOG account, with a file we can open: straight from the library
                 // (and never the shop's button for a game owned as another edition: GOGAccount.offersInstall).
                 if pair {
-                    PixelHStack(alignment: .top, spacing: Wide.cardGap) { buyButton(store, wide: true); filesButton(wide: true, big: true) }
+                    // Side by side the two stand the same height: Buy's icons are taller than the words alone (22 Dec 2026).
+                    PixelHStack(alignment: .top, spacing: Wide.cardGap) {
+                        buyButton(store, wide: true).pairedHeight()
+                        filesButton(wide: true, big: true).pairedHeight()
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 } else if gog.offersInstall(game) {
                     PixelButton("Install from GOG", icon: "download", trailing: gogIsBest ? "star" : nil, style: .primary, fullWidth: true, big: true) {
                         Task { await gog.install(game, into: library) }
@@ -503,13 +508,13 @@ private struct GetActions: View {
 
     /// Buy from the shop: on an iPad without the price (it's in the guide it opens), but with the
     /// iPhone's external-link icon, so the action reads as leaving for the shop (the review, 7 Dec 2026).
-    private func buyButton(_ store: String, wide: Bool) -> some View {
+    private func buyButton(_ store: String, wide: Bool) -> PixelButton {
         PixelButton("Buy from \(store)", icon: "external", trailing: store == "GOG" && gogIsBest ? "star" : nil,
                     detail: wide ? nil : prices.price(for: game), style: .primary, fullWidth: true, big: true) { dialog = .gogGuide }
     }
 
     /// Big beside Buy as its pair (the iPad's own screen); under it, the everyday size.
-    private func filesButton(wide: Bool, big: Bool = false) -> some View {
+    private func filesButton(wide: Bool, big: Bool = false) -> PixelButton {
         PixelButton(Self.haveFiles, icon: wide ? nil : "folder", style: .secondary, fullWidth: true, big: big) { picking = true }
     }
 

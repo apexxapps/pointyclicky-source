@@ -160,19 +160,22 @@ struct PixelGrid: ViewModifier {
     }
 }
 
-/// The corner buttons level with the picture's top and bottom where the picture doesn't reach
-/// them (stepped down beside its buttons: PixelScale.besideButtons); on an iPhone, whose game
+/// The corner buttons a step in from the picture's top and bottom where the picture doesn't reach
+/// them (stepped down beside its buttons: PixelScale.besideButtons, the closed Duo's cover, whose
+/// camera sat close to Menu when they stood level: 22 Dec 2026); on an iPhone, whose game
 /// fills the height, nothing. `inset` is the picture's distance from the window's top, in points.
-/// It adds to the buttons' own `Space.hud`, so they sit at whichever is further in.
-struct LevelWithPicture: ViewModifier {
+/// There it pads them by the picture's inset less their own `Space.hud`, plus a screen step.
+struct BesidePicture: ViewModifier {
     @Environment(\.px) private var px
     let inset: CGFloat
-    func body(content: Content) -> some View { content.padding(.vertical, max(0, inset - px * Space.hud)) }
+    func body(content: Content) -> some View {
+        content.padding(.vertical, inset > px * Space.hud ? inset - px * Space.hud + px * Space.screen : 0)
+    }
 }
 
 extension View {
     func pixelGlow() -> some View { modifier(PixelGlow()) }
-    func levelWithPicture(_ inset: CGFloat) -> some View { modifier(LevelWithPicture(inset: inset)) }
+    func besidePicture(_ inset: CGFloat) -> some View { modifier(BesidePicture(inset: inset)) }
     func gutterInset(_ edge: Edge.Set, _ gutter: CGFloat) -> some View { modifier(GutterInset(edge: edge, gutter: gutter)) }
     func pixelGrid(play: Bool = false) -> some View { modifier(PixelGrid(play: play)) }
     /// A transparent view that still takes touches.

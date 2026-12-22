@@ -98,7 +98,7 @@ struct LibraryView: View {
                     PixelSpacer(Space.screen)
                 }
                 .pad(.leading, Space.screen)
-                .pad(.trailing, layout == .wide ? 0 : Space.screen)
+                .pad(.trailing, layout.catalogueTrailing(chosen: inPanel))
                 .pad(.top, Space.screen)
             }
             .scrollPosition(id: $top, anchor: .top)

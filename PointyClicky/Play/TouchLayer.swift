@@ -102,12 +102,19 @@ struct TouchLayer: View {
     /// crosses it). On a big screen (an iPad framed on its side, or upright over the Adventure Deck)
     /// the picture is taller, so the speed is the phone's instead (23 Nov 2026): a swipe of
     /// `phoneReach` crosses the game top to bottom, the same share of the game for the same swipe
-    /// as on a phone, however big the picture.
-    static func speed(picture scale: CGFloat, native: CGSize, bigScreen: Bool) -> CGFloat {
-        bigScreen ? min(scale, phoneReach / native.height) : scale
+    /// as on a phone, however big the picture. Over the Adventure Deck (`pad`, the trackpad's height)
+    /// it is faster still where the pad is shorter than that: a swipe of `padReach` of the pad crosses
+    /// the game (22 Dec 2026, the opened Duo: "close to a 1:1 movement speed").
+    static func speed(picture scale: CGFloat, native: CGSize, bigScreen: Bool, pad: CGFloat? = nil) -> CGFloat {
+        guard bigScreen else { return scale }
+        let phone = min(scale, phoneReach / native.height)
+        guard let pad, pad > 0 else { return phone }
+        return min(phone, pad * padReach / native.height)
     }
     /// An iPhone 17's screen height in landscape, in points: the phone the trackpad's feel was set on.
     static let phoneReach: CGFloat = 402
+    /// The share of the Adventure Deck's trackpad a swipe crosses the game's height in.
+    static let padReach: CGFloat = 0.75
 
     // MARK: The trackpad
 

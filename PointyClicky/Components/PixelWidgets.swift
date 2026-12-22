@@ -728,8 +728,7 @@ struct Overlay<Content: View>: View {
 
     var body: some View {
         GeometryReader { g in
-            content
-                .padding(Self.clear(of: g.frame(in: .global), screen: screen, px: px))
+            OverlayPlace(room: Self.clear(of: g.frame(in: .global), screen: screen, px: px)) { content }
                 .frame(width: g.size.width, height: g.size.height)
         }
         .ignoresSafeArea(.container)
@@ -749,11 +748,40 @@ struct Overlay<Content: View>: View {
     static func clear(of frame: CGRect, screen: ScreenEdges, px: CGFloat) -> EdgeInsets {
         let s = screen.insets, end = px * Space.dialogMargin, side = px * Space.screen
         func edge(_ safe: CGFloat, _ margin: CGFloat, _ reach: CGFloat) -> CGFloat { max(safe + margin, end) - reach }
+        // Across, the two sides keep the same room (the wider's), so a box as wide as the room is
+        // still centred where the safe area isn't even (the closed Duo's status strip, down one side).
+        let across = max(max(edge(s.leading, side, frame.minX), side), max(edge(s.trailing, side, screen.size.width - frame.maxX), side))
         return EdgeInsets(
             top: max(edge(s.top, end, frame.minY), side),
-            leading: max(edge(s.leading, side, frame.minX), side),
+            leading: across,
             bottom: max(edge(s.bottom, end, screen.size.height - frame.maxY), side),
-            trailing: max(edge(s.trailing, side, screen.size.width - frame.maxX), side))
+            trailing: across)
+    }
+}
+
+/// Where an Overlay's box sits: sized in the law's room, then centred on the overlay itself (the
+/// whole screen, or upstairs the game's half), moved only as far as it must to stay in the room.
+/// Centring in the room put the box off-centre wherever the safe area isn't even: the closed Duo's
+/// cover, its status strip down one side and its home bar below (22 Dec 2026: "too high and
+/// to the right"). A box that fills the room is where it always was.
+private struct OverlayPlace: SwiftUI.Layout {
+    let room: EdgeInsets
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let inside = CGRect(x: bounds.minX + room.leading, y: bounds.minY + room.top,
+                            width: max(0, bounds.width - room.leading - room.trailing),
+                            height: max(0, bounds.height - room.top - room.bottom))
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(inside.size))
+            func at(_ mid: CGFloat, _ length: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
+                min(max(mid - length / 2, lo), max(lo, hi - length))
+            }
+            let origin = CGPoint(x: at(bounds.midX, size.width, inside.minX, inside.maxX).rounded(),
+                                 y: at(bounds.midY, size.height, inside.minY, inside.maxY).rounded())
+            view.place(at: origin, proposal: ProposedViewSize(size))
+        }
     }
 }
 

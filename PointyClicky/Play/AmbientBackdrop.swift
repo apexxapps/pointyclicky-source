@@ -16,17 +16,25 @@ struct AmbientBackdrop: View {
     let image: UIImage?            // the game's frame, refreshed every 10 seconds
     let tint: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var shown: UIImage?
+    @State private var shown: Shapes?
 
-    private struct Key: Equatable { let id: ObjectIdentifier?; let w: Int; let h: Int }
+    /// Where play turns (`Orientation.big`: an iPad, the opened Duo) the glow is made for both
+    /// ways up at once, at each refresh: turning the screen shows the other, already made, at
+    /// once. A turn never redraws it or fades it (on the opened Duo that fade held the main
+    /// thread for seconds, the game juddering: 22 Dec 2026); only a new frame fades in,
+    /// on the regular beat. A phone plays one way up, so it makes only that one.
+    struct Shapes { let wide: UIImage?; let tall: UIImage? }
+
+    /// The screen's long and short sides: the same both ways up, so a turn starts no render.
+    private struct Key: Equatable { let id: ObjectIdentifier?; let long: Int; let short: Int; let turns: Bool }
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 theme.ink
-                if let shown {
+                if let shown, let pic = geo.size.width >= geo.size.height ? shown.wide ?? shown.tall : shown.tall ?? shown.wide {
                     // Stretched back to full screen, nearest neighbour: sharp cells.
-                    Image(uiImage: shown)
+                    Image(uiImage: pic)
                         .resizable()
                         .interpolation(.none)
                         .scaledToFill()
@@ -38,11 +46,21 @@ struct AmbientBackdrop: View {
                 // Black it is solid, plain black over all of it.
                 theme.shroud(1 - Double(glow) / Double(BackdropSetting.steps))
             }
-            .task(id: Key(id: image.map(ObjectIdentifier.init), w: Int(geo.size.width), h: Int(geo.size.height))) {
+            .task(id: Key(id: image.map(ObjectIdentifier.init), long: Int(max(geo.size.width, geo.size.height)),
+                          short: Int(min(geo.size.width, geo.size.height)), turns: Orientation.big)) {
                 guard let image, geo.size.height > 0 else { shown = nil; return }
-                let size = geo.size
-                let g = await Task.detached { Self.render(image, screen: size) }.value
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 5)) { shown = g }
+                let long = max(geo.size.width, geo.size.height), short = min(geo.size.width, geo.size.height)
+                let wide = geo.size.width >= geo.size.height, turns = Orientation.big
+                // Off the main thread; a newer size or frame cancels it (an iPad's window dragged).
+                let job = Task.detached { () -> Shapes? in
+                    let w = turns || wide ? Self.render(image, screen: CGSize(width: long, height: short)) : nil
+                    if Task.isCancelled { return nil }
+                    let t = turns || !wide ? Self.render(image, screen: CGSize(width: short, height: long)) : nil
+                    return Task.isCancelled ? nil : Shapes(wide: w, tall: t)
+                }
+                let made = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+                guard let made, !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 5)) { shown = made }
             }
         }
         .animation(.easeInOut(duration: 0.25), value: glow)

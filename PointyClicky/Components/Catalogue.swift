@@ -50,6 +50,7 @@ struct BrowseSplit<Catalogue: View, Panel: View>: View {
     /// the screen's foot is the same as from its side (7 Dec 2026).
     @State private var homeBar: CGFloat = 0
 
+
     var body: some View {
         PixelHStack(alignment: .top, spacing: Wide.gutter) {
             catalogue
@@ -176,5 +177,15 @@ struct DetailsHeader: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension Layout {
+    /// A BrowseSplit catalogue's right margin, inside its scroll: none where the panel stands beside
+    /// it (the gutter is the gap), the screen's margin where it doesn't, on a phone, or wide with no
+    /// game to show (Your GOG unconnected, THE END before a finish: it ran to the screen's edge,
+    /// 22 Dec 2026).
+    func catalogueTrailing(chosen: Game?) -> CGFloat {
+        self == .wide && chosen != nil ? 0 : Space.screen
     }
 }

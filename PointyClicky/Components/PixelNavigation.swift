@@ -23,7 +23,6 @@ struct PixelNavigation: ViewModifier {
                     PixelText(title, color: theme.muted)
                 }
                 .pad(.horizontal, layout == .compact ? Space.panel : Space.screen)
-                .pad(.top, layout == .compact ? Space.tight : Space.header)
                 .background(theme.ink)
                 }
             }
@@ -34,6 +33,11 @@ struct PixelNavigation: ViewModifier {
 
 /// The way back: the amber chevron and where it goes (a pushed page's bar; a page laid over
 /// another, as a big screen's readme over its game's page).
+/// Its room is real, not a touch past what it draws, and all of it is here (the bar adds none): a
+/// screen step above, the same below and after its word, so it sits clear of the corner and is easy
+/// to hit (22 Dec 2026, the Duo: "too tucked up the corner"). The one Back, on a pushed page
+/// and over a game's page alike. One exception, for now: Rewind's board has its own small cream Back in
+/// its header row (Components/Rewind.swift).
 struct BackLink: View {
     @Environment(\.theme) private var theme
     let title: String
@@ -44,7 +48,9 @@ struct BackLink: View {
                 PixelIcon("chevron-left", color: theme.amber)
                 PixelText(title, color: theme.amber).lineLimit(1)
             }
-            .pad(.vertical, Space.tight)
+            .pad(.vertical, Space.screen)
+            .pad(.trailing, Space.screen)
+            .touchable()
         }
     }
 }

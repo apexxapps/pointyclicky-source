@@ -1,8 +1,8 @@
 // Android: components/SourceDots.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
-/// What an answer from NudgeAI had behind it, said in two dots at the right of its title bar, in
-/// binary (19 Dec 2026: "nerdy", and so he always knows what he's judging): [ ][■] the least,
+/// What an answer from NudgeAI had behind it, said in two dots at the right of its title bar (on the
+/// Adventure Deck, which has none, at the puzzle title's end), in binary (19 Dec 2026: "nerdy", and so he always knows what he's judging): [ ][■] the least,
 /// [■][ ] written live from the walkthrough, [■][■] written ahead and checked. The same three on the
 /// recap and on a hint.
 enum AnswerSource: Int, Equatable {

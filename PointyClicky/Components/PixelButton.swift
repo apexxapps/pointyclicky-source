@@ -25,6 +25,9 @@ struct PixelButton: View {
     var big = false
     /// Small capitals: a second action in the big one's voice, at the everyday size.
     var caps = false
+    /// As tall as it's offered: two buttons side by side, one with icons taller than the other's
+    /// words, stand the same height (`pairedHeight`).
+    var fillsHeight = false
     let action: () -> Void
 
     init(_ title: String, icon: String? = nil, trailing: String? = nil, star: Bool = false, detail: String? = nil, style: PixelButtonStyle = .secondary,
@@ -40,6 +43,9 @@ struct PixelButton: View {
         self.caps = caps
         self.action = action
     }
+
+    /// Fills the height it's offered: for a row of buttons sized to its tallest (`fixedSize` vertically).
+    func pairedHeight() -> PixelButton { var b = self; b.fillsHeight = true; return b }
 
     private var fill: Color {
         switch style {
@@ -102,7 +108,7 @@ struct PixelButton: View {
             // An icon on its own gets a square pad, so it reads as a key.
             .padding(.horizontal, style == .link ? 0 : px * (title.isEmpty ? Self.padIcon : big ? Self.padBig.h : Self.pad.h))
             .padding(.vertical, px * (big ? Self.padBig.v : Self.pad.v))
-            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .frame(maxWidth: fullWidth ? .infinity : nil, maxHeight: fillsHeight ? .infinity : nil)
             .contentShape(Rectangle().inset(by: style == .link ? -px * Self.pad.h : 0))
         }
         .buttonStyle(style == .ghost || style == .link ? PixelKey() : PixelKey(fill: fill, light: light, dark: dark, shadow: dark))

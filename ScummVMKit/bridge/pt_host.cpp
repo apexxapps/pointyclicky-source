@@ -210,11 +210,12 @@ State fromProbe(const PTScummProbe::State &st) {
     s.recentText = st.recentText;
     s.sentence = st.sentence;
     s.verbs = st.verbs;
-    // In control is what the engine itself takes input by: userPut > 0 (verbs.cpp's checks).
-    // The probe's cutscene stack isn't: a SCUMM close-up is opened inside cutscene() and hands
-    // the player the cursor there (Monkey Island 2's coffin, room 19: stack 1, userPut 1), so
-    // the stack alone read every close-up as a cutscene and the hint panel had nothing to solve.
-    s.inCutscene = true;
+    // In control is the probe's own reading, except where the engine says what it takes input by:
+    // SCUMM's userPut > 0 (verbs.cpp's checks; only its probe gives it). Its cutscene stack isn't:
+    // a SCUMM close-up is opened inside cutscene() and hands the player the cursor there (Monkey
+    // Island 2's coffin, room 19: stack 1, userPut 1). Every other engine keeps its own reading
+    // (1.8.1 started from "cutscene" for all of them, and every non-SCUMM game's hints went dead).
+    s.inCutscene = st.inCutscene;
     for (const auto &v : st.vars)
         if (v.first == "userPut") s.inCutscene = v.second <= 0;
     s.vars = st.vars;

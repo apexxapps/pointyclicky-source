@@ -41,6 +41,7 @@ struct HomeView: View {
     }
 
     @Environment(\.layout) private var layout
+    @Environment(\.screen) private var screen
 
     var body: some View {
         ScrollView {
@@ -57,7 +58,9 @@ struct HomeView: View {
                     }
                     if compact { PixelSpacer(Space.screen) }
                 }
-                .pad(.top, Space.screen)
+                // The closed Duo's cover hides its status bar, so nothing sits over the logo: a little
+                // more above it, matching the room under it (22 Dec 2026: "squashed at the top").
+                .pad(.top, PixelScale.isSquat(screen.size) ? Space.screen * 2 : Space.screen)
                 .pad(.bottom, compact ? 0 : Space.screen)
             } else {
                 iPad
