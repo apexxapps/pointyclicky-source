@@ -1,0 +1,77 @@
+--- a/engines/gob/pt_saves.cpp	2026-12-23 09:08:56
++++ b/engines/gob/pt_saves.cpp	2026-12-23 09:25:02
+@@ -195,6 +195,16 @@
+ 	return _game->_hotspots->ptReaches(call, sizeof(call)) && r->calm(this);
+ }
+ 
++// A screen no save is taken on, though the game's menu opens there: Bargon
++// Attack's alcove (ALCOVE.TOT) and swim (NAGE.TOT) load no walking map of their
++// own and walk on the one the screen before them left, which no save holds. A
++// save there came back to a screen with no walking map: ScummVM stopped in
++// Map::getWayPoint, and with that mended (gob_map_no_waypoints.patch) Bob can't
++// walk there and is caught. A load is still taken there.
++static bool ptRefusedScreen(const GobEngine *vm) {
++	return vm->getGameType() == kGameTypeBargon && (vm->isCurrentTot("ALCOVE.TOT") || vm->isCurrentTot("NAGE.TOT"));
++}
++
+ // Each turn of the wait for the player's move (Hotspots::check). A screen's
+ // own loop leaves that wait for every frame of its animation and comes back, so
+ // "could the menu open" is asked here and remembered for a moment (in time, or
+@@ -219,7 +229,7 @@
+ 	if (_ptLaterSlot >= 0) {
+ 		int slot = _ptLaterSlot;
+ 		_ptLaterSlot = -1;
+-		bool ok = _ptCalmAt <= _ptLaterUntil && ptSaveNow(slot, _ptLaterDesc);
++		bool ok = _ptCalmAt <= _ptLaterUntil && !ptRefusedScreen(this) && ptSaveNow(slot, _ptLaterDesc);
+ 		if (!ok)
+ 			warning("PointyClicky: the save to slot %d was given up", slot);
+ 		PtHost::deferredSaveDone(ok);
+@@ -230,17 +240,22 @@
+ static const uint32 kPtCalmPolls = 24;    // ...or this many looks for input (a game the host paused makes none: its clock runs on, the game doesn't)
+ static const uint32 kPtLaterFor = 1000;   // a save not written by then is given up
+ 
+-bool GobEngine::canSaveGameStateCurrently(Common::U32String *msg) {
+-	if (_ptLoadSlot >= 0)
++// The moment is one the game's own menu could open at (a save or a load from outside).
++static bool ptMenuMoment(GobEngine *vm) {
++	if (vm->_ptLoadSlot >= 0)
+ 		return false;
+-	if (ptLevels())
+-		return ptInLevel();
+-	if (ptCalm())
++	if (vm->ptLevels())
++		return vm->ptInLevel();
++	if (vm->ptCalm())
+ 		return true;
+ 	// Between two turns of a screen's loop (a frame of its animation).
+-	return _ptRecipe && _ptCalmAt && _inter && !_inter->_terminate &&
+-		_game->ptInScreenOf(_ptRecipe->master) &&
+-		(_system->getMillis() - _ptCalmAt < kPtCalmFor || _ptPolls < kPtCalmPolls);
++	return vm->_ptRecipe && vm->_ptCalmAt && vm->_inter && !vm->_inter->_terminate &&
++		vm->_game->ptInScreenOf(vm->_ptRecipe->master) &&
++		(g_system->getMillis() - vm->_ptCalmAt < kPtCalmFor || vm->_ptPolls < kPtCalmPolls);
++}
++
++bool GobEngine::canSaveGameStateCurrently(Common::U32String *msg) {
++	return !ptRefusedScreen(this) && ptMenuMoment(this);
+ }
+ 
+ // A load: before the game's main script is up (the opening, the start), at any
+@@ -251,7 +266,7 @@
+ 		return false;
+ 	if (ptLevels() || !_ptRecipeChecked || !_game->ptRunning(r->master))
+ 		return true;
+-	return canSaveGameStateCurrently();
++	return ptMenuMoment(this);
+ }
+ 
+ Common::String GobEngine::getSaveStateName(int slot) const {
+@@ -391,7 +406,7 @@
+ 		// loop sees its "leave" value and ends the way it always ends, the main
+ 		// script finds its load request (ptRaiseLoad, or the value itself) and
+ 		// reads the save.
+-		if (!canSaveGameStateCurrently())
++		if (!ptMenuMoment(this))
+ 			return Common::Error(Common::kUnknownError, "not now");
+ 		_ptLoadSlot = slot;
+ 		if (ptCalm()) {

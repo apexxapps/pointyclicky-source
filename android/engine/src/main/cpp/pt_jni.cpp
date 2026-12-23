@@ -383,6 +383,24 @@ FN(setCursorHidden)(JNIEnv *, jclass, jboolean hidden) {
         pt::engine::setCursorHidden(h);
     });
 }
+/// Game pixel -> the window pixel the backend's pointer events carry, by its own rule (pt::windowPoint,
+/// pt_cursor.h; iOS: PTScummVM windowPoint:y:into:): x in the high 32 bits, y in the low; -1 until the
+/// backend has a picture.
+FNR(jlong, windowPoint)(JNIEnv *, jclass, jint x, jint y, jint nativeW, jint nativeH) {
+    int wx = 0, wy = 0;
+    if (!pt::windowPoint(x, y, nativeW, nativeH, wx, wy)) return -1;
+    return ((jlong)(uint32_t)wx << 32) | (jlong)(uint32_t)wy;
+}
+/// `-pointer-log`: where the game has the pointer, read on the engine thread (iOS: PTScummVM button:down:x:y:).
+FN(logGameMouse)(JNIEnv *, jclass, jint x, jint y) {
+    int sx = x, sy = y;
+    g_host->runOnEngine([sx, sy](bool alive) {
+        if (!alive || !g_system || !g_system->getEventManager()) return;
+        const Common::Point m = g_system->getEventManager()->getMousePos();
+        g_platform.log("pointer: game has " + std::to_string(m.x) + "," + std::to_string(m.y) +
+                       " (sent " + std::to_string(sx) + "," + std::to_string(sy) + ")");
+    });
+}
 FN(quit)(JNIEnv *, jclass) { g_host->quit(); }
 
 FN(listSaves)(JNIEnv *, jclass, jlong token) {

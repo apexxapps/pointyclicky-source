@@ -1,6 +1,7 @@
 // PTGobProbe.h — the hint reader for Coktel Vision's goblin games (ScummVM's
-// gob engine; Gobliiins proved 1 Dec 2026, Gobliins 2 and Goblins 3 12 Dec 2026, Woodruff 14 Dec 2026).
-// Android: shared C++ (already in the JNI shell's CMakeLists.txt); Twin signs Gobliins 2, Goblins 3 and Woodruff off (docs/revamp/held.md).
+// gob engine; Gobliiins proved 1 Dec 2026, Gobliins 2 and Goblins 3 12 Dec 2026, Woodruff 14 Dec 2026,
+// Bargon Attack and Lost in Time 23 Dec 2026).
+// Android: shared C++ (already in the JNI shell's CMakeLists.txt); Twin signs Gobliins 2, Goblins 3, Woodruff, Bargon Attack and Lost in Time off (docs/revamp/held.md).
 //
 // Read from the bridge without touching the engine's sources: its headers
 // (ScummVMKit/include/gob, copied from the patched tree the library is built
@@ -13,11 +14,13 @@
 // the world's items carried, the variables; and for Goblins 3
 // walkthroughs/games/gob3/probe.md: the screen, the screen's items carried,
 // the variables; and for Woodruff walkthroughs/games/woodruff/probe.md: the
-// screen, the items carried, the variables. Engine thread only. No ScummVM
-// types here.
+// screen, the items carried, the variables; and for Bargon Attack
+// walkthroughs/games/bargon/probe.md and for Lost in Time walkthroughs/engine/lit.py:
+// the same three. Engine thread only. No ScummVM types here.
 //
 // Gobliiins (kGameTypeGob1), Gobliins 2 (kGameTypeGob2), Goblins 3
-// (kGameTypeGob3) and Woodruff (kGameTypeWoodruff), a branch each in the .cpp
+// (kGameTypeGob3), Woodruff (kGameTypeWoodruff), Bargon Attack (kGameTypeBargon)
+// and Lost in Time (kGameTypeLostInTime), a branch each in the .cpp
 // (ScummVMKit/README.md says what differs).
 
 #ifndef PT_GOB_PROBE_H
@@ -28,7 +31,7 @@
 
 namespace PTGobProbe {
 
-/// Gobliiins, Gobliins 2, Goblins 3 or Woodruff is running and, once its first script is up, the
+/// One of the six goblin games is running and, once its first script is up, the
 /// engine reads as this build expects.
 bool available();
 
@@ -72,6 +75,22 @@ bool available();
 /// said "Magnetic card"); the player has the turn while a screen's script
 /// waits at its hotspots, the screen isn't being left (b3466) and Woodruff
 /// doesn't act (v240); the ending (EMAP2035) counts as the player's.
+///
+/// Bargon Attack: the room is the screen (as pt_room_gob hashes it; while
+/// MENU.TOT runs, the last screen read); what's carried is every item whose
+/// byte (var8_1180 + 40 * k + 39) is 1 or that Bob holds (v312), numbered
+/// 100 + k and named by its record ("SHOOT PRG" said "Shoot PRG"); the player
+/// has the turn while a screen's script waits at its hotspots, the screen
+/// isn't ending (v240) and no line waits for a click; the ending (FIN.TOT)
+/// counts as the player's.
+///
+/// Lost in Time: the room is the screen (EMAMnnnn.TOT, as pt_room_gob hashes
+/// it; while MENU.TOT runs, the screen it names in var8_4532); what's carried
+/// is the part's (byte 13433) items whose byte (var8_5784 + 40 * k + 39) is 1
+/// or that Doralice holds (v244), numbered part * 100 + k and named by record
+/// k - 1; the player has the turn while a screen's script waits at its
+/// hotspots, the screen isn't being left (b13366) and no click is handled
+/// (v240); the ending (EMAM1042) counts as the player's.
 bool capture(PTScummProbe::State &out);
 
 /// Every script variable as `v<n>`: element n of `vars` is the 32-bit variable

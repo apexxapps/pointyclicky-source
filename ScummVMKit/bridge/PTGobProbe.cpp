@@ -4,7 +4,8 @@
 // headers (ScummVMKit/include/gob, copies from the tree the library was built
 // from, ScummVM 2026.4.0 with every ScummVMKit/patches/*.patch: gob_saves.patch
 // adds members to the end of GobEngine and Game, of which this file reads one,
-// GobEngine::_ptEvalWait, for Gobliins 2's and Goblins 3's turn)
+// GobEngine::_ptEvalWait, for the screen games' turn; Bargon Attack's also reads
+// Hotspots' list, hotspots.h)
 // are compiled here with their members opened. `layoutHolds` checks what's read
 // against the library's own code (GobEngine::getGameType, the room adapter
 // pt_room_gob, which reads the running script's name, and the variable
@@ -33,6 +34,12 @@
 // Woodruff (kGameTypeWoodruff) is the fourth (captureWoodruff), built like Goblins 3 (MENU.TOT calls each
 // EMAP20nn.TOT screen): walkthroughs/games/woodruff/probe.md (walkthroughs/engine/woodruff.py, woodruff_run.py
 // `control`, `free` and `carried`).
+//
+// Bargon Attack (kGameTypeBargon) is the fifth (captureBargon), built like Gobliins 2 (MENU.TOT calls each screen):
+// walkthroughs/games/bargon/probe.md (walkthroughs/engine/bargon.py, bargon_run.py `control`, `pause`, `carried`).
+//
+// Lost in Time (kGameTypeLostInTime) is the sixth (captureLit), built like Woodruff (MENU.TOT calls each EMAMnnnn.TOT
+// screen): walkthroughs/engine/lit.py and lit_run.py (`state`, `control`, `carried`).
 
 #define FORBIDDEN_SYMBOL_ALLOW_ALL
 
@@ -50,6 +57,7 @@
 #include "gob/game.h"
 #include "gob/inter.h"
 #include "gob/goblin.h"
+#include "gob/hotspots.h"
 #include "gob/map.h"
 #include "gob/variables.h"
 #undef private
@@ -126,6 +134,25 @@ const uint32 kWActing = 240;            // var32_240: the thing he acts on (0: n
 const uint32 kWLeaving = 3466;          // byte 3466: the screen is being left
 const uint32 kWScreen = 356;            // var8_356: the screen MENU.TOT shows ("EMAP2017")
 const int kWFinal = 35;                 // EMAP2035, the ending
+// Bargon Attack (walkthroughs/engine/bargon.py and games/bargon/probe.md; the byte offsets its walkthrough numbers).
+const uint32 kBItems = 1180;            // var8_1180: the items, 40 bytes each (the name, then byte 39: carried)
+const uint32 kBItemSize = 40;
+const int kBItemCount = 40;             // TRADUC.CAT's list: an item's id is 100 + its index
+const uint32 kBHeld = 312;              // var32_312: what Bob holds (an item's index; -1 nothing)
+const uint32 kBLeaving = 240;           // var32_240: the screen is ending
+const char *const kBFinal = "fin.tot";  // FIN, the ending (room 40)
+// Lost in Time (walkthroughs/engine/lit.py; the byte offsets its walkthrough numbers).
+const uint32 kLItems = 5784;            // var8_5784: the part's items, 40 bytes each (index k's name in record k - 1,
+const uint32 kLItemSize = 40;           // ...its byte 39 in record k: carried)
+const uint32 kLNameLength = 36;
+const int kLItemCount = 60;
+const uint32 kLPart = 13433;            // byte 13433: which part's items (1 the manor, 2 the Briscarde, 3 the island)
+const uint32 kLHeld = 244;              // var32_244: what Doralice holds (an item's index; -1 nothing)
+const uint32 kLActing = 240;            // var32_240: the thing clicked, while its handler runs
+const uint32 kLLeaving = 13366;         // byte 13366: the screen is being left
+const uint32 kLScreen = 4532;           // var8_4532: the next screen's name ("EMAM1017"; "END" at the ending)
+const int kLFinal = 42;                 // EMAM1042, the bridge and the ending
+const int kLPanel = 110;                // EMAM1110, the one film played with the pointer (the Briscarde's small box)
 
 /// Each screen's items: for index k, the screen (room) an item's id is numbered from, id = that * 100 + k; 0, no
 /// item at k. An item keeps its id across the screens the inventory carries over to (the coin on the ship is the
@@ -155,23 +182,28 @@ const struct G3Screen { int16 room; int16 first[52]; } kG3Screens[] = {
 	{115, {0, 15, 15, 15, 115, 15, 15, 15, 115, 15, 15, 115, 15, 15, 15, 15, 15, 15, 15, 15, 0, 0, 0, 0, 0, 0, 0, 15}}
 };
 
-/// The running Gobliiins, Gobliins 2 or Goblins 3, or null (the gob engine runs Coktel's other games too).
+/// The running Gobliiins, Gobliins 2, Goblins 3, Woodruff, Bargon Attack or Lost in Time, or null (the gob engine runs
+/// Coktel's other games too).
 GobEngine *engine() {
 	if (!pt_runningEngine("gob")) return nullptr;
 	GobEngine *e = static_cast<GobEngine *>(g_engine);
 	const GameType type = e->getGameType();
-	return type == kGameTypeGob1 || type == kGameTypeGob2 || type == kGameTypeGob3 || type == kGameTypeWoodruff ? e : nullptr;
+	return type == kGameTypeGob1 || type == kGameTypeGob2 || type == kGameTypeGob3 || type == kGameTypeWoodruff
+		|| type == kGameTypeBargon || type == kGameTypeLostInTime ? e : nullptr;
 }
 
 bool isGob2(GobEngine *e) { return e->getGameType() == kGameTypeGob2; }
 bool isGob3(GobEngine *e) { return e->getGameType() == kGameTypeGob3; }
 bool isWoodruff(GobEngine *e) { return e->getGameType() == kGameTypeWoodruff; }
+bool isBargon(GobEngine *e) { return e->getGameType() == kGameTypeBargon; }
+bool isLit(GobEngine *e) { return e->getGameType() == kGameTypeLostInTime; }
 
 /// The running game once its first script and its variables are up, or null.
 GobEngine *vm() {
 	GobEngine *e = engine();
 	const uint32 need = !e ? 0 : isGob2(e) ? kG2Screen + kG2ItemSize : isGob3(e) ? kG3Screen + 8
-		: isWoodruff(e) ? kWItems + kWItemSize * kWItemCount : kNameVar + kNameLength;
+		: isWoodruff(e) ? kWItems + kWItemSize * kWItemCount : isBargon(e) ? kBItems + kBItemSize * kBItemCount
+		: isLit(e) ? kLPart + 1 : kNameVar + kNameLength;
 	return e && e->_game && e->_inter && e->_inter->_variables && e->_inter->_variables->getSize() >= need
 		&& !e->_game->_curTotFile.empty() ? e : nullptr;
 }
@@ -206,7 +238,7 @@ bool layoutHolds(GobEngine *e) {
 	int room = pt_room_gob();
 	bool ok = e->_gameType == e->getGameType() && room == roomHash(scriptName(e));
 	Goblin *g = e->_goblin;
-	if (ok && !isGob2(e) && !isGob3(e) && !isWoodruff(e) && g && g->_destItemMaxFrameVarPtr._vars)
+	if (ok && e->getGameType() == kGameTypeGob1 && g && g->_destItemMaxFrameVarPtr._vars)
 		ok = g->_destItemMaxFrameVarPtr._vars == e->_inter->_variables && g->_destItemMaxFrameVarPtr._offset == 420
 			&& g->_itemInPocketVarPtr._vars == e->_inter->_variables && g->_itemInPocketVarPtr._offset == 456
 			&& g->_objCount >= 0 && g->_objCount <= 20 && g->_itemIndInPocket >= -1 && g->_itemIndInPocket < 20;
@@ -402,6 +434,112 @@ bool captureWoodruff(GobEngine *e, PTScummProbe::State &out) {
 	return true;
 }
 
+/// A Bargon Attack item's name as the walkthrough says it (bargon.py `nice`): the record's capitals in sentence case,
+/// PRG (a program) and F (francs) kept ("NONO'S KEY" said "Nono's key", "200 F" as it is).
+std::string bargonName(const std::string &name) {
+	std::string out, word;
+	bool first = true;
+	auto flush = [&]() {
+		if (word.empty()) return;
+		if (word != "PRG" && word != "F") {
+			for (size_t k = 0; k < word.size(); k++)
+				if (word[k] >= 'A' && word[k] <= 'Z' && (k > 0 || !first)) word[k] = (char)(word[k] + 32);
+		}
+		out += (out.empty() ? "" : " ") + word;
+		word.clear();
+		first = false;
+	};
+	for (char c : name) {
+		if (c == ' ') flush();
+		else word += c;
+	}
+	flush();
+	return out;
+}
+
+/// Bargon Attack: a line waiting for a click to go on (bargon_run.py `pause`): the script's live hotspots cover the
+/// whole screen (or a pixel) and nothing else.
+bool bargonPause(GobEngine *e) {
+	Hotspots *h = e->_game->_hotspots;
+	bool whole = false;
+	for (int i = 0; h && h->_hotspots && i < Hotspots::kHotspotCount && !h->_hotspots[i].isEnd(); i++) {
+		const Hotspots::Hotspot &sp = h->_hotspots[i];
+		if (!sp.isFilledEnabled()) continue;
+		const int left = (int16)sp.left, top = (int16)sp.top, right = (int16)sp.right, bottom = (int16)sp.bottom;
+		const bool all = left <= 0 && top <= 0 && right >= 319 && bottom >= 199;
+		if (!all && (right - left) * (bottom - top) > 25) return false;
+		whole = whole || all;
+	}
+	return whole;
+}
+
+/// Bargon Attack: the room is the screen whose script runs (as pt_room_gob hashes it, the book's room_hash: ECRAN0.TOT
+/// room 1 ... FIN.TOT 40, GAMEOVER.TOT 41), or, while MENU.TOT runs between two screens (the inventory, a load), the
+/// last screen read. What's carried is every item whose byte 39 is set (in the inventory, or in the wallet or the arm
+/// unit) or that Bob holds (v312), numbered 100 + its index and named by its record ("SHOOT PRG" said "Shoot PRG").
+bool captureBargon(GobEngine *e, PTScummProbe::State &out) {
+	static GobEngine *seenBy = nullptr;
+	static int lastScreen = -1;
+	if (seenBy != e) { seenBy = e; lastScreen = -1; }
+	const Common::String script = scriptName(e);
+	const bool screen = script != "menu.tot";
+	if (screen) lastScreen = roomHash(script);
+	out.room = lastScreen;
+	for (int k = 0; lastScreen != -1 && k < kBItemCount; k++) {
+		const uint32 at = kBItems + kBItemSize * k;
+		if (varByte(e, at + kBItemSize - 1) != 1 && var(e, kBHeld) != k) continue;
+		out.inventoryIds.push_back(100 + k);
+		out.inventory.push_back(bargonName(varString(e, at, kBItemSize - 1)));
+	}
+	// The player's turn: a screen's script waits at its hotspots, the screen isn't ending and no line waits for a
+	// click. The ending counts as the player's, so the last step can tick while it plays.
+	out.inCutscene = !((screen && e->_ptEvalWait && var(e, kBLeaving) == 0 && !bargonPause(e)) || script == kBFinal);
+	return true;
+}
+
+/// Lost in Time's room for a script's name: EMAM10nn.TOT room nn (17 the hold, where a new game starts; 42 the bridge
+/// and the ending), EMAM11nn.TOT 100 + nn (the films); 0 for any other (MENU.TOT, the intro). The gate, EMAM1000, is
+/// room 0 to the walkthrough: here it is 1000, never 0.
+int litRoom(Common::String name) {
+	name.toLowercase();
+	if (name.hasSuffix(".tot")) name = Common::String(name.c_str(), name.size() - 4);
+	if (name.size() != 8 || !name.hasPrefix("emam1") || (name[5] != '0' && name[5] != '1')
+		|| name[6] < '0' || name[6] > '9' || name[7] < '0' || name[7] > '9') return 0;
+	const int n = (name[6] - '0') * 10 + (name[7] - '0') + (name[5] == '1' ? 100 : 0);
+	return n ? n : 1000;
+}
+
+/// Lost in Time: the room is the screen whose script runs (as pt_room_gob hashes it, the book's room_hash), or, while
+/// MENU.TOT runs, the screen it names in var8_4532. What's carried is the part's items (byte 13433) whose byte 39 is set
+/// or that Doralice holds (v244), numbered part * 100 + index as the walkthrough numbers them, and named by the record
+/// before theirs ("MATCH BOX" said "Match box").
+bool captureLit(GobEngine *e, PTScummProbe::State &out) {
+	const Common::String script = scriptName(e);
+	const int running = litRoom(script);
+	int room = running;
+	Common::String shown = script;
+	if (!room && script == "menu.tot") {
+		shown = Common::String(varString(e, kLScreen, 8).c_str());
+		room = litRoom(shown);
+		shown.toLowercase();
+		shown += ".tot";
+	}
+	out.room = room ? roomHash(shown) : -1;
+	const int part = varByte(e, kLPart);
+	for (int k = 1; room && part >= 1 && part <= 3 && k < kLItemCount; k++) {
+		if (varByte(e, kLItems + kLItemSize * k + kLItemSize - 1) != 1 && var(e, kLHeld) != k) continue;
+		out.inventoryIds.push_back(part * 100 + k);
+		out.inventory.push_back(spoken(varString(e, kLItems + kLItemSize * (k - 1), kLNameLength)));
+	}
+	// The player's turn: a screen's script (or the one film played with the pointer) waits at its hotspots, the
+	// screen isn't being left and no click is being handled. The ending counts as the player's, so the last step can
+	// tick while it plays.
+	const bool idle = varByte(e, kLLeaving) == 0 && var(e, kLActing) == 0;
+	const bool place = running && (running < 100 || running == kLPanel || running == 1000);
+	out.inCutscene = !((place && e->_ptEvalWait && idle) || running == kLFinal);
+	return true;
+}
+
 } // namespace
 
 bool PTGobProbe::available() {
@@ -420,6 +558,8 @@ bool PTGobProbe::capture(PTScummProbe::State &out) {
 	if (isGob2(e)) return captureGob2(e, out);
 	if (isGob3(e)) return captureGob3(e, out);
 	if (isWoodruff(e)) return captureWoodruff(e, out);
+	if (isBargon(e)) return captureBargon(e, out);
+	if (isLit(e)) return captureLit(e, out);
 	out.room = pt_room_gob();
 
 	// A level is read only while its own number is in v3012 and its own things

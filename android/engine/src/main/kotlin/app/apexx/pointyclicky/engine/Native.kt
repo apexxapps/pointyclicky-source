@@ -61,6 +61,8 @@ internal object Native {
     @JvmStatic external fun setSubtitles(on: Boolean)
     @JvmStatic external fun setVolumes(music: Int, speech: Int, effects: Int)
     @JvmStatic external fun setCursorHidden(hidden: Boolean)
+    @JvmStatic external fun logGameMouse(x: Int, y: Int)
+    @JvmStatic external fun windowPoint(x: Int, y: Int, nativeW: Int, nativeH: Int): Long
     @JvmStatic external fun quit()
     @JvmStatic external fun listSaves(token: Long)
     @JvmStatic external fun listSavesForGame(gameId: String, savePath: String, token: Long)

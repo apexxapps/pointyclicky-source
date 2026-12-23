@@ -56,6 +56,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -521,8 +524,8 @@ fun ScreenTitle(title: String) {
  *  camera's cutout, the system bars, the gesture bar: `WindowInsets.safeDrawing`, so it holds over
  *  play too, which draws under them) by `dialogMargin` above and below and `screen` at the sides,
  *  and never nearer a side of the screen than `dialogMargin` (`overlayClear`). What's in the room
- *  left is one of the two kinds (`OverlayKind`, PixelDialog's `kind`). Android's Overlay always
- *  covers the whole window (iOS's upstairs, over the Adventure Deck, is a big screen's). */
+ *  left is one of the two kinds (`OverlayKind`, PixelDialog's `kind`). The box is centred on the
+ *  window wherever the Overlay starts (OverlayPlace; iOS's upstairs, over the Adventure Deck, is a big screen's). */
 @Composable
 fun Overlay(content: @Composable () -> Unit) {
     val theme = LocalTheme.current; val px = LocalPx.current
@@ -534,9 +537,39 @@ fun Overlay(content: @Composable () -> Unit) {
     val close = remember { OverlayClose() }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().background(theme.scrim).clickable(remember { MutableInteractionSource() }, null) { close.run?.invoke() })
-        Box(Modifier.fillMaxSize().padding(start = ui(clear.leading), top = ui(clear.top), end = ui(clear.trailing), bottom = ui(clear.bottom)),
-            contentAlignment = Alignment.Center) {
-            CompositionLocalProvider(LocalOverlayClose provides close, content = content)
+        OverlayPlace(clear) { CompositionLocalProvider(LocalOverlayClose provides close, content = content) }
+    }
+}
+
+/** Where an Overlay's box sits (iOS's OverlayPlace): sized in the law's room, then centred on the
+ *  window, moved only as far as it must to stay in the room. Centring in the room put the box
+ *  off-centre wherever the safe area isn't even (a phone on its side with its cutout down one side).
+ *  A box that fills the room is where it always was. `room` is from the window's edges
+ *  (`overlayClear`); an Overlay that starts inside the window (a pushed page's, under its Back) takes
+ *  off what it doesn't reach, never nearer its own edge than a screen step (iOS's `clear(of:)`). */
+@Composable
+private fun OverlayPlace(room: Edges4, content: @Composable () -> Unit) {
+    val px = LocalPx.current
+    // Where this Overlay is in the window and the window's size, read at placement (layout reads them).
+    val at = remember { mutableStateOf(Rect.Zero) }
+    val window = remember { mutableStateOf(Size.Zero) }
+    Layout(content, Modifier.fillMaxSize().onPlaced { c ->
+        val o = c.positionInWindow(); val r = c.findRootCoordinates().size
+        at.value = Rect(o.x, o.y, o.x + c.size.width, o.y + c.size.height)
+        window.value = Size(r.width.toFloat(), r.height.toFloat())
+    }) { measurables, constraints ->
+        val w = constraints.maxWidth; val h = constraints.maxHeight
+        val f = at.value; val win = if (window.value == Size.Zero) Size(w.toFloat(), h.toFloat()) else window.value
+        val side = Space.screen * px
+        fun edge(clear: Float, reach: Float) = maxOf(clear * px - reach, side).roundToInt()
+        val l = edge(room.leading, f.left); val t = edge(room.top, f.top)
+        val r = edge(room.trailing, win.width - f.right); val b = edge(room.bottom, win.height - f.bottom)
+        val inW = maxOf(0, w - l - r); val inH = maxOf(0, h - t - b)
+        val placeables = measurables.map { it.measure(Constraints(maxWidth = inW, maxHeight = inH)) }
+        layout(w, h) {
+            fun at(mid: Int, length: Int, lo: Int, hi: Int) = minOf(maxOf(mid - length / 2, lo), maxOf(lo, hi - length))
+            val midX = (win.width / 2 - f.left).roundToInt(); val midY = (win.height / 2 - f.top).roundToInt()
+            placeables.forEach { p -> p.place(at(midX, p.width, l, w - r), at(midY, p.height, t, h - b)) }
         }
     }
 }
@@ -590,8 +623,10 @@ data class Edges4(val top: Float, val leading: Float, val bottom: Float, val tra
  *  the screen's edge. In the app's pixels, as `safe` is. */
 fun overlayClear(safe: Edges4): Edges4 {
     fun edge(s: Float, margin: Float) = maxOf(maxOf(s + margin, Space.dialogMargin), Space.screen)
-    return Edges4(edge(safe.top, Space.dialogMargin), edge(safe.leading, Space.screen),
-        edge(safe.bottom, Space.dialogMargin), edge(safe.trailing, Space.screen))
+    // Across, the two sides keep the same room (the wider's), so a box as wide as the room is still
+    // centred where the safe area isn't even (a cutout down one side).
+    val across = maxOf(edge(safe.leading, Space.screen), edge(safe.trailing, Space.screen))
+    return Edges4(edge(safe.top, Space.dialogMargin), across, edge(safe.bottom, Space.dialogMargin), across)
 }
 
 /** The two kinds of box an Overlay holds (13 Dec 2026), one rule each, both inside the

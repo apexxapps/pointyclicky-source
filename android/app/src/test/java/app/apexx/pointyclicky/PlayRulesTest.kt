@@ -31,8 +31,9 @@ class PlayRulesTest {
     @Test fun overlayKeepsClearOfEverySide() {
         // No safe area: the wide margin all round.
         assertEquals(Edges4(16f, 16f, 16f, 16f), overlayClear(Edges4(0f, 0f, 0f, 0f)))
-        // A cutout at the left: its inset and a screen step; a bar at the foot and its margin.
-        assertEquals(Edges4(16f, 28f, 26f, 16f), overlayClear(Edges4(0f, 20f, 10f, 0f)))
+        // A cutout at the left: its inset and a screen step, the same on the right (the wider side's
+        // room on both, so a box is centred); a bar at the foot and its margin.
+        assertEquals(Edges4(16f, 28f, 26f, 28f), overlayClear(Edges4(0f, 20f, 10f, 0f)))
     }
 
     @Test fun pauseMenuIsNotTheHintSheets() {

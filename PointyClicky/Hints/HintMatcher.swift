@@ -193,8 +193,8 @@ final class HintMatcher {
 
     // MARK: Conditions
 
-    /// A condition against the live reading and the journal: every key holds;
-    /// `any`, `all`, `not` combine; a fact or a branch is what the journal has
+    /// A condition against the live reading and the journal: every key holds
+    /// (`lacks`: none of its items carried); `any`, `all`, `not` combine; a fact or a branch is what the journal has
     /// settled. An empty condition never holds.
     /// `live`: a room holds only while the player stands in it (THE END's "does it still hold now").
     func holds(_ c: HintBook.Condition, _ j: Journal? = nil, live: Bool = false) -> Bool {
@@ -202,6 +202,7 @@ final class HintMatcher {
         guard !c.isEmpty else { return false }
         return c.inventoryHas.allSatisfy { state.has($0) }
             && c.holds.allSatisfy { state.inventoryIds.contains($0) }
+            && !c.lacks.contains { state.inventoryIds.contains($0) }
             && c.vars.allSatisfy { state.value(of: $0.key) == $0.value }
             && (c.visitedRoom.map { live ? state.room == $0 : j.visitedRooms.contains($0) } ?? true)
             && (c.any.isEmpty || c.any.contains { holds($0, j, live: live) })

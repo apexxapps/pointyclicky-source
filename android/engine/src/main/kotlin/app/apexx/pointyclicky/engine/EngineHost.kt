@@ -31,8 +31,6 @@ internal object EngineHost {
     private var pendingLaunch: Array<String>? = null   // main thread: a start waiting for a surface
     var surfaceReady = false                           // main thread
         private set
-    var surfaceWidth = 0; private set
-    var surfaceHeight = 0; private set
 
     fun init(context: Context) { this.context = context.applicationContext }
 
@@ -68,7 +66,6 @@ internal object EngineHost {
 
     fun surfaceChanged(width: Int, height: Int) {
         surfaceReady = width > 0 && height > 0
-        surfaceWidth = width; surfaceHeight = height
         val args = pendingLaunch
         if (surfaceReady && args != null) { pendingLaunch = null; queue.put(Session(args)) }
     }

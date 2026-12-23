@@ -45,6 +45,7 @@ DEPS_ROOT=${DEPS_ROOT:-$BUILD_ROOT/mi1wma/deps}
 # (11 Dec 2026) on the ios7_* patches and log_ceiling.patch, so it follows that. The four
 # *_live_subtitles.patch (11 Dec 2026, docs/SUBTITLES.md) each stand alone. toon_idle_loops.patch (13 Dec 2026)
 # is written on top of toon_flux_dance.patch (the same Character members), so it follows it.
+# gob_saves_refused_screens.patch (23 Dec 2026) is written on top of gob_saves.patch (its pt_saves.cpp), so it follows it.
 # A patch in patches/ that is not listed, or listed and missing, stops the build: add a new one where it belongs.
 PATCHES=(
   grim_mouse.patch
@@ -66,7 +67,9 @@ PATCHES=(
   bladerunner_fixes.patch
   dreamweb_saves.patch
   engine_host_signals.patch
+  gob_map_no_waypoints.patch
   gob_saves.patch
+  gob_saves_refused_screens.patch
   gui_dialog.cpp.patch
   gui_dialog.h.patch
   gui_saveload.cpp.patch

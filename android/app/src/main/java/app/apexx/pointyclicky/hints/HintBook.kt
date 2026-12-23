@@ -56,11 +56,13 @@ class HintBook(
     data class Where(val rooms: List<Int> = emptyList(), val names: List<String> = emptyList())
     data class Needs(val inventory: List<String> = emptyList(), val done: List<String> = emptyList())
 
-    /** A condition on the game: every key holds (and). An empty one never holds. A key it doesn't
-     *  know (a runthrough's `room`) is ignored, as 1.4.5 ignored it. */
+    /** A condition on the game: every key holds (and); `lacks`: none of these carried (from 1.8.3: an
+     *  older app drops it, so a book live for one writes `not` + `holds`). An empty one never holds. A key it
+     *  doesn't know (a runthrough's `room`) is ignored, as 1.4.5 ignored it. */
     data class Condition(
         val inventoryHas: List<String> = emptyList(),
         val holds: List<Int> = emptyList(),
+        val lacks: List<Int> = emptyList(),          // none of these carried (from 1.8.3)
         val vars: Map<String, Int> = emptyMap(),
         val visitedRoom: Int? = null,
         val any: List<Condition> = emptyList(),
@@ -70,7 +72,7 @@ class HintBook(
         val branch: String? = null,
     ) {
         val isEmpty: Boolean
-            get() = inventoryHas.isEmpty() && holds.isEmpty() && vars.isEmpty() && visitedRoom == null && any.isEmpty() &&
+            get() = inventoryHas.isEmpty() && holds.isEmpty() && lacks.isEmpty() && vars.isEmpty() && visitedRoom == null && any.isEmpty() &&
                 all.isEmpty() && not.isEmpty() && fact == null && branch == null
 
         companion object {
@@ -79,6 +81,7 @@ class HintBook(
                 return Condition(
                     inventoryHas = Json.strings(o.arr("inventory_has")),
                     holds = Json.ints(o.arr("holds")),
+                    lacks = Json.ints(o.arr("lacks")),
                     vars = Json.intMap(o.obj("vars")),
                     visitedRoom = o.int("visited_room"),
                     any = Json.objects(o.arr("any")).map(::of).filter { !it.isEmpty },

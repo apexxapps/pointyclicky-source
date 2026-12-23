@@ -84,13 +84,15 @@ struct HintBook: Codable, ShelfItem {
     }
 
     /// A condition on the game: every key holds (and). `holds` objects by the game's own
-    /// number (survives the game renaming them), `vars` values by key ("v213", "b46",
-    /// "q22"), `visited_room`; and (v2 books) `any`, `all`, `not`, a `fact` or a fork's
+    /// number (survives the game renaming them), `lacks` none of these carried (from 1.8.3:
+    /// an older app drops it, so a book live for one writes `not` + `holds`), `vars` values
+    /// by key ("v213", "b46", "q22"), `visited_room`; and (v2 books) `any`, `all`, `not`, a `fact` or a fork's
     /// `branch` ("path.wits"). Nothing in it: it never holds. A key it doesn't know
     /// (a runthrough's `room`) is ignored, as 1.4.5 ignored it.
     struct Condition: Codable, Equatable {
         var inventoryHas: [String] = []
         var holds: [Int] = []
+        var lacks: [Int] = []            // none of these carried (from 1.8.3; older apps drop it)
         var vars: [String: Int] = [:]
         var visitedRoom: Int? = nil
         var any: [Condition] = []
@@ -99,13 +101,14 @@ struct HintBook: Codable, ShelfItem {
         var fact: String? = nil
         var branch: String? = nil
 
-        enum CodingKeys: String, CodingKey { case inventoryHas = "inventory_has", holds, vars, visitedRoom = "visited_room", any, all, not, fact, branch }
+        enum CodingKeys: String, CodingKey { case inventoryHas = "inventory_has", holds, lacks, vars, visitedRoom = "visited_room", any, all, not, fact, branch }
         init() {}
         init(vars: [String: Int]) { self.vars = vars }
         init(from d: Decoder) throws {
             let c = try d.container(keyedBy: CodingKeys.self)
             inventoryHas = try c.decodeIfPresent([String].self, forKey: .inventoryHas) ?? []
             holds = try c.decodeIfPresent([Int].self, forKey: .holds) ?? []
+            lacks = try c.decodeIfPresent([Int].self, forKey: .lacks) ?? []
             vars = try c.decodeIfPresent([String: Int].self, forKey: .vars) ?? [:]
             visitedRoom = try c.decodeIfPresent(Int.self, forKey: .visitedRoom)
             any = (try c.decodeIfPresent([Condition].self, forKey: .any) ?? []).filter { !$0.isEmpty }
@@ -118,6 +121,7 @@ struct HintBook: Codable, ShelfItem {
             var c = e.container(keyedBy: CodingKeys.self)
             if !inventoryHas.isEmpty { try c.encode(inventoryHas, forKey: .inventoryHas) }
             if !holds.isEmpty { try c.encode(holds, forKey: .holds) }
+            if !lacks.isEmpty { try c.encode(lacks, forKey: .lacks) }
             if !vars.isEmpty { try c.encode(vars, forKey: .vars) }
             try c.encodeIfPresent(visitedRoom, forKey: .visitedRoom)
             if !any.isEmpty { try c.encode(any, forKey: .any) }
@@ -127,7 +131,7 @@ struct HintBook: Codable, ShelfItem {
             try c.encodeIfPresent(branch, forKey: .branch)
         }
         var isEmpty: Bool {
-            inventoryHas.isEmpty && holds.isEmpty && vars.isEmpty && visitedRoom == nil && any.isEmpty && all.isEmpty
+            inventoryHas.isEmpty && holds.isEmpty && lacks.isEmpty && vars.isEmpty && visitedRoom == nil && any.isEmpty && all.isEmpty
                 && not.isEmpty && fact == nil && branch == nil
         }
     }

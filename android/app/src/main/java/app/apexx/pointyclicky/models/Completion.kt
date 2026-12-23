@@ -90,7 +90,7 @@ object Completion {
      *  is never proved this way (in doubt, no stamp); the journal's own `ended`, kept as the flag
      *  held live, says it instead. */
     fun proved(end: HintBook.Condition, journal: Journal): Boolean {
-        if (end.isEmpty || end.inventoryHas.isNotEmpty() || end.holds.isNotEmpty() || end.vars.isNotEmpty() || end.not.isNotEmpty()) return false
+        if (end.isEmpty || end.inventoryHas.isNotEmpty() || end.holds.isNotEmpty() || end.lacks.isNotEmpty() || end.vars.isNotEmpty() || end.not.isNotEmpty()) return false
         return (end.visitedRoom?.let { it in journal.visitedRooms } ?: true) &&
             (end.any.isEmpty() || end.any.any { proved(it, journal) }) &&
             end.all.all { proved(it, journal) } &&

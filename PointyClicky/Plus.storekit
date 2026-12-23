@@ -455,6 +455,21 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750032687",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Leisure Suit Larry 7 Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.lsl7",
+      "referenceName" : "Hint Pass: lsl7",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750072459",
       "localizations" : [
         {
@@ -635,6 +650,21 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750024227",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Shivers Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.shivers",
+      "referenceName" : "Hint Pass: shivers",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750022063",
       "localizations" : [
         {
@@ -795,6 +825,21 @@
       ],
       "productID" : "app.apexx.pointyclicky.pass.toon",
       "referenceName" : "Hint Pass: toon",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750028754",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Torin's Passage Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.torin",
+      "referenceName" : "Hint Pass: torin",
       "type" : "NonConsumable"
     },
     {

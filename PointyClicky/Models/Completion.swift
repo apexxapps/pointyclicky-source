@@ -150,7 +150,7 @@ enum Completion {
     /// `not` is never proved this way (in doubt, no stamp); the journal's own `ended`, kept
     /// as the flag held live, says it instead.
     static func proved(_ end: HintBook.Condition, by journal: Journal) -> Bool {
-        guard !end.isEmpty, end.inventoryHas.isEmpty, end.holds.isEmpty, end.vars.isEmpty, end.not.isEmpty else { return false }
+        guard !end.isEmpty, end.inventoryHas.isEmpty, end.holds.isEmpty, end.lacks.isEmpty, end.vars.isEmpty, end.not.isEmpty else { return false }
         return (end.visitedRoom.map { journal.visitedRooms.contains($0) } ?? true)
             && (end.any.isEmpty || end.any.contains { proved($0, by: journal) })
             && end.all.allSatisfy { proved($0, by: journal) }

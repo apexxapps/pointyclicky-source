@@ -46,6 +46,7 @@ fun AmbientBackdrop(image: Bitmap?, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.fillMaxSize().background(theme.ink).clearAndSetSemantics {}) {
         val w = constraints.maxWidth; val h = constraints.maxHeight
         var shown by remember { mutableStateOf<Bitmap?>(null) }
+        // no twin: iOS's detached render job and its cancel; this withContext is cancelled with the effect, and a phone makes one shape (iOS makes both only where play turns).
         LaunchedEffect(image, w, h) {
             shown = if (image == null || h <= 0) null else withContext(Dispatchers.Default) { Backdrop.render(image, w, h) }
         }

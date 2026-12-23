@@ -822,29 +822,47 @@ static void PTScummVMHostRun() {
 
 // MARK: - Input
 
-/// Game pixel -> render-buffer pixel (what the backend's touch events carry).
-- (CGPoint)windowPoint:(int)x y:(int)y {
-    iPhoneView *v = self.engineView;
-    CGFloat scale = v.contentScaleFactor;
-    CGFloat w = v.bounds.size.width * scale, h = v.bounds.size.height * scale;
-    return CGPointMake((x + 0.5) * w / _nativeSize.width, (y + 0.5) * h / _nativeSize.height);
+/// Game pixel -> window pixel (what the backend's touch events carry), by the backend's own rule
+/// (pt::windowPoint, pt_cursor.cpp, shared with Android), so the game gets the very pixel we name:
+/// never worked out here from the view's size (an even scale gave x 0 as 1: a Sierra room's left exit
+/// never reached, 23 Dec 2026). Read on the main thread: the rect changes only as the view does.
+- (BOOL)windowPoint:(int)x y:(int)y into:(Common::Point &)out {
+    int wx = 0, wy = 0;
+    if (!pt::windowPoint(x, y, (int)_nativeSize.width, (int)_nativeSize.height, wx, wy)) return NO;
+    out = Common::Point(wx, wy);
+    return YES;
 }
 
 - (void)moveToX:(int)x y:(int)y {
     // Not while suspended: the suspend loop reads one event each 100 ms, so a pointer's stream of
     // moves would bury the resume behind them (a mouse on an iPad, 19 Dec 2026: play never came back).
     if (!_isRunning || _paused) return;
-    CGPoint p = [self windowPoint:x y:y];
-    [self.engineView addEvent:InternalEvent(kInputTouchMoved, (int)p.x, (int)p.y)];
+    Common::Point p;
+    if (![self windowPoint:x y:y into:p]) return;
+    [self.engineView addEvent:InternalEvent(kInputTouchMoved, p.x, p.y)];
 }
 
 - (void)button:(PTScummVMButton)button down:(BOOL)down x:(int)x y:(int)y {
     if (!_isRunning) return;
+    Common::Point at;
+    if (![self windowPoint:x y:y into:at]) return;    // no picture yet: no press at a stale point
     [self moveToX:x y:y];    // button events fire at the current cursor position
     InputEvent type = button == PTScummVMButtonRight
         ? (down ? kInputMouseRightButtonDown : kInputMouseRightButtonUp)
         : (down ? kInputMouseLeftButtonDown : kInputMouseLeftButtonUp);
     [self.engineView addEvent:InternalEvent(type, 0, 0)];
+#if DEBUG
+    // `-pointer-log`: where the game has the pointer once the press is read.
+    if (down && [NSProcessInfo.processInfo.arguments containsObject:@"-pointer-log"]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.03 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self runOnEngine:^(BOOL alive) {
+                if (!alive || !g_system || !g_system->getEventManager()) return;
+                const Common::Point m = g_system->getEventManager()->getMousePos();
+                NSLog(@"pointer: game has %d,%d (sent %d,%d)", m.x, m.y, x, y);
+            }];
+        });
+    }
+#endif
 }
 
 - (void)keyEscape {

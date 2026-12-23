@@ -70,6 +70,8 @@ object DevLaunch {
                 val cases = runCatching { File(Paths.documents, "matcher-cases.json").readText() }.getOrNull()
                 File(Paths.documents, "matcher-test.txt").writeText(MatcherTest.run(cases, PTScummVM::flagsInVariables).joinToString("\n"))
             }
+            // `-pointer-log`: where the game has the pointer once each press is read (as iOS's PTScummVM).
+            PTScummVM.pointerLog = DevArgs.has("-pointer-log")
             // `-unlock <code>`: the seven taps and the code, for testing the private collection.
             DevArgs.value("-unlock")?.let { code -> scope.launch { Extras.unlock(code) } }
             // `-set-language <game>:<code>` picks a language the copy here holds, as its page's Language

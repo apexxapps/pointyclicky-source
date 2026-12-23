@@ -100,15 +100,17 @@ private fun sideTab(s: Size, n: Float) = Path().apply {
 }
 
 /** Pushed screens get a pixel back button instead of the system bar. The system's Back (gesture
- *  or button) does the same (RootView's BackHandler). */
+ *  or button) does the same (RootView's BackHandler). The Back's room is real, not a touch past what
+ *  it draws, and all of it is the Back's own (the bar adds none): a screen step above, the same below
+ *  and after its word, so it sits clear of the corner and is easy to hit (iOS's BackLink, 22 Dec 2026). */
 @Composable
 fun PixelNavigation(title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val theme = LocalTheme.current
     Column(Modifier.fillMaxSize().background(theme.ink)) {
-        Row(Modifier.fillMaxWidth().background(theme.ink).padding(start = ui(Space.panel), end = ui(Space.panel), top = ui(Space.tight)),
+        Row(Modifier.fillMaxWidth().background(theme.ink).padding(start = ui(Space.panel), end = ui(Space.panel)),
             verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.clickable { Sfx.play(Sfx.Back); back() }.semantics { role = Role.Button; contentDescription = "Back" }
-                .padding(vertical = ui(Space.tight))) {
+                .padding(top = ui(Space.screen), bottom = ui(Space.screen), end = ui(Space.screen))) {
                 PixelHStack(spacing = Space.tight) {
                     PixelIcon("chevron-left", color = theme.amber)
                     PixelText("Back", color = theme.amber)

@@ -1,0 +1,19 @@
+--- a/engines/gob/map.cpp	2026-10-10 16:50:37
++++ b/engines/gob/map.cpp	2026-12-23 09:25:10
+@@ -144,7 +144,15 @@
+ }
+ 
+ const WayPoint &Map::getWayPoint(int n) const {
+-	assert(_wayPoints);
++	// PointyClicky: a screen with no walking map of its own (Bargon Attack's
++	// alcove and swim) walks on the one the screen before loaded. Entered
++	// straight from a load at the start (Continue) there was no screen before
++	// and no way points: the original reads its zeroed table there, as here,
++	// where ScummVM stopped. (No save is taken on those screens now,
++	// gob_saves_refused_screens.patch: this is for one made before.)
++	static const WayPoint kNone = WayPoint();
++	if (!_wayPoints)
++		return kNone;
+ 	assert(n < _wayPointCount);
+ 
+ 	return _wayPoints[n];

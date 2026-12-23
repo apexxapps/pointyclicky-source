@@ -64,25 +64,34 @@ object PTScummVM {
 
     // MARK: Input
 
-    /** Game pixel -> surface pixel (what the backend's mouse events carry), as iOS's windowPoint. */
-    private fun window(x: Int, y: Int): Pair<Int, Int> {
-        val w = EngineHost.surfaceWidth.toDouble(); val h = EngineHost.surfaceHeight.toDouble()
-        return Pair(((x + 0.5) * w / nativeSize.width).toInt(), ((y + 0.5) * h / nativeSize.height).toInt())
+    /** Game pixel -> surface pixel (what the backend's mouse events carry), by the backend's own rule
+     *  (pt::windowPoint, pt_cursor.h, shared with iOS's windowPoint), so the game gets the very pixel we
+     *  name; null until it has a picture. Never worked out here from the surface's size: a pixel's centre
+     *  came back as the next pixel at an even scale (x 0 as 1: a Sierra room's left exit never reached). */
+    private fun window(x: Int, y: Int): Pair<Int, Int>? {
+        val p = Native.windowPoint(x, y, nativeSize.width, nativeSize.height)
+        return if (p < 0) null else Pair((p ushr 32).toInt(), p.toInt())
     }
 
     fun moveTo(x: Int, y: Int) {
         // Not while suspended (as iOS's): a mouse's stream of moves would wait and all play out on the resume.
         if (!isRunning || Native.isPaused()) return
-        val (wx, wy) = window(x, y)
+        val (wx, wy) = window(x, y) ?: return
         EngineHost.pointer(wx, wy)
     }
 
     fun button(button: Button, down: Boolean, x: Int, y: Int) {
         if (!isRunning) return
+        val (wx, wy) = window(x, y) ?: return    // no picture yet: no press at a stale point
         moveTo(x, y)    // button events fire at the current cursor position
-        val (wx, wy) = window(x, y)
         EngineHost.button(button == Button.RIGHT, down, wx, wy)
+        if (down && pointerLog) main.postDelayed({ Native.logGameMouse(x, y) }, 30)
     }
+
+    /** `-pointer-log` (DEBUG, set by the app's DevLaunch): where the game has the pointer once a press
+     *  is read, to the log ("pointer: game has x,y (sent x,y)", tag PointyClicky), as iOS's. */
+    var pointerLog = false
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     fun keyEscape() = sendKey(Key.ESCAPE, 27)
     fun sendKey(keycode: Int, ascii: Int) = Native.sendKey(keycode, ascii)

@@ -335,7 +335,8 @@ agrees with `queryGameFlag`. Book Three, Malcolm's Revenge (`KyraEngine_MR`), is
 (walkthroughs/games/kyra3/probe.md).
 
 **Gobliiins' hint reader** (`bridge/PTGobProbe.cpp`, 1 Dec 2026), the same way, from `include/gob/` (copies of the
-tree the library is built from: gob.h, game.h, inter.h, goblin.h, map.h, variables.h and what they include, three of
+tree the library is built from: gob.h, game.h, inter.h, goblin.h, map.h, variables.h, hotspots.h (Bargon Attack's
+turn, 23 Dec 2026) and what they include, three of
 them patched by `gob_saves.patch`, whose members it doesn't read; `--check-headers` keeps them current) plus
 `include/common/text-to-speech.h`; no patch, no rebuild. None of the copies' `#if`s (`USE_TTS`, off in both config.h
 files; `REDUCE_MEMORY_USAGE`, macros only) touch a layout it reads. What it reads is walkthroughs/games/gob1/probe.md,
@@ -379,6 +380,18 @@ ending, 44 the transportozon's map), and while MENU.TOT runs, the screen it name
 item (index k, 0-119) whose byte var8_20336+40*k+39 is 1 (a box's contents too) or that Woodruff holds (v244 at k),
 numbered 100 + k and named by its own record, var8_20336+40*k. The player's turn: `_ptEvalWait`, byte 3466 (the screen
 being left) 0 and v240 (the thing he acts on) 0; EMAP2035 counts as the player's. Its saves are the game's own.
+**Bargon Attack** and **Lost in Time** (23 Dec 2026, for 1.8.3) are the fifth and sixth (`captureBargon`, `captureLit`),
+the same headers and hotspots.h, no patch for the reading. Bargon (walkthroughs/games/bargon/probe.md): the room is the
+screen as `pt_room_gob` hashes it, and while MENU.TOT runs the last screen read; what's carried is every item (k 0-39)
+whose byte var8_1180+40*k+39 is 1 (the wallet's and the arm unit's contents too) or that Bob holds (v312 at k),
+numbered 100 + k and named by its record in sentence case, PRG and F kept (bargon.py `nice`). The player's turn:
+`_ptEvalWait`, v240 0, and no line waiting for a click (the live hotspots all the whole screen or a pixel, bargon_run.py
+`pause`, read from Hotspots' list); FIN.TOT counts as the player's. Lost in Time (walkthroughs/engine/lit.py): the room
+is the screen (EMAM10nn, EMAM11nn: films), and while MENU.TOT runs the screen var8_4532 names; what's carried is the
+part's items (byte 13433: 1-3), k 1-59, byte var8_5784+40*k+39 at 1 or v244 at k, numbered part*100 + k and named by
+record k - 1 (as Goblins 3's). The player's turn: `_ptEvalWait` on a screen (or EMAM1110, the one film with hotspots),
+byte 13366 (leaving) 0, v240 0; EMAM1042 (the bridge, the ending) counts as the player's. Both proved by a Continue
+into every step save of their runthroughs, each read as the matcher twin reads the same save.
 
 **Lure of the Temptress' hint reader** (`bridge/PTLureProbe.cpp`, 8 Dec 2026), the same way, from `include/lure/`
 (copies of the tree the library is built from: lure.h, game.h, room.h, res.h, hotspots.h, fights.h, strings.h and
@@ -687,6 +700,11 @@ If you re-run the header dependency check after touching the bridge:
   "hotspot answered" variable is put back after a save. Listing, deleting and `--save-slot` in the MetaEngine. Only
   the copies whose main script the places were read from (its size is
   checked); any other keeps "can't save during play".
+- `gob_saves_refused_screens.patch` (23 Dec 2026, on gob_saves.patch's pt_saves.cpp): no save from outside on
+  Bargon Attack's alcove (ALCOVE.TOT) and swim (NAGE.TOT), which load no walking map of their own and walk on the
+  one the screen before left: a save there came back to a screen with none (walkthroughs/games/bargon/probe.md). A
+  load is still taken there. `gob_map_no_waypoints.patch` (the same day, `Map::getWayPoint`): with no way points
+  loaded it reads a zeroed one, as the original reads its table, where ScummVM asserted (a save made there before).
 - `engine_host_signals.patch` (29 Nov 2026), `engines/engine.h/.cpp`: what a
   hosted engine tells its host. `PtHost::deferSave` / `deferredSaveDone` and
   `pt_deferredSave()` / `pt_deferredSaveFailed()`: a save accepted now and
@@ -887,9 +905,11 @@ The one engine change is gated on the game and `copy_protection=false`.
   attached (iOS7_main opens it there). Release builds then move it into the root,
   open (it keeps being written), so Documents stays empty; debug builds leave it. `NSLog` output (including the `-vmtest` lines) goes to the system
   log: `xcrun simctl spawn <udid> log show --last 5m --predicate 'process == "PointyClicky"'`.
-* Pointer coordinates arrive in game pixels; the bridge maps them to render-buffer
-  pixels (`view points × contentScaleFactor`), which is what the ios7 touch events
-  carry. The view must be framed at the game's aspect ratio (PlayView does this).
+* Pointer coordinates arrive in game pixels; the bridge maps them to window pixels
+  with the backend's own game-to-window step (`WindowedGraphicsManager::convertVirtualToWindow`,
+  through `pt::windowPoint`, pt_cursor.cpp, which Android's JNI shell calls too), so the backend's way back gives the very pixel we pointed at
+  (at even scales a pixel's centre came back as the next one: SCI's edge exits, 1.8.3).
+  The view must be framed at the game's aspect ratio (PlayView does this).
 * Keys: `sendKey:ascii:` injects a key down and, 50 ms later, the key up.
   `PTScummVMKey` lists the `Common::KeyCode` values that matter (Escape 27,
   space 32, period 46, F1..F5 = 282..286 with ascii `Common::ASCII_F1` = 315..319);

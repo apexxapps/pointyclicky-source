@@ -203,13 +203,15 @@ class HintMatcher(
 
     // MARK: Conditions
 
-    /** A condition against the live reading and the journal: every key holds; `any`, `all`,
+    /** A condition against the live reading and the journal: every key holds (`lacks`: none of its
+     *  items carried); `any`, `all`,
      *  `not` combine; a fact or a branch is what the journal has settled. An empty one never holds.
      *  `live`: a room holds only while the player stands in it (THE END's "does it still hold now"). */
     fun holds(c: HintBook.Condition, j: Journal = journal, live: Boolean = false): Boolean {
         if (c.isEmpty) return false
         return c.inventoryHas.all { state.has(it) } &&
             c.holds.all { it in state.inventoryIds } &&
+            c.lacks.none { it in state.inventoryIds } &&
             c.vars.all { (k, v) -> state.value(k) == v } &&
             (c.visitedRoom?.let { if (live) state.room == it else it in j.visitedRooms } ?: true) &&
             (c.any.isEmpty() || c.any.any { holds(it, j, live) }) &&
