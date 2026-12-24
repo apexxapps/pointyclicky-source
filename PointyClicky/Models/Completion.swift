@@ -78,7 +78,7 @@ enum Completion {
             case .absent: there = [:]
             case .records(let r): there = r
             case .unreadable:
-                NSLog("completion: iCloud's copy can't be read yet; left as it is, merged next time")
+                AppLog.note("completion: iCloud's copy can't be read yet; left as it is, merged next time")
                 return nil
             }
             let merged = merge(local, there)

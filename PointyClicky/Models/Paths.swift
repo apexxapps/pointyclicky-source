@@ -79,7 +79,7 @@ enum Paths {
             guard v?.isDirectory != true else { continue }
             if (try? fm.removeItem(at: item)) != nil {
                 bytes += Int64(v?.fileSize ?? 0)
-                NSLog("Paths: %@/%@ beside the game's folders: deleted", root.lastPathComponent, item.lastPathComponent)
+                AppLog.note("Paths: %@/%@ beside the game's folders: deleted", root.lastPathComponent, item.lastPathComponent)
             }
         }
         return bytes
@@ -170,12 +170,12 @@ enum Paths {
                 try fm.moveItem(at: source, to: dest)
                 return true
             } catch {
-                NSLog("Paths: couldn't move %@ to %@ (%@); left where it is", source.path, dest.path, error.localizedDescription)
+                AppLog.note("Paths: couldn't move %@ to %@ (%@); left where it is", source.path, dest.path, error.localizedDescription)
                 return false
             }
         }
         guard isDirectory(source), isDirectory(dest) else {
-            NSLog("Paths: %@ is already at %@; left where it is", source.path, dest.path)
+            AppLog.note("Paths: %@ is already at %@; left where it is", source.path, dest.path)
             return false
         }
         var all = true
@@ -221,7 +221,7 @@ enum Paths {
             let dest = folder(g)
             guard !same(dest, root) else { return }
             for path in paths { adopt(root.appendingPathComponent(path), as: dest.appendingPathComponent(path)) }
-            NSLog("Paths: %@ had %@'s things in it; moved to %@", root.lastPathComponent, g.id, dest.lastPathComponent)
+            AppLog.note("Paths: %@ had %@'s things in it; moved to %@", root.lastPathComponent, g.id, dest.lastPathComponent)
         }
         for other in others { move(other.files + (journalsOf.id == other.game.id ? journals : []), to: other.game) }
         // The game's own: the whole folder, unless another's saves live on in it (this is that game's folder).

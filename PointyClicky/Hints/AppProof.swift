@@ -55,7 +55,7 @@ actor AppProof {
         } catch let error as DCError where error.code == .invalidKey || error.code == .invalidInput {
             // The remembered key isn't on this phone's chip any more: a backup
             // restored onto a new iPhone, or the app signed differently (the studio's            // dev build over the App Store one, 10 Nov 2026). Make a new one, once.
-            NSLog("appproof: key gone (%d), attesting again", error.code.rawValue)
+            AppLog.note("appproof: key gone (%d), attesting again", error.code.rawValue)
             forget()
             keyId = try await attestedKey()
             assertion = try await service.generateAssertion(keyId, clientDataHash: hash)
@@ -78,7 +78,7 @@ actor AppProof {
         let reply = try await post("v1/attest/register", ["keyId": keyId, "attestation": attestation.base64EncodedString(), "challenge": challenge])
         guard reply["ok"] as? Bool == true else { throw Refused.attestation }
         UserDefaults.standard.set(keyId, forKey: keyName)
-        NSLog("appproof: attested (%@)", reply["env"] as? String ?? "?")
+        AppLog.note("appproof: attested (%@)", reply["env"] as? String ?? "?")
         return keyId
     }
 

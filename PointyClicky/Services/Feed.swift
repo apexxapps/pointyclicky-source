@@ -58,7 +58,7 @@ final class Feed {
             // Refused (no token, or ours out of date) or the server's trouble: keep the list we
             // have; with none, the Add tab offers Try again, which asks for a token afresh.
             if http.statusCode == 404, pass["X-PC-Shelf"] != nil { await ShelfPass.shared.drop() }
-            NSLog("feed: server %d; keeping what we have", http.statusCode)
+            AppLog.note("feed: server %d; keeping what we have", http.statusCode)
             unreachable = true
             return
         }
@@ -67,13 +67,13 @@ final class Feed {
         // Every box the feed names, fetched if we haven't got it, before the list shows them.
         await Self.fetchCovers(games.compactMap { $0["cover"] as? String }.flatMap { [$0, $0 + "-half"] }, from: server)
         // Only adopt a feed whose games decode; a bad publish can't break the app.
-        guard Catalog.decodes(data) else { NSLog("feed: new feed doesn't decode; keeping the old one"); return }
+        guard Catalog.decodes(data) else { AppLog.note("feed: new feed doesn't decode; keeping the old one"); return }
         try? data.write(to: Self.catalogFile, options: .atomic)
         if let tag = http.value(forHTTPHeaderField: "ETag") { UserDefaults.standard.set(tag, forKey: etagKey) }
         Catalog.reload()
         Theme.clearCache()
         revision += 1
-        NSLog("feed: applied version %@", (root["version"] as? String) ?? "?")
+        AppLog.note("feed: applied version %@", (root["version"] as? String) ?? "?")
         // The ending stills after the list (shown only to a player who has finished a game, in THE END):
         // nothing waits for them. A box missed above is asked for again with them.
         fetchMissing(Self.pictureNames(of: Catalog.all), from: server)

@@ -813,6 +813,15 @@ If you re-run the header dependency check after touching the bridge:
   play, and the scripts' Sound asks for no cue once its handle is gone. So `kDoSoundFade`
   stays as it is, and the script waits on its own six-second timer instead (the fade takes
   five and a half).
+- `sci_audio32_fade_same_volume.patch` (23 Dec 2026): every SCI32 game. `Audio32::fadeChannel`
+  ignored a fade to the volume a sample already has, as Sierra's interpreter did, so a script
+  that fades with stop-after-fade and waits for the sound to end waited for good. Torin's
+  Passage locked up as the vultures fly after the meat (room 20100, `fade: 0 10 9 1 self`)
+  whenever the music volume was 0. A fade that stops its sound is now never ignored, as SSCI's
+  MIDI fades never were (`kDoSoundFade`: the stop flag sat in the target's upper bit): it runs
+  its length at the volume it has, then stops the sample, and the cue comes when a real fade's
+  would. ScummVM's GK2-only workaround (a fade to 0 at 0 allowed) stays for fades that don't
+  stop. MIDI fades (`kDoSoundFade`'s own path) already behaved so and are unchanged.
 - The `toon_*.patch` files (13 Dec 2026), Toonstruck (Project Excellence,
   docs/excellent/toonstruck.md; our own patches, carried for good: ScummVM won't take them):
   - `toon_vent_hang.patch` (#13250): a click made while a scene animation script

@@ -73,6 +73,16 @@ struct RootView: View {
     @State private var setupTab = false
     @Environment(\.displayScale) private var displayScale
 
+    /// The system keyboard is over the screen: its end frame overlaps the screen by more than a
+    /// bar's worth (a hardware keyboard's shortcut strip doesn't lift the tray; nor does an empty frame).
+    private static func keyboardUp(_ note: Notification) -> Bool {
+        guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+              let screen = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.bounds else { return false }
+        return end.intersection(screen).height > keyboardFloor
+    }
+    /// Taller than the shortcut strip a hardware keyboard leaves (about 55 pt), shorter than any keyboard.
+    private static let keyboardFloor: CGFloat = 120
+
     var body: some View {
         GeometryReader { geo in
             NavigationStack(path: $path) {
@@ -91,7 +101,12 @@ struct RootView: View {
                         }
                     }
                     .modifier(wideHeader)
-                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
+                    // Typing is the keyboard's frame on the screen, not its notifications: the closed iPhone
+                    // Duo's cover says "keyboard shows" around play on its side with no keyboard there, and
+                    // the tab bar stayed hidden behind it (23 Dec 2026).
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                        typing = Self.keyboardUp(note)
+                    }
                     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
                     .navigationDestination(for: Route.self) { route in
                         switch route {
@@ -152,6 +167,10 @@ struct RootView: View {
         // The review sheet: the automatic ask, or Setup's Rate and "Something wrong?" rows. Never over a game.
         .overlay {
             if let mode = ReviewAsk.shared.mode, !playing, library.celebration == nil { ReviewSheet(mode: mode) }
+        }
+        // Setup's problem report. Never over a game.
+        .overlay {
+            if ProblemReport.shared.open, !playing { ProblemReportSheet() }
         }
         // MT-32 files a game came with: offered on the shelf, never over a game, an install or its toast.
         .overlay {
@@ -251,6 +270,8 @@ struct RootView: View {
         }
         library.touch(game)
         Usage.played(game)
+        // A copy whose sound the old ScummVM Tools squashed plays silent: said, never silent (SquashedAudio).
+        if SquashedAudio.found(in: Paths.game(for: game), gameID: game.id) { Toast.say(SquashedAudio.words(game), good: false) }
         let before = library.percent(for: game)
         // The indicator belongs to the shelf until the play screen has fully
         // arrived, so it would flash along one edge mid-rotation: hide it first.
@@ -358,6 +379,7 @@ struct RootView: View {
         #if DEBUG
         if DevArgs.has("-review") { ReviewAsk.shared.mode = .ask }          // the sheet, without the gates
         if DevArgs.has("-review-tell") { ReviewAsk.shared.mode = .tell }
+        if DevArgs.has("-report") { ProblemReport.shared.open = true }      // Setup's problem report sheet
         #endif
         if let r = jump.route { push(r) }
         if let g = jump.game { path.append(g) }
@@ -405,3 +427,4 @@ struct RootView: View {
 
 /// A yes the play screen gives back to whoever presented it (Rewind's very beginning, confirmed).
 private final class Flag { var on = false }
+

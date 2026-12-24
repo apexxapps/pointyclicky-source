@@ -14,7 +14,7 @@ enum DownloadTest {
         let id = DevArgs.value("-dl-game") ?? "sky"
         let out = Paths.documents.appendingPathComponent("dl-test.txt")
         @Sendable func say(_ line: String) {
-            NSLog("dl-test: %@", line)
+            AppLog.note("dl-test: %@", line)
             let stamped = "\(ISO8601DateFormatter().string(from: Date())) \(line)\n"
             if let h = try? FileHandle(forWritingTo: out) { _ = try? h.seekToEnd(); try? h.write(contentsOf: Data(stamped.utf8)); try? h.close() }
             else { try? stamped.write(to: out, atomically: true, encoding: .utf8) }

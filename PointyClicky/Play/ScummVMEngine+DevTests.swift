@@ -16,7 +16,7 @@ extension ScummVMEngine {
             for _ in 0..<3 {
                 let light = await currentSentence() ?? "nil"
                 let full = await captureState()?.sentence ?? "nil"
-                NSLog("vmsentence: light=\"%@\" full=\"%@\" %@", light, full, light == full ? "AGREE" : "DIFFER")
+                AppLog.note("vmsentence: light=\"%@\" full=\"%@\" %@", light, full, light == full ? "AGREE" : "DIFFER")
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -32,12 +32,12 @@ extension ScummVMEngine {
         Task { @MainActor in
             let vm = self.vm   // the bridge calls below run in continuation closures, off the actor
             func step(_ s: Double, _ name: String, _ body: () async -> Void) async {
-                try? await Task.sleep(for: .seconds(s)); NSLog("vmtest: \(name)"); await body()
+                try? await Task.sleep(for: .seconds(s)); AppLog.note("vmtest: \(name)"); await body()
             }
             func listSaves(_ label: String) async {
                 let saves = await withCheckedContinuation { c in vm.listSaves { c.resume(returning: $0) } }
-                NSLog("vmtest: \(label): \(saves.count) save(s), supportsSaves=\(vm.supportsSaves)")
-                for s in saves { NSLog("vmtest:   \(s)") }
+                AppLog.note("vmtest: \(label): \(saves.count) save(s), supportsSaves=\(vm.supportsSaves)")
+                for s in saves { AppLog.note("vmtest:   \(s)") }
             }
             // `-vmkeys 13,click` (Debug): at 9 s send these keycodes / a centre click
             // instead of the Escapes, to probe what a game prompt reacts to.
@@ -67,21 +67,21 @@ extension ScummVMEngine {
                 let image = await screenshot()
                 let url = Paths.documents.appendingPathComponent("vmtest-screenshot.png")
                 try? image?.pngData()?.write(to: url)
-                NSLog("vmtest: screenshot \(image.map { "\($0.size)" } ?? "nil") -> \(url.path)")
+                AppLog.note("vmtest: screenshot \(image.map { "\($0.size)" } ?? "nil") -> \(url.path)")
             }
             await step(1, "saves before") { await listSaves("saves before") }
             await step(1, "canSaveNow") {
                 let can = await withCheckedContinuation { c in vm.canSaveNow { c.resume(returning: $0) } }
-                NSLog("vmtest: canSaveNow=\(can)")
+                AppLog.note("vmtest: canSaveNow=\(can)")
             }
             await step(1, "save slot 1") {
                 let ok = await withCheckedContinuation { c in vm.save(toSlot: 1, name: "vmtest save") { c.resume(returning: $0) } }
-                NSLog("vmtest: save ok=\(ok)")
+                AppLog.note("vmtest: save ok=\(ok)")
             }
             await step(3, "saves after") { await listSaves("saves after save") }
             await step(1, "load slot 1") {
                 let ok = await withCheckedContinuation { c in vm.loadSlot(1) { c.resume(returning: $0) } }
-                NSLog("vmtest: load ok=\(ok)")
+                AppLog.note("vmtest: load ok=\(ok)")
             }
             if DevArgs.has("-vmsoak") {
                 // Stay in the game and watch the engine's own autosave (slot 0, 5 min) appear.
@@ -113,22 +113,22 @@ extension ScummVMEngine {
             var tick = 0
             while tick < 150 {
                 try? await Task.sleep(for: .seconds(1)); tick += 1
-                guard vm.isRunning else { NSLog("vmaudio: session ended at \(tick)s"); break }
+                guard vm.isRunning else { AppLog.note("vmaudio: session ended at \(tick)s"); break }
                 // `-vmaudio-click "x,y;…"`: a game's own start clicks (MI2's difficulty box), from 8 s, one every 3 s.
                 let clicks = DevArgs.points("-vmaudio-click")
                 if tick >= 8, (tick - 8) % 3 == 0, (tick - 8) / 3 < clicks.count { click(.left, at: clicks[(tick - 8) / 3]) }
                 let status = vm.mixerStatus
-                if status != last { NSLog("vmaudio: t=\(tick)s \(status)"); last = status }
+                if status != last { AppLog.note("vmaudio: t=\(tick)s \(status)"); last = status }
                 speechSeen = speechSeen || vm.isSpeechPlaying
                 musicSeen = musicSeen || vm.isMusicPlaying
                 let heard = want == "music" ? musicSeen : speechSeen
-                if heard && firstHeard == nil { firstHeard = tick; NSLog("vmaudio: \(want) first heard at \(tick)s") }
+                if heard && firstHeard == nil { firstHeard = tick; AppLog.note("vmaudio: \(want) first heard at \(tick)s") }
                 if let f = firstHeard, tick >= f + 5 { break }
             }
-            NSLog("vmaudio: summary game=\(game.id) want=\(want) heard=\(want == "music" ? musicSeen : speechSeen) speechSeen=\(speechSeen) musicSeen=\(musicSeen) after=\(tick)s engineMessage=\"\(vm.lastEngineMessage ?? "")\"")
+            AppLog.note("vmaudio: summary game=\(game.id) want=\(want) heard=\(want == "music" ? musicSeen : speechSeen) speechSeen=\(speechSeen) musicSeen=\(musicSeen) after=\(tick)s engineMessage=\"\(vm.lastEngineMessage ?? "")\"")
             vm.quit()
             try? await Task.sleep(for: .seconds(3))
-            NSLog("vmaudio: exit code \(exitCode.map(String.init) ?? "pending")")
+            AppLog.note("vmaudio: exit code \(exitCode.map(String.init) ?? "pending")")
         }
     }
 
@@ -138,7 +138,7 @@ extension ScummVMEngine {
     /// talk for a while, skips it, then every 3 s for ~60 s captures
     /// PTGameState (+ a diff of the raw SCUMM variables) as one JSON line, with
     /// a few clicks around the first screen so rooms and objects change. Lines
-    /// go to NSLog ("vmstate" ...) in <900-byte chunks (the unified log
+    /// go to AppLog ("vmstate" ...) in <900-byte chunks (the unified log
     /// truncates) and in full to Documents/vmstate-<id>.log; the object-name
     /// table of every room lands in Documents/<id>-objects.json.
     /// `-vmquick` instead reproduces the Quicksave-in-the-intro freeze: save to
@@ -155,7 +155,7 @@ extension ScummVMEngine {
                     let a = line.index(line.startIndex, offsetBy: i), b = line.index(a, offsetBy: 900, limitedBy: line.endIndex) ?? line.endIndex
                     return String(line[a..<b])
                 }
-                for (i, c) in chunks.enumerated() { NSLog("vmstate%@ %@", chunks.count > 1 ? "[\(i + 1)/\(chunks.count)]" : "", c) }
+                for (i, c) in chunks.enumerated() { AppLog.note("vmstate%@ %@", chunks.count > 1 ? "[\(i + 1)/\(chunks.count)]" : "", c) }
             }
             func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
             var lastVars: [NSNumber] = []
@@ -257,7 +257,7 @@ extension ScummVMEngine {
             let json = await vm.dumpObjectTable()
             let url = Paths.documents.appendingPathComponent("\(game.id)-objects.json")
             try? json?.write(to: url, atomically: true, encoding: .utf8)
-            NSLog("vmstate: object table %@ -> %@", json.map { "\($0.count) bytes" } ?? "nil", url.path)
+            AppLog.note("vmstate: object table %@ -> %@", json.map { "\($0.count) bytes" } ?? "nil", url.path)
             await wait(1); skip()
             await wait(3); skip()                                        // a second Escape for a two-part intro
             // First playable screen: hover, look, walk to the edges, use a verb.
@@ -295,7 +295,7 @@ enum LiveSteps {
             if let text = try? String(contentsOf: file, encoding: .utf8) {
                 try? FileManager.default.removeItem(at: file)
                 for line in text.split(separator: "\n") { await run(line.trimmingCharacters(in: .whitespaces)) }
-                NSLog("live: done %@", name)
+                AppLog.note("live: done %@", name)
             }
             try? await Task.sleep(for: .milliseconds(300))
         }

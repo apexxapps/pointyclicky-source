@@ -147,7 +147,7 @@ extension PlayMouse {
     func step(_ line: String) {
         let p = line.split(separator: ":").map(String.init)
         let v = p.count > 2 ? p[2].split(separator: "/").compactMap { Double($0) } : []
-        guard v.count == 2 else { NSLog("mouse step: ? %@", line); return }
+        guard v.count == 2 else { AppLog.note("mouse step: ? %@", line); return }
         let b = p.count > 3 ? p[3] : ""
         event(CGPoint(x: v[0], y: v[1]), inside: p[1] == "in", left: b == "left", right: b == "right", fresh: !b.isEmpty && holding == nil)
     }
@@ -184,7 +184,7 @@ struct PointerSurface: UIViewRepresentable {
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             let mine = event.map { $0.type == .hover || !$0.buttonMask.isEmpty } ?? false
             #if DEBUG
-            if DevArgs.has("-pointer-log") { NSLog("pointer: hit %@ type=%d mask=%d at %.0f,%.0f in %.0fx%.0f", mine ? "MINE" : "pass", event?.type.rawValue ?? -1, event?.buttonMask.rawValue ?? -1, point.x, point.y, bounds.width, bounds.height) }
+            if DevArgs.has("-pointer-log") { AppLog.note("pointer: hit %@ type=%d mask=%d at %.0f,%.0f in %.0fx%.0f", mine ? "MINE" : "pass", event?.type.rawValue ?? -1, event?.buttonMask.rawValue ?? -1, point.x, point.y, bounds.width, bounds.height) }
             #endif
             guard mine else { return nil }
             return super.hitTest(point, with: event)
@@ -203,7 +203,7 @@ struct PointerSurface: UIViewRepresentable {
         @objc private func hovered(_ g: UIHoverGestureRecognizer) {
             let at = g.location(in: self), inside = (g.state == .began || g.state == .changed) && bounds.contains(at)
             #if DEBUG
-            if DevArgs.has("-pointer-log") { NSLog("pointer: hover state=%d at %.0f,%.0f %@", g.state.rawValue, at.x, at.y, inside ? "in" : "out") }
+            if DevArgs.has("-pointer-log") { AppLog.note("pointer: hover state=%d at %.0f,%.0f %@", g.state.rawValue, at.x, at.y, inside ? "in" : "out") }
             #endif
             if mouse.holding == nil { mouse.event(game(at), inside: inside) }
         }

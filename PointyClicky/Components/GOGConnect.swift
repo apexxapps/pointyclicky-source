@@ -79,13 +79,13 @@ final class GOGSignIn {
 
     private func swap(_ code: String) async {
         guard await GOGAccount.shared.connect(code: code) else { failed(); return }
-        NSLog("GOG: connected")
+        AppLog.note("GOG: connected")
         Sfx.play(.confirm)
         stage = .idle
     }
 
     private func failed() {
-        NSLog("GOG: the sign-in failed")
+        AppLog.note("GOG: the sign-in failed")
         Sfx.play(.error)
         stage = .failed
     }
@@ -374,7 +374,7 @@ final class ExternalSignIn {
               let id = (reply["process_id"] as? String) ?? (reply["process_id"] as? NSNumber)?.stringValue,
               let start = (reply["process_init_url"] as? String).flatMap(URL.init(string:)),
               start.scheme == "https", start.host?.hasSuffix(".gog.com") == true,
-              id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { NSLog("GOG: %@ sign-in didn't start", provider); end(nil); return }
+              id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { AppLog.note("GOG: %@ sign-in didn't start", provider); end(nil); return }
         // Never called back by a page (none leads to this scheme): it ends when the player
         // closes the sheet, or when the token comes and it is closed for them.
         let session = ASWebAuthenticationSession(url: start, callback: .customScheme("pointyclicky-gog")) { [weak self] _, _ in
@@ -384,7 +384,7 @@ final class ExternalSignIn {
         session.presentationContextProvider = anchor
         self.session = session
         guard session.start() else { end(nil); return }
-        NSLog("GOG: %@ sign-in opened in the sign-in sheet", provider)
+        AppLog.note("GOG: %@ sign-in opened in the sign-in sheet", provider)
         polling = Task { await poll(id) }
     }
 
@@ -396,7 +396,7 @@ final class ExternalSignIn {
             try? await Task.sleep(for: .seconds(1))
             if let reply = await ask("/login_process/" + id), reply["status"] as? String == "finished",
                let token = reply["login_token"] as? String, !token.isEmpty {
-                NSLog("GOG: the provider's sign-in finished")
+                AppLog.note("GOG: the provider's sign-in finished")
                 end(token)
                 return
             }

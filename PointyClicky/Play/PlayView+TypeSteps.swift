@@ -37,11 +37,11 @@ extension PlayView {
                 let box = typist
                 box?.close()
                 await box?.settled()
-            default: NSLog("type-steps: unknown step %@", String(step))
+            default: AppLog.note("type-steps: unknown step %@", String(step))
             }
-            NSLog("type-steps: %@ -> field \"%@\"", String(step), typist?.field.text ?? "(shut)")
+            AppLog.note("type-steps: %@ -> field \"%@\"", String(step), typist?.field.text ?? "(shut)")
         }
-        NSLog("type-steps: done")
+        AppLog.note("type-steps: done")
     }
 }
 #endif

@@ -88,7 +88,7 @@ final class NudgeAI {
             body["free"] = 2; body["step"] = step.id
             if let ledger = Ledger.id { body["ledger"] = ledger }
         }
-        NSLog("nudgeai: asking %@ for %@, step %@", body["mode"] as? String ?? "-", matcher.book.game, matcher.next?.id ?? "-")
+        AppLog.note("nudgeai: asking %@ for %@, step %@", body["mode"] as? String ?? "-", matcher.book.game, matcher.next?.id ?? "-")
         let payload = try JSONSerialization.data(withJSONObject: body)
         // One quiet retry for what's usually gone a moment later: a dropped or
         // slow connection, a busy server, a key the server didn't know.
@@ -98,7 +98,7 @@ final class NudgeAI {
             do {
                 return try await once(what, payload, game: matcher.book.game, step: matcher.next?.id)
             } catch let error where attempt == 1 && Self.worthRetrying(error) {
-                NSLog("nudgeai: retrying after %@", "\(error)")
+                AppLog.note("nudgeai: retrying after %@", "\(error)")
                 try await Task.sleep(for: .milliseconds(Int.random(in: 800...1500)))
             }
         }
@@ -114,7 +114,7 @@ final class NudgeAI {
         guard code == 200 else {
             let msg = json["error"] as? String ?? "server \(code)"
             let reason = json["reason"] as? String
-            NSLog("nudgeai: server %d %@ (%@)%@", code, msg, reason ?? "-", fellBack ? " after proof fell back" : "")
+            AppLog.note("nudgeai: server %d %@ (%@)%@", code, msg, reason ?? "-", fellBack ? " after proof fell back" : "")
             if code == 401 { await AppProof.shared.forget() }
             if code == 402, reason == "game_spent" {
                 FreePuzzles.shared.usedUp(game: game, of: (json["access"] as? [String: Any])?["of"] as? Int)
@@ -129,7 +129,7 @@ final class NudgeAI {
             FreePuzzles.shared.heard(game: game, left: left, of: access["of"] as? Int ?? FreePuzzles.shared.of, step: step)
         }
         #if DEBUG   // a hint's cost is the studio's to read, never in a player's device log
-        NSLog("nudgeai: %@ via %@ (%@) cost=$%.5f total=$%.4f", "\(what)", json["via"] as? String ?? "server",
+        AppLog.note("nudgeai: %@ via %@ (%@) cost=$%.5f total=$%.4f", "\(what)", json["via"] as? String ?? "server",
               json["model"] as? String ?? "?", cost, spent + cost)
         #endif
         return Reply(text: text, cost: cost, source: AnswerSource(model: json["model"] as? String))
@@ -162,8 +162,8 @@ final class NudgeAI {
             for (k, v) in try await AppProof.shared.headers(for: payload) { req.setValue(v, forHTTPHeaderField: k) }
             req.httpBody = payload
             let (data, response) = try await URLSession.shared.data(for: req)
-            NSLog("appproof: check %d %@", (response as? HTTPURLResponse)?.statusCode ?? 0, String(data: data, encoding: .utf8) ?? "")
-        } catch { NSLog("appproof: check failed %@", "\(error)") }
+            AppLog.note("appproof: check %d %@", (response as? HTTPURLResponse)?.statusCode ?? 0, String(data: data, encoding: .utf8) ?? "")
+        } catch { AppLog.note("appproof: check failed %@", "\(error)") }
     }
 
     /// The request, proven by App Attest; or, when this phone can't prove
@@ -183,7 +183,7 @@ final class NudgeAI {
                 for (k, v) in try await AppProof.shared.headers(for: payload) { req.setValue(v, forHTTPHeaderField: k) }
             } catch {
                 fellBack = AppProof.word(for: error)
-                NSLog("appproof: couldn't prove this phone (%@), sending the subscription instead", "\(error)")
+                AppLog.note("appproof: couldn't prove this phone (%@), sending the subscription instead", "\(error)")
             }
         }
         #if DEBUG

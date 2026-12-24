@@ -87,6 +87,10 @@ static const int PTScummVMNoGame = -3;
 /// unset, it is Documents, as ScummVM's ios7 backend has it.
 @property (class, copy, nonatomic, nullable) NSString *filesRoot;
 
+/// Where the bridge's own lines go (the app's AppLog, which says them to the system log
+/// and keeps them for a problem report). Unset, they go to NSLog alone. Called on any thread.
+@property (class, copy, nullable) void (^logSink)(NSString *line);
+
 /// Where a SCUMM game keeps its flags (pt::flagsInVariables): YES when as bits of the
 /// variables. The reader follows it; here for `-sync-test` to hold it.
 + (BOOL)flagsInVariablesForGame:(NSString *)gameId version:(int)version platform:(NSString *)platform;
@@ -244,6 +248,11 @@ static const int PTScummVMNoGame = -3;
 /// so a listing right after sees the new slot. Refused (NO) when the engine
 /// does not allow saving at this moment (see quicksaveToSlot:).
 - (void)saveToSlot:(int)slot name:(NSString *)name completion:(void (^)(BOOL ok))completion;
+/// The same, with the save's picture: the game screen at its own resolution (palette applied, no
+/// cursor or overlay: pt::engine::screenshot), taken on the engine thread as the save is asked for,
+/// so it shows the moment the save holds. nil when the save wasn't written or the screen couldn't be
+/// read (the save goes ahead without it).
+- (void)saveToSlot:(int)slot name:(NSString *)name pictured:(void (^)(BOOL ok, UIImage *_Nullable picture))completion;
 /// Loads; `ok` once the engine has performed the load (next frame for SCUMM).
 - (void)loadSlot:(int)slot completion:(void (^)(BOOL ok))completion;
 /// `force`: load even where the game has switched loading off, as ScummVM's

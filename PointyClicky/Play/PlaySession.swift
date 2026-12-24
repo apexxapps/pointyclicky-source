@@ -231,12 +231,18 @@ final class PlaySession {
     private func write(slot: Int, name: String, seam: Bool = false, library: Library) async -> Bool {
         writing = true
         defer { writing = false }
-        guard await engine.save(slot: slot, name: name) else { return false }
+        guard let written = await engine.save(slot: slot, name: name) else { return false }
         library.noteName(name, slot: slot, of: game)
-        // Our own picture of the moment, for engines that keep none in the save.
-        if let image = await engine.screenshot(), let data = image.pngData() {
+        // The save's picture: the game screen at its own resolution, taken as the save was made
+        // (sharper than an engine's half-size thumbnail, and there for engines that keep none).
+        // None read: the slot's old picture goes (it showed the save before) and the engine's
+        // thumbnail stands in (syncSaves).
+        let picture = SaveFiles.picture(slot: slot, game: game)
+        if let data = written.picture?.pngData() {
             try? FileManager.default.createDirectory(at: Paths.saves(for: game), withIntermediateDirectories: true)
-            try? data.write(to: SaveFiles.picture(slot: slot, game: game), options: .atomic)
+            try? data.write(to: picture, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: picture)
         }
         library.journalSaved(game, slot: slot, run: recorder.runNow(), seam: seam)
         if engine.supportsSaves { library.syncSaves(game, with: await engine.listSaves()) }
@@ -255,7 +261,7 @@ final class PlaySession {
             guard let written = modified(file), written > opened else { continue }
             let journal = root.appendingPathComponent(SaveFiles.journal(slot))
             if fm.fileExists(atPath: journal.path), let kept = modified(journal), kept >= written.addingTimeInterval(-2) { continue }
-            NSLog("saves: %@ slot %d was saved from the game's own menu; its journal follows", game.id, slot)
+            AppLog.note("saves: %@ slot %d was saved from the game's own menu; its journal follows", game.id, slot)
             library.journalSaved(game, slot: slot, run: recorder.runNow())
         }
     }

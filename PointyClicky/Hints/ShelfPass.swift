@@ -65,7 +65,7 @@ actor ShelfPass {
                 if let got = await send(payload, try await AppProof.shared.headers(for: payload)) { return got }
             } catch {
                 why = "shelf \(AppProof.word(for: error))"
-                NSLog("shelfpass: couldn't prove this phone (%@), trying the fallbacks", "\(error)")
+                AppLog.note("shelfpass: couldn't prove this phone (%@), trying the fallbacks", "\(error)")
             }
         }
         // The fallbacks, a hint's (AppProof.fallback): the subscription, a Hint Pass (the body names
@@ -89,7 +89,7 @@ actor ShelfPass {
         if http.value(forHTTPHeaderField: "X-PC-Reattest") == "1" { await AppProof.shared.forget() }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard http.statusCode == 200, let token = json["token"] as? String, let expires = json["expires"] as? Double else {
-            NSLog("shelfpass: no token (%d)", http.statusCode)
+            AppLog.note("shelfpass: no token (%d)", http.statusCode)
             return nil
         }
         return (token, Date(timeIntervalSince1970: expires))

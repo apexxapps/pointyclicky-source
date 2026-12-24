@@ -140,7 +140,7 @@ final class MT32Harvest {
         inGames = best
         // Setup may have changed meanwhile (a pick in Files, the private collection).
         guard let best, !declined.contains(best.id), offer == nil, setupPair == here else { return }
-        NSLog("MT-32 harvest: offering %@ + %@ from %@", best.control.name, best.pcm.name, best.games.joined(separator: ", "))
+        AppLog.note("MT-32 harvest: offering %@ + %@ from %@", best.control.name, best.pcm.name, best.games.joined(separator: ", "))
         offer = best
     }
 
@@ -228,7 +228,7 @@ final class MT32Harvest {
             if outcome == .notKept, let problem = outcome.problem { Sfx.play(.error); Toast.say(problem, good: false) }
             return
         }
-        NSLog("MT-32 harvest: kept %@ + %@", o.control.name, o.pcm.name)
+        AppLog.note("MT-32 harvest: kept %@ + %@", o.control.name, o.pcm.name)
         Toast.say(o.swap ? "Swapped in the \(o.control.name)" : "MT-32 sound is on for every game")
     }
 
@@ -257,7 +257,7 @@ final class MT32Harvest {
         let mt32 = MT32.shared
         guard let c = mt32.control, let p = mt32.pcm, c.family == p.family, !found.isEmpty else { return found }
         let gone = await Task.detached(priority: .utility) { Self.clear(found.map(\.seen), kept: c, p) }.value
-        if !gone.isEmpty { NSLog("MT-32: Setup has %@ + %@, %d copies cleared from game folders", c.name, p.name, gone.count) }
+        if !gone.isEmpty { AppLog.note("MT-32: Setup has %@ + %@, %d copies cleared from game folders", c.name, p.name, gone.count) }
         return found.filter { !gone.contains($0.seen.url) }
     }
 

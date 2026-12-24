@@ -168,12 +168,22 @@ enum SaveFiles {
 
     // MARK: Pictures
 
-    /// The picture the app took as a save was made (engines that keep none in
-    /// the save get theirs from it), by file name under Saves/.
+    /// A save's picture, by file name under Saves/: the game screen at its own resolution, taken
+    /// as the app made the save (PlaySession.write); for a save the app didn't make, or made
+    /// before it took its own, the engine's thumbnail (Library.syncSaves).
     nonisolated static func pictureName(slot: Int, gameID: String) -> String { "\(gameID)-\(slot).png" }
     /// The same, relative to the game's folder.
     nonisolated static func picture(_ slot: Int, gameID: String) -> String { Paths.savesFolder + "/" + pictureName(slot: slot, gameID: gameID) }
     static func picture(slot: Int, game: Game) -> URL { Paths.saves(for: game).appendingPathComponent(pictureName(slot: slot, gameID: game.id)) }
+
+    /// Is the slot's picture its save's own: there, and written no earlier than the save (a
+    /// picture follows its save; the two-second grace is the clock's rounding). A save written
+    /// since, from the game's own menu, makes it stale, and the engine's thumbnail takes over.
+    static func pictureIsCurrent(slot: Int, of game: Game) -> Bool {
+        func written(_ url: URL) -> Date? { (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
+        guard let save = files(for: game)[slot].flatMap(written), let picture = written(picture(slot: slot, game: game)) else { return false }
+        return picture >= save.addingTimeInterval(-2)
+    }
 
     // MARK: A save is three files
 

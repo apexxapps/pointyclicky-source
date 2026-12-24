@@ -101,8 +101,8 @@ final class Plus {
         defer { passAsked.insert(game) }
         do {
             if let found = try await Product.products(for: [Self.passID(game)]).first { passProducts[game] = found }
-            else { NSLog("plus: the App Store has no pass for %@", game) }
-        } catch { NSLog("plus: pass for %@ didn't load: %@", game, "\(error)") }
+            else { AppLog.note("plus: the App Store has no pass for %@", game) }
+        } catch { AppLog.note("plus: pass for %@ didn't load: %@", game, "\(error)") }
     }
 
     enum Bought { case yes, cancelled, pending, failed }
@@ -162,7 +162,7 @@ final class Plus {
             case .userCancelled: return .cancelled
             @unknown default: return .failed
             }
-        } catch { NSLog("plus: purchase failed %@", "\(error)"); return .failed }
+        } catch { AppLog.note("plus: purchase failed %@", "\(error)"); return .failed }
     }
 
     /// The model's hints are for subscribers. Beta builds: only once it's on sale.

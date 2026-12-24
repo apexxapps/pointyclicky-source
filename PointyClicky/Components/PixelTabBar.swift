@@ -280,7 +280,7 @@ struct ScreenCornerProbe: UIViewRepresentable {
             let r = effectiveRadius(corner: .bottomLeft)
             if ScreenCorner.shared.radius != r {
                 ScreenCorner.shared.radius = r
-                NSLog("glass: the screen's corner %.2f pt (UIKit, concentric); the table's %.2f", r,
+                AppLog.note("glass: the screen's corner %.2f pt (UIKit, concentric); the table's %.2f", r,
                       PixelTabBar.glassRadius(for: UIScreen.main.bounds.size))
             }
         }

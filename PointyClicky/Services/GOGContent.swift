@@ -406,14 +406,14 @@ enum GOGContent {
             return .unavailable("the build is \(plan.language.name) only")
         }
         Installer.expect(InstallOrigin(route: .gog, language: plan.language.code), for: game.id)    // the language that is coming, said by the plan
-        NSLog("GOGContent: \(game.id) from build gen\(plan.generation) (\(plan.os)) in \(plan.language.code): \(plan.files.count) files, \(plan.bytes / 1_000_000) MB, download \(plan.download / 1_000_000) MB")
+        AppLog.note("GOGContent: \(game.id) from build gen\(plan.generation) (\(plan.os)) in \(plan.language.code): \(plan.files.count) files, \(plan.bytes / 1_000_000) MB, download \(plan.download / 1_000_000) MB")
         account.measured(game, bytes: plan.download)
         let dir = folder(for: game)
         let fm = FileManager.default
         // What's kept is carried on only for the same build's files; another build starts from nothing.
         let print = fingerprint(plan), stamp = dir.appendingPathComponent(".plan")
         if (try? String(contentsOf: stamp, encoding: .utf8)) != print {
-            if fm.fileExists(atPath: dir.path) { NSLog("GOGContent: \(game.id): another build than what's kept: starting again") }
+            if fm.fileExists(atPath: dir.path) { AppLog.note("GOGContent: \(game.id): another build than what's kept: starting again") }
             try? fm.removeItem(at: dir)
         }
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -430,7 +430,7 @@ enum GOGContent {
         let linkURL = GOGContent.secureLinkURL(plan.productID, generation: plan.generation, os: plan.os, timestamp: plan.timestamp)
         let linkData: Data
         do { linkData = try await account.secureLink(linkURL) } catch {
-            NSLog("GOGContent: \(game.id): no secure link: \(error)")
+            AppLog.note("GOGContent: \(game.id): no secure link: \(error)")
             if Installs.isStopped(game.id) { Installer.finish(game.id, .failed(URLError(.cancelled))); return .failed }
             // Files of this build are kept: never thrown over for the installer (another download
             // altogether); the next try carries them on.
@@ -459,7 +459,7 @@ enum GOGContent {
                 done += file.download; show(0)
             }
         } catch {
-            NSLog("GOGContent: \(game.id) stopped: \(error.localizedDescription)")
+            AppLog.note("GOGContent: \(game.id) stopped: \(error.localizedDescription)")
             // What came down is kept for the next try where it can carry on from it (Installer.finish decides).
             Installer.finish(id, .failed(Downloader.plain(error)))      // a full disk is said as such, and keeps what's here
             return .failed
@@ -536,7 +536,7 @@ enum GOGContent {
                 if !more { break }
             }
             try out.seek(toOffset: UInt64(keep))
-            if index0 > 0 { NSLog("GOGContent: \(file.path) carried on from piece \(index0) of \(pieces.count)") }
+            if index0 > 0 { AppLog.note("GOGContent: \(file.path) carried on from piece \(index0) of \(pieces.count)") }
 
             var written = pieces[..<index0].reduce(Int64(0)) { $0 + $1.bytes }
             await progress(written)
@@ -570,7 +570,7 @@ enum GOGContent {
             try out.close()
             let sum = hasher.finalize().map { String(format: "%02x", $0) }.joined()
             if let want = file.md5, want.lowercased() != sum {
-                NSLog("GOGContent: \(file.path) didn't check out (try \(attempt + 1)): fetched again from nothing")
+                AppLog.note("GOGContent: \(file.path) didn't check out (try \(attempt + 1)): fetched again from nothing")
                 try? fm.removeItem(at: part)
                 continue
             }
@@ -603,7 +603,7 @@ enum GOGContent {
                 if let chunk, let raw = try? open(body, chunk) { return raw }
                 if chunk == nil, let r = range, body.count == r.count { return body }
                 damaged += 1
-                NSLog("GOGContent: a piece of \(gameID) arrived damaged (\(damaged))")
+                AppLog.note("GOGContent: a piece of \(gameID) arrived damaged (\(damaged))")
                 if damaged >= damagedAllowed { throw Installer.InstallError.damagedDownload(Downloader.title(gameID)) }
             } catch Downloader.DownloadError.status(let code) where [401, 403, 404, 410].contains(code) {
                 // This CDN won't: the next. When none will, the link is old: a fresh one.
@@ -611,7 +611,7 @@ enum GOGContent {
                 if refused >= endpoints.count {
                     refused = 0
                     renewals += 1
-                    NSLog("GOGContent: every CDN refused a piece of \(gameID) (\(code)): a fresh secure link (\(renewals))")
+                    AppLog.note("GOGContent: every CDN refused a piece of \(gameID) (\(code)): a fresh secure link (\(renewals))")
                     if renewals > Downloader.refusalsAllowed { throw Installer.InstallError.notHandedOver(Downloader.title(gameID)) }
                     if await !links.renew() { try await Downloader.shared.pause(&wait, gameID) }
                 }

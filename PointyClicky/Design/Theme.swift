@@ -81,7 +81,7 @@ struct Theme: Equatable {
             for (id, entry) in themes {     // one by one: a bad theme costs only its own game
                 guard let json = try? JSONSerialization.data(withJSONObject: entry),
                       let file = try? JSONDecoder().decode(File.self, from: json), file.isValid else {
-                    NSLog("theme: the server's %@ won't read; using the app's own", id); continue
+                    AppLog.note("theme: the server's %@ won't read; using the app's own", id); continue
                 }
                 files[id] = file
             }
@@ -161,7 +161,7 @@ struct Theme: Equatable {
             let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
             if let d = try? enc.encode(f) { try? d.write(to: Paths.documents.appendingPathComponent("theme-\(game.id).json")) }
         }
-        NSLog("themes: dumped %d", Catalog.all.count)
+        AppLog.note("themes: dumped %d", Catalog.all.count)
     }
 
     // MARK: Derived

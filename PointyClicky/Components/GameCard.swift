@@ -163,12 +163,13 @@ struct GameWall: View {
 /// book (a Master Walkthrough behind the hint button; with the game's Hint Pass held, the line
 /// under the box says so).
 struct GameBadges: View {
+    @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     @Environment(Library.self) private var library
     let game: Game
     let onDevice: Bool
     var body: some View {
-        PixelHStack(spacing: Space.tight) {
+        PixelFlowRow(spacing: px * Space.tight) {
             if game.experimental { ExperimentalBadge() }
             if !game.hours.isEmpty { PixelBadge(text: game.hours, color: theme.raised, ink: theme.cream) }
             if onDevice {

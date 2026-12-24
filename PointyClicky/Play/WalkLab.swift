@@ -35,7 +35,7 @@ final class WalkLab {
         // A fresh session answers from 1 again; the Mac starts a new inbox with each launch.
         try? FileManager.default.removeItem(at: outbox)
         FileManager.default.createFile(atPath: outbox.path, contents: nil)
-        NSLog("wtlab: ready in %@", dir.path)
+        AppLog.note("wtlab: ready in %@", dir.path)
         Task {
             while true {
                 for command in pending() {
@@ -98,7 +98,7 @@ final class WalkLab {
             let text = String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
             return ["ok": !bytes.isEmpty, "text": text, "bytes": bytes.map(Int.init)]
         case "save":
-            return ["ok": await engine.save(slot: Int(int(c, "slot")), name: c["name"] as? String ?? "wtlab")]
+            return ["ok": await engine.save(slot: Int(int(c, "slot")), name: c["name"] as? String ?? "wtlab") != nil]
         case "load":
             return ["ok": await engine.load(slot: Int(int(c, "slot")))]
         case "shot":

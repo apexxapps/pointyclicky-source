@@ -461,7 +461,7 @@ enum Installer {
             guard let game = Catalog.game(id) else { forgetJob(id); continue }
             guard Installs.shared.stage[id] == nil else { continue }
             guard !library.isOnDevice(game) else { forgetJob(id); continue }
-            NSLog("install: carrying on %@ (%@)", id, job.route.rawValue)
+            AppLog.note("install: carrying on %@ (%@)", id, job.route.rawValue)
             switch job.route {
             case .free: Task { await download(game, into: library) }
             case .privateCollection: Task { await downloadPrivate(game, into: library) }
@@ -899,7 +899,7 @@ enum Installer {
             let to = folder.appendingPathComponent(move.to)
             guard !fm.fileExists(atPath: to.path) else { continue }
             try? fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if (try? fm.moveItem(at: move.from, to: to)) != nil { NSLog("install: %@ gathered %@", game.id, move.to) }
+            if (try? fm.moveItem(at: move.from, to: to)) != nil { AppLog.note("install: %@ gathered %@", game.id, move.to) }
         }
     }
 
@@ -1039,7 +1039,7 @@ enum Installer {
         let failure: Error? = copies?.isEmpty == true ? NotPlayable()
             : copies.flatMap { startNeed(for: game, copies: $0, in: dest) }.map { CantStart(file: $0) }
         if let failure {
-            NSLog("install: %@ can't start from its folder as placed (%@); not filed", game.id, String(describing: failure))
+            AppLog.note("install: %@ can't start from its folder as placed (%@); not filed", game.id, String(describing: failure))
             forceRemove(dest)
             if replacing { try? fm.moveItem(at: old, to: dest) }
             // A first copy that never went in leaves no empty folder behind (never one with saves in it).

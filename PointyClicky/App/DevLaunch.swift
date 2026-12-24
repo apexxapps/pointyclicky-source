@@ -114,7 +114,7 @@ enum DevLaunch {
         // choice for one game changes). `-gameLanguage <code>` is the preferred language for the
         // run (the setting's own key, read from the command line as any default is).
         func said(_ line: String) {
-            NSLog("language: %@", line)
+            AppLog.note("language: %@", line)
             let out = Paths.documents.appendingPathComponent("language-test.txt")
             try? (((try? String(contentsOf: out, encoding: .utf8)) ?? "") + line + "\n").write(to: out, atomically: true, encoding: .utf8)
         }
@@ -222,13 +222,13 @@ enum DevLaunch {
                 for _ in 0..<30 {
                     try? await Task.sleep(for: .seconds(1))
                     if let offer = Upgrades.offer(for: g, in: library) {
-                        NSLog("upgrade: %@ offered %@ (saves carry: %d)", g.id, offer.to.id, offer.savesCarry ? 1 : 0)
+                        AppLog.note("upgrade: %@ offered %@ (saves carry: %d)", g.id, offer.to.id, offer.savesCarry ? 1 : 0)
                         await Upgrades.start(offer, for: g, in: library)
-                        NSLog("upgrade: %@ now %@", g.id, library.edition(of: g)?.id ?? "?")
+                        AppLog.note("upgrade: %@ now %@", g.id, library.edition(of: g)?.id ?? "?")
                         return
                     }
                 }
-                NSLog("upgrade: %@ has no upgrade on offer", g.id)
+                AppLog.note("upgrade: %@ has no upgrade on offer", g.id)
             }
         }
         // `-detect <folder>` (in Documents): what ScummVM's detection says about each folder

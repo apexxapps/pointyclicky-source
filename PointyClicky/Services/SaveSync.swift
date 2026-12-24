@@ -256,7 +256,7 @@ final class CloudSaves {
             if let (id, r) = reports.first(where: { !$0.value.moved.isEmpty }), let g = Catalog.game(id), let (from, to) = r.moved.first {
                 Toast.say("Two devices saved \(g.shortTitle) in slot \(from). Both kept: the older is now slot \(to).", good: true)
             }
-            NSLog("cloud saves: %@", reports.map { "\($0.key) up \($0.value.up) down \($0.value.down)" }.joined(separator: ", "))
+            AppLog.note("cloud saves: %@", reports.map { "\($0.key) up \($0.value.up) down \($0.value.down)" }.joined(separator: ", "))
             // Anything asked for meanwhile: once more (everything, if a full sync was asked for).
             if !pending.isEmpty {
                 let ids = pending; pending = []

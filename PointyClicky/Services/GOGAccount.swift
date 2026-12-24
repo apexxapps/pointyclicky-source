@@ -109,7 +109,9 @@ final class GOGAccount {
         }
         #endif
     }
-    private static let nameKey = "gogUsername", ownedKey = "gogOwned"
+    /// The account's name as GOG gives it (AppLog takes it out of every line it keeps).
+    nonisolated static let nameKey = "gogUsername"
+    private static let ownedKey = "gogOwned"
 
     #if DEBUG
     /// The made-up library (the feed may land after launch, so it's filled again on refresh).
@@ -379,13 +381,11 @@ final class GOGAccount {
     /// page's Install from GOG and the GOG upgrade (Upgrades) both ask this.
     func canInstall(_ game: Game) -> Bool { connected && owns(game) && installable(game) != false }
 
-    /// The game's page shows Install from GOG, not the shop's button: `canInstall`, and also a
-    /// game owned as another product than the one on sale even once GOG is known to have no
-    /// download of it we can open (a tap says so, `install`'s own words): the shop's button
-    /// would sell the player a game they own.
-    func offersInstall(_ game: Game) -> Bool {
-        canInstall(game) || (connected && held(game).map { $0.id != game.gogID } == true)
-    }
+    /// The game's page shows Install from GOG, not the shop's button, for every game the account
+    /// owns, even once GOG is known to have no download of it we can open (a tap says so,
+    /// `install`'s own words): the shop's button would sell the player a game they own (Marco's
+    /// Kyrandia 2 and 3, 23 Dec 2026: Install turned into Buy after a tap).
+    func offersInstall(_ game: Game) -> Bool { connected && owns(game) }
 
     /// GOG's product with its downloads, as much of it as we read.
     struct Product: Decodable {
@@ -516,7 +516,7 @@ final class GOGAccount {
             switch await GOGContent.install(game, from: from, into: library, account: self, language: language) {
             case .installed: return .installed
             case .failed: return .failed
-            case .unavailable(let why): NSLog("GOGContent: \(game.id): \(why); using GOG's installer instead")
+            case .unavailable(let why): AppLog.note("GOGContent: \(game.id): \(why); using GOG's installer instead")
             }
         }
         guard var pick = await pick(for: game) else { return Installer.finish(game.id, .quiet) ? .failed : .noFile }
@@ -527,6 +527,29 @@ final class GOGAccount {
         } else if language != .english {
             Installer.expect(InstallOrigin(route: .gog, language: GameLanguage.english.code), for: game.id)   // GOG has no such installer: English
         }
+        // The setup file's link first: GOG's Mac installer for some games is a disk image (.dmg),
+        // which can't be opened here, so the next system's installer (Linux, then Windows) is
+        // taken instead, in the same language, before anything comes down (Marco's Kyrandia 2
+        // and 3, 23 Dec 2026). None left: GOG has no file we can open.
+        var mainLink: Link?
+        var tried: Set<String> = []
+        while true {
+            guard let l = await link(pick.downlink) else {
+                Installer.finish(game.id, .failed(Installer.InstallError.notHandedOver(game.shortTitle))); return .failed
+            }
+            if Self.opensHere(l.downlink) { mainLink = l; break }
+            tried.insert(pick.name)
+            let rest = Self.installers.filter { os in
+                !tried.contains((os == "mac" ? Downloads.Kind.pkg : os == "linux" ? .linux : .windows).label)
+            }
+            guard let product = await product(from.id),
+                  let next = Self.choose(product, wants: rest, language: language), !tried.contains(next.name) else {
+                files[from.id] = .some(nil)
+                return Installer.finish(game.id, .quiet) ? .failed : .noFile
+            }
+            pick = next
+        }
+        guard let setupLink = mainLink else { return .failed }
         measured(game, bytes: pick.bytes)
         let bytes = pick.bytes          // the size, fixed for the closures below (pick is a var)
         let factor = Installer.unpackFactor(pick.name == "Mac installer" ? "pkg" : "exe")
@@ -551,16 +574,9 @@ final class GOGAccount {
                 Installer.finish(game.id, .failed(error)); return .failed       // Installer.finish decides whether the parts are kept
             }
         }
-        guard let link = await link(pick.downlink) else {
-            Installer.finish(game.id, .failed(Installer.InstallError.notHandedOver(game.shortTitle))); return .failed
-        }
-        guard Self.opensHere(link.downlink) else {
-            files[from.id] = .some(nil)
-            return Installer.finish(game.id, .quiet) ? .failed : .noFile
-        }
         // The setup file's bar carries on from the parts (it doesn't start again at nothing);
         // Installer.download ends the install, as every download does.
-        await Installer.download(game, fetch: fetch(game.id, pick.downlink, link, room: room(after: fetched)),
+        await Installer.download(game, fetch: fetch(game.id, pick.downlink, setupLink, room: room(after: fetched)),
                                  expected: pick.bytes, already: fetched, into: library)
         return library.isOnDevice(game) ? .installed : .failed
     }

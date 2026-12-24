@@ -224,7 +224,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
             try await waitForConnection(game)
             do { return try await work() }
             catch where Self.passing(error) {
-                NSLog("Downloader: %@: the connection again (%@): trying after %.0f s", game, error.localizedDescription, wait)
+                AppLog.note("Downloader: %@: the connection again (%@): trying after %.0f s", game, error.localizedDescription, wait)
                 try await pause(&wait, game)
             }
         }
@@ -305,7 +305,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
         session.getAllTasks { [weak self] tasks in
             guard let self else { return }
             let stale = self.lock.withLock { tasks.filter { self.made.contains($0.taskIdentifier) && $0.countOfBytesReceived == 0 && $0.state == .running } }
-            for t in stale { NSLog("Downloader: %@ made in the background and not started: made again", t.taskDescription ?? "?"); t.cancel() }
+            for t in stale { AppLog.note("Downloader: %@ made in the background and not started: made again", t.taskDescription ?? "?"); t.cancel() }
         }
     }
 
@@ -351,7 +351,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
             for name in loose {
                 let url = tmp.appendingPathComponent(name)
                 guard tasks.isEmpty || Self.lastTouched(url) < old else { continue }
-                if (try? FileManager.default.removeItem(at: url)) != nil { NSLog("Downloader: %@ (no download needs it): deleted", name) }
+                if (try? FileManager.default.removeItem(at: url)) != nil { AppLog.note("Downloader: %@ (no download needs it): deleted", name) }
             }
         }
     }
@@ -365,7 +365,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
             for f in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
                 let game = Self.game(of: f.lastPathComponent)
                 guard !jobs.contains(game) else { continue }
-                if Self.lastTouched(f) < old { NSLog("Downloader: %@ left for 14 days: deleted", f.lastPathComponent); try? fm.removeItem(at: f) }
+                if Self.lastTouched(f) < old { AppLog.note("Downloader: %@ left for 14 days: deleted", f.lastPathComponent); try? fm.removeItem(at: f) }
             }
         }
     }
@@ -439,15 +439,15 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
                 // Our own server has no other link to give: its refusal is its answer.
                 guard let renew = fetch.renew else { throw DownloadError.status(403) }
                 guard refusals <= Self.refusalsAllowed else { throw Installer.InstallError.notHandedOver(Self.title(game)) }
-                NSLog("Downloader: %@ refused (%d): a fresh link", id, refusals)
+                AppLog.note("Downloader: %@ refused (%d): a fresh link", id, refusals)
                 if let fresh = try await patiently(game, { await renew() }) { url = fresh } else { try await pause(&wait, game) }
                 continue
             case .changed:
-                NSLog("Downloader: %@ changed at the source: starting again", id)
+                AppLog.note("Downloader: %@ changed at the source: starting again", id)
                 wipe(id)
             case .damaged:
                 damaged += 1
-                NSLog("Downloader: %@ didn't check out (%d)", id, damaged)
+                AppLog.note("Downloader: %@ didn't check out (%d)", id, damaged)
                 wipe(id)
                 if damaged >= 2 { throw Installer.InstallError.damagedDownload(Self.title(game)) }
             case .busy:
@@ -479,7 +479,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
         let strict = f.md5 == nil
         if let m = meta, m.total != head.total || m.ranged != head.ranged || (strict && m.validator != nil && head.validator != nil && m.validator != head.validator)
             || (m.done && Self.arrivedFile(id) == nil) {
-            NSLog("Downloader: %@ isn't what was kept (%lld/%@ now %lld/%@): starting again", id, m.total, m.validator ?? "-", head.total, head.validator ?? "-")
+            AppLog.note("Downloader: %@ isn't what was kept (%lld/%@ now %lld/%@): starting again", id, m.total, m.validator ?? "-", head.total, head.validator ?? "-")
             wipe(id)
             meta = nil
         }
@@ -727,7 +727,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
                 guard let s = seen[t.taskIdentifier], s.bytes == bytes else { seen[t.taskIdentifier] = (bytes, now); continue }
                 let quiet = now.timeIntervalSince(s.at)
                 guard quiet >= (bytes > 0 ? Self.stalled : Self.unstarted) else { continue }
-                NSLog("Downloader: %@ has had nothing for %.0f s: taken back from iOS and made again", key, quiet)
+                AppLog.note("Downloader: %@ has had nothing for %.0f s: taken back from iOS and made again", key, quiet)
                 seen[t.taskIdentifier] = nil
                 let parts = key.split(separator: "#")
                 if parts.count == 2, let n = Int(parts[1]), let d = t as? URLSessionDownloadTask {
@@ -815,7 +815,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
                 // Cancelled without a stop (the watchdog, `back`, iOS itself): made again after a breath.
                 if (error as? URLError)?.code == .cancelled { try await Task.sleep(for: .seconds(1)); continue }
                 if let s = error as? DownloadError, case .status(let c) = s, !Self.passing(s) { throw DownloadError.status(c) }
-                NSLog("Downloader: %@ broke off (%@): again", key, error.localizedDescription)
+                AppLog.note("Downloader: %@ broke off (%@): again", key, error.localizedDescription)
                 // It got somewhere (iOS kept what came, to carry on from): straight back to it.
                 // Nothing came: a pause, longer each time.
                 if n >= 0, FileManager.default.fileExists(atPath: Self.resumeURL(id, n).path) { wait = 1 }
@@ -890,7 +890,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
     func cancel(_ gameID: String, endsNow: Bool) {
         session.getAllTasks { tasks in
             let mine = tasks.filter { Self.game(of: $0.taskDescription ?? "") == gameID }
-            NSLog("Downloader: stop %@: %d of %d tasks", gameID, mine.count, tasks.count)
+            AppLog.note("Downloader: stop %@: %d of %d tasks", gameID, mine.count, tasks.count)
             for t in mine { t.cancel() }
             if mine.isEmpty, endsNow { self.complete(gameID, nil, .failure(URLError(.cancelled))) }
         }
@@ -994,7 +994,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
         // Stopped (Installs.stop): this very task ends here, whichever way the
         // stop's sweep of the session missed it (one from before a relaunch).
         if Installs.isStopped(Self.game(of: key)) {
-            NSLog("Downloader: %@ stopped mid-transfer, cancelling it", key)
+            AppLog.note("Downloader: %@ stopped mid-transfer, cancelling it", key)
             downloadTask.cancel()
             return
         }
@@ -1007,7 +1007,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
             if let n = Int(key.split(separator: "#").last ?? ""),
                let total = lock.withLock({ totals[id] }) ?? Self.loadMeta(id)?.total,
                totalBytesWritten > Self.span(n, total: total).length || totalBytesExpectedToWrite > Self.span(n, total: total).length {
-                NSLog("Downloader: %@ is more than its piece: ended", key)
+                AppLog.note("Downloader: %@ is more than its piece: ended", key)
                 downloadTask.cancel()
             }
             report(id)

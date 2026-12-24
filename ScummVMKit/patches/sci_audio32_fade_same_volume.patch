@@ -1,0 +1,25 @@
+diff --git a/engines/sci/sound/audio32.cpp b/engines/sci/sound/audio32.cpp
+index 995d1dbf..4613a3d4 100644
+--- a/engines/sci/sound/audio32.cpp
++++ b/engines/sci/sound/audio32.cpp
+@@ -1143,7 +1143,19 @@ bool Audio32::fadeChannel(const int16 channelIndex, const int16 targetVolume, co
+ 		// Ideally this would be a script patch, but it's unclear how to do that
+ 		// and keep the expected delays that fading provides. 
+ 		// Example: Start of chapter 1, exit the farm interior and re-enter.
+-		bool allowFadeToCurrent = (g_sci->getGameId() == GID_GK2 && targetVolume == 0);
++		//
++		// PointyClicky: the same lockup comes in any SCI32 game when a script
++		// fades a sample with stopAfterFade to the volume it already has and
++		// waits for the sound to end: ignored, the sample never stops, so the
++		// sound object is never signalled and the client never cued. Torin's
++		// Passage, room 20100, waits so as the vultures fly after the meat
++		// (fade: 0 10 9 1 self); with the music volume at 0 the game locks up.
++		// A fade that stops its sound is therefore never ignored, as SSCI's
++		// MIDI fades never were (kDoSoundFade: the stop flag sat in the target
++		// volume's upper bit, so the two never compared equal): it runs its
++		// course at the volume it has and then stops the sound, so the wait
++		// keeps its length and the cue comes when a real fade's would.
++		bool allowFadeToCurrent = stopAfterFade || (g_sci->getGameId() == GID_GK2 && targetVolume == 0);
+ 		if (!allowFadeToCurrent) {
+ 			return false;
+ 		}

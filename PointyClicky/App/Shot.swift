@@ -78,7 +78,7 @@ enum Shot {
     /// A screen got there; the shot is ready once everything it needs has.
     @MainActor static func reach(_ mark: Mark) {
         guard let name, !written, reached.insert(mark).inserted else { return }
-        NSLog("shot: %@ reached %@", name, mark.rawValue)
+        AppLog.note("shot: %@ reached %@", name, mark.rawValue)
         let needs = needs(name)
         guard needs.isSubset(of: reached) else { return }
         written = true
@@ -86,7 +86,7 @@ enum Shot {
             try? await Task.sleep(for: settle(name))       // sheets animated in, images drawn
             let url = Paths.documents.appendingPathComponent("shot-ready")
             try? Data(name.utf8).write(to: url)
-            NSLog("shot: %@ ready (%@)", name, url.path)
+            AppLog.note("shot: %@ ready (%@)", name, url.path)
         }
     }
 

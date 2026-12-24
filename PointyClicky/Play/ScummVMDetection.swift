@@ -17,7 +17,7 @@ enum ScummVMDetection {
             PTScummVM.shared.detectGames(in: paths) { found in box.found = found; done.signal() }
         }
         guard done.wait(timeout: .now() + 60) == .success, box.found.count == folders.count else {
-            NSLog("detect: ScummVM's detection didn't answer; file names only")
+            AppLog.note("detect: ScummVM's detection didn't answer; file names only")
             return folders.map { _ in [] }
         }
         return box.found.map { $0.map(DetectedCopy.init) }

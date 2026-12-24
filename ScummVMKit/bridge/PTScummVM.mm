@@ -42,6 +42,7 @@
 // detection, the mixer's reads, the ini of a start. This file keeps the iOS shell:
 // the view, the session and its engine-thread queue, the ObjC shapes.
 #include "pt_host.h"
+#include <memory>
 #include "pt_cursor.h"
 
 // ConfMan's instance lives in the engine library (DECLARE_SINGLETON): declared here, never defined (as pt_host.cpp's).
@@ -54,6 +55,25 @@ template<> Common::ConfigManager *Common::Singleton<Common::ConfigManager>::_sin
 #include <vector>
 #include <map>
 #include <optional>
+
+// Every line the bridge writes for itself (24 Dec 2026): to the app's log keeper
+// (Swift's AppLog, through logSink) once it is set, which says it to the system log too;
+// to NSLog alone before then. Any thread. This file is MRC: the block is copied and released.
+static void (^s_logSink)(NSString *) = nil;
+static NSLock *s_logLock = [[NSLock alloc] init];
+static void PTLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+static void PTLog(NSString *format, ...) {
+    va_list ap;
+    va_start(ap, format);
+    NSString *line = [[NSString alloc] initWithFormat:format arguments:ap];
+    va_end(ap);
+    [s_logLock lock];
+    void (^sink)(NSString *) = [s_logSink retain];
+    [s_logLock unlock];
+    if (sink) sink(line); else NSLog(@"%@", line);
+    [sink release];
+    [line release];
+}
 
 static inline bool engineInPlay() { return pt::engine::inPlay(); }
 
@@ -455,7 +475,7 @@ static void PTBuildSystem() {
     OSystem *sys = g_system;
     g_system = before;
     if (!sys || sys->*PTSystemAccess::saves()) {
-        NSLog(@"PTScummVM: the engine's root stays %@ (save manager already made)", s_engineRoot);
+        PTLog(@"PTScummVM: the engine's root stays %@ (save manager already made)", s_engineRoot);
         return;
     }
     [NSFileManager.defaultManager createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:nil];
@@ -472,7 +492,7 @@ static void PTBuildSystem() {
         Common::Path(root.fileSystemRepresentation, Common::Path::kNativeSeparator), "/Savegames");
     [s_engineRoot release];
     s_engineRoot = [root copy];
-    NSLog(@"PTScummVM: the engine's root is %@", root);
+    PTLog(@"PTScummVM: the engine's root is %@", root);
 }
 
 /// Release builds: the backend's log goes from Documents to the engine's root
@@ -510,8 +530,16 @@ static NSString *chrootPath(NSString *absolute) {
 // MARK: - Session
 
 + (NSString *)filesRoot { return s_filesRoot; }
++ (void (^)(NSString *))logSink { [s_logLock lock]; auto sink = [[s_logSink retain] autorelease]; [s_logLock unlock]; return sink; }
++ (void)setLogSink:(void (^)(NSString *))sink {
+    [s_logLock lock];
+    auto old = s_logSink;
+    s_logSink = [sink copy];
+    [s_logLock unlock];
+    [old release];
+}
 + (void)setFilesRoot:(NSString *)root {
-    if (s_engineRoot) { NSLog(@"PTScummVM: filesRoot set after the engine was built; stays %@", s_engineRoot); return; }
+    if (s_engineRoot) { PTLog(@"PTScummVM: filesRoot set after the engine was built; stays %@", s_engineRoot); return; }
     [s_filesRoot release];
     s_filesRoot = [root copy];
 }
@@ -527,14 +555,14 @@ static NSString *chrootPath(NSString *absolute) {
     [_wantedGameId release];
     _wantedGameId = [bareId copy];
     if (_broken || !data || !saves) {
-        NSLog(@"PTScummVM: refusing to start (broken=%d data=%@ saves=%@)", _broken, data, saves);
+        PTLog(@"PTScummVM: refusing to start (broken=%d data=%@ saves=%@)", _broken, data, saves);
         completion(-1);
         return;
     }
     if (_isRunning) {
         // Play -> quit -> play again: the old session is still winding down. Run
         // this start as soon as it has ended (only the latest request is kept).
-        NSLog(@"PTScummVM: startGame:%@ while a session runs - quitting it first (%@)", gameId, self.sessionDescription);
+        PTLog(@"PTScummVM: startGame:%@ while a session runs - quitting it first (%@)", gameId, self.sessionDescription);
         // A start already waiting is replaced: what was asked for it (its Continue's load) was
         // that game's, never this one's, so it is answered as a session that ended.
         if (_queuedStart && _nextJobs.count) {
@@ -582,7 +610,7 @@ static NSString *chrootPath(NSString *absolute) {
         if (dir && pair) { sharedROMs = dir; mt32 = YES; }
     }
     self.mt32Path = nil;
-    NSLog(@"PTScummVM: music %@", !mt32 ? @"auto" : sharedROMs ? [NSString stringWithFormat:@"MT-32 emulated (shared ROMs in %@)", sharedROMs]
+    PTLog(@"PTScummVM: music %@", !mt32 ? @"auto" : sharedROMs ? [NSString stringWithFormat:@"MT-32 emulated (shared ROMs in %@)", sharedROMs]
                                                               : @"MT-32 emulated (ROMs in the game folder)");
     std::map<std::string, std::string> extra;   // sorted by key, as the ini always was
     for (NSString *key in self.extraSettings) extra[key.UTF8String] = self.extraSettings[key].UTF8String;
@@ -599,7 +627,7 @@ static NSString *chrootPath(NSString *absolute) {
     self.bootSaveFile = nil;
     if (loadSlot >= 0 && file && [bareId isEqualToString:@"sword2"]) {
         if (!PTSword2Probe::saveFileLoads(file.fileSystemRepresentation)) {
-            NSLog(@"PTScummVM: not booting into %@: a save made inside a conversation", file.lastPathComponent);
+            PTLog(@"PTScummVM: not booting into %@: a save made inside a conversation", file.lastPathComponent);
             loadSlot = -1;
         }
     }
@@ -610,7 +638,7 @@ static NSString *chrootPath(NSString *absolute) {
     _args.push_back("-p"); _args.push_back(data.UTF8String); _args.push_back(gameId.UTF8String);
     _argv.clear();
     for (auto &a : _args) _argv.push_back(&a[0]);
-    NSLog(@"PTScummVM: args %s", [[NSString stringWithFormat:@"%s", std::accumulate(_args.begin(), _args.end(), std::string(), [](const std::string &acc, const std::string &x) { return acc + " " + x; }).c_str()] UTF8String]);
+    PTLog(@"PTScummVM: args %s", [[NSString stringWithFormat:@"%s", std::accumulate(_args.begin(), _args.end(), std::string(), [](const std::string &acc, const std::string &x) { return acc + " " + x; }).c_str()] UTF8String]);
     iOS7_argc = (int)_argv.size();
     iOS7_argv = _argv.data();
 
@@ -655,7 +683,7 @@ static NSString *chrootPath(NSString *absolute) {
 
 - (void)sessionEndedWithCode:(int)code {
     if (!_isRunning) return;
-    NSLog(@"PTScummVM: session ended with code %d (quit requested by host: %d)", code, _quitSent);
+    PTLog(@"PTScummVM: session ended with code %d (quit requested by host: %d)", code, _quitSent);
     _isRunning = NO;
     // Nothing suspended carries into the next session (its boot would wait on a resume no one sends).
     if (_paused) { _paused = NO; [self.engineView applicationResume]; }
@@ -681,7 +709,7 @@ static NSString *chrootPath(NSString *absolute) {
 /// Engine thread: the game's own Save or Restore button (gameAskedHandler).
 static void PTScummVMGameAsked(int save) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSLog(@"PTScummVM: the game's own %s button: the app's quick%s", save ? "Save" : "Restore", save ? "save" : "load");
+        PTLog(@"PTScummVM: the game's own %s button: the app's quick%s", save ? "Save" : "Restore", save ? "save" : "load");
         if (s_shared->_gameAskedHandler) s_shared->_gameAskedHandler(save != 0);
     });
 }
@@ -698,7 +726,7 @@ static void PTScummVMGameAsked(int save) {
 static void PTScummVMHostError(const char *message) {
     NSString *text = message ? @(message) : @"ScummVM fatal error";
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSLog(@"PTScummVM fatal: %@", text);
+        PTLog(@"PTScummVM fatal: %@", text);
         s_shared->_broken = YES;
         // The parked game's sound stops with it, never playing on under the menus (pt_host.h, silence).
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ pt::engine::silence(); });
@@ -738,7 +766,7 @@ static void PTScummVMHostRun() {
     // alone and re-posts.
     static int depth = 0;
     if (depth > 0 && !s_nestedAllowed) {
-        NSLog(@"PTScummVM: nested host run (engine polled events inside a job) - deferred");
+        PTLog(@"PTScummVM: nested host run (engine polled events inside a job) - deferred");
         [s_shared.engineView addEvent:InternalEvent(kInputHostRun, 0, 0)];
         return;
     }
@@ -798,10 +826,10 @@ static void PTScummVMHostRun() {
             bool supports = false, state = false;
             int maxSlot = 0;
             if (pt::engine::features(supports, maxSlot, state)) {
-                NSLog(@"PTScummVM: save_slot present=%d value=%d", ConfMan.hasKey("save_slot"), ConfMan.getInt("save_slot"));
-                NSLog(@"sound: at start %s", pt::engine::soundReport().c_str());   // the player's mixer, as the ini gave it
+                PTLog(@"PTScummVM: save_slot present=%d value=%d", ConfMan.hasKey("save_slot"), ConfMan.getInt("save_slot"));
+                PTLog(@"sound: at start %s", pt::engine::soundReport().c_str());   // the player's mixer, as the ini gave it
 #if DEBUG
-                if (self.muteWhenUp) NSLog(@"dev: muted (ini mute=true, mixer muted=%d)", pt::engine::muteAll() ? 1 : 0);
+                if (self.muteWhenUp) PTLog(@"dev: muted (ini mute=true, mixer muted=%d)", pt::engine::muteAll() ? 1 : 0);
 #endif
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (self->_session == session) {
@@ -858,7 +886,7 @@ static void PTScummVMHostRun() {
             [self runOnEngine:^(BOOL alive) {
                 if (!alive || !g_system || !g_system->getEventManager()) return;
                 const Common::Point m = g_system->getEventManager()->getMousePos();
-                NSLog(@"pointer: game has %d,%d (sent %d,%d)", m.x, m.y, x, y);
+                PTLog(@"pointer: game has %d,%d (sent %d,%d)", m.x, m.y, x, y);
             }];
         });
     }
@@ -944,7 +972,7 @@ static void PTScummVMHostRun() {
 
 - (void)setVolumesMusic:(int)music speech:(int)speech effects:(int)effects {
     [self runOnEngine:^(BOOL alive) {
-        if (alive) NSLog(@"sound: %s", pt::engine::setVolumes(music, speech, effects).c_str());
+        if (alive) PTLog(@"sound: %s", pt::engine::setVolumes(music, speech, effects).c_str());
     }];
 }
 
@@ -980,7 +1008,7 @@ static void PTScummVMHostRun() {
 
 - (void)quit {
     if (!_isRunning || _quitSent) return;
-    NSLog(@"PTScummVM: quit requested");
+    PTLog(@"PTScummVM: quit requested");
     _quitSent = YES;
     [self pause:NO];                             // a suspended engine would never see the quit
     [self.engineView addEvent:InternalEvent(kInputHostQuit, 0, 0)];
@@ -1061,7 +1089,7 @@ static void PTScummVMHostScreenshot(const unsigned char *rgba, int width, int he
     // session; the meta engines dereference it, so before that there is
     // nothing safe to list. (The library reads the save directory itself.)
     if (!g_system) {
-        NSLog(@"PTScummVM: listSavesOffline before any session; nothing to list");
+        PTLog(@"PTScummVM: listSavesOffline before any session; nothing to list");
         completion(@[]);
         return;
     }
@@ -1070,7 +1098,7 @@ static void PTScummVMHostScreenshot(const unsigned char *rgba, int width, int he
         bool supports = false;
         std::string log;
         NSArray<PTSaveInfo *> *result = [savesFrom(pt::engine::listOffline(game, path, supports, log)) retain];
-        if (!log.empty()) NSLog(@"%s", log.c_str());
+        if (!log.empty()) PTLog(@"%s", log.c_str());
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_supportsSaves = supports;
             completion([result autorelease]);
@@ -1135,7 +1163,7 @@ static BOOL saveAllowed(std::string &why) { return pt::engine::saveAllowed(why);
 static BOOL requestSave(int slot, const std::string &desc) {
     std::string log;
     BOOL ok = pt::engine::requestSave(slot, desc, log);
-    NSLog(@"%s", log.c_str());
+    PTLog(@"%s", log.c_str());
     return ok;
 }
 
@@ -1144,7 +1172,7 @@ static BOOL requestSave(int slot, const std::string &desc) {
     std::string msg = PTScummProbe::takeLastMessage();
     if (msg.empty()) return;
     NSString *text = [stringFromGame(msg) retain];
-    NSLog(@"PTScummVM: engine message: %@", text);
+    PTLog(@"PTScummVM: engine message: %@", text);
     dispatch_async(dispatch_get_main_queue(), ^{
         [self->_lastEngineMessage release];
         self->_lastEngineMessage = text;
@@ -1159,7 +1187,7 @@ static BOOL requestSave(int slot, const std::string &desc) {
         if (alive && slot >= 0 && g_engine) {
             std::string name;
             ok = pt::engine::saveWritten(slot, name);
-            NSLog(@"PTScummVM: save to slot %d %s (%s)", slot, ok ? "written" : "NOT written", name.c_str());
+            PTLog(@"PTScummVM: save to slot %d %s (%s)", slot, ok ? "written" : "NOT written", name.c_str());
         }
         [self noteEngineMessage];
         dispatch_async(dispatch_get_main_queue(), ^{ completion(ok); });
@@ -1167,14 +1195,25 @@ static BOOL requestSave(int slot, const std::string &desc) {
 }
 
 - (void)saveToSlot:(int)slot name:(NSString *)name completion:(void (^)(BOOL))completion {
+    [self saveToSlot:slot name:name pictured:^(BOOL ok, UIImage *) { completion(ok); }];
+}
+
+- (void)saveToSlot:(int)slot name:(NSString *)name pictured:(void (^)(BOOL, UIImage *))completion {
     std::string desc = name.UTF8String ?: "";
     [self runOnEngineWhenSettled:^(BOOL alive) {
+        // The picture as the save is asked for, before anything the engine draws as it writes
+        // (a deferred save keeps the request's picture). Unread, the save goes on without one.
+        auto picture = std::make_shared<pt::Image>();
+        if (!alive || !pt::engine::screenshot(*picture)) picture.reset();
         if (!alive || !requestSave(slot, desc)) {
             [self noteEngineMessage];
-            dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, nil); });
             return;
         }
-        [self completeWhenSettled:completion savedSlot:slot];   // SCUMM writes it on the next frame
+        [self completeWhenSettled:^(BOOL ok) {   // SCUMM writes it on the next frame
+            UIImage *image = ok && picture ? imageFromRGBA(picture->rgba.data(), picture->width, picture->height, picture->width * 4) : nil;
+            completion(ok, image);
+        } savedSlot:slot];
     }];
 }
 
@@ -1202,10 +1241,10 @@ static BOOL requestSave(int slot, const std::string &desc) {
     [self runOnEngineWhenSettled:^(BOOL alive) {
         BOOL ok = NO;
         BOOL allowed = alive && pt::engine::loadAllowed(force);
-        if (alive && g_engine && !allowed) NSLog(@"PTScummVM: load of slot %d refused by the game right now", slot);
+        if (alive && g_engine && !allowed) PTLog(@"PTScummVM: load of slot %d refused by the game right now", slot);
         // Broken Sword II: a save made inside a conversation (not by this app) would crash the game.
         if (allowed && !pt::engine::sword2SlotLoads(slot)) {
-            NSLog(@"PTScummVM: load of slot %d refused: a Broken Sword II save made inside a conversation", slot);
+            PTLog(@"PTScummVM: load of slot %d refused: a Broken Sword II save made inside a conversation", slot);
             allowed = NO;
         }
         if (allowed) {
@@ -1217,7 +1256,7 @@ static BOOL requestSave(int slot, const std::string &desc) {
             void (^outer)(void) = s_whenGameLoops;
             s_whenGameLoops = [^{
                 reported = YES;
-                NSLog(@"PTScummVM: load of slot %d handed over to the game (a talk or a scene)", slot);
+                PTLog(@"PTScummVM: load of slot %d handed over to the game (a talk or a scene)", slot);
                 [self completeWhenSettled:completion savedSlot:-1];
             } copy];
             s_nestedAllowed = YES;
@@ -1228,10 +1267,10 @@ static BOOL requestSave(int slot, const std::string &desc) {
             s_whenGameLoops = outer;
             if (reported) return;
             ok = err.getCode() == Common::kNoError;
-            if (!ok) NSLog(@"PTScummVM: load of slot %d failed: %s", slot, err.getDesc().c_str());
+            if (!ok) PTLog(@"PTScummVM: load of slot %d failed: %s", slot, err.getDesc().c_str());
         }
         if (ok) {
-            NSLog(@"PTScummVM: load of slot %d requested", slot);
+            PTLog(@"PTScummVM: load of slot %d requested", slot);
             [self completeWhenSettled:completion savedSlot:-1];
         } else {
             [self noteEngineMessage];
@@ -1261,7 +1300,7 @@ static std::map<std::string, std::string> wantedValues(NSDictionary<NSString *, 
             if (wanted.empty() || st.gameId == wanted)
                 state = [[PTGameState alloc] initWithState:st];
             else
-                NSLog(@"PTScummVM: dropping state from %s while waiting for %s", st.gameId.c_str(), wanted.c_str());
+                PTLog(@"PTScummVM: dropping state from %s while waiting for %s", st.gameId.c_str(), wanted.c_str());
         }
         BOOL supports = alive && pt::engine::stateAvailable();
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1281,7 +1320,7 @@ static std::map<std::string, std::string> wantedValues(NSDictionary<NSString *, 
             if (wanted.empty() || st.gameId == wanted) {
                 state = [[PTGameState alloc] initWithState:st];
             } else
-                NSLog(@"PTScummVM: dropping state from %s while waiting for %s", st.gameId.c_str(), wanted.c_str());
+                PTLog(@"PTScummVM: dropping state from %s while waiting for %s", st.gameId.c_str(), wanted.c_str());
         }
         BOOL supports = alive && pt::engine::stateAvailable();
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1315,19 +1354,19 @@ static std::map<std::string, std::string> wantedValues(NSDictionary<NSString *, 
 
 - (void)act:(int)verb objectA:(int)objectA objectB:(int)objectB {
     [self runOnEngine:^(BOOL alive) {
-        if (!alive || !PTScummProbe::act(verb, objectA, objectB)) NSLog(@"PTScummVM: act %d %d %d refused", verb, objectA, objectB);
+        if (!alive || !PTScummProbe::act(verb, objectA, objectB)) PTLog(@"PTScummVM: act %d %d %d refused", verb, objectA, objectB);
     }];
 }
 
 - (void)pressVerb:(int)verbid {
     [self runOnEngine:^(BOOL alive) {
-        if (!alive || !PTScummProbe::pressVerb(verbid)) NSLog(@"PTScummVM: pressVerb %d refused", verbid);
+        if (!alive || !PTScummProbe::pressVerb(verbid)) PTLog(@"PTScummVM: pressVerb %d refused", verbid);
     }];
 }
 
 - (void)gotoRoom:(int)room {
     [self runOnEngine:^(BOOL alive) {
-        if (!alive || !PTScummProbe::gotoRoom(room)) NSLog(@"PTScummVM: gotoRoom %d refused", room);
+        if (!alive || !PTScummProbe::gotoRoom(room)) PTLog(@"PTScummVM: gotoRoom %d refused", room);
     }];
 }
 
@@ -1353,23 +1392,23 @@ static std::map<std::string, std::string> wantedValues(NSDictionary<NSString *, 
 }
 
 - (void)setVar:(int)var value:(int)value {
-    [self runOnEngine:^(BOOL alive) { if (!alive || !PTScummProbe::setVar(var, value)) NSLog(@"PTScummVM: setVar %d refused", var); }];
+    [self runOnEngine:^(BOOL alive) { if (!alive || !PTScummProbe::setVar(var, value)) PTLog(@"PTScummVM: setVar %d refused", var); }];
 }
 
 - (void)setBit:(int)bit value:(int)value {
-    [self runOnEngine:^(BOOL alive) { if (!alive || !PTScummProbe::setBit(bit, value)) NSLog(@"PTScummVM: setBit %d refused", bit); }];
+    [self runOnEngine:^(BOOL alive) { if (!alive || !PTScummProbe::setBit(bit, value)) PTLog(@"PTScummVM: setBit %d refused", bit); }];
 }
 
 - (void)setObject:(int)object state:(int)state {
-    [self runOnEngine:^(BOOL alive) { if (!alive || !PTScummProbe::setObjectState(object, state)) NSLog(@"PTScummVM: setState %d refused", object); }];
+    [self runOnEngine:^(BOOL alive) { if (!alive || !PTScummProbe::setObjectState(object, state)) PTLog(@"PTScummVM: setState %d refused", object); }];
 }
 
 - (void)setObject:(int)object owner:(int)owner {
-    [self runOnEngine:^(BOOL alive) { if (!alive || !PTScummProbe::setObjectOwner(object, owner)) NSLog(@"PTScummVM: setOwner %d refused", object); }];
+    [self runOnEngine:^(BOOL alive) { if (!alive || !PTScummProbe::setObjectOwner(object, owner)) PTLog(@"PTScummVM: setOwner %d refused", object); }];
 }
 
 - (void)giveObject:(int)object fromRoom:(int)room {
-    [self runOnEngine:^(BOOL alive) { if (!alive || !PTScummProbe::giveObject(object, room)) NSLog(@"PTScummVM: give %d refused", object); }];
+    [self runOnEngine:^(BOOL alive) { if (!alive || !PTScummProbe::giveObject(object, room)) PTLog(@"PTScummVM: give %d refused", object); }];
 }
 
 - (void)sentencesPending:(void (^)(int))completion {

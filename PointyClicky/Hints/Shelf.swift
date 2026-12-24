@@ -53,15 +53,15 @@ final class Shelf<Item: ShelfItem> {
     private func pinLocal() {
         for url in DevArgs.paths("-local-\(item)") {
             let path = url.path
-            guard let data = try? Data(contentsOf: url) else { NSLog("%@: -local file %@ not found", kind, path); continue }
+            guard let data = try? Data(contentsOf: url) else { AppLog.note("%@: -local file %@ not found", kind, path); continue }
             do {
                 let item = try JSONDecoder().decode(Item.self, from: data)
                 try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try data.write(to: file(for: item.game), options: .atomic)
                 pinned.insert(item.game)
                 available.insert(item.game)
-                NSLog("%@: %@ from %@ (local, not the server's)", kind, item.game, path)
-            } catch { NSLog("%@: -local file %@ didn't load: %@", kind, path, "\(error)") }
+                AppLog.note("%@: %@ from %@ (local, not the server's)", kind, item.game, path)
+            } catch { AppLog.note("%@: -local file %@ didn't load: %@", kind, path, "\(error)") }
         }
     }
     #endif
@@ -78,7 +78,7 @@ final class Shelf<Item: ShelfItem> {
             let item = try JSONDecoder().decode(Item.self, from: data)
             ShelfCache.put(url.path, stamp, item)
             return item
-        } catch { NSLog("%@ failed to decode: %@", gameID, "\(error)"); return nil }
+        } catch { AppLog.note("%@ failed to decode: %@", gameID, "\(error)"); return nil }
     }
 
     /// The server's index: { "<kind>": { "<game>": { version, sha, status } } }.
@@ -132,12 +132,12 @@ final class Shelf<Item: ShelfItem> {
             for (k, v) in pass { item.setValue(v, forHTTPHeaderField: k) }
             guard let (body, r) = try? await URLSession.shared.data(for: item), (r as? HTTPURLResponse)?.statusCode == 200,
                   let decoded = try? JSONDecoder().decode(Item.self, from: body), decoded.game == game else {
-                NSLog("%@: %@ didn't arrive whole; keeping what we have", kind, game)
+                AppLog.note("%@: %@ didn't arrive whole; keeping what we have", kind, game)
                 return .done     // try the whole index again next time
             }
             try? body.write(to: file(for: game), options: .atomic)
             have.insert(game)
-            NSLog("%@: %@ version %d (%@)", kind, game, entry.version, entry.status)
+            AppLog.note("%@: %@ version %d (%@)", kind, game, entry.version, entry.status)
         }
         for game in have where index[game] == nil && !pinned.contains(game) {      // withdrawn on the server
             try? fm.removeItem(at: file(for: game))

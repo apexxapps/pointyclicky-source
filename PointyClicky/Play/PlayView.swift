@@ -287,7 +287,7 @@ struct PlayView: View {
         // (Control Center, a banner, an iPad's menu bar pulled down by its pointer) is no leaving:
         // play goes on, not a beat lost (19 Dec 2026).
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            NSLog("play: in the background; saving and pausing")
+            AppLog.note("play: in the background; saving and pausing")
             leaveApp()
             session.bankTime(library)      // an app closed from the switcher never reaches quit()
         }
@@ -439,7 +439,7 @@ struct PlayView: View {
                 switch await read.answer(within: PlaySession.readLimit, { await engine.captureState() }) {
                 case .some(.some): engineUp = true
                 case .some(.none): break
-                case .none: NSLog("play: a state read didn't answer in %@ (%@)", "\(PlaySession.readLimit)", PTScummVM.shared.sessionDescription)
+                case .none: AppLog.note("play: a state read didn't answer in %@ (%@)", "\(PlaySession.readLimit)", PTScummVM.shared.sessionDescription)
                 }
                 if engineUp { break }
                 // The screen went first, or the game stopped (engineEnded says so): nothing left to wait for.
@@ -485,7 +485,7 @@ struct PlayView: View {
             let start = ContinuousClock.now
             while session.ran(since: start) < PlaySession.bootLimit, !engineUp, !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
             guard !engineUp, !quitting, stoppedEarly == nil, !Task.isCancelled else { return }
-            NSLog("play: the engine never came up in %@ (%@)", "\(PlaySession.bootLimit)", PTScummVM.shared.sessionDescription)
+            AppLog.note("play: the engine never came up in %@ (%@)", "\(PlaySession.bootLimit)", PTScummVM.shared.sessionDescription)
             stuckAtBoot = true
             booted = true
         }
@@ -982,7 +982,7 @@ struct PlayView: View {
             guard !reduceMotion else { return }
             morph = PlayPinch.morph(from: pinchFrom, ratio: ratio, zooms)
             #if DEBUG
-            NSLog("pinch: ratio %.3f progress %.3f", ratio, morph ?? 0)
+            AppLog.note("pinch: ratio %.3f progress %.3f", ratio, morph ?? 0)
             #endif
         case .ended(let ratio, let velocity):
             let run = pinchRun
@@ -1000,7 +1000,7 @@ struct PlayView: View {
             }
             let to = PlayPinch.lands(from: pinchFrom >= 0.5, morph: morph ?? pinchFrom, velocity: velocity)
             #if DEBUG
-            NSLog("pinch: released ratio %.3f progress %.3f velocity %.2f/s -> %@", ratio, morph ?? pinchFrom, velocity, to ? "Immersive" : "Framed")
+            AppLog.note("pinch: released ratio %.3f progress %.3f velocity %.2f/s -> %@", ratio, morph ?? pinchFrom, velocity, to ? "Immersive" : "Framed")
             #endif
             withAnimation(.spring(duration: Wide.pinchSnap, bounce: Wide.pinchBounce), completionCriteria: .removed) {
                 morph = to ? 1 : 0
@@ -1046,7 +1046,7 @@ struct PlayView: View {
     /// A word over the game, with the matching haptic: the player should never
     /// wonder whether a quicksave took.
     private func say(_ text: String, good: Bool) {
-        NSLog("notice: %@", text)
+        AppLog.note("notice: %@", text)
         notice = Notice(text: text, icon: good ? "check" : "close", good: good)
         outcome.report(good)
     }
@@ -1184,8 +1184,8 @@ struct PlayView: View {
         let before = lastAutosave
         lastAutosave = .now
         switch await session.save(.auto, wait: wait, library: library) {
-        case .saved(let slot): NSLog("autosave: slot %d", slot); return true
-        case .notCalm: lastAutosave = before; NSLog("autosave: skipped, not calm"); return false
+        case .saved(let slot): AppLog.note("autosave: slot %d", slot); return true
+        case .notCalm: lastAutosave = before; AppLog.note("autosave: skipped, not calm"); return false
         case .failed, .noRoom: return false
         }
     }
@@ -1256,7 +1256,7 @@ struct PlayView: View {
         Task {
             try? await Task.sleep(for: Self.leaveLimit)
             guard !left else { return }
-            NSLog("play: leaving waited %@ for the engine; going anyway (%@)", "\(Self.leaveLimit)", PTScummVM.shared.sessionDescription)
+            AppLog.note("play: leaving waited %@ for the engine; going anyway (%@)", "\(Self.leaveLimit)", PTScummVM.shared.sessionDescription)
             leave()
         }
         Task {

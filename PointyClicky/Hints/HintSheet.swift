@@ -309,7 +309,7 @@ struct HintSheet: View {
             case .plus: await Plus.shared.buy()
             case .pass(let id): await Plus.shared.buyPass(id)
             }
-            NSLog("plus: %@ -> %@", "\(what)", "\(how)")
+            AppLog.note("plus: %@ -> %@", "\(what)", "\(how)")
             buying = false
             if how == .yes { celebrate(what) }
         }
@@ -444,7 +444,7 @@ struct HintSheet: View {
             case (_, "empty"): return Trouble(text: Trouble.noAnswer)
             case (_, let r?) where r.hasPrefix("upstream"): return Trouble(text: "NudgeAI couldn't think just now. Try again in a moment.")
             case (500...599, nil): return Trouble(text: "NudgeAI's server is down for a moment. Try again shortly.")
-            case (400, _): NSLog("nudgeai: unexplained %@", "\(error)"); return Trouble(text: "NudgeAI didn't understand the question. Try again, or update the app.")
+            case (400, _): AppLog.note("nudgeai: unexplained %@", "\(error)"); return Trouble(text: "NudgeAI didn't understand the question. Try again, or update the app.")
             case (_, nil) where msg.first?.isLetter == true && !msg.hasPrefix("server "):
                 return Trouble(text: msg.prefix(1).uppercased() + msg.dropFirst() + ".")   // an older server's own words
             default: break
@@ -453,7 +453,7 @@ struct HintSheet: View {
         case NudgeAI.Failure.empty: return Trouble(text: Trouble.noAnswer)
         default: break
         }
-        NSLog("nudgeai: unexplained failure %@", "\(error)")
+        AppLog.note("nudgeai: unexplained failure %@", "\(error)")
         return Trouble(text: "NudgeAI is having a moment.")
     }
 }

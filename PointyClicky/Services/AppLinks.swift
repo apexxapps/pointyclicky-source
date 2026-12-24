@@ -23,6 +23,14 @@ enum AppLinks {
 
     static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
     static var build: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0" }
+    /// The version a note to us carries (the review note, a problem report): a Debug build says so.
+    static var versionSaid: String {
+        #if DEBUG
+        return "\(version)-xcode"
+        #else
+        return version
+        #endif
+    }
 }
 
 /// Every JSON POST to our server (App Attest, the review note, the usage

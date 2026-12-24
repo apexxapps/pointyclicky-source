@@ -131,19 +131,19 @@ final class ScummVMEngine: GameEngine {
                 if let p = point(arg) {
                     hover(at: p); try? await Task.sleep(for: .milliseconds(100))
                     let state = await touchState()
-                    NSLog("mouse-steps: tap %@ %@", arg, state.contains(.talking) ? "skips a line" : "clicks")
+                    AppLog.note("mouse-steps: tap %@ %@", arg, state.contains(.talking) ? "skips a line" : "clicks")
                     tap(at: p, state)
                 }
             case "skiptest":    // skiptest:<secs>[/0]: when a line is up, tap once (/0: don't); log how long until the look says it's gone
                 let parts = arg.split(separator: "/"), tapIt = parts.count < 2 || parts[1] != "0"
                 let until = Date.now.addingTimeInterval(Double(parts.first ?? "") ?? 20)
                 while Date.now < until, !(await touchState()).contains(.talking) { try? await Task.sleep(for: .milliseconds(50)) }
-                guard (await touchState()).contains(.talking) else { NSLog("mouse-steps: skiptest no line came"); break }
+                guard (await touchState()).contains(.talking) else { AppLog.note("mouse-steps: skiptest no line came"); break }
                 let seen = Date.now
                 try? await Task.sleep(for: .milliseconds(300))
                 if tapIt { tap(at: CGPoint(x: 1, y: 1), await touchState()) }
                 while (await touchState()).contains(.talking), Date.now.timeIntervalSince(seen) < 20 { try? await Task.sleep(for: .milliseconds(50)) }
-                NSLog("mouse-steps: skiptest %@: the line up for %d ms", tapIt ? "tapped" : "untouched", Int(Date.now.timeIntervalSince(seen) * 1000))
+                AppLog.note("mouse-steps: skiptest %@: the line up for %d ms", tapIt ? "tapped" : "untouched", Int(Date.now.timeIntervalSince(seen) * 1000))
             case "right": if let p = point(arg) { hover(at: p); try? await Task.sleep(for: .milliseconds(100)); click(.right, at: p) }
             case "dbl":
                 if let p = point(arg) {
@@ -155,26 +155,26 @@ final class ScummVMEngine: GameEngine {
             case "key": if let code = Int32(arg) { vm.key(code, ascii: typed(code), down: true); try? await Task.sleep(for: .milliseconds(80)); vm.key(code, ascii: typed(code), down: false) }
             case "save":    // save:<slot>, as the app's quicksave does
                 let ok = await withCheckedContinuation { c in vm.save(toSlot: Int32(arg) ?? 20, name: "mouse-steps") { c.resume(returning: $0) } }
-                NSLog("mouse-steps: save %@ %@", arg, ok ? "ok" : "refused")
+                AppLog.note("mouse-steps: save %@ %@", arg, ok ? "ok" : "refused")
             case "load":
                 let ok = await withCheckedContinuation { c in vm.loadSlot(Int32(arg) ?? 20, force: true) { c.resume(returning: $0) } }
-                NSLog("mouse-steps: load %@ %@", arg, ok ? "ok" : "refused")
+                AppLog.note("mouse-steps: load %@ %@", arg, ok ? "ok" : "refused")
             case "subs":    // subs:1 / subs:0, as the Settings' Subtitles Off | On does
                 UserDefaults.standard.set(arg == "1", forKey: SubtitlesSetting.key)
                 setSubtitles(arg == "1")
-                NSLog("mouse-steps: subtitles %@", arg)
+                AppLog.note("mouse-steps: subtitles %@", arg)
             case "mixer":   // which kinds of sound are playing now (a spoken line: speech=1)
-                NSLog("mouse-steps: mixer %@ %@", arg, vm.mixerStatus)
+                AppLog.note("mouse-steps: mixer %@ %@", arg, vm.mixerStatus)
             case "shot":
                 if let img = await screenshot(), let png = img.pngData() {
                     try? png.write(to: Paths.documents.appendingPathComponent(String(format: "mouse-%02d-%@.png", n, arg)))
                 }
-                NSLog("mouse-steps: shot %d %@", n, arg)
+                AppLog.note("mouse-steps: shot %d %@", n, arg)
                 n += 1
-            default: NSLog("mouse-steps: unknown step %@", String(step))
+            default: AppLog.note("mouse-steps: unknown step %@", String(step))
             }
         }
-        NSLog("mouse-steps: done")
+        AppLog.note("mouse-steps: done")
     }
     #endif
 
@@ -190,7 +190,7 @@ final class ScummVMEngine: GameEngine {
     /// `-pointer-log`: what the game is sent, whoever sent it (a finger or a mouse).
     private func pointerLog(_ what: @autoclosure () -> String) {
         #if DEBUG
-        if DevArgs.has("-pointer-log") { NSLog("pointer: game %@", what()) }
+        if DevArgs.has("-pointer-log") { AppLog.note("pointer: game %@", what()) }
         #endif
     }
 
@@ -337,10 +337,12 @@ final class ScummVMEngine: GameEngine {
         return await withCheckedContinuation { c in vm.canLoadNow { c.resume(returning: $0) } }
     }
 
-    func save(slot: Int, name: String) async -> Bool {
-        if retired { return false }
+    func save(slot: Int, name: String) async -> SaveWritten? {
+        if retired { return nil }
         SaveHistory.keep(slot: slot, of: game)       // whatever was in the slot is never just gone
-        return await withCheckedContinuation { c in vm.save(toSlot: Int32(slot), name: name) { c.resume(returning: $0) } }
+        return await withCheckedContinuation { c in
+            vm.save(toSlot: Int32(slot), name: name) { ok, picture in c.resume(returning: ok ? SaveWritten(picture: picture) : nil) }
+        }
     }
 
     func load(slot: Int, force: Bool) async -> Bool {

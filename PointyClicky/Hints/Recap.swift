@@ -55,13 +55,13 @@ enum Recap {
             if response?.value(forHTTPHeaderField: "X-PC-Reattest") == "1" || code == 401 { await AppProof.shared.forget() }
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             guard code == 200, let text = json["text"] as? String, !text.isEmpty else {
-                NSLog("recap: server %d %@", code, json["reason"] as? String ?? "-")
+                AppLog.note("recap: server %d %@", code, json["reason"] as? String ?? "-")
                 return nil
             }
             Kept.keep(text, asking.key)
             return text
         } catch {
-            NSLog("recap: %@", "\(error)")
+            AppLog.note("recap: %@", "\(error)")
             return nil
         }
     }

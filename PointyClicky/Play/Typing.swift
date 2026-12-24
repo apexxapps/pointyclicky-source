@@ -95,7 +95,7 @@ extension GameEngine {
     /// key already down is still let go.
     func tap(_ key: GameKey) async {
         guard !Task.isCancelled else { return }
-        if GameKey.logged { NSLog("type: key %d", key.code) }
+        if GameKey.logged { AppLog.note("type: key %d", key.code) }
         self.key(key.code, ascii: key.ascii, down: true)
         try? await Task.sleep(for: GameKey.hold)
         self.key(key.code, ascii: key.ascii, down: false)
@@ -148,6 +148,7 @@ final class Typist {
             // An empty field sends just Enter.
             sending = true
             let text = field.text
+            AppLog.typed(text)      // never in a problem report
             queue { [shut] engine in
                 await engine.type(text)
                 await engine.tap(.enter)

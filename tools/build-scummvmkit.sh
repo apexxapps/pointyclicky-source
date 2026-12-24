@@ -93,6 +93,7 @@ PATCHES=(
   pt_state.patch
   release_lookups.patch
   saveload.cpp.patch
+  sci_audio32_fade_same_volume.patch
   sci_kq7_pathing.patch
   sci_kq7_videos.patch
   sci_kq7_randcycle.patch

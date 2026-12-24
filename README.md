@@ -1,4 +1,4 @@
-# PointyClicky 1.8.3: source code
+# PointyClicky 1.8.4: source code
 
 PointyClicky is a free app for iPhone, iPad and Android that lets anyone who grew
 up with the classic point-and-click adventures play them again, as they were made.
@@ -9,7 +9,7 @@ It is a pixel-art front end over an embedded copy of ScummVM. Players add copies
 of the games they own, from GOG or their old discs, and three freeware games
 come free in the app. Full walkthroughs are free on the website. This repository
 holds the source of the apps as built for the App Store and Google Play. Each
-release is a tag (`v1.8.3` is this one).
+release is a tag (`v1.8.4` is this one).
 
 - Website: https://pointyclicky.app
 - The games it plays: https://pointyclicky.app/games/

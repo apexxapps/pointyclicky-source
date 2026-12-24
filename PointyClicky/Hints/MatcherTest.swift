@@ -17,7 +17,7 @@ enum MatcherTest {
         var log: [String] = []
         defer {
             try? log.joined(separator: "\n").write(to: Paths.documents.appendingPathComponent("matcher-test.txt"), atomically: true, encoding: .utf8)
-            NSLog("matcher-test: %@", log.last ?? "-")
+            AppLog.note("matcher-test: %@", log.last ?? "-")
         }
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("walkthroughs/engine/matcher-cases.json")

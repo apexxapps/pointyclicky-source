@@ -53,7 +53,7 @@ struct AllGamesView: View {
                 wall(shelf: shelf, all: all, shown: shown, asks: asks, typed: typed)
             }
         }
-        .onChange(of: query) { _, now in if layout != .compact, !now.isEmpty, filter != .all { filter = .all } }
+        .onChange(of: query) { _, now in AppLog.typed(now); if layout != .compact, !now.isEmpty, filter != .all { filter = .all } }
         .onChange(of: Self.onWall(filter: filter, shelf: shelf, shown: shown), initial: true) { _, ids in showing(ids) }
         // Nothing anywhere, still showing a moment and a half later: a missed search (as the site's).
         // Only on the whole wall: a filtered one shows less than we play.

@@ -174,9 +174,28 @@ final class Library {
     }
 
     /// A save's picture, if it has one (SaveFiles.picture names the file).
+    /// A save's picture as the shelves show it: on the shelf's own pixel, a VGA game's. A
+    /// high-resolution game's (Grim, Blade Runner, The 7th Guest: 640 wide) is averaged down by
+    /// a whole number until it's no wider than the VGA screen, then drawn sharp like everything
+    /// else; full size it looked like a photo on a pixel-art page (24 Dec 2026). The file
+    /// keeps the whole picture: only what's shown is smaller.
     func picture(of save: SaveSlot) -> UIImage? {
-        guard let name = save.thumbnail, let game = Catalog.game(save.gameID) else { return nil }
-        return UIImage(contentsOfFile: Paths.saves(for: game).appendingPathComponent(name).path)
+        guard let name = save.thumbnail, let game = Catalog.game(save.gameID),
+              let image = UIImage(contentsOfFile: Paths.saves(for: game).appendingPathComponent(name).path) else { return nil }
+        return Self.onTheGrid(image)
+    }
+
+    nonisolated static func onTheGrid(_ image: UIImage) -> UIImage {
+        guard let cg = image.cgImage else { return image }
+        let factor = Int((Double(cg.width) / Double(PixelScale.vga.width)).rounded(.up))
+        guard factor > 1 else { return image }
+        let size = CGSize(width: cg.width / factor, height: cg.height / factor)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            ctx.cgContext.interpolationQuality = .high      // averaged, not one pixel in every few picked
+            ctx.cgContext.translateBy(x: 0, y: size.height); ctx.cgContext.scaleBy(x: 1, y: -1)
+            ctx.cgContext.draw(cg, in: CGRect(origin: .zero, size: size))
+        }
     }
 
     /// What Rewind and the game page show: quicksaves and kept moments, newest
@@ -217,7 +236,7 @@ final class Library {
         let inRange = mine.filter { range.contains($0.slot) }
         guard inRange.count == range.count, let oldest = inRange.map(\.date).min() else { return }
         for stray in mine where !range.contains(stray.slot) && stray.date < oldest {
-            NSLog("saves: %@ %@ slot %d tidied away (older than its rotation)", game.id, SaveFiles.label(kind), stray.slot)
+            AppLog.note("saves: %@ %@ slot %d tidied away (older than its rotation)", game.id, SaveFiles.label(kind), stray.slot)
             remove(stray, of: game)
         }
     }
@@ -247,7 +266,7 @@ final class Library {
     /// All but the newest `leaving` seams go, each copied to SaveHistory first (`remove`).
     private func retireSeams(of game: Game, leaving: Int) {
         for old in seams(of: game).dropFirst(max(0, leaving)) {
-            NSLog("saves: %@ seam in slot %d retired to History (the newest %d stay)", game.id, old.slot, SaveFiles.seamsKept)
+            AppLog.note("saves: %@ seam in slot %d retired to History (the newest %d stay)", game.id, old.slot, SaveFiles.seamsKept)
             remove(old, of: game)
         }
     }
@@ -266,7 +285,7 @@ final class Library {
                                 progress: s.progress, thumbnail: pictureName(to, of: game), story: s.story, runTime: s.runTime)
         }
         persist()
-        NSLog("saves: %@ slot %d moved to kept slot %d", game.id, save.slot, to)
+        AppLog.note("saves: %@ slot %d moved to kept slot %d", game.id, save.slot, to)
         return true
     }
 
@@ -317,7 +336,7 @@ final class Library {
         saveCompletions()
         finished[game.id] = date
         persist()
-        NSLog("completion: %@ completed (first %@, finish %d), this playthrough finished", game.id, "\(record.first)", record.finishes.count)
+        AppLog.note("completion: %@ completed (first %@, finish %d), this playthrough finished", game.id, "\(record.first)", record.finishes.count)
     }
 
     /// Completed in hindsight (Completion): a save whose own journal is at or past THE END
@@ -339,12 +358,12 @@ final class Library {
                     if !record.finishes.contains(earliest) { record.finishes.append(earliest); record.finishes.sort() }
                     completions[game.id] = record
                     saveCompletions()
-                    NSLog("completion: %@ first completed earlier, by a save of %@", game.id, "\(earliest)")
+                    AppLog.note("completion: %@ first completed earlier, by a save of %@", game.id, "\(earliest)")
                 }
             } else {
                 completions[game.id] = Completion.Record(first: earliest, finishes: [earliest], played: first.playTime)
                 saveCompletions()
-                NSLog("completion: %@ completed in hindsight (a save of %@ is past THE END)", game.id, "\(earliest)")
+                AppLog.note("completion: %@ completed in hindsight (a save of %@ is past THE END)", game.id, "\(earliest)")
             }
             // The current playthrough is the live journal: at or past THE END by the same proof as
             // a save's (Completion.reached; a journal from before 1.6.2 never kept `ended` itself),
@@ -356,7 +375,7 @@ final class Library {
             if finished[game.id] ?? .distantPast < at {
                 finished[game.id] = at
                 persist()
-                NSLog("completion: %@ this playthrough is finished, as of %@", game.id, "\(at)")
+                AppLog.note("completion: %@ this playthrough is finished, as of %@", game.id, "\(at)")
             }
         }
     }
@@ -544,7 +563,7 @@ final class Library {
             entry.copy = copy
             owned[game.id] = entry
             changed = true
-            NSLog("library: %@ is %@ (extra \"%@\", %@, %@) -> %@", game.id, copy.description, copy.extra, copy.platform, copy.language,
+            AppLog.note("library: %@ is %@ (extra \"%@\", %@, %@) -> %@", game.id, copy.description, copy.extra, copy.platform, copy.language,
                   game.versions?.edition(of: copy)?.id ?? "no edition in the game list")
         }
         if changed { persist() }
@@ -677,7 +696,7 @@ final class Library {
         guard makeKeptRoom(for: game) != nil else { return .noRoom }
         guard let slot = keepCopy(of: newest.slot, for: game) else { return .failed }
         if seam { Journal.markSeam(game: game.id, slot: slot) }
-        NSLog("saves: %@ %@; the place you were (slot %d) kept in slot %d", game.id, seam ? "rewind" : "new game", newest.slot, slot)
+        AppLog.note("saves: %@ %@; the place you were (slot %d) kept in slot %d", game.id, seam ? "rewind" : "new game", newest.slot, slot)
         return .kept(slot: slot)
     }
 
@@ -834,10 +853,11 @@ final class Library {
         for var s in engineSaves {
             let usable = !s.name.isEmpty && s.name.range(of: #"^[\w-]+\.[0-9]{2,3}$"#, options: .regularExpression) == nil
             if !usable, let name = known[s.slot], !name.isEmpty { s = s.named(name) }
-            // The engine's own thumbnail where it keeps one; else the picture the
-            // play screen took as it saved (Steel Sky and others store none).
+            // The picture the app took as it made this save (sharp, full size); else the
+            // engine's own thumbnail where it keeps one (a save from the game's own menu, or
+            // one made before the app took its own). Steel Sky and others store none.
             var file = pictureName(s.slot, of: game)
-            if let image = s.thumbnail, let data = image.pngData() {
+            if !SaveFiles.pictureIsCurrent(slot: s.slot, of: game), let image = s.thumbnail, let data = image.pngData() {
                 file = SaveFiles.pictureName(slot: s.slot, gameID: game.id)
                 try? FileManager.default.createDirectory(at: Paths.saves(for: game), withIntermediateDirectories: true)
                 try? data.write(to: SaveFiles.picture(slot: s.slot, game: game))
@@ -947,7 +967,7 @@ struct LibraryStore {
     func load() -> LibraryState? {
         if let data = try? Data(contentsOf: url) {
             if let state = try? JSONDecoder().decode(LibraryState.self, from: data) { return state }
-            NSLog("library: library.json won't read; set aside, reading the backup")
+            AppLog.note("library: library.json won't read; set aside, reading the backup")
             let bad = Paths.appSupport.appendingPathComponent("library.bad.json")
             try? FileManager.default.removeItem(at: bad)
             try? FileManager.default.moveItem(at: url, to: bad)

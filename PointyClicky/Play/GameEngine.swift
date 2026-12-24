@@ -24,6 +24,12 @@ struct EngineSave: Identifiable, Hashable {
     func hash(into h: inout Hasher) { h.combine(slot); h.combine(name) }
 }
 
+/// A save the app had the engine write. `picture`: the game screen at its own resolution, taken on
+/// the engine thread as the save was asked for (the moment the save holds); nil if it couldn't be read.
+struct SaveWritten {
+    let picture: UIImage?
+}
+
 /// A read of the engine with a limit (the boot card's state read, PlayView): its answer, or nil if it
 /// hasn't come within `limit`. A read is a job the engine runs at its next poll; one not yet answered is
 /// the one waited on next time, never a second beside it (recce 18 Dec 2026, C4); once it answers, late
@@ -118,7 +124,8 @@ protocol GameEngine: AnyObject, Observable {
     /// Would the game take a load now? Some scenes refuse every load while you're in them
     /// (Monkey Island 2's coffin): Rewind asks before it keeps anything.
     func canLoadNow() async -> Bool
-    func save(slot: Int, name: String) async -> Bool
+    /// Writes a save; nil if it wasn't written. Its picture comes with it (SaveWritten).
+    func save(slot: Int, name: String) async -> SaveWritten?
     /// `force`: past a start screen that switches loading off (Continue at boot, MI2's "Check one").
     func load(slot: Int, force: Bool) async -> Bool
     /// The save the engine booted straight into (a game whose `continue` is

@@ -332,7 +332,7 @@ enum DiscImageTest {
 
         log.append(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         try? log.joined(separator: "\n").write(to: Paths.documents.appendingPathComponent("disc-test.txt"), atomically: true, encoding: .utf8)
-        NSLog("disc-test: %@", log.last ?? "-")
+        AppLog.note("disc-test: %@", log.last ?? "-")
         try? fm.removeItem(at: base)
     }
 

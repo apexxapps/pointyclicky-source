@@ -15,7 +15,7 @@ struct SettingsView: View {
     /// phone's Home and in the big screen's header.
     static let title = "Setup"
     /// A section to open at (a game's page links to MT-32 sound).
-    enum Focus: Hashable { case mt32, purchases, whileYouPlay }
+    enum Focus: Hashable { case mt32, purchases, whileYouPlay, about }
     var focus: Focus? = nil
     @Environment(\.layout) private var layout
     @State private var prompts = SetupPrompts()
@@ -30,6 +30,7 @@ struct SettingsView: View {
                         #if DEBUG
                         if DevArgs.has("-purchases") { focus = .purchases }   // dev: Setup, open at Your purchases
                         if DevArgs.has("-while-you-play") { focus = .whileYouPlay }   // dev: Setup, open at While you play
+                        if DevArgs.has("-about") { focus = .about }   // dev: Setup, open at About PointyClicky
                         #endif
                         guard let focus, layout == .compact else { return }
                         try? await Task.sleep(for: .milliseconds(150))
@@ -94,6 +95,7 @@ private struct CompactSetup: View {
             #endif
             MT32Card()
             AboutCard()
+                .id(SettingsView.Focus.about)
             StartOverCard()
             ApexxMark()
             PixelSpacer(Space.screen)
@@ -113,6 +115,7 @@ private struct FocusedSetup: View {
             case .mt32: MT32Card()
             case .purchases: PurchaseCards()
             case .whileYouPlay: WhileYouPlayCard()
+            case .about: AboutCard()
             }
             PixelSpacer(Space.screen)
         }
@@ -233,6 +236,7 @@ private struct AboutCard: View {
             // Both through the review sheet (16 Nov 2026): the stars, then the App Store or a note.
             AboutRow(icon: "star", title: "Rate PointyClicky") { ReviewAsk.shared.mode = .rate }
             AboutRow(icon: "mouth", title: "Something wrong? Tell us") { ReviewAsk.shared.mode = .tell }
+            AboutRow(icon: "share", title: ProblemReportSheet.Words.row) { ProblemReport.shared.open = true }
             AboutLink(icon: "info", title: "What's New", url: AppLinks.page("whatsnew"))
             AboutLink(icon: "bulb", title: "Support", url: AppLinks.page("support"))
             AboutLink(icon: "lock", title: "Privacy Policy", url: AppLinks.page("privacy"))

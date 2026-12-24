@@ -269,6 +269,6 @@ struct HintBook: Codable, ShelfItem {
     static func load(url: URL, gameID: String) -> HintBook? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         do { return try JSONDecoder().decode(HintBook.self, from: data) }
-        catch { NSLog("hints: %@ failed to decode: %@", gameID, "\(error)"); return nil }
+        catch { AppLog.note("hints: %@ failed to decode: %@", gameID, "\(error)"); return nil }
     }
 }

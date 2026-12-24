@@ -20,6 +20,21 @@
     {
       "displayPrice" : "2.99",
       "familyShareable" : false,
+      "internalID" : "6750014446",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Bargon Attack Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.bargon",
+      "referenceName" : "Hint Pass: bargon",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
       "internalID" : "6750002633",
       "localizations" : [
         {
@@ -120,6 +135,21 @@
       ],
       "productID" : "app.apexx.pointyclicky.pass.ecoquest",
       "referenceName" : "Hint Pass: ecoquest",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750099698",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "EcoQuest II Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.ecoquest2",
+      "referenceName" : "Hint Pass: ecoquest2",
       "type" : "NonConsumable"
     },
     {
@@ -375,6 +405,21 @@
       ],
       "productID" : "app.apexx.pointyclicky.pass.laurabow2",
       "referenceName" : "Hint Pass: laurabow2",
+      "type" : "NonConsumable"
+    },
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6750034560",
+      "localizations" : [
+        {
+          "description" : "Unlimited NudgeAI hints for this one game.",
+          "displayName" : "Lost in Time Hint Pass",
+          "locale" : "en_GB"
+        }
+      ],
+      "productID" : "app.apexx.pointyclicky.pass.lit",
+      "referenceName" : "Hint Pass: lit",
       "type" : "NonConsumable"
     },
     {

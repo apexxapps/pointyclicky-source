@@ -110,12 +110,7 @@ final class ReviewAsk {
     /// The note, with its stars (0 from "Something wrong?"), to the server, which
     /// pushes it to Simon. False if it didn't get there.
     func send(stars: Int, note: String) async -> Bool {
-        #if DEBUG
-        let version = "\(AppLinks.version)-xcode"
-        #else
-        let version = AppLinks.version
-        #endif
-        var body: [String: Any] = ["install": Usage.install, "stars": stars, "note": note, "version": version]
+        var body: [String: Any] = ["install": Usage.install, "stars": stars, "note": note, "version": AppLinks.versionSaid]
         if let replyTo { body["email"] = replyTo }
         return (try? await Server.post("v1/feedback", body, timeout: 15))?.1 == 204
     }

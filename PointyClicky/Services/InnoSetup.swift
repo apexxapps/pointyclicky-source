@@ -635,7 +635,7 @@ struct InnoSetup {
         }
         let marks = own.map { o in Set(GameLanguage.all.filter { Self.mentions(o.file, $0) }) }
         let (named, counting, taken) = Self.language(asked: language, marks: marks)
-        if !named.isEmpty { NSLog("InnoSetup: the game's files name \(named.map(\.code)), their own \(counting.map(\.code)); \(language.code) asked, \(taken?.code ?? "all") taken") }
+        if !named.isEmpty { AppLog.note("InnoSetup: the game's files name \(named.map(\.code)), their own \(counting.map(\.code)); \(language.code) asked, \(taken?.code ?? "all") taken") }
         for (rel, f, parts) in own {
             if let taken, !Self.wanted(f, in: taken) { continue }
             guard parts.allSatisfy({ $0.0 < data.count }) else { continue }

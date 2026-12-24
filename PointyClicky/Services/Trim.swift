@@ -196,7 +196,7 @@ enum Trim {
             let url = folder.appendingPathComponent(rel)
             if (try? fm.contentsOfDirectory(atPath: url.path))?.isEmpty == true { try? fm.removeItem(at: url) }
         }
-        if !out.removed.isEmpty { NSLog("Trim: \(game.id) dropped \(out.removed.count) files, \(out.bytes / 1_000_000) MB") }
+        if !out.removed.isEmpty { AppLog.note("Trim: \(game.id) dropped \(out.removed.count) files, \(out.bytes / 1_000_000) MB") }
         return out
     }
 
@@ -263,7 +263,7 @@ enum Trim {
                   let h = try? FileHandle(forWritingTo: url) else { return 0 }
             defer { try? h.close() }
             guard (try? h.truncate(atOffset: end)) != nil else { return 0 }
-            NSLog("Trim: \(url.lastPathComponent) cut after the last entry ScummVM reads, \(size - Int(end)) bytes")
+            AppLog.note("Trim: \(url.lastPathComponent) cut after the last entry ScummVM reads, \(size - Int(end)) bytes")
             return Int64(size) - Int64(end)
         }
     }

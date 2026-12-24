@@ -115,7 +115,7 @@ enum Orientation {
         vc?.setNeedsUpdateOfSupportedInterfaceOrientations()
         while let next = vc?.presentedViewController { vc = next; vc?.setNeedsUpdateOfSupportedInterfaceOrientations() }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error in
-            NSLog("orientation: turn refused: %@", error.localizedDescription)
+            AppLog.note("orientation: turn refused: %@", error.localizedDescription)
         }
     }
 }
@@ -126,6 +126,7 @@ struct PointyClickyApp: App {
     @State private var library: Library
 
     init() {
+        AppLog.start()             // the bridge's lines kept from the first moment (a problem report reads them)
         Paths.prepare()            // first: older versions' Documents moved in, before anything reads it
         Installer.sweepStaging()   // half-finished imports from last time
         Paths.emptyOldTrash()      // resets more than a week old

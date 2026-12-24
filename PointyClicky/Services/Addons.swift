@@ -70,13 +70,13 @@ enum Addons {
                 downloads[addon.url] = data
             }
             guard let data = downloads[addon.url], let body = unpack(data, addon) else {
-                NSLog("addons: %@ for %@ not fetched; next launch", addon.file, game.id)
+                AppLog.note("addons: %@ for %@ not fetched; next launch", addon.file, game.id)
                 continue
             }
             let dest = Paths.game(for: game).appendingPathComponent(addon.file)
             guard FileManager.default.fileExists(atPath: Paths.game(for: game).path) else { return }
             try? body.write(to: dest, options: .atomic)
-            NSLog("addons: %@ added to %@", addon.file, game.id)
+            AppLog.note("addons: %@ added to %@", addon.file, game.id)
         }
     }
 

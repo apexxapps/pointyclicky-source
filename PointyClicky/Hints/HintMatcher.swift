@@ -65,7 +65,7 @@ final class HintMatcher {
                 // from here on carries it.
                 journal.ended = true
                 persist()
-                NSLog("hints: THE END (%@)", book.game)
+                AppLog.note("hints: THE END (%@)", book.game)
                 event = .reached
             } else if journal.ended == true, !s.inCutscene, bookRooms.contains(s.room), !holds(end.when, live: true) {
                 // Past THE END, the player in control in the game proper where the end's state no
@@ -73,7 +73,7 @@ final class HintMatcher {
                 // been): the game started again by itself or from its own menu (Maniac Mansion's
                 // restart, Discworld's RestartGame). A new playthrough: a new journal, as a new game's.
                 recorder.reset(fromStart: true)
-                NSLog("hints: a new playthrough after THE END (%@)", book.game)
+                AppLog.note("hints: a new playthrough after THE END (%@)", book.game)
                 return .newPlaythrough
             }
         }
@@ -94,14 +94,14 @@ final class HintMatcher {
         for step in book.steps where !j.done.contains(step.id) && holds(step.doneWhen, j) {
             j.done.insert(step.id); j.lost.remove(step.id); j.passed.remove(step.id)
             j.latest = step.id        // several at once: the last in the Book's order
-            NSLog("hints: done %@", step.id)
+            AppLog.note("hints: done %@", step.id)
         }
         imply(&j)
         // The route (forks, lost steps) is decided only in control: a finale decides nothing.
         if !finale { decideRoute(&j) }
         closeChapters(&j)
         if j != before { journal = j; persist() }
-        NSLog("hints: room=%d '%@' objects=%d inventory=%d here=%d open=%d next=%@%@", s.room, s.roomName, s.objects.count, s.inventory.count,
+        AppLog.note("hints: room=%d '%@' objects=%d inventory=%d here=%d open=%d next=%@%@", s.room, s.roomName, s.objects.count, s.inventory.count,
               here.count, open.count, next?.id ?? "-", offRoute.map { " off route: \($0)" } ?? "")
         return event
     }
@@ -122,7 +122,7 @@ final class HintMatcher {
         }
         if let first = book.forks.compactMap({ j.forks[$0.id]?.branch }).first { j.path = first }   // (what 1.4.5 reads)
         for step in book.steps where !j.done.contains(step.id) && !j.lost.contains(step.id) {
-            if let lost = step.lostWhen, holds(lost, j) { j.lost.insert(step.id); NSLog("hints: lost %@", step.id) }
+            if let lost = step.lostWhen, holds(lost, j) { j.lost.insert(step.id); AppLog.note("hints: lost %@", step.id) }
         }
     }
 
@@ -136,7 +136,7 @@ final class HintMatcher {
         for step in book.steps where applies(step, j) && !j.done.contains(step.id) && !j.lost.contains(step.id)
             && !j.passed.contains(step.id) && (chapterIndex[step.chapter] ?? furthest) < furthest {
             j.passed.insert(step.id)
-            NSLog("hints: passed %@ (its chapter is over)", step.id)
+            AppLog.note("hints: passed %@ (its chapter is over)", step.id)
         }
     }
 
@@ -175,7 +175,7 @@ final class HintMatcher {
             for step in book.steps where j.done.contains(step.id) {
                 for need in step.needs.done where !j.done.contains(need) && !j.lost.contains(need) && heldFor(need, j) {
                     j.done.insert(need); j.passed.remove(need); implied = true
-                    NSLog("hints: done %@ (implied by %@)", need, step.id)
+                    AppLog.note("hints: done %@ (implied by %@)", need, step.id)
                 }
             }
         }

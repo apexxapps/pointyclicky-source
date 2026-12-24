@@ -68,6 +68,31 @@ struct PixelHStack<Content: View>: View {
     var body: some View { HStack(alignment: alignment, spacing: px * spacing) { content } }
 }
 
+/// A row that wraps: each item keeps its own width (a badge never breaks mid-word, as Grim's
+/// EXPERIMENTAL did beside its play time and Voice, 23 Dec 2026), and what doesn't fit moves to
+/// the next line, never past the edge.
+struct PixelFlowRow: SwiftUI.Layout {
+    var spacing: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGSize {
+        rows(proposal.width ?? .infinity, subviews).size
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) {
+        for (i, p) in rows(bounds.width, subviews).points.enumerated() {
+            subviews[i].place(at: CGPoint(x: bounds.minX + p.x, y: bounds.minY + p.y), proposal: .unspecified)
+        }
+    }
+    private func rows(_ width: CGFloat, _ subviews: LayoutSubviews) -> (points: [CGPoint], size: CGSize) {
+        var points: [CGPoint] = [], x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0, x + s.width > width { x = 0; y += line + spacing; line = 0 }
+            points.append(CGPoint(x: x, y: y))
+            x += s.width + spacing; line = max(line, s.height); widest = max(widest, x - spacing)
+        }
+        return (points, CGSize(width: widest, height: y + line))
+    }
+}
+
 /// A spacer that never collapses below a named space.
 struct PixelSpacer: View {
     @Environment(\.px) private var px

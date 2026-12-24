@@ -328,15 +328,23 @@ struct Game: Identifiable, Codable, Hashable {
     }
     /// The short title as a folder's name: every game's folder up to 1.4.7, when
     /// games that share it were filed over each other (Paths.separate).
-    var shortFolderName: String { Game.folderName(shortTitle) }
+    /// From the cut title, never shortTitle: folders were named before shortTitle looked at the
+    /// other games, and the list's own building (Catalog) asks this.
+    var shortFolderName: String { Game.folderName(Self.cut(title)) }
     /// A title as a folder's name.
     static func folderName(_ title: String) -> String {
         title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "").trimmingCharacters(in: .whitespaces)
     }
 
     /// The title before any colon or "and the", for places with one line:
-    /// "Monkey Island 2", "Indiana Jones", "Sam & Max".
+    /// "Monkey Island 2", "Sam & Max". Unless another game on the list cuts to the same
+    /// words: then the whole title, so two games never share a name (the three Kyrandias were
+    /// all "The Legend of Kyrandia", both Indys "Indiana Jones"; 24 Dec 2026).
     var shortTitle: String {
+        let t = Self.cut(title)
+        return Catalog.all.contains { $0.id != id && Self.cut($0.title) == t } ? title : t
+    }
+    static func cut(_ title: String) -> String {
         var t = title
         if let r = t.range(of: ":") { t = String(t[..<r.lowerBound]) }
         if let r = t.range(of: " and the ") { t = String(t[..<r.lowerBound]) }

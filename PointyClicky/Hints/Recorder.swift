@@ -51,7 +51,7 @@ final class Recorder {
         journal = fresh
         restartClock()
         persist()
-        NSLog("journal: reset")
+        AppLog.note("journal: reset")
     }
 
     // MARK: The run clock

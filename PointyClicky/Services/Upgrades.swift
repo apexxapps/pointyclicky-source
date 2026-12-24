@@ -224,7 +224,7 @@ enum OldSaves {
         if let data = try? JSONEncoder().encode(Note(edition: edition, date: .now, moved: move)) {
             try? data.write(to: dest.appendingPathComponent("note.json"))
         }
-        NSLog("upgrade: %@ saves %@ aside to %@", game.id, move ? "moved" : "copied", dest.path)
+        AppLog.note("upgrade: %@ saves %@ aside to %@", game.id, move ? "moved" : "copied", dest.path)
         return dest
     }
 

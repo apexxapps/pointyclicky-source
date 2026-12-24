@@ -5,7 +5,7 @@ import Foundation
 /// `-sync-test`: two pretend devices and a pretend iCloud, in scratch folders,
 /// through the cases that matter. Writes Documents/sync-test.txt.
 enum SaveSyncTest {
-    static func run() {
+    @MainActor static func run() {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("sync-test-\(UUID().uuidString)")
         let a = base.appendingPathComponent("A"), b = base.appendingPathComponent("B"), cloud = base.appendingPathComponent("cloud")
@@ -212,6 +212,51 @@ enum SaveSyncTest {
               && (try? JSONDecoder().decode([String: Completion.Record].self, from: Data(contentsOf: copy)))?.keys.sorted() == ["loom", "monkey2"])
         let meanwhile = ["monkey2": rec(5, [5], nil), "sky": rec(7, [7], 300)]
         check("adopting what came back keeps a finish recorded meanwhile", back.map { Completion.merge(meanwhile, $0).keys.sorted() } == ["loom", "monkey2", "sky"])
+
+        // Squashed sound (SquashedAudio): the bundle's first four bytes, and Full Throttle's file names.
+        let sq = base.appendingPathComponent("squashed")
+        write(sq, "comi/RESOURCE/VOXDISK1.BUN", "LB23rest", age: 0); write(sq, "comi2/RESOURCE/VOXDISK1.BUN", "LB83rest", age: 0)
+        write(sq, "ft/MONSTER.SOG", "x", age: 0); write(sq, "ft2/MONSTER.SOU", "x", age: 0)
+        check("a squashed Curse of Monkey Island is found", SquashedAudio.found(in: sq.appendingPathComponent("comi"), gameID: "comi"))
+        check("an original one isn't", !SquashedAudio.found(in: sq.appendingPathComponent("comi2"), gameID: "comi"))
+        check("a squashed Full Throttle is found, an original one isn't",
+              SquashedAudio.found(in: sq.appendingPathComponent("ft"), gameID: "ft") && !SquashedAudio.found(in: sq.appendingPathComponent("ft2"), gameID: "ft"))
+
+        // 15. A problem report's scrubbing (AppLog, Scrub): nothing the player is, typed or signed in
+        //     with leaves the phone; the line around it stays readable. And the ring: its cap, its window.
+        let secrets = [Scrub.Secret(text: "guybrush_t", label: "[gog name]"), Scrub.Secret(text: "Simon's iPhone", label: "[device]"),
+                       Scrub.Secret(text: "look at poster", label: "[typed]"), Scrub.Secret(text: "go", label: "[typed]")]
+        func scrubbed(_ line: String) -> String { Scrub.text(line, secrets: secrets) }
+        check("report: an email goes", scrubbed("Reply to simon.s+pc@example.co.uk now") == "Reply to [email] now")
+        check("report: the GOG name goes, any case", scrubbed("GOG: signed in as Guybrush_T (guybrush_t)") == "GOG: signed in as [gog name] ([gog name])")
+        check("report: the device's name goes", scrubbed("sync: Simon's iPhone up 2") == "sync: [device] up 2")
+        check("report: typed words go; a word too short to mean anything stays", scrubbed("type box: look at poster, then go") == "type box: [typed], then go")
+        check("report: a link keeps its host and path, never its query",
+              scrubbed("GET https://cdn.gog.com/secure/kyra3/setup.exe?token=abc&expires=9 failed") == "GET https://cdn.gog.com/secure/kyra3/setup.exe?[…] failed")
+        check("report: tokens go (bearer, key=value, a long mixed-case run)",
+              scrubbed("Bearer eyJhbGciOi.x y") == "Bearer [token] y"
+              && scrubbed("refresh_token=r1x2 ok") == "refresh_token=[…] ok"
+              && scrubbed("got aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z here") == "got [token] here")
+        check("report: a file name, an md5 and a game's words stay",
+              scrubbed("GOGContent: kyra3: setup_the_legend_of_kyrandia_3_german.exe ae76899289ff9fd2a1ed439434389464; using GOG's installer instead")
+                == "GOGContent: kyra3: setup_the_legend_of_kyrandia_3_german.exe ae76899289ff9fd2a1ed439434389464; using GOG's installer instead")
+        check("report: this phone's folders go",
+              scrubbed("Paths: /private/var/mobile/Containers/Data/Application/0F8FAD5B-D9CB-469F-A165-70867728950E/Library/x moved")
+                == "Paths: ~/Library/x moved"
+              && scrubbed("at /Users/someone/Desktop/f") == "at /Users/[me]/Desktop/f")
+        let ring = AppLog(file: base.appendingPathComponent("applog/log.txt")), t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        ring.add("old: a day and more ago", now: t0)
+        for i in 0..<(AppLog.keep + 20) { ring.add("line: \(i)", now: t0.addingTimeInterval(AppLog.window + 60 + Double(i))) }
+        ring.add("type: key 65", now: t0.addingTimeInterval(AppLog.window + 600))
+        let kept = ring.current(now: t0.addingTimeInterval(AppLog.window + 700))
+        check("report: the ring keeps the newest \(AppLog.keep), none past its window, nothing typed key by key",
+              kept.count == AppLog.keep && kept.last?.hasSuffix("line: \(AppLog.keep + 19)") == true
+              && !kept.contains { $0.contains("old:") || $0.contains("type:") })
+        let reread = AppLog(file: base.appendingPathComponent("applog/log.txt")).current(now: t0.addingTimeInterval(AppLog.window + 700))
+        check("report: the ring comes back from disk as it was", reread == kept)
+        check("report: what's sent stays under the cap, newest lines kept",
+              ProblemReport.shared.sent(lines: (0..<2000).map { "line \($0) " + String(repeating: "x", count: 80) }).utf8.count <= ProblemReport.maxBytes
+              && ProblemReport.shared.sent(lines: (0..<2000).map { "line \($0) " }).hasSuffix("line 1999 "))
 
         log.append(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         try? log.joined(separator: "\n").write(to: Paths.documents.appendingPathComponent("sync-test.txt"), atomically: true, encoding: .utf8)

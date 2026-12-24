@@ -319,7 +319,7 @@ extension PlayView {
         if let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]) {
             try? data.write(to: Paths.documents.appendingPathComponent(name), options: .atomic)
         }
-        NSLog("signoff: %@", "\(out)")
+        AppLog.note("signoff: %@", "\(out)")
     }
 }
 #endif
