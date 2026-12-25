@@ -4,12 +4,13 @@ import Foundation
 /// Anonymous usage counts for dash.pointyclicky.app (16 Nov 2026), as the
 /// privacy page describes: a random install number made here (not the device's
 /// ID, an Apple ID or anything about the player), whether this install has
-/// PointyClicky+, the app's version, and which game was started. Sent when the
+/// PointyClicky+, the app's version, which controls are on (Direct Touch or the
+/// trackpad, the open ping only), and which game was started. Sent when the
 /// app opens and when a game starts, at most once a day each (the server keeps
 /// one row per install, day and game). Fire-and-forget: a failed ping is dropped,
 /// and nothing waits for it. Off in DEBUG builds, so testing doesn't count.
 enum Usage {
-    private static let key = "usageInstall"
+    static let key = "usageInstall"
 
     /// This install's number, made once. A reinstall makes a new one.
     static var install: String {
@@ -20,7 +21,7 @@ enum Usage {
     }
 
     /// The app opened (or came back to the front).
-    @MainActor static func opened() { send(["kind": "open"]) }
+    @MainActor static func opened() { send(["kind": "open", "controls": ControlsSetting.isDirect ? "direct" : "trackpad"]) }
 
     /// A game started.
     @MainActor static func played(_ game: Game) { send(["kind": "play", "game": game.id]) }

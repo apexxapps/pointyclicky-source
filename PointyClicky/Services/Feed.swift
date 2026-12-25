@@ -25,7 +25,7 @@ final class Feed {
     nonisolated static let folder = Paths.appSupport.appendingPathComponent("Feed")
     nonisolated static let coverFolder = folder.appendingPathComponent("covers")
     nonisolated static let catalogFile = folder.appendingPathComponent("catalog.json")
-    private let etagKey = "feedETag"
+    nonisolated static let etagKey = "feedETag"
 
     /// Asks once; does nothing if the server says nothing has changed.
     func sync() async {
@@ -39,7 +39,7 @@ final class Feed {
         var req = URLRequest(url: server.appendingPathComponent("v1/feed"))
         req.timeoutInterval = 15
         for (k, v) in pass { req.setValue(v, forHTTPHeaderField: k) }
-        if FileManager.default.fileExists(atPath: Self.catalogFile.path), let tag = UserDefaults.standard.string(forKey: etagKey) {
+        if FileManager.default.fileExists(atPath: Self.catalogFile.path), let tag = UserDefaults.standard.string(forKey: Self.etagKey) {
             req.setValue(tag, forHTTPHeaderField: "If-None-Match")
         }
         guard let (data, response) = try? await URLSession.shared.data(for: req),
@@ -69,7 +69,7 @@ final class Feed {
         // Only adopt a feed whose games decode; a bad publish can't break the app.
         guard Catalog.decodes(data) else { AppLog.note("feed: new feed doesn't decode; keeping the old one"); return }
         try? data.write(to: Self.catalogFile, options: .atomic)
-        if let tag = http.value(forHTTPHeaderField: "ETag") { UserDefaults.standard.set(tag, forKey: etagKey) }
+        if let tag = http.value(forHTTPHeaderField: "ETag") { UserDefaults.standard.set(tag, forKey: Self.etagKey) }
         Catalog.reload()
         Theme.clearCache()
         revision += 1

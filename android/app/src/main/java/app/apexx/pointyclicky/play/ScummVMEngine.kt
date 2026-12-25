@@ -1,11 +1,12 @@
 // Twin: ScummVMEngine.swift
 package app.apexx.pointyclicky.play
 
+import app.apexx.pointyclicky.BuildConfig
+import app.apexx.pointyclicky.services.AppLog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.RectF
-import android.util.Log
 import android.util.Size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,7 +86,9 @@ class ScummVMEngine(
         GameAudio.playing(true)
         vm.nativeSize = Size(nativeWidth, nativeHeight)
         // ScummVM's own per-game language setting, as its launcher's would be (docs/LANGUAGES.md).
-        vm.extraArgs = (listOfNotNull(game.renderer?.let { "--renderer=$it" }) + listOfNotNull(language?.let { "--language=$it" })).ifEmpty { null }
+        // `-engine-log` (debug): the engine's debug(1) lines (Grim Mouse's moments) to scummvm.log.
+        val log = if (BuildConfig.DEBUG && DevArgs.has("-engine-log")) listOf("-d1") else emptyList()
+        vm.extraArgs = (listOfNotNull(game.renderer?.let { "--renderer=$it" }) + listOfNotNull(language?.let { "--language=$it" }) + log).ifEmpty { null }
         // Grim Mouse: Grim played by the trackpad is point-and-click, the pointer and buttons as
         // a mouse. Chosen at boot: a save carries the mode it was made in. No hover labels, ever.
         if (game.engineID == "grim") {
@@ -134,7 +137,7 @@ class ScummVMEngine(
                 "tap" -> point(arg)?.let {
                     hover(it); delay(100)
                     val state = touchState()
-                    Log.i("mouse-steps", "tap $arg ${if (state and TouchState.TALKING != 0) "skips a line" else "clicks"}")
+                    AppLog.note("mouse-steps", "tap $arg ${if (state and TouchState.TALKING != 0) "skips a line" else "clicks"}")
                     tap(it, state)
                 }
                 // skiptest:<secs>[/0]: when a line is up, tap once (/0: don't); log how long until the look says it's gone
@@ -143,13 +146,13 @@ class ScummVMEngine(
                     val until = System.currentTimeMillis() + (((parts.firstOrNull()?.toDoubleOrNull()) ?: 20.0) * 1000).toLong()
                     fun talking(s: Int) = s and TouchState.TALKING != 0
                     while (System.currentTimeMillis() < until && !talking(touchState())) delay(50)
-                    if (!talking(touchState())) Log.i("mouse-steps", "skiptest no line came")
+                    if (!talking(touchState())) AppLog.note("mouse-steps", "skiptest no line came")
                     else {
                         val seen = System.currentTimeMillis()
                         delay(300)
                         if (tapIt) tap(PointF(1f, 1f), touchState())
                         while (talking(touchState()) && System.currentTimeMillis() - seen < 20_000) delay(50)
-                        Log.i("mouse-steps", "skiptest ${if (tapIt) "tapped" else "untouched"}: the line up for ${System.currentTimeMillis() - seen} ms")
+                        AppLog.note("mouse-steps", "skiptest ${if (tapIt) "tapped" else "untouched"}: the line up for ${System.currentTimeMillis() - seen} ms")
                     }
                 }
                 "right" -> point(arg)?.let { hover(it); delay(100); click(PointerButton.Right, it) }
@@ -158,14 +161,14 @@ class ScummVMEngine(
                 // Sky's and Discworld's F5 are mapped actions, which `key`, an event of the event manager's own, never reaches)
                 "press" -> arg.toIntOrNull()?.let { c -> vm.sendKey(c, typed(c)) }
                 "key" -> arg.toIntOrNull()?.let { c -> vm.key(c, typed(c), true); delay(80); vm.key(c, typed(c), false) }
-                "save" -> Log.i("mouse-steps", "save $arg ${if (vm.saveToSlot(arg.toIntOrNull() ?: 20, "mouse-steps")) "ok" else "refused"}")
-                "load" -> Log.i("mouse-steps", "load $arg ${if (vm.loadSlot(arg.toIntOrNull() ?: 20, true)) "ok" else "refused"}")
+                "save" -> AppLog.note("mouse-steps", "save $arg ${if (vm.saveToSlot(arg.toIntOrNull() ?: 20, "mouse-steps")) "ok" else "refused"}")
+                "load" -> AppLog.note("mouse-steps", "load $arg ${if (vm.loadSlot(arg.toIntOrNull() ?: 20, true)) "ok" else "refused"}")
                 // subs:1 / subs:0, as the Settings' Subtitles tickbox does
-                "subs" -> { SubtitlesSetting.on = arg == "1"; setSubtitles(arg == "1"); Log.i("mouse-steps", "subtitles $arg") }
-                else -> Log.i("mouse-steps", "unknown step $step")
+                "subs" -> { SubtitlesSetting.on = arg == "1"; setSubtitles(arg == "1"); AppLog.note("mouse-steps", "subtitles $arg") }
+                else -> AppLog.note("mouse-steps", "unknown step $step")
             }
         }
-        Log.i("mouse-steps", "done")
+        AppLog.note("mouse-steps", "done")
     }
 
     // MARK: GameEngine
@@ -243,10 +246,10 @@ class ScummVMEngine(
     override suspend fun canSaveNow(): Boolean = !retired && vm.canSaveNow()
     override suspend fun canLoadNow(): Boolean = !retired && vm.canLoadNow()
 
-    override suspend fun save(slot: Int, name: String): Boolean {
-        if (retired) return false
+    override suspend fun save(slot: Int, name: String): SaveWritten? {
+        if (retired) return null
         SaveHistory.keep(slot, game)       // whatever was in the slot is never just gone
-        return vm.saveToSlot(slot, name)
+        return vm.saveToSlotPictured(slot, name)?.let { SaveWritten(it.picture) }
     }
 
     override suspend fun load(slot: Int, force: Boolean): Boolean = !retired && vm.loadSlot(slot, force)
@@ -321,7 +324,7 @@ object LiveSteps {
             runCatching { file.readText() }.getOrNull()?.let { text ->
                 file.delete()
                 for (line in text.split("\n")) if (line.isNotBlank()) run(line.trim())
-                Log.i("live", "done $name")
+                AppLog.note("live", "done $name")
             }
             delay(300)
         }

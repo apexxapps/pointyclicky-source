@@ -413,6 +413,11 @@ fun PixelIcon(name: String, modifier: Modifier = Modifier, color: Color? = null)
 }
 
 /** n UI pixels as a Dp: the one place the pixel becomes a length (Grid.kt's words use it). */
+/** `n` app pixels as device pixels, for a touch's own rules (Direct Touch's reach between a tap and
+ *  its pair), which count in the pointer's device pixels. */
+@Composable
+fun appToDevice(n: Float): Float = n * LocalPx.current
+
 @Composable
 @ReadOnlyComposable
 fun ui(n: Float): Dp = with(LocalDensity.current) { (n * LocalPx.current).toDp() }

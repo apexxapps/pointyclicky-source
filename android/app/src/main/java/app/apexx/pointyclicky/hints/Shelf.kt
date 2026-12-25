@@ -1,7 +1,7 @@
 // Twin: Shelf.swift
 package app.apexx.pointyclicky.hints
 
-import android.util.Log
+import app.apexx.pointyclicky.services.AppLog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,14 +46,14 @@ class Shelf<Item : Any>(
      *  been downloaded, without publishing them. Debug builds only (DevArgs is empty otherwise). */
     fun pinLocal() {
         for (f in DevArgs.paths("-local-$item")) {
-            val text = runCatching { f.readText() }.getOrNull() ?: run { Log.w(kind, "-local file ${f.path} not found"); null } ?: continue
+            val text = runCatching { f.readText() }.getOrNull() ?: run { AppLog.warn(kind, "-local file ${f.path} not found"); null } ?: continue
             runCatching {
                 val it = decode(JSONObject(text))
                 folder.mkdirs()
                 Paths.writeAtomically(file(gameOf(it)), text.toByteArray())
                 pinned += gameOf(it)
                 available = available + gameOf(it)
-            }.onFailure { Log.w(kind, "-local file ${f.path} didn't load: $it") }
+            }.onFailure { AppLog.warn(kind, "-local file ${f.path} didn't load: $it") }
         }
     }
 
@@ -63,7 +63,7 @@ class Shelf<Item : Any>(
         if (!f.exists()) return null
         val stamp = f.lastModified()
         synchronized(cache) { cache[f.path]?.let { (s, i) -> if (s == stamp) @Suppress("UNCHECKED_CAST") return i as Item } }
-        return runCatching { decode(JSONObject(f.readText())) }.onFailure { Log.w(kind, "$gameID failed to decode: $it") }.getOrNull()
+        return runCatching { decode(JSONObject(f.readText())) }.onFailure { AppLog.warn(kind, "$gameID failed to decode: $it") }.getOrNull()
             ?.also { synchronized(cache) { cache[f.path] = stamp to it } }
     }
 
@@ -111,12 +111,12 @@ class Shelf<Item : Any>(
             val body = Http.get("v1/$kind/$game", headers = pass)
             val decoded = body?.takeIf { it.status == 200 }?.let { runCatching { decode(JSONObject(it.body.decodeToString())) }.getOrNull() }
             if (decoded == null || gameOf(decoded) != game) {
-                Log.w(kind, "$game didn't arrive whole; keeping what we have")
+                AppLog.warn(kind, "$game didn't arrive whole; keeping what we have")
                 return Synced.Done     // try the whole index again next time
             }
             Paths.writeAtomically(file(game), body.body)
             have += game
-            Log.i(kind, "$game version ${entry.version} (${entry.status})")
+            AppLog.note(kind, "$game version ${entry.version} (${entry.status})")
         }
         for (game in have.toList()) if (index[game] == null && game !in pinned) { file(game).delete(); have -= game }   // withdrawn
         Paths.writeAtomically(indexFile, text.toByteArray())

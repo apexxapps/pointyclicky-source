@@ -34,7 +34,11 @@ struct SettingsView: View {
                         #endif
                         guard let focus, layout == .compact else { return }
                         try? await Task.sleep(for: .milliseconds(150))
-                        withAnimation { proxy.scrollTo(focus, anchor: .top) }
+                        var anchor = UnitPoint.top
+                        #if DEBUG
+                        if DevArgs.has("-panel-end") { anchor = .bottom }   // dev: that card's foot (While you play's Controls)
+                        #endif
+                        withAnimation { proxy.scrollTo(focus, anchor: anchor) }
                     }
             }
             SetupPromptLayer()
@@ -233,10 +237,10 @@ private struct AboutCard: View {
         PixelVStack(alignment: .leading, spacing: Space.header) {
             SectionHeader(title: "About PointyClicky")
             PixelRow(label: "Version", value: versionLabel)
-            // Both through the review sheet (16 Nov 2026): the stars, then the App Store or a note.
+            // Both through the review sheet (16 Nov 2026): the stars, then the App Store or a note;
+            // "Something wrong?" can send the app's log too (24 Dec 2026).
             AboutRow(icon: "star", title: "Rate PointyClicky") { ReviewAsk.shared.mode = .rate }
             AboutRow(icon: "mouth", title: "Something wrong? Tell us") { ReviewAsk.shared.mode = .tell }
-            AboutRow(icon: "share", title: ProblemReportSheet.Words.row) { ProblemReport.shared.open = true }
             AboutLink(icon: "info", title: "What's New", url: AppLinks.page("whatsnew"))
             AboutLink(icon: "bulb", title: "Support", url: AppLinks.page("support"))
             AboutLink(icon: "lock", title: "Privacy Policy", url: AppLinks.page("privacy"))

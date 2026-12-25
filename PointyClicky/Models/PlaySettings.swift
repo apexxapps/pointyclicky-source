@@ -95,3 +95,78 @@ enum ScanlinesSetting {
     /// Game, its Off is Off), else Game, so nobody's look changes.
     static var standard: Int { UserDefaults.standard.object(forKey: "play.scanlines") as? Bool == false ? off : game }
 }
+
+/// Controls (the in-game Settings' Controls tab and Setup; 25 Dec 2026): Direct Touch
+/// (DirectTouch) or the Trackpad, one setting for every game, taken from the next touch. The
+/// Adventure Deck's pad is a trackpad either way.
+///
+/// Who gets which (`settle`, at the first launch of 1.9.0, before anything else writes): a new
+/// player Direct Touch, everyone who has opened an earlier version the Trackpad they know. Written
+/// once, so it never flips later; the one-time card on the shelf (TouchIntro) teaches the first and
+/// invites the second.
+enum ControlsSetting {
+    static let key = "play.controls"
+    /// Its two choices as stored (Settings show Direct Touch | Trackpad, `place`).
+    static let trackpad = 0, direct = 1
+    /// Unset is the Trackpad: `settle` always writes it at launch, and nobody's play changes unasked.
+    static var mode: Int { UserDefaults.standard.object(forKey: key) as? Int ?? trackpad }
+    static var isDirect: Bool { mode == direct }
+    static func set(_ mode: Int) { UserDefaults.standard.set(mode, forKey: key) }
+
+    /// Direct Touch | Trackpad: a stored mode's place in the pair, and back.
+    static func place(_ mode: Int) -> Int { mode == direct ? 0 : 1 }
+    static func mode(at place: Int) -> Int { place == 0 ? direct : trackpad }
+
+    /// The first launch of this version: Controls written once, Direct Touch for a new player, the
+    /// Trackpad for anyone who opened an earlier one (`returning`), and the card each is to see.
+    static func settle() {
+        let d = UserDefaults.standard
+        guard d.object(forKey: key) == nil else { return }
+        let old = returning
+        set(old ? trackpad : direct)
+        if d.string(forKey: TouchIntro.key) == nil { d.set(old ? TouchIntro.existing : TouchIntro.new, forKey: TouchIntro.key) }
+    }
+
+    /// Someone has opened an earlier version here: a mark every version since the first leaves on
+    /// its first launch, read before this launch writes any of them. The game list (Feed: its file
+    /// and tag, every version), the free-game pick done (Installer), the usage install number
+    /// (1.4.4 on), the library's file, or a game's folder (older versions' Documents already moved
+    /// in by Paths.prepare).
+    static var returning: Bool {
+        let d = UserDefaults.standard, fm = FileManager.default
+        if [Feed.etagKey, Installer.welcomeKey, Usage.key].contains(where: { d.object(forKey: $0) != nil }) { return true }
+        if [Feed.catalogFile, LibraryStore.file].contains(where: { fm.fileExists(atPath: $0.path) }) { return true }
+        let games = (try? fm.contentsOfDirectory(atPath: Paths.games.path)) ?? []
+        return games.contains { !$0.hasPrefix(".") }
+    }
+}
+
+/// The one-time card on the shelf that tells a player about Direct Touch (25 Dec 2026;
+/// never over a game): "How to play" for a new player, an invitation for one who knows the
+/// trackpad. Which is written once with Controls (ControlsSetting.settle); shown, it's done.
+enum TouchIntro {
+    static let key = "touchIntro"
+    static let new = "new", existing = "existing", done = "done"
+
+    /// The card still to show, if any.
+    static var due: String? {
+        #if DEBUG
+        // `-touch-intro new|existing`: that card, once this launch, whatever was shown before. A dev
+        // build shows it only then, so screenshot rigs and runners on a fresh Simulator aren't covered.
+        guard let v = DevArgs.value("-touch-intro"), v == new || v == existing, !debugShown else { return nil }
+        return v
+        #else
+        let v = UserDefaults.standard.string(forKey: key)
+        return v == new || v == existing ? v : nil
+        #endif
+    }
+    static func shown() {
+        #if DEBUG
+        debugShown = true
+        #endif
+        UserDefaults.standard.set(done, forKey: key)
+    }
+    #if DEBUG
+    nonisolated(unsafe) private static var debugShown = false
+    #endif
+}

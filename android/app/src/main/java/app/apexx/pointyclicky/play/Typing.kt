@@ -1,7 +1,7 @@
 // Twin: Typing.swift, PlayView+TypeSteps.swift
 package app.apexx.pointyclicky.play
 
-import android.util.Log
+import app.apexx.pointyclicky.services.AppLog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -94,7 +94,7 @@ data class GameKey(val code: Int, val ascii: Int) {
  *  `delay` throws, so the letting go is a `finally`). */
 suspend fun GameEngine.tap(key: GameKey) {
     currentCoroutineContext().ensureActive()
-    if (GameKey.logged) Log.i("type", "key ${key.code}")
+    if (GameKey.logged) AppLog.note("type", "key ${key.code}")
     key(key.code, key.ascii, true)
     try { delay(GameKey.hold) } finally { key(key.code, key.ascii, false) }
     delay(GameKey.gap)
@@ -143,6 +143,7 @@ class Typist(private val engine: GameEngine, private val shut: () -> Unit) {
                 // An empty field sends just Enter.
                 sending = true
                 val text = field.text
+                AppLog.typed(text)      // never in a problem report
                 queue { engine ->
                     engine.type(text)
                     engine.tap(GameKey.enter)
@@ -202,9 +203,9 @@ suspend fun runTypeSteps(steps: String, typist: () -> Typist?, open: () -> Unit)
                 box?.settled()
             }
             "close" -> typist()?.close()
-            else -> Log.i("type-steps", "unknown step $step")
+            else -> AppLog.note("type-steps", "unknown step $step")
         }
-        Log.i("type-steps", "$step -> field \"${typist()?.field?.text ?: "(shut)"}\"")
+        AppLog.note("type-steps", "$step -> field \"${typist()?.field?.text ?: "(shut)"}\"")
     }
-    Log.i("type-steps", "done")
+    AppLog.note("type-steps", "done")
 }

@@ -2,7 +2,6 @@
 // import brings, through the bridge (android/engine: PTScummVM.detectGamesIn, API.md).
 package app.apexx.pointyclicky.services
 
-import android.util.Log
 import app.apexx.pointyclicky.models.DetectedCopy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +23,7 @@ object ScummVMDetection {
     fun detect(folders: List<File>): List<List<DetectedCopy>> {
         val ask = detector
         if (folders.isEmpty() || ask == null) {
-            if (folders.isNotEmpty()) Log.i("detect", "ScummVM's detection isn't here; file names only")
+            if (folders.isNotEmpty()) AppLog.note("detect", "ScummVM's detection isn't here; file names only")
             return folders.map { emptyList() }
         }
         // The answer is awaited, not the ask: the engine's call may not be cancellable (a callback
@@ -32,7 +31,7 @@ object ScummVMDetection {
         val asked = CoroutineScope(Dispatchers.Default).async { ask(folders.map { it.path }) }
         val found = runBlocking { withTimeoutOrNull(60_000) { asked.await() } }
         if (found == null || found.size != folders.size) {
-            Log.w("detect", "ScummVM's detection didn't answer; file names only")
+            AppLog.warn("detect", "ScummVM's detection didn't answer; file names only")
             return folders.map { emptyList() }
         }
         return found.map { list -> list.map(DetectedCopy::of) }

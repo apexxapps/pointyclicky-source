@@ -227,7 +227,7 @@ enum SaveSyncTest {
         let secrets = [Scrub.Secret(text: "guybrush_t", label: "[gog name]"), Scrub.Secret(text: "Simon's iPhone", label: "[device]"),
                        Scrub.Secret(text: "look at poster", label: "[typed]"), Scrub.Secret(text: "go", label: "[typed]")]
         func scrubbed(_ line: String) -> String { Scrub.text(line, secrets: secrets) }
-        check("report: an email goes", scrubbed("Reply to simon.s+pc@example.co.uk now") == "Reply to [email] now")
+        check("report: an email goes", scrubbed("Reply to player.one+pc@example.co.uk now") == "Reply to [email] now")
         check("report: the GOG name goes, any case", scrubbed("GOG: signed in as Guybrush_T (guybrush_t)") == "GOG: signed in as [gog name] ([gog name])")
         check("report: the device's name goes", scrubbed("sync: Simon's iPhone up 2") == "sync: [device] up 2")
         check("report: typed words go; a word too short to mean anything stays", scrubbed("type box: look at poster, then go") == "type box: [typed], then go")
@@ -255,8 +255,44 @@ enum SaveSyncTest {
         let reread = AppLog(file: base.appendingPathComponent("applog/log.txt")).current(now: t0.addingTimeInterval(AppLog.window + 700))
         check("report: the ring comes back from disk as it was", reread == kept)
         check("report: what's sent stays under the cap, newest lines kept",
-              ProblemReport.shared.sent(lines: (0..<2000).map { "line \($0) " + String(repeating: "x", count: 80) }).utf8.count <= ProblemReport.maxBytes
-              && ProblemReport.shared.sent(lines: (0..<2000).map { "line \($0) " }).hasSuffix("line 1999 "))
+              ProblemReport.sent(lines: (0..<2000).map { "line \($0) " + String(repeating: "x", count: 80) }).utf8.count <= ProblemReport.maxBytes
+              && ProblemReport.sent(lines: (0..<2000).map { "line \($0) " }).hasSuffix("line 1999 "))
+
+        // 16. Direct Touch (DirectTouch): every gesture of its one set, and the guide's one mapping.
+        DirectTouchTest.run(check)
+        let words = ControlsGuide.DirectWords(icons: ["g-two": ["g-hold"], "g-hold": ["g-tap", "g-hold"]],
+                                              words: [["Tap a thing with two fingers", "Hold a thing"], ["Tap with two fingers", "Touch and hold"]])
+        let looked = words.row(.init(icons: ["g-two"], action: "Look", detail: "Tap a thing with two fingers to look at it."))
+        let walked = words.row(.init(icons: ["g-tap"], action: "Walk", detail: "Tap a place to walk there."))
+        check("direct: the guide's mapping swaps the icon and the most particular words",
+              looked.icons == ["g-hold"] && looked.detail == "Hold a thing to look at it." && looked.action == "Look")
+        check("direct: a row true both ways is left as it is", walked.icons == ["g-tap"] && walked.detail == "Tap a place to walk there.")
+        check("controls: the Direct Touch | Trackpad pair, Direct Touch first, both ways",
+              ControlsSetting.place(ControlsSetting.direct) == 0 && ControlsSetting.mode(at: 0) == ControlsSetting.direct
+              && ControlsSetting.mode(at: ControlsSetting.place(ControlsSetting.trackpad)) == ControlsSetting.trackpad)
+
+        // 17. Manuals: a failed version left for the day (a 404 twice, or a wrong file at once), GOG's
+        // "none" believed for a week, and the one PDF check.
+        let mg = "zz-manual-test", day0 = Date(timeIntervalSince1970: 1_800_000_000)
+        UserDefaults.standard.removeObject(forKey: Manuals.failedKey + mg)
+        Manuals.fail(mg, "0123456789ab", certain: false, today: day0)
+        let once = Manuals.failed(mg, "0123456789ab", today: day0)
+        Manuals.fail(mg, "0123456789ab", certain: false, today: day0)
+        check("manuals: a 404 once is asked again (a refused token), twice is left for the day",
+              !once && Manuals.failed(mg, "0123456789ab", today: day0))
+        check("manuals: a failed version is asked again tomorrow, and a new version at once",
+              !Manuals.failed(mg, "0123456789ab", today: day0.addingTimeInterval(86_400)) && !Manuals.failed(mg, "ba9876543210", today: day0))
+        Manuals.fail(mg, "ba9876543210", certain: true, today: day0)
+        check("manuals: a file that isn't the one listed is left for the day at once", Manuals.failed(mg, "ba9876543210", today: day0))
+        UserDefaults.standard.removeObject(forKey: Manuals.failedKey + mg)
+        UserDefaults.standard.removeObject(forKey: GOGAccount.noManualKey + mg)
+        GOGAccount.markNoManual(mg, now: day0)
+        check("manuals: GOG's none believed for a week, then asked again",
+              GOGAccount.noManual(mg, now: day0.addingTimeInterval(6 * 86_400)) && !GOGAccount.noManual(mg, now: day0.addingTimeInterval(8 * 86_400)))
+        UserDefaults.standard.removeObject(forKey: GOGAccount.noManualKey + mg)
+        let pdfFile = base.appendingPathComponent("is.pdf"), notPDF = base.appendingPathComponent("not.pdf")
+        try? Data("%PDF-1.4 x".utf8).write(to: pdfFile); try? Data("%PDx".utf8).write(to: notPDF)
+        check("manuals: one PDF check, by its first bytes", Manual.isPDF(pdfFile) && !Manual.isPDF(notPDF) && !Manual.isPDF(base.appendingPathComponent("none.pdf")))
 
         log.append(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         try? log.joined(separator: "\n").write(to: Paths.documents.appendingPathComponent("sync-test.txt"), atomically: true, encoding: .utf8)

@@ -1,7 +1,7 @@
 // Twin: SaveFiles.swift
 package app.apexx.pointyclicky.models
 
-import android.util.Log
+import app.apexx.pointyclicky.services.AppLog
 import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.services.Prefs
 import app.apexx.pointyclicky.services.Trim
@@ -142,6 +142,15 @@ object SaveFiles {
     fun picture(slot: Int, gameID: String): String = Paths.SAVES_FOLDER + "/" + pictureName(slot, gameID)
     fun picture(slot: Int, game: Game): File = File(Paths.saves(game), pictureName(slot, game.id))
 
+    /** Is the slot's picture its save's own: there, and written no earlier than the save (a picture
+     *  follows its save; the two-second grace is the clock's rounding). A save written since, from
+     *  the game's own menu, makes it stale, and the engine's thumbnail takes over. */
+    fun pictureIsCurrent(slot: Int, game: Game): Boolean {
+        val save = files(game)[slot]?.lastModified()?.takeIf { it > 0 } ?: return false
+        val picture = picture(slot, game).lastModified().takeIf { it > 0 } ?: return false
+        return picture >= save - 2000
+    }
+
     // MARK: A save is three files
 
     /** A save's three files, relative to the game's folder: the save itself, its journal and its picture. */
@@ -225,7 +234,7 @@ object SkyIndex {
         for (n in names.take(COUNT)) { out.write(n.toByteArray(Charsets.UTF_8)); out.write(0) }
         val tmp = File(saves, "$FILE.tmp")
         runCatching { tmp.writeBytes(out.toByteArray()); Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE) }
-            .onFailure { Log.w("SkyIndex", "$it"); tmp.delete() }
+            .onFailure { AppLog.warn("SkyIndex", "$it"); tmp.delete() }
     }
 
     /** The names as the engine reads them: the file (un-gzipped) cut at each zero byte. */
@@ -338,7 +347,7 @@ object SaveHistory {
     }
 
     private fun copy(a: File, b: File) {
-        runCatching { Files.copy(a.toPath(), b.toPath(), StandardCopyOption.COPY_ATTRIBUTES) }.onFailure { Log.w("SaveHistory", "$it") }
+        runCatching { Files.copy(a.toPath(), b.toPath(), StandardCopyOption.COPY_ATTRIBUTES) }.onFailure { AppLog.warn("SaveHistory", "$it") }
     }
 
     /** Older copies of one slot's file: ten kept, plus any from the last 30 days. */

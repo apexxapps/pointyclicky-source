@@ -586,7 +586,7 @@ index 0ac3cff..9cfafa3 100644
  	void handleJoyAxis(byte axis, int16 position);
  	void handleMouseAxis(byte axis, int16 position);
 diff --git a/engines/grim/hotspotman.cpp b/engines/grim/hotspotman.cpp
-index f6552fb..c1fd118 100644
+index f6552fb..269abf5 100644
 --- a/engines/grim/hotspotman.cpp
 +++ b/engines/grim/hotspotman.cpp
 @@ -42,10 +42,12 @@
@@ -622,7 +622,7 @@ index f6552fb..c1fd118 100644
 +	_driving(false), _driveKind(0), _driveReverse(false), _driveExit(false), _driveTurnOnly(false), _driveStart(0), _driveCheckTime(0),
 +	_drivePressTime(0), _driveCheckYaw(0), _cranePoint(0), _craneLast(0),
 +	_momKind(0), _momNumHeld(0), _momStart(0), _momCheckTime(0), _momLastPress(0), _momTarget(0), _momCheckS(0),
-+	_momArrive(0), _momFwd(Common::KEYCODE_UP), _momBack(Common::KEYCODE_DOWN), _momSetup(-1), _momGoal(0), _momThen(0),
++	_momArrive(0), _momYaw(0), _letGo(false), _letGoTime(0), _momFwd(Common::KEYCODE_UP), _momBack(Common::KEYCODE_DOWN), _momSetup(-1), _momGoal(0), _momThen(0),
 +	_fingerKey(Common::KEYCODE_u), _fingerDown(false), _fingerRelease(false), _fingerTime(0), _fingerPending(false),
 +	_replaying(false) {
  	for (int i = 0; i < 8; i++)
@@ -1152,7 +1152,7 @@ index f6552fb..c1fd118 100644
  }
  
  int HotspotMan::inBox(const Common::Point &p) {
-@@ -919,4 +1258,1226 @@ void HotspotMan::addInventory(const Common::String &id, const Common::String &pi
+@@ -919,4 +1258,1360 @@ void HotspotMan::addInventory(const Common::String &id, const Common::String &pi
  	_inventory.push_back(it);
  }
  
@@ -1827,10 +1827,16 @@ index f6552fb..c1fd118 100644
 +//   the roulette panel, the vault's wheel, the broadaxe, the rope on the
 +//   ledge, the meadow, the three one-key scenes and Chepito's hand-over: a
 +//   tap on the thing is its key;
-+//   the fire extinguisher: held, U is held (a quick tap is a tap).
++//   the fire extinguisher: held, U is held (a quick tap is a tap, a tap on
++//   Manny puts it away; a spray the game started is taken over by a press).
 +
 +static const uint32 kMomentStall = 1500;      // along a line: no progress in this long, blocked
 +static const uint32 kMomentTimeout = 30000;
++static const int kRailsNear = 10;            // the wheelbarrow: a tap this near its line (px) is on the rails
++static const float kHoseNear = 0.06f;        // ... a tap on the floor this near a hose (world units) is on it
++static const float kHoseBehind = 0.3f;       // ... on the barrow as drawn, only a floor point this near it is a hose tap
++static const float kOffRails = 2.f;          // ... Manny or the barrow turned this much (degrees): off the rails
++static const uint32 kLetGoTimeout = 8000;    // ... a let-go waits this long at most for the push or pull to end
 +static const float kAxeThere = 0.06f;        // the broadaxe: this near the tap is there (the drop is 0.15-0.43 from the tile)
 +static const int kAxeEdge = 10;              // ... a tap this near the screen's edge is past it
 +static const float kAxeEdgeMore = 0.6f;      // ... by this much
@@ -1909,12 +1915,14 @@ index f6552fb..c1fd118 100644
 +
 +// A tap along Manny's way: the point of his line (through where he is, along
 +// the moment's axis) nearest the tap on screen. Up (or Down) is held until he
-+// gets there.
-+bool HotspotMan::momentLine(int kind, const Common::Point &cursor) {
++// gets there. With offLine, nothing is held: it is told how far the tap is
++// from the line on screen, in pixels (-1: the line isn't on screen). With
++// fixedS, the tap's place along the way is given (the wheelbarrow's hoses).
++bool HotspotMan::momentLine(int kind, const Common::Point &cursor, int *offLine, const float *fixedS) {
 +	Actor *manny = getManny();
 +	if (!manny)
 +		return true;
-+	Math::Vector3d axis, ref;   // ref: the part of Manny the tap is measured against
++	Math::Vector3d axis, ref;   // ref: the part of Manny (or of what he pushes) the tap is measured against
 +	float range = 8.f;
 +	if (kind == kMWheelbarrow || kind == kMCrawl)
 +		axis = facing(manny);
@@ -1928,13 +1936,23 @@ index f6552fb..c1fd118 100644
 +		ref = Math::Vector3d(0, 0, 0.25f);   // his middle on the ladder, not his feet
 +		range = 15.f;
 +	}
++	// The wheelbarrow: the tap is where the barrow goes, not Manny's feet (it's
++	// the barrow that has to stand on a hose: tr.check_hoses asks the barrow's
++	// own sector). The two move together, so his way is the barrow's.
++	// (Simon on the phone, 23 Dec 2026: tapped on a hose, Manny went there and
++	// the barrow "seemed to have its own place it wanted to be".)
++	if (kind == kMWheelbarrow) {
++		Actor *barrow = luaActor("tr.barrow");
++		if (barrow)
++			ref = barrow->getPos() - manny->getPos();
++	}
 +	if (axis.getMagnitude() < 1e-4f)
 +		return true;
 +	axis.normalize();
 +	Math::Vector3d at = manny->getPos() + ref;
-+	float best = 0.f;
-+	int bestD = -1;
-+	for (float sv = -range; sv <= range; sv += 0.025f) {
++	float best = fixedS ? *fixedS : 0.f;
++	int bestD = fixedS ? 0 : -1;
++	for (float sv = -range; !fixedS && sv <= range; sv += 0.025f) {
 +		int x, y;
 +		if (!worldToScreen(at + axis * sv, x, y))
 +			continue;
@@ -1944,6 +1962,10 @@ index f6552fb..c1fd118 100644
 +			best = sv;
 +		}
 +	}
++	if (offLine) {
++		*offLine = bestD < 0 ? -1 : (int)sqrtf((float)bestD);
++		return true;
++	}
 +	if (bestD < 0)
 +		return true;
 +	momentStop("re-targeted");
@@ -1952,13 +1974,17 @@ index f6552fb..c1fd118 100644
 +	_momOrigin = manny->getPos();
 +	_momTarget = best;
 +	_momCheckS = 0.f;
-+	_momArrive = kind == kMLadder ? 0.15f : kind == kMChain ? 0.05f : 0.1f;
++	// the wheelbarrow's hoses are some 0.1-0.15 across where it crosses them,
++	// so it stops nearer the tap than the crawl does
++	_momArrive = kind == kMLadder ? 0.15f : kind == kMChain ? 0.05f : kind == kMWheelbarrow ? 0.03f : 0.1f;
 +	_momFwd = Common::KEYCODE_UP;
 +	_momBack = Common::KEYCODE_DOWN;
 +	_momStart = _momCheckTime = g_system->getMillis();
++	_momYaw = manny->getYaw().getDegrees();
 +	int fx = 0, fy = 0;
 +	worldToScreen(manny->getPos(), fx, fy);
-+	debug(1, "Grim Mouse: %s: to %.2f along the way (tap %d,%d; Manny's feet %d,%d)", kMomentNames[kind], best, cursor.x, cursor.y, fx, fy);
++	debug(1, "Grim Mouse: %s: to %.2f along the way (tap %d,%d; Manny's feet %d,%d)%s", kMomentNames[kind], best, cursor.x, cursor.y, fx, fy,
++	      fixedS ? " onto the hose" : "");
 +	lineUpdate();
 +	return true;
 +}
@@ -1970,6 +1996,15 @@ index f6552fb..c1fd118 100644
 +	uint32 now = g_system->getMillis();
 +	if (now - _momStart > kMomentTimeout)
 +		return momentStop("took too long");
++	// The wheelbarrow: the game turns Manny or the barrow when either walks into
++	// the edge of the floor (Actor::walkForward with follow_boxes), and then the
++	// two go their own ways; no key is held on once that has happened.
++	if (_momKind == kMWheelbarrow) {
++		Actor *barrow = luaActor("tr.barrow");
++		if (fabs(angleDiff(manny->getYaw().getDegrees() - _momYaw)) > kOffRails ||
++		    (barrow && fabs(angleDiff(barrow->getYaw().getDegrees() - _momYaw)) > kOffRails))
++			return momentStop("off the rails: the game turned them");
++	}
 +	float s = (manny->getPos() - _momOrigin).dotProduct(_momAxis);
 +	float togo = _momTarget - s;
 +	if (fabs(togo) < _momArrive) {
@@ -2095,6 +2130,62 @@ index f6552fb..c1fd118 100644
 +	_momLastPress = now;
 +}
 +
++// The wheelbarrow: is the tap on one of the tree pump's hoses (the game's own
++// hose_box1-4 sectors, which tr.check_hoses watches the barrow for), and if so,
++// how far along Manny's way the barrow stands in the middle of that hose.
++bool HotspotMan::hoseAt(const Common::Point &cursor, float &s) {
++	Actor *manny = getManny(), *barrow = luaActor("tr.barrow");
++	Set *set = g_grim->getCurrSet();
++	Math::Vector3d r0, r1;
++	if (!manny || !barrow || !set || !raycast(cursor.x, cursor.y, r0, r1) || fabs(r1.z()) < 1e-6f)
++		return false;
++	float z = barrow->getPos().z(), t = (z - r0.z()) / r1.z();
++	if (t <= 0.f)
++		return false;
++	Math::Vector3d floor = r0 + r1 * t;
++	// a tap on the barrow as drawn reaches the floor far behind it: that is the
++	// barrow, not a hose seen past it (only a hose at its wheel counts there)
++	Math::Vector3d away = floor - barrow->getPos();
++	away.z() = 0;
++	if (onActor(barrow, cursor) && away.getMagnitude() > kHoseBehind)
++		return false;
++	Sector *hose = nullptr;
++	float nearest = kHoseNear;
++	for (int i = 0; i < set->getSectorCount(); i++) {
++		Sector *sector = set->getSectorBase(i);
++		if (!sector->getName().hasPrefix("hose_box") || sector->getNumVertices() < 3)
++			continue;
++		Math::Vector3d c = sector->isPointInSector(floor) ? floor : sector->getClosestPoint(floor);
++		float d = (Math::Vector3d(c.x(), c.y(), 0) - Math::Vector3d(floor.x(), floor.y(), 0)).getMagnitude();
++		if (d <= nearest) {
++			nearest = d;
++			hose = sector;
++		}
++	}
++	if (!hose)
++		return false;
++	// where the barrow's point, moved along Manny's way, is inside that hose
++	Math::Vector3d axis = facing(manny);
++	float first = 0.f, last = 0.f;
++	bool found = false;
++	for (float sv = -4.f; sv <= 4.f; sv += 0.005f) {
++		Math::Vector3d p = barrow->getPos() + axis * sv;
++		p.z() = hose->getVertices()[0].z();
++		if (!hose->isPointInSector(p))
++			continue;
++		if (!found)
++			first = sv;
++		last = sv;
++		found = true;
++	}
++	if (!found)
++		return false;
++	s = (first + last) / 2.f;
++	debug(1, "Grim Mouse: wheelbarrow: tap on %s (floor %.2f,%.2f): the barrow crosses it at %.3f-%.3f", hose->getName().c_str(),
++	      floor.x(), floor.y(), first, last);
++	return true;
++}
++
 +bool HotspotMan::momentEvent(const Common::Event &ev, const Common::Point &cursor) {
 +	if (_replaying || !g_grim->getCurrSet())
 +		return false;
@@ -2124,10 +2215,16 @@ index f6552fb..c1fd118 100644
 +		return false;
 +	bool look = ev.type == Common::EVENT_RBUTTONDOWN || ev.kbd.hasFlags(Common::KBD_ALT);
 +	if (kind == kMExtinguisher) {
-+		// ready to spray: two fingers, a tap on Manny (put it away) and quick taps
-+		// are the usual pointer; a press held is U held
-+		if (look || onManny(this, cursor) || _cutScene > 0)
++		// ready to spray: a tap on Manny puts it away (the game's P). As the usual
++		// tap on Manny with something in hand it was "use it on its own": a spray
++		// with no finger down to let U go, so it never stopped. Two fingers and
++		// quick taps are the usual pointer; a press held is U held.
++		if (look || _cutScene > 0)
 +			return false;
++		if (onManny(this, cursor)) {
++			pressKey(Common::KEYCODE_p, 'p', "extinguisher: on Manny, P (put it away)");
++			return true;
++		}
 +		_fingerPending = true;
 +		_fingerEvent = ev;
 +		_fingerTime = g_system->getMillis();
@@ -2150,13 +2247,29 @@ index f6552fb..c1fd118 100644
 +			region = hotspots[i]._id;
 +
 +	switch (kind) {
-+	case kMWheelbarrow:
-+		if (onManny(this, cursor) || onActor(luaActor("tr.barrow"), cursor)) {
++	case kMWheelbarrow: {
++		// On the rails (the floor the barrow rolls along, within kRailsNear of
++		// its line) a tap is always where to take it, even over Manny's feet or
++		// the barrow's own wheel: a short pull back off a hose ends just there
++		// (Simon's tree pump, 23 Dec 2026: such a tap let go). Above the rails,
++		// a tap on Manny lets go; the barrow, which stands over the hoses, is
++		// not a way to let go (24 Dec 2026: taps on a hose let go). A
++		// tap on a hose, anywhere along it, takes the barrow onto that hose.
++		int off = -1;
++		momentLine(kind, cursor, &off);
++		bool onRails = off >= 0 && off <= kRailsNear;
++		if (!onRails && onManny(this, cursor)) {
 +			momentStop("let go");
-+			pressKey(Common::KEYCODE_u, 'u', "wheelbarrow: U (let go)");
++			_letGo = true;
++			_letGoTime = g_system->getMillis();
++			momentUpdate();
 +			return true;
 +		}
++		float s;
++		if (hoseAt(cursor, s))
++			return momentLine(kind, cursor, nullptr, &s);
 +		return momentLine(kind, cursor);
++	}
 +	case kMCrawl:
 +	case kMChain:
 +	case kMLadder:
@@ -2271,10 +2384,18 @@ index f6552fb..c1fd118 100644
 +		return true;
 +	}
 +	case kMSpraying:
-+		// spraying with no finger on it (the game started it from a tap): this stops it
++		// spraying with no finger on it (the game started it from a tap, say on a
++		// beaver): the finger takes it over, and its lift is U let go, which the
++		// game's fireExtinguisherHandler hears. A quick tap so stops it; a press
++		// held sprays on until the lift (it used to stop at the press, so a hold
++		// then sprayed nothing). No U down is sent: the game's own handler would
++		// pass it on, and U pressed starts another use.
 +		if (!_fingerDown) {
-+			g_grim->holdGameKey(Common::KEYCODE_u, true);
-+			g_grim->holdGameKey(Common::KEYCODE_u, false);
++			_fingerKey = Common::KEYCODE_u;
++			_fingerDown = true;
++			_fingerRelease = false;
++			_fingerTime = g_system->getMillis();
++			debug(1, "Grim Mouse: extinguisher: spraying, the finger takes it over");
 +		}
 +		return true;
 +	case kMRope:
@@ -2363,6 +2484,19 @@ index f6552fb..c1fd118 100644
 +			debug(1, "Grim Mouse: finger lifted: key %d up", _fingerKey);
 +		}
 +	}
++	// The wheelbarrow's let-go: U only once the game's push or pull has ended.
++	// tr.drop_wheelbarrow doesn't stop them, so a push still winding up (750 ms)
++	// or a pull still in its loop ran on through the drop: the barrow rolled off
++	// without Manny, who was left in the holding pose (24 Dec 2026).
++	if (_letGo) {
++		if (momentKind() != kMWheelbarrow || now - _letGoTime > kLetGoTimeout) {
++			_letGo = false;
++			debug(1, "Grim Mouse: wheelbarrow: no let-go (%s)", momentKind() != kMWheelbarrow ? "not holding it" : "still moving");
++		} else if (luaTrue("find_script(tr.push_barrow) == nil and find_script(tr.pull_barrow) == nil")) {
++			_letGo = false;
++			pressKey(Common::KEYCODE_u, 'u', "wheelbarrow: U (let go)");
++		}
++	}
 +	if (_momKind == kMNone)
 +		return;
 +	if (momentKind() != _momKind)
@@ -2380,7 +2514,7 @@ index f6552fb..c1fd118 100644
 +
  } // end of namespace Grim
 diff --git a/engines/grim/hotspotman.h b/engines/grim/hotspotman.h
-index 9d342ba..732f227 100644
+index 9d342ba..56282d7 100644
 --- a/engines/grim/hotspotman.h
 +++ b/engines/grim/hotspotman.h
 @@ -34,6 +34,7 @@
@@ -2467,7 +2601,7 @@ index 9d342ba..732f227 100644
  
  	/** The name of the hotspot under the cursor ("" if none): for the host's label. */
  	const Common::String &getHoverName() const { return _hoverName; }
-@@ -127,10 +176,75 @@ protected:
+@@ -127,10 +176,79 @@ protected:
  	int inBox(const Common::Point &p);
  	void freeClick(const Common::Point &cursor, int button, bool doubleClick, bool climbing);
  	void loadFlashBitmaps();
@@ -2515,7 +2649,8 @@ index 9d342ba..732f227 100644
 +	int momentKind();
 +	void momentHold(Common::KeyCode code, bool down);
 +	void momentStop(const char *why);
-+	bool momentLine(int kind, const Common::Point &cursor);
++	bool momentLine(int kind, const Common::Point &cursor, int *offLine = nullptr, const float *fixedS = nullptr);
++	bool hoseAt(const Common::Point &cursor, float &s);
 +	void lineUpdate();
 +	void axeUpdate();
 +	void queueUpdate();
@@ -2527,6 +2662,9 @@ index 9d342ba..732f227 100644
 +	// _momAxis (from _momOrigin) is taken to _momTarget by holding _momFwd or _momBack
 +	Math::Vector3d _momAxis, _momOrigin;
 +	float _momTarget, _momCheckS, _momArrive;
++	float _momYaw;      // the wheelbarrow: Manny's heading when the move began (the rails' way)
++	bool _letGo;        // ... a let-go asked for, waiting for the push or pull to end
++	uint32 _letGoTime;
 +	Common::KeyCode _momFwd, _momBack;
 +	// the broadaxe: back to this point
 +	Math::Vector3d _momPoint;

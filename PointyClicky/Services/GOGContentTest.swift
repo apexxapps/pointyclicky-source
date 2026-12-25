@@ -35,6 +35,82 @@ enum GOGContentTest {
             check(Set(Trim.kept(["TENTACLE.000", "TENTACLE.001", "MONSTER.SOU", "INSTALL.EXE", "readme.txt"], for: dott).keep) == ["TENTACLE.000", "TENTACLE.001", "MONSTER.SOU"],
                   "the CD Day of the Tentacle keeps its three files")
         }
+        // The game's manual: the one PDF kept, beside the game as Manual.pdf (Trim.manual).
+        check(Trim.manual(in: ["Manual.pdf", "PROTECT.PDF", "readme.pdf"], sizes: ["Manual.pdf": 2_000_000, "PROTECT.PDF": 9_000_000]) == "Manual.pdf",
+              "manual: the PDF named as one, never the copy-protection sheet")
+        check(Trim.manual(in: ["docs/a.pdf", "docs/b.pdf", "Licence.pdf"], sizes: ["docs/a.pdf": 10, "docs/b.pdf": 20, "Licence.pdf": 99]) == "docs/b.pdf",
+              "manual: else the largest PDF, never a licence")
+        check(Trim.manual(in: ["readme.pdf", "EULA.pdf", "game.dat"]) == nil, "manual: none among readmes and licences")
+        if let lure = Catalog.game("lure") {
+            let k = Trim.kept(["Disk1.vga", "Lure.exe", "Manual.pdf", "PROTECT.PDF", "README"], for: lure).keep
+            check(k.contains("Manual.pdf") && !k.contains("PROTECT.PDF"), "Lure keeps its manual, not its copy-protection sheet")
+            // On disk: a folder's manual under another name lands beside the game as Manual.pdf.
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("manual-trim-test")
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.createDirectory(at: dir.appendingPathComponent("Extras"), withIntermediateDirectories: true)
+            for (name, bytes) in [("Disk1.vga", 10), ("Extras/Lure_Manual_EN.pdf", 30), ("Extras/readme.pdf", 50)] {
+                try? Data(count: bytes).write(to: dir.appendingPathComponent(name))
+            }
+            // GOG's own name (Monkey Island's depot: manual.pdf), only its case apart, stays.
+            let lower = dir.deletingLastPathComponent().appendingPathComponent("manual-trim-case")
+            try? FileManager.default.removeItem(at: lower)
+            try? FileManager.default.createDirectory(at: lower, withIntermediateDirectories: true)
+            for (name, bytes) in [("Disk1.vga", 10), ("manual.pdf", 30)] { try? Data(count: bytes).write(to: lower.appendingPathComponent(name)) }
+            Trim.trim(lower, for: lure)
+            check(FileManager.default.fileExists(atPath: lower.appendingPathComponent("Manual.pdf").path) && (try? FileManager.default.contentsOfDirectory(atPath: lower.path))?.sorted() == ["Disk1.vga", "Manual.pdf"],
+                  "a manual named in another case is kept as Manual.pdf, not lost")
+            try? FileManager.default.removeItem(at: lower)
+            Trim.trim(dir, for: lure)
+            let fm = FileManager.default
+            check(fm.fileExists(atPath: dir.appendingPathComponent("Manual.pdf").path) && !fm.fileExists(atPath: dir.appendingPathComponent("Extras/readme.pdf").path),
+                  "an import's manual is kept beside the game as Manual.pdf")
+            try? fm.removeItem(at: dir)
+        }
+        // GOG's manual among a product's goodies (GOGAccount.manual), from a stand-in for GOG's answer
+        // (api.gog.com/products/<id>?expand=downloads), and filed from a PDF or a zip (fileManual).
+        do {
+            let json = """
+            {"downloads": {"installers": [], "bonus_content": [
+              {"name": "soundtrack", "type": "audio", "total_size": 9, "files": [{"downlink": "https://api.gog.com/x/1", "size": 9}]},
+              {"name": "manual (French)", "type": "manuals", "total_size": 5, "files": [{"downlink": "https://api.gog.com/x/2", "size": 5}]},
+              {"name": "Special Edition manual", "type": "manuals", "total_size": 7, "files": [{"downlink": "https://api.gog.com/x/3", "size": 7}]}]}}
+            """
+            let product = try? JSONDecoder().decode(GOGAccount.Product.self, from: Data(json.utf8))
+            let fr = GameLanguage.all.first { $0.code == "fr" } ?? .english
+            check(product.flatMap { GOGAccount.manual($0) }?.name == "Special Edition manual", "GOG's manual: a goodie of type manuals, the English one")
+            check(product.flatMap { GOGAccount.manual($0, language: fr) }?.name == "manual (French)", "GOG's manual: the game's language where GOG names it")
+            let none = try? JSONDecoder().decode(GOGAccount.Product.self, from: Data(#"{"downloads": {"bonus_content": [{"name": "art", "type": "artworks", "files": []}]}}"#.utf8))
+            check(none.flatMap { GOGAccount.manual($0) } == nil, "GOG's manual: none when GOG lists none")
+
+            let fm = FileManager.default, root = fm.temporaryDirectory.appendingPathComponent("manual-gog-test")
+            try? fm.removeItem(at: root)
+            let game = root.appendingPathComponent("Game")
+            try? fm.createDirectory(at: game, withIntermediateDirectories: true)
+            let pdf = Data("%PDF-1.4 stand-in".utf8)
+            let loose = root.appendingPathComponent("manual-download")
+            try? pdf.write(to: loose)
+            check(GOGAccount.fileManual(loose, into: game) && (try? Data(contentsOf: game.appendingPathComponent("Manual.pdf"))) == pdf,
+                  "GOG's manual as a PDF: filed as Manual.pdf")
+            try? Data("%PDF-1.4 an older manual".utf8).write(to: game.appendingPathComponent("Manual.pdf"))   // replaced in one step, below
+            // A stored zip by hand: a readme and the manual, in a folder.
+            func le16(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8 & 0xFF)] }
+            func le32(_ v: Int) -> [UInt8] { le16(v & 0xFFFF) + le16(v >> 16) }
+            var body: [UInt8] = [], directory: [UInt8] = []
+            let members: [(String, [UInt8])] = [("Docs/readme.pdf", Array("%PDF readme, longer than the manual".utf8)), ("Docs/Manual_EN.pdf", Array(pdf))]
+            for (name, bytes) in members {
+                let n = Array(name.utf8), at = body.count
+                body += le32(0x04034b50) + le16(20) + le16(0) + le16(0) + le32(0) + le32(0) + le32(bytes.count) + le32(bytes.count) + le16(n.count) + le16(0) + n + bytes
+                directory += le32(0x02014b50) + le16(20) + le16(20) + le16(0) + le16(0) + le32(0) + le32(0) + le32(bytes.count) + le32(bytes.count)
+                    + le16(n.count) + le16(0) + le16(0) + le16(0) + le16(0) + le32(0) + le32(at) + n
+            }
+            let zip = body + directory + le32(0x06054b50) + le16(0) + le16(0) + le16(members.count) + le16(members.count) + le32(directory.count) + le32(body.count) + le16(0)
+            let zipped = root.appendingPathComponent("manual-zip")
+            try? Data(zip).write(to: zipped)
+            check(GOGAccount.fileManual(zipped, into: game) && (try? Data(contentsOf: game.appendingPathComponent("Manual.pdf"))) == pdf
+                  && (try? fm.contentsOfDirectory(atPath: game.path)) == ["Manual.pdf"],
+                  "GOG's manual in a zip: its manual PDF filed as Manual.pdf over the older one, the readme left, nothing passing")
+            try? fm.removeItem(at: root)
+        }
         // A pack in tenta.cle's layout: the classic game, then art ScummVM never reads. Cut after the game.
         do {
             func le(_ v: Int) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: v >> (8 * $0)) } }
@@ -177,8 +253,9 @@ enum GOGContentTest {
                           "Space Quest I: the VGA remake from vga\\ of SQ1's own build, nothing else")
                 }
                 if game.id == "monkey" {
-                    check(p.generation == 2 && Set(p.files.map { $0.path.lowercased() }) == ["monkey1.pak", "audio/musicoriginal.xwb", "audio/sfxoriginal.xwb", "audio/speech.xwb", "audio/speech.info"],
-                          "Monkey Island 1: the five files ScummVM opens, nothing else")
+                    let paths = Set(p.files.map { $0.path.lowercased() }), pdfs = paths.filter { $0.hasSuffix(".pdf") }
+                    check(p.generation == 2 && paths.subtracting(pdfs) == ["monkey1.pak", "audio/musicoriginal.xwb", "audio/sfxoriginal.xwb", "audio/speech.xwb", "audio/speech.info"]
+                          && pdfs.count <= 1, "Monkey Island 1: the five files ScummVM opens, and its manual (\(pdfs.sorted().joined(separator: ", ")))")
                 }
                 if game.id == "monkey2" {
                     check(p.generation == 1 && p.files.count == 6 && p.files.allSatisfy { $0.md5 != nil }, "Monkey Island 2: generation 1, six files, each with its md5")

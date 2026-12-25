@@ -2,6 +2,8 @@
 package app.apexx.pointyclicky.app
 
 import app.apexx.pointyclicky.components.TheEndCard
+import app.apexx.pointyclicky.components.ManualReader
+import app.apexx.pointyclicky.services.Manuals
 import app.apexx.pointyclicky.components.TheEndMode
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -50,6 +52,8 @@ import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.models.Toast
+import app.apexx.pointyclicky.models.Paths
+import app.apexx.pointyclicky.services.SquashedAudio
 import app.apexx.pointyclicky.components.LocalOpenRoute
 import app.apexx.pointyclicky.components.MT32OfferDialog
 import app.apexx.pointyclicky.screens.AddGamesView
@@ -92,6 +96,8 @@ private object Launch {
     /** The launch's own "came to the front" has been said: a return to the front after it is a return. */
     var fronted = false
     var jump by mutableStateOf<DevLaunch.Jump?>(null)
+    /** Direct Touch's one-time card still to show (TouchIntro), read once the launch has settled. */
+    var touchIntro by mutableStateOf<String?>(null)
 }
 
 /** `-again`'s once (DEBUG; RootView.swift's againDone). */
@@ -135,6 +141,8 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
         }
         library.touch(game)
         Usage.played(game)
+        // A copy whose sound the old ScummVM Tools squashed plays silent: said, never silent (SquashedAudio).
+        if (SquashedAudio.found(Paths.game(game), game.id)) Toast.say(SquashedAudio.words(game), good = false)
         val before = library.percent(game)
         // The play screen is its own landscape Activity (Twin's mapping R2).
         val activity = context as? android.app.Activity ?: return
@@ -171,6 +179,7 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                 launch { GOGAccount.refresh() }        // a connected GOG account's library
             }
             library.rescore()
+            AppWork.launch("manuals") { Manuals.sync(library) }     // installed games' manuals from our collection; nothing waits
             serverRefresh = null
             Shot.reach(Shot.Mark.Server)
         }
@@ -214,6 +223,7 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                 }
                 consumed()
             }
+            Launch.touchIntro = app.apexx.pointyclicky.models.TouchIntro.due
             Shot.reach(Shot.Mark.Launched)
             // MT-32 files in games' folders: once after this update, and in games no install brought.
             app.apexx.pointyclicky.services.MT32Harvest.launch(found = arrived.isNotEmpty())
@@ -228,6 +238,7 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
         // `-rewind-page` (with `-game <id>`): that game's Rewind page over its page.
         if (DevArgs.has("-rewind-page")) jump.game?.let { path.add("rewind:${it.id}") }
         // `-slot <n>` (with `-resume`): that save, as Rewind from a game's page starts it.
+        jump.manual?.let { ManualReader.open(it) }
         jump.play?.let { (game, resume) -> start(game, if (resume) DevArgs.value("-slot")?.toIntOrNull() ?: library.newestSlot(game) else null) }
         Launch.jump = null
     }
@@ -303,6 +314,11 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                     ReviewAsk.mode?.let { if (!playing && library.celebration == null) ReviewSheet(it) }
                     // MT-32 files a game came with: offered on the shelf, never over an install or its toast.
                     MT32Harvest.offer?.let { offer -> if (Toast.message == null && Installs.stage.isEmpty()) MT32OfferDialog(offer) }
+                    // Direct Touch's card, once, as the app opens: on the shelf, never over a game or another box.
+                    Launch.touchIntro?.let { which ->
+                        if (!playing && library.celebration == null && ReviewAsk.mode == null && MT32Harvest.offer == null)
+                            app.apexx.pointyclicky.components.TouchIntroCard(which) { Launch.touchIntro = null }
+                    }
                 }
             }
             // GOG's sign-in, whichever screen started it: GOG's page, Connecting…, or that it didn't work.

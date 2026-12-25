@@ -38,9 +38,13 @@
 #include "PTGrimProbe.h"
 #include "PTToonProbe.h"
 #include "PTSagaProbe.h"
+#include "PTDreamwebProbe.h"
+#include "PTGroovieProbe.h"
+#include "PTTonyProbe.h"
 
 #include "PTRunningEngine.h"
 #include "pt_host.h"
+#include <memory>
 #include "pt_cursor.h"
 
 // ScummVM's singletons live in the engine library (DECLARE_SINGLETON): declared here, never defined
@@ -54,6 +58,7 @@ template<> EngineManager *Common::Singleton<EngineManager>::_singleton;
 #include <dirent.h>
 #include <numeric>
 #include <sys/stat.h>
+#include <sys/time.h>
 
 #if defined(__ANDROID__)
 #include <GLES2/gl2.h>
@@ -94,7 +99,7 @@ void rawVarsOnly(Raw &r, int) {
     if (read(v)) r.vars = v;
 }
 
-/// The readers whose raw read is variables and flags (Blade Runner, Myst, Kyrandia, Toonstruck, Inherit the Earth; gob's flags are the variables' bytes).
+/// The readers whose raw read is variables and flags (Blade Runner, Myst, Kyrandia, Toonstruck, Inherit the Earth, DreamWeb; gob's flags are the variables' bytes).
 template <bool (*read)(std::vector<int> &, std::vector<unsigned char> &)>
 void rawVarsAndBits(Raw &r, int) {
     std::vector<int> v; std::vector<unsigned char> b;
@@ -139,6 +144,9 @@ const Reader readers[] = {
     {PTCruiseProbe::available,      [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTCruiseProbe::capture(st, w); }, nullptr},
     {PTToonProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTToonProbe::capture(st, w); }, rawVarsAndBits<PTToonProbe::rawFlags>},
     {PTSagaProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTSagaProbe::capture(st, w); }, rawVarsAndBits<PTSagaProbe::rawFlags>},
+    {PTDreamwebProbe::available,    [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTDreamwebProbe::capture(st, w); }, rawVarsAndBits<PTDreamwebProbe::rawFlags>},
+    {PTGroovieProbe::available,     [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTGroovieProbe::capture(st); }, rawVarsOnly<PTGroovieProbe::rawVars>},
+    {PTTonyProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTTonyProbe::capture(st); }, rawVarsOnly<PTTonyProbe::rawVars>},
 };
 
 std::string lower(std::string s) {
@@ -238,6 +246,76 @@ bool hasRomPair(const std::vector<std::string> &names) {
     for (const std::string &n : names) l.push_back(lower(n));
     auto has = [&](const char *n) { return std::find(l.begin(), l.end(), n) != l.end(); };
     return (has("mt32_control.rom") && has("mt32_pcm.rom")) || (has("cm32l_control.rom") && has("cm32l_pcm.rom"));
+}
+
+std::vector<std::string> heroSources(const std::string &bareId) {
+    // As ScummVM's import screens list them (SciEngine::inQfGImportRoom, DirSeeker::firstFile).
+    if (bareId == "qfg2") return {"qfg1", "qfg1vga"};
+    if (bareId == "qfg3") return {"qfg1", "qfg1vga", "qfg2", "qfg2agdi"};
+    if (bareId == "qfg4") return {"qfg1", "qfg1vga", "qfg2", "qfg2agdi", "qfg3"};
+    return {};
+}
+
+std::vector<std::string> carryHeroes(const std::string &bareId, const std::string &savePath) {
+    std::vector<std::string> carried;
+    const std::vector<std::string> sources = heroSources(bareId);
+    if (sources.empty()) return carried;
+    std::string saves = savePath;
+    while (saves.size() > 1 && saves.back() == '/') saves.pop_back();
+    size_t cut = saves.rfind('/');
+    if (cut == std::string::npos || cut == 0) return carried;
+    const std::string savesName = saves.substr(cut + 1), gameRoot = saves.substr(0, cut);
+    cut = gameRoot.rfind('/');
+    if (cut == std::string::npos) return carried;
+    const std::string games = gameRoot.substr(0, cut);
+    auto isHero = [&](const std::string &name) {
+        for (const std::string &s : sources)
+            if (name.size() > s.size() + 1 && name.compare(0, s.size() + 1, s + "-") == 0) return true;
+        return false;
+    };
+    auto read = [](const std::string &path, std::string &out) {
+        FILE *f = fopen(path.c_str(), "rb");
+        if (!f) return false;
+        char buf[1024];
+        size_t n;
+        out.clear();
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+        fclose(f);
+        return true;
+    };
+    DIR *all = opendir(games.c_str());
+    if (!all) return carried;
+    while (dirent *g = readdir(all)) {
+        std::string folder = g->d_name;
+        if (folder == "." || folder == ".." || games + "/" + folder == gameRoot) continue;
+        const std::string from = games + "/" + folder + "/" + savesName;
+        DIR *d = opendir(from.c_str());
+        if (!d) continue;
+        while (dirent *e = readdir(d)) {
+            const std::string name = e->d_name, src = from + "/" + name, dst = saves + "/" + name;
+            struct stat s, t;
+            if (!isHero(name) || stat(src.c_str(), &s) != 0 || !S_ISREG(s.st_mode) || s.st_size > 1024) continue;
+            std::string have, want;
+            bool there = stat(dst.c_str(), &t) == 0;
+            if (there && (s.st_mtime <= t.st_mtime || (read(dst, have) && read(src, want) && have == want))) continue;
+            if (want.empty() && !read(src, want)) continue;
+            const std::string tmp = dst + ".carry";
+            FILE *f = fopen(tmp.c_str(), "wb");
+            if (!f) continue;
+            bool ok = fwrite(want.data(), 1, want.size(), f) == want.size();
+            ok = fclose(f) == 0 && ok;
+            if (ok) {
+                struct timeval times[2] = {{s.st_atime, 0}, {s.st_mtime, 0}};   // the original's date: the next start's compare
+                utimes(tmp.c_str(), times);
+                ok = rename(tmp.c_str(), dst.c_str()) == 0;
+            }
+            if (ok) carried.push_back(folder + "/" + name);
+            else remove(tmp.c_str());
+        }
+        closedir(d);
+    }
+    closedir(all);
+    return carried;
 }
 
 bool flagsInVariables(const std::string &gameId, int version, const std::string &platform) {
@@ -343,6 +421,7 @@ void Host::startGame(const std::string &gameIdIn, const std::string &dataPath, c
         return;
     }
     mkdir(savePath.c_str(), 0755);
+    for (const std::string &hero : carryHeroes(bareId, savePath)) _p.log("PTScummVM: hero carried over: " + hero);
 
     // The best available, never a choice: the MT-32 when both ROMs of one
     // machine are in the game folder, else the shared ones the app hands over.
@@ -624,16 +703,27 @@ void Host::completeWhenSettled(std::function<void(bool)> done, int slot) {
 }
 
 void Host::saveToSlot(int slot, const std::string &desc, std::function<void(bool)> done) {
+    saveToSlotPictured(slot, desc, [done](bool ok, std::optional<Image>) { done(ok); });
+}
+
+void Host::saveToSlotPictured(int slot, const std::string &desc, std::function<void(bool, std::optional<Image>)> done) {
     runOnEngineWhenSettled([this, slot, desc, done](bool alive) {
+        // The picture as the save is asked for, before anything the engine draws as it writes
+        // (a deferred save keeps the request's picture). Unread, the save goes on without one.
+        auto picture = std::make_shared<std::optional<Image>>();
+        Image img;
+        if (alive && engine::screenshot(img)) *picture = std::move(img);
         std::string log;
         bool ok = alive && engine::requestSave(slot, desc, log);
         if (!log.empty()) _p.log(log);
         if (!ok) {
             noteEngineMessage();
-            _p.toMain([=]() { done(false); });
+            _p.toMain([=]() { done(false, std::nullopt); });
             return;
         }
-        completeWhenSettled(done, slot);   // SCUMM writes it on the next frame
+        completeWhenSettled([done, picture](bool written) {   // SCUMM writes it on the next frame
+            done(written, written ? *picture : std::nullopt);
+        }, slot);
     });
 }
 

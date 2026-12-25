@@ -45,6 +45,10 @@ import app.apexx.pointyclicky.components.InstallBar
 import app.apexx.pointyclicky.components.LanguageButton
 import app.apexx.pointyclicky.components.LanguageDialog
 import app.apexx.pointyclicky.components.Overlay
+import app.apexx.pointyclicky.components.Manual
+import app.apexx.pointyclicky.components.ManualReader
+import app.apexx.pointyclicky.components.ManualWords
+import app.apexx.pointyclicky.services.Manuals
 import app.apexx.pointyclicky.components.PixelBadge
 import app.apexx.pointyclicky.services.Plus
 import app.apexx.pointyclicky.components.PixelButton
@@ -68,6 +72,7 @@ import app.apexx.pointyclicky.design.Edges
 import app.apexx.pointyclicky.design.LocalTheme
 import app.apexx.pointyclicky.design.PixelFace
 import app.apexx.pointyclicky.design.PixelGap
+import app.apexx.pointyclicky.design.PixelFlowRow
 import app.apexx.pointyclicky.design.PixelHStack
 import app.apexx.pointyclicky.design.PixelImage
 import app.apexx.pointyclicky.design.PixelRule
@@ -173,6 +178,8 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
                     onDevice -> PlayActions(game, play, ready, { ready = false }) { dialog = Dialog.StartAgain }
                     else -> GetActions(game, addFiles, { dialog = Dialog.Language }) { dialog = Dialog.GogGuide }
                 }
+                // The game's own manual when it isn't here yet (here, it sits under Rewind: PlayActions).
+                if (!onDevice && !comingIn) ManualRow(game)
                 // A better copy than this one, by a route the player has: quiet, under the button.
                 if (upgrade != null && !comingIn) UpgradeNotice(upgrade, game, "A better copy is ready") {
                     AppWork.launch("upgrade") { Upgrades.start(upgrade, game, library) }
@@ -229,7 +236,7 @@ private fun Header(game: Game, phase: Phase, onDevice: Boolean, openEnd: () -> U
 @Composable
 private fun Badges(game: Game, onDevice: Boolean) {
     val theme = LocalTheme.current; val library = LocalLibrary.current
-    PixelHStack(spacing = Space.tight) {
+    PixelFlowRow(spacing = Space.tight) {
         if (game.experimental) ExperimentalBadge()
         if (game.hours.isNotEmpty()) PixelBadge(game.hours, color = theme.raised, ink = theme.cream)
         if (onDevice) library.features(game).forEach { PixelBadge(it.raw, color = theme.cyanDark, ink = theme.cream) }
@@ -292,8 +299,23 @@ private fun PlayActions(game: Game, play: (Game, Int?) -> Unit, ready: Boolean, 
                     style = PixelButtonStyle.Secondary, fullWidth = true) { openRoute("rewind:${game.id}") }
             }
         }
+        // The manual, fetched quietly where there's a better one or none: ours, else GOG's (ManualRow).
+        LaunchedEffect(game.id) { Manuals.ensure(game) }
+        ManualRow(game)
         if (current != null && !library.playthroughFinished(game)) PixelButton("Start a new game", style = PixelButtonStyle.Ghost, fullWidth = true, action = startAgain)
     }
+}
+
+/** The game's own manual, when it has one (Manual.url): a row like Rewind's, its name and how many
+ *  pages, opening the booklet full screen. A copy on the phone has it fetched quietly (PlayActions'
+ *  effect, Manuals.ensure): our collection's where the game list names one, else GOG's where the player
+ *  owns it there and GOG has it (GOGAccount.fetchManual); the row appears once it's here, and never otherwise. */
+@Composable
+private fun ManualRow(game: Game) {
+    Manuals.filed      // one just fetched: the folders read again
+    val manual = Manual.of(game) ?: return
+    PixelButton(ManualWords.row(manual.pageCount), icon = "book", trailing = "chevron-right",
+        style = PixelButtonStyle.Secondary, fullWidth = true) { ManualReader.open(manual) }
 }
 
 /** Not here: the ways to get it (free, from a shop or GOG, the private collection, your own files). */

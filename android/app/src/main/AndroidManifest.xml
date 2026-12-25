@@ -89,6 +89,15 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
             android:theme="@style/PointyClicky"
             tools:ignore="LockedOrientationActivity,DiscouragedApi" />
+        <!-- The game's manual (ManualReader): landscape and immersive as play is, never recreated by a
+             turn (configChanges), opened over the shelf or over a paused game. Not exported. -->
+        <activity
+            android:name=".components.ManualActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:theme="@style/PointyClicky"
+            tools:ignore="LockedOrientationActivity,DiscouragedApi" />
         <service
             android:name=".services.DownloadKeeper$DownloadJob"
             android:permission="android.permission.BIND_JOB_SERVICE"

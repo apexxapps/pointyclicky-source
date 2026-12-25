@@ -1,7 +1,6 @@
 // Twin: Addons.swift
 package app.apexx.pointyclicky.services
 
-import android.util.Log
 import androidx.compose.runtime.mutableIntStateOf
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.Paths
@@ -50,10 +49,10 @@ object Addons {
                     if (r?.status == 200 && sha256(r.body) == addon.sha256.lowercase()) downloads[addon.url] = r.body
                 }
                 val body = downloads[addon.url]?.let { unpack(it, addon) }
-                if (body == null) { Log.i("addons", "${addon.file} for ${game.id} not fetched; next launch"); continue }
+                if (body == null) { AppLog.note("addons", "${addon.file} for ${game.id} not fetched; next launch"); continue }
                 if (!Paths.game(game).exists()) return
                 Paths.writeAtomically(File(Paths.game(game), addon.file), body)
-                Log.i("addons", "${addon.file} added to ${game.id}")
+                AppLog.note("addons", "${addon.file} added to ${game.id}")
             }
         } finally { written.intValue += 1 }
     }

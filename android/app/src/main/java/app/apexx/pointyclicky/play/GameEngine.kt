@@ -45,6 +45,10 @@ class BoundedRead<T> {
     }
 }
 
+
+/** A save the app had the engine write. `picture`: the game screen at its own resolution, taken on
+ *  the engine thread as the save was asked for (the moment the save holds); null if it couldn't be read. */
+class SaveWritten(val picture: Bitmap?)
 /** The game in play, behind one interface (iOS's protocol): the play screen never knows which
  *  engine runs a game. Every call from the main thread; the suspend ones resume there. */
 interface GameEngine {
@@ -91,7 +95,7 @@ interface GameEngine {
      *  while Speech is at Off: SubtitlesSetting.shown). */
     fun applySound()
 
-    /** The current frame (palette applied), for the ambient backdrop and save thumbnails. */
+    /** The current frame (palette applied), for the ambient backdrop and the paused picture (a save brings its own: SaveWritten). */
     suspend fun screenshot(): Bitmap?
 
     /** Where the player is and what they carry, for hints. null when the engine can't say. */
@@ -113,7 +117,8 @@ interface GameEngine {
     /** Would the game take a load now? Some scenes refuse every load while you're in them (Monkey
      *  Island 2's coffin): Rewind asks before it keeps anything. */
     suspend fun canLoadNow(): Boolean
-    suspend fun save(slot: Int, name: String): Boolean
+    /** Writes a save; null if it wasn't written. Its picture comes with it (SaveWritten). */
+    suspend fun save(slot: Int, name: String): SaveWritten?
     /** `force`: past a start screen that switches loading off (Continue at boot, MI2's "Check one"). */
     suspend fun load(slot: Int, force: Boolean = false): Boolean
     /** The save the engine booted straight into (a game whose `continue` is at-boot), so

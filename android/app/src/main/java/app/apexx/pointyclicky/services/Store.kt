@@ -14,7 +14,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
-import android.util.Log
 import app.apexx.pointyclicky.store.StoreWire
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +49,7 @@ object Store {
         override fun onServiceDisconnected(name: ComponentName) {
             // The store's process went: whatever waits is answered "nothing"; Android binds it
             // again when it comes back (BIND_AUTO_CREATE).
-            Log.i("store", "the store's process went")
+            AppLog.note("store", "the store's process went")
             service = null; bound = CompletableDeferred()
             gone()
         }
@@ -75,7 +74,7 @@ object Store {
             binding = true
             val intent = Intent().setComponent(ComponentName(app.packageName, StoreWire.SERVICE))
             if (!app.bindService(intent, connection, Context.BIND_AUTO_CREATE)) {
-                binding = false; Log.i("store", "couldn't bind the store"); return null
+                binding = false; AppLog.note("store", "couldn't bind the store"); return null
             }
         }
         return withTimeoutOrNull(10_000) { bound.await() }
@@ -138,6 +137,6 @@ object Store {
     /** Play's review card over `activity` (Play decides whether it shows; nothing comes back). */
     fun review(activity: Activity) {
         runCatching { activity.startActivity(Intent().setComponent(ComponentName(activity.packageName, StoreWire.ACTIVITY)).putExtra(StoreWire.OP, StoreWire.OP_REVIEW)) }
-            .onFailure { Log.i("store", "no review: $it") }
+            .onFailure { AppLog.note("store", "no review: $it") }
     }
 }

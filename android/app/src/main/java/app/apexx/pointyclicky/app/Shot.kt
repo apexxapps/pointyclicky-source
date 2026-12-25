@@ -1,7 +1,7 @@
 // Twin: Shot.swift
 package app.apexx.pointyclicky.app
 
-import android.util.Log
+import app.apexx.pointyclicky.services.AppLog
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.models.Paths
 import kotlinx.coroutines.CoroutineScope
@@ -69,14 +69,14 @@ object Shot {
     fun reach(mark: Mark) {
         val name = name ?: return
         if (written || !reached.add(mark)) return
-        Log.i("shot", "$name reached $mark")
+        AppLog.note("shot", "$name reached $mark")
         if (!reached.containsAll(needs(name))) return
         written = true
         CoroutineScope(Dispatchers.Main).launch {
             delay(if (name == "bridge") 1000 else 2000)       // sheets animated in, images drawn
             val f = File(Paths.documents, "shot-ready")
             f.writeText(name)
-            Log.i("shot", "$name ready (${f.path})")
+            AppLog.note("shot", "$name ready (${f.path})")
         }
     }
 

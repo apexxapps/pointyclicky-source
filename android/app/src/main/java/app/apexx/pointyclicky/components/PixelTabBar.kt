@@ -1,10 +1,10 @@
 // Twin: PixelTabBar.swift
 package app.apexx.pointyclicky.components
 
+import app.apexx.pointyclicky.services.AppLog
 import android.graphics.PathMeasure
 import android.graphics.RectF
 import android.os.Build
-import android.util.Log
 import android.view.RoundedCorner
 import app.apexx.pointyclicky.BuildConfig
 import androidx.compose.foundation.clickable
@@ -119,6 +119,8 @@ fun PixelTabBar(selection: AppTab, onSelect: (AppTab) -> Unit, bottomInset: Floa
     }
 }
 
+private var lastOutline: String? = null
+
 /** The display's outline as points a device pixel apart, in order, and the screen it bounds (DEBUG
  *  builds log the bottom corners', to check against the phone's own `config_mainDisplayShape`). */
 private fun outlinePoints(path: android.graphics.Path): Pair<List<Offset>, Size> {
@@ -126,9 +128,13 @@ private fun outlinePoints(path: android.graphics.Path): Pair<List<Offset>, Size>
     val measure = PathMeasure(path, true)
     val at = FloatArray(2)
     val points = (0 until measure.length.toInt()).map { measure.getPosTan(it.toFloat(), at, null); Offset(at[0], at[1]) }
-    if (BuildConfig.DEBUG) Log.i("glass", "outline ${bounds.width()}x${bounds.height()}: " +
-        points.filter { it.y > bounds.bottom - 200 && (it.x < 200 || it.x > bounds.right - 200) }.filterIndexed { i, _ -> i % 8 == 0 }
-            .joinToString(" ") { "%.1f,%.1f".format(it.x, it.y) })
+    if (BuildConfig.DEBUG) {
+        val line = "outline ${bounds.width()}x${bounds.height()}: " +
+            points.filter { it.y > bounds.bottom - 200 && (it.x < 200 || it.x > bounds.right - 200) }.filterIndexed { i, _ -> i % 8 == 0 }
+                .joinToString(" ") { "%.1f,%.1f".format(it.x, it.y) }
+        // Said when it changes, as iOS's glass line is: every new tab bar asks again, and the kept log is a problem report's.
+        if (line != lastOutline) { lastOutline = line; AppLog.note("glass", line) }
+    }
     return points to Size(bounds.right.roundToInt().toFloat(), bounds.bottom.roundToInt().toFloat())   // a control point overshoots a hair
 }
 

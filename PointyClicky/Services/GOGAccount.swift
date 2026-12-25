@@ -391,7 +391,7 @@ final class GOGAccount {
     struct Product: Decodable {
         struct File: Decodable { let downlink: URL; let size: Int64? }
         struct Installer: Decodable { let os: String; let language: String; let files: [File]; let total_size: Int64? }
-        struct Bonus: Decodable { let name: String; let files: [File]; let total_size: Int64? }
+        struct Bonus: Decodable { let name: String; let files: [File]; let total_size: Int64?; var type: String? = nil }
         struct Downloads: Decodable { let installers: [Installer]?; let bonus_content: [Bonus]? }
         let downloads: Downloads?
     }
@@ -458,6 +458,87 @@ final class GOGAccount {
     }
 
     enum Outcome { case installed, noFile, failed }
+
+    // MARK: The manual (1.9.0; docs/DESIGN.md, "The game's manual")
+
+    /// GOG's manual of a game, among its goodies (`bonus_content` of type "manuals", one file): the one
+    /// whose name says the game's language, else one naming no other language, else the first.
+    nonisolated static func manual(_ product: Product, language: GameLanguage = .english) -> Product.Bonus? {
+        let all = (product.downloads?.bonus_content ?? []).filter { $0.type?.lowercased() == "manuals" && $0.files.count == 1 }
+        func says(_ b: Product.Bonus, _ l: GameLanguage) -> Bool {
+            let n = b.name.lowercased()
+            return n.contains(l.name.lowercased()) || n.contains(l.scummvm.lowercased())
+        }
+        let others = GameLanguage.all.filter { $0 != .english }
+        return all.first { language != .english && says($0, language) } ?? all.first { b in !others.contains { says(b, $0) } } ?? all.first
+    }
+
+    /// Games whose manual is on its way from GOG (`fetchManual`).
+    @ObservationIgnored private var fetchingManual: Set<String> = []
+
+    /// A copy on the phone without its manual (one installed before 1.9.0, whose PDFs the trim threw
+    /// away, or from an installer without it), owned on GOG where GOG has the manual: fetched quietly
+    /// (24 Dec 2026: no offer, no words), as every GOG file is (the Downloader: carried on,
+    /// checked, a fresh link when refused), and filed as the game's Manual.pdf (`fileManual`). Nothing
+    /// to fetch (not connected, not owned, no manual at GOG) or a failure: nothing is said; it's
+    /// asked again next time, except that GOG having none is believed for a week (`noManual`), not
+    /// asked at every page open. Whether it's there now.
+    func fetchManual(_ game: Game) async -> Bool {
+        guard connected, owns(game), !fetchingManual.contains(game.id), !Self.noManual(game.id),
+              let from = product(of: game) else { return false }
+        fetchingManual.insert(game.id)
+        defer { fetchingManual.remove(game.id) }
+        guard let product = await product(from.id) else { return false }
+        guard let bonus = Self.manual(product, language: language(for: game)), let file = bonus.files.first else {
+            Self.markNoManual(game.id)
+            return false
+        }
+        guard let link = await link(file.downlink) else { return false }
+        let id = game.id + "~manual"
+        guard let got = try? await Downloader.shared.download(fetch(id, file.downlink, link, room: { _ in 0 }), progress: { _, _ in })
+        else { AppLog.note("manual: \(game.id) from GOG didn't come; asked again next time"); return false }
+        let ok = Self.fileManual(got, into: Paths.game(for: game))
+        try? FileManager.default.removeItem(at: got.deletingLastPathComponent())
+        AppLog.note("manual: \(game.id) from GOG: \(ok ? "filed" : "no PDF in it")")
+        if ok { Manuals.shared.didFile() }
+        return ok
+    }
+
+    /// "No manual at GOG" for a game, believed this long before GOG is asked again.
+    nonisolated static let noManualFor: TimeInterval = 7 * 24 * 3600
+    nonisolated static let noManualKey = "gog.noManual."
+    /// GOG said it has no manual of this game within the week (`noManualFor`).
+    nonisolated static func noManual(_ gameID: String, now: Date = .now) -> Bool {
+        guard let at = UserDefaults.standard.object(forKey: noManualKey + gameID) as? Date else { return false }
+        return now.timeIntervalSince(at) < noManualFor && at <= now
+    }
+    nonisolated static func markNoManual(_ gameID: String, now: Date = .now) { UserDefaults.standard.set(now, forKey: noManualKey + gameID) }
+
+    /// A manual as GOG hands it over (a PDF, or a zip holding one: `Trim.manual` picks) filed as
+    /// `Manual.pdf` in the game's folder: written beside it first, then put in its place in one step,
+    /// so a manual already there stays whole until the new one is. Whether it's there.
+    nonisolated static func fileManual(_ file: URL, into folder: URL) -> Bool {
+        let fm = FileManager.default, to = folder.appendingPathComponent(Trim.manualName)
+        guard fm.fileExists(atPath: folder.path) else { return false }
+        let passing = folder.appendingPathComponent(Trim.manualPassing)
+        try? fm.removeItem(at: passing)
+        defer { try? fm.removeItem(at: passing) }
+        if Manual.isPDF(file) {
+            guard (try? fm.copyItem(at: file, to: passing)) != nil else { return false }
+        } else if let zip = try? ZipArchive(url: file) {
+            let files = zip.entries.filter { !$0.isDirectory && !$0.isLink && !$0.name.hasPrefix("__MACOSX") }
+            let sizes = Dictionary(files.map { ($0.name, Int64($0.uncompressedSize)) }, uniquingKeysWith: { a, _ in a })
+            guard let pick = Trim.manual(in: files.map(\.name), sizes: sizes), let entry = files.first(where: { $0.name == pick }),
+                  (try? zip.extract(entry, to: passing)) != nil else { return false }
+        } else {
+            return false
+        }
+        do {
+            if fm.fileExists(atPath: to.path) { _ = try fm.replaceItemAt(to, withItemAt: passing) } else { try fm.moveItem(at: passing, to: to) }
+        } catch { return false }
+        Manual.reread(to)
+        return true
+    }
 
     /// Downloads and installs a game the player owns, with the same progress as
     /// a free game's download. Every way it can end is said here: a failure,

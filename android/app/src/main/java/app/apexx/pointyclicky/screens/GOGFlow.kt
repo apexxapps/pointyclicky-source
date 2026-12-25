@@ -1,6 +1,7 @@
 // Twin: GOGConnect.swift (GOGPanel, GOGSignIn, GOGFlow, GOGSignInController, ExternalSignIn)
 package app.apexx.pointyclicky.screens
 
+import app.apexx.pointyclicky.services.AppLog
 import app.apexx.pointyclicky.app.AppWork
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
@@ -21,7 +22,6 @@ import android.content.Context
 import android.content.MutableContextWrapper
 import android.content.Intent
 import android.net.Uri
-import android.util.Log
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -115,7 +115,7 @@ object GOGSignIn {
     fun start() {
         if (page != null || stage == Stage.Connecting) return
         page = runCatching { GOGSignInController(Assets.context, ::finished) }
-            .onFailure { Log.w("gog", "no web view for GOG's page: $it") }.getOrNull()
+            .onFailure { AppLog.warn("gog", "no web view for GOG's page: $it") }.getOrNull()
         if (page == null) failed() else stage = Stage.Page          // refused: said, never a dead button
     }
 
@@ -134,15 +134,15 @@ object GOGSignIn {
 
     private suspend fun swap(code: String) {
         // Anything thrown is a no too: Connecting… always ends.
-        val ok = try { GOGAccount.connect(code) } catch (e: Exception) { Log.w("gog", "connect: $e"); false }
+        val ok = try { GOGAccount.connect(code) } catch (e: Exception) { AppLog.warn("gog", "connect: $e"); false }
         if (!ok) { failed(); return }
-        Log.i("gog", "connected")
+        AppLog.note("gog", "connected")
         Sfx.play(Sfx.Confirm)
         stage = Stage.Idle
     }
 
     private fun failed() {
-        Log.i("gog", "the sign-in failed")
+        AppLog.note("gog", "the sign-in failed")
         Sfx.play(Sfx.Error)
         stage = Stage.Failed
     }
@@ -373,13 +373,13 @@ class ExternalSignIn(provider: String, private val page: WebView, private val co
         val id = reply?.opt("process_id")?.toString()
         val start = reply?.optString("process_init_url")?.let(Uri::parse)
         if (id == null || start == null || start.scheme != "https" || start.host?.endsWith(".gog.com") != true ||
-            !id.all { it.isLetterOrDigit() && it.code < 128 }) { Log.i("gog", "$provider sign-in didn't start"); end(null); return }
+            !id.all { it.isLetterOrDigit() && it.code < 128 }) { AppLog.note("gog", "$provider sign-in didn't start"); end(null); return }
         // The player's browser over the app; never called back by a page: it ends when the player
         // comes back to the app (tabClosed), or when the token comes and the app comes back over it.
         val tab = CustomTabsIntent.Builder().setEphemeralBrowsingEnabled(true).build()
-        runCatching { tab.launchUrl(context, start) }.onFailure { Log.w("gog", "no browser for $provider's sign-in: $it"); end(null); return }
+        runCatching { tab.launchUrl(context, start) }.onFailure { AppLog.warn("gog", "no browser for $provider's sign-in: $it"); end(null); return }
         opened = true; tabUp = true
-        Log.i("gog", "$provider sign-in opened in a Custom Tab")
+        AppLog.note("gog", "$provider sign-in opened in a Custom Tab")
         polling = AppWork.launch("GOG provider sign-in: asking") { poll(id) }
     }
 
@@ -392,7 +392,7 @@ class ExternalSignIn(provider: String, private val page: WebView, private val co
             val reply = ask("/login_process/$id")
             val token = reply?.optString("login_token")
             if (reply?.optString("status") == "finished" && !token.isNullOrEmpty()) {
-                Log.i("gog", "the provider's sign-in finished")
+                AppLog.note("gog", "the provider's sign-in finished")
                 end(token)
                 return
             }

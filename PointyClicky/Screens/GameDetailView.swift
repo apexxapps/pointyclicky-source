@@ -176,6 +176,8 @@ struct GameDetailView: View {
                 GetActions(game: game, wide: wide, sideBySide: wide && !panel, dialog: $dialog, picking: $picking)
                     .onScrollVisibilityChange(threshold: 0.3) { mainShown = $0 }
             }
+            // The game's own manual when it isn't here yet (here, it sits under Rewind: PlayActions).
+            if !onDevice, !comingIn { ManualRow(game: game) }
             // A better copy than this one, by a route the player has (Upgrades): quiet, under the button.
             if let offer = upgrade, !comingIn {
                 UpgradeNotice(offer: offer, game: game, library: library, title: "A better copy is ready") {
@@ -400,9 +402,27 @@ private struct PlayActions: View {
                     .pixelPanel(fill: theme.raised)
             }
             EarlierMoments(game: game)
+                // The manual, fetched quietly where there's a better one or none: ours, else GOG's (ManualRow).
+                .task(id: game.id) { await Manuals.shared.ensure(game) }
+            ManualRow(game: game)
             if current != nil, !library.playthroughFinished(game) {
                 PixelButton("Start a new game", style: wide ? .secondary : .ghost, fullWidth: true) { dialog = .startAgain }
             }
+        }
+    }
+}
+
+/// The game's own manual, when it has one (Manual.url): a row like Rewind's, its name and how many
+/// pages, opening the booklet full screen. A copy on the phone has it fetched quietly (EarlierMoments'
+/// task, Manuals.ensure): our collection's where the game list names one, else GOG's where the player
+/// owns it there and GOG has it (GOGAccount.fetchManual); the row appears once it's here, and never otherwise.
+private struct ManualRow: View {
+    let game: Game
+    var body: some View {
+        let _ = Manuals.shared.filed      // one just fetched: the folders read again
+        if let manual = Manual.of(game) {
+            PixelButton(ManualWords.row(manual.pageCount), icon: "book", trailing: "chevron-right",
+                        style: .secondary, fullWidth: true) { ManualReader.open(manual) }
         }
     }
 }

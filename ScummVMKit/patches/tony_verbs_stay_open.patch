@@ -1,0 +1,243 @@
+diff -ru a/engines/tony/gfxengine.cpp b/engines/tony/gfxengine.cpp
+--- a/engines/tony/gfxengine.cpp	2026-12-25 00:43:40
++++ b/engines/tony/gfxengine.cpp	2026-12-25 00:44:24
+@@ -66,6 +66,8 @@
+ 	_nCurLoc = 0;
+ 	_curAction = TA_GOTO;
+ 	_curActionObj = 0;
++	_verbsKept = false;
++	_invVerbsKept = false;
+ 	_nWipeType = 0;
+ 	_hWipeEvent = 0;
+ 	_nWipeStep = 0;
+@@ -80,6 +82,12 @@
+ 	_bInput = false;
+ }
+ 
++bool RMGfxEngine::rightStill() {
++	// A few pixels' wander is still a click, not a slide to a verb
++	RMPoint d = _input.mousePos() - _rightPressPos;
++	return ABS(d._x) <= 6 && ABS(d._y) <= 6;
++}
++
+ RMGfxEngine::~RMGfxEngine() {
+ 	// Close the buffer
+ 	_bigBuf.destroy();
+@@ -168,6 +176,21 @@
+ 		if (_bInput && !_tony.inAction()) {
+ 			// If we are on the inventory, it is it who controls all input
+ 			if (_inv.haveFocus(_input.mousePos()) && !_inter.active()) {
++				if (!_inv.miniActive())
++					_invVerbsKept = false;
++
++				// The inventory's verbs, left open by a still right click: any click picks one (or closes them)
++				if (_invVerbsKept && (_input.mouseLeftClicked() || _input.mouseRightClicked())) {
++					_invVerbsKept = false;
++					_inv.pointMini(_input.mousePos());
++					if (_inv.rightRelease(_input.mousePos(), _curAction)) {
++						CORO_INVOKE_3(_tony.moveAndDoAction, _itemName.getHotspot(), _itemName.getSelectedItem(), _curAction);
++
++						_curAction = TA_GOTO;
++						_point.setAction(_curAction);
++					}
++				} else
++
+ 				// Left Click
+ 				// **********
+ 				if (_input.mouseLeftClicked()/* && m_itemName.IsItemSelected()*/) {
+@@ -181,6 +204,7 @@
+ 					// Right Click
+ 					// ***********
+ 					if (_input.mouseRightClicked()) {
++						_rightPressPos = _input.mousePos();
+ 						if (_itemName.isItemSelected()) {
+ 							_curActionObj = 0;
+ 							_inv.rightClick(_input.mousePos());
+@@ -191,7 +215,9 @@
+ 						// Right Release
+ 						// *************
+ 						if (_input.mouseRightReleased()) {
+-							if (_inv.rightRelease(_input.mousePos(), _curAction)) {
++							if (_inv.miniActive() && !_invVerbsKept && rightStill())
++								_invVerbsKept = true;
++							else if (_inv.rightRelease(_input.mousePos(), _curAction)) {
+ 								CORO_INVOKE_3(_tony.moveAndDoAction, _itemName.getHotspot(), _itemName.getSelectedItem(), _curAction);
+ 
+ 								_curAction = TA_GOTO;
+@@ -219,6 +245,22 @@
+ 					}
+ 				}
+ 
++				if (!_inter.active())
++					_verbsKept = false;
++
++				// The verbs, left open by a still right click: any click picks one (or closes them)
++				if (_verbsKept && (_input.mouseLeftClicked() || _input.mouseRightClicked())) {
++					_verbsKept = false;
++					if (_inter.released(_input.mousePos(), _curAction)) {
++						_point.setAction(_curAction);
++						CORO_INVOKE_3(_tony.moveAndDoAction, _itemName.getHotspot(), _itemName.getSelectedItem(), _curAction);
++
++						_curAction = TA_GOTO;
++						_point.setAction(_curAction);
++					}
++					goto SKIPVERBS;
++				}
++
+ 				// Left Click
+ 				// **************
+ 				if (_input.mouseLeftClicked() && !_inter.active()) {
+@@ -256,6 +298,7 @@
+ 						_curActionObj = 0;
+ 						_point.setAction(_curAction);
+ 						_inter.clicked(_input.mousePos());
++						_rightPressPos = _input.mousePos();
+ 					}
+ 				}
+ 
+@@ -263,7 +306,9 @@
+ 				// *************
+ 				if (_input.mouseRightReleased()) {
+ 					if (_bGUIInterface) {
+-						if (_inter.released(_input.mousePos(), _curAction)) {
++						if (_inter.active() && rightStill())
++							_verbsKept = true;
++						else if (_inter.released(_input.mousePos(), _curAction)) {
+ 							_point.setAction(_curAction);
+ 							CORO_INVOKE_3(_tony.moveAndDoAction, _itemName.getHotspot(), _itemName.getSelectedItem(), _curAction);
+ 
+@@ -272,6 +317,8 @@
+ 						}
+ 					}
+ 				}
++SKIPVERBS:
++				;
+ 			}
+ 
+ 			// Update the name under the mouse pointer
+diff -ru a/engines/tony/gfxengine.h b/engines/tony/gfxengine.h
+--- a/engines/tony/gfxengine.h	2026-12-25 00:43:40
++++ b/engines/tony/gfxengine.h	2026-12-25 00:43:56
+@@ -63,6 +63,14 @@
+ 	RMTonyAction _curAction;
+ 	int _curActionObj;
+ 
++	// A right click that never moved leaves the verbs open (the room's interface or the
++	// inventory's): the next click picks the verb under the pointer, or closes them outside one.
++	// Press, slide and release still picks as it always has.
++	RMPoint _rightPressPos;
++	bool _verbsKept;
++	bool _invVerbsKept;
++	bool rightStill();
++
+ 	int _nWipeType;
+ 	uint32 _hWipeEvent;
+ 	int _nWipeStep;
+diff -ru a/engines/tony/inventory.cpp b/engines/tony/inventory.cpp
+--- a/engines/tony/inventory.cpp	2026-12-25 00:44:16
++++ b/engines/tony/inventory.cpp	2026-12-25 00:44:24
+@@ -451,6 +451,45 @@
+ 	return false;
+ }
+ 
++void RMInventory::pointMini(const RMPoint &mpos) {
++	int startx = (_nSelectObj + 1) * 64 - 20;
++	int starty;
++
++	if (!GLOBALS._bCfgInvUp)
++		starty = RM_SY - 109;
++	else
++		starty = 70;
++
++	// Make sure it is on one of the verbs
++	if (mpos._y > starty && mpos._y < starty + 45) {
++		if (mpos._x > startx && mpos._x < startx + 40) {
++			if (_miniAction != 1) {
++				_miniInterface.setPattern(2);
++				_miniAction = 1;
++				g_vm->playUtilSFX(1);
++			}
++		} else if (mpos._x >= startx + 40 && mpos._x < startx + 80) {
++			if (_miniAction != 2) {
++				_miniInterface.setPattern(3);
++				_miniAction = 2;
++				g_vm->playUtilSFX(1);
++			}
++		} else if (mpos._x >= startx + 80 && mpos._x < startx + 108) {
++			if (_miniAction != 3) {
++				_miniInterface.setPattern(4);
++				_miniAction = 3;
++				g_vm->playUtilSFX(1);
++			}
++		} else {
++			_miniInterface.setPattern(1);
++			_miniAction = 0;
++		}
++	} else  {
++		_miniInterface.setPattern(1);
++		_miniAction = 0;
++	}
++}
++
+ #define INVSPEED 20
+ 
+ void RMInventory::doFrame(RMGfxTargetBuffer &bigBuf, RMPointer &ptr, RMPoint mpos, bool bCanOpen) {
+@@ -597,42 +636,7 @@
+ 	}
+ 
+ 	if (_state == SELECTING) {
+-		int startx = (_nSelectObj + 1) * 64 - 20;
+-		int starty;
+-
+-		if (!GLOBALS._bCfgInvUp)
+-			starty = RM_SY - 109;
+-		else
+-			starty = 70;
+-
+-		// Make sure it is on one of the verbs
+-		if (mpos._y > starty && mpos._y < starty + 45) {
+-			if (mpos._x > startx && mpos._x < startx + 40) {
+-				if (_miniAction != 1) {
+-					_miniInterface.setPattern(2);
+-					_miniAction = 1;
+-					g_vm->playUtilSFX(1);
+-				}
+-			} else if (mpos._x >= startx + 40 && mpos._x < startx + 80) {
+-				if (_miniAction != 2) {
+-					_miniInterface.setPattern(3);
+-					_miniAction = 2;
+-					g_vm->playUtilSFX(1);
+-				}
+-			} else if (mpos._x >= startx + 80 && mpos._x < startx + 108) {
+-				if (_miniAction != 3) {
+-					_miniInterface.setPattern(4);
+-					_miniAction = 3;
+-					g_vm->playUtilSFX(1);
+-				}
+-			} else {
+-				_miniInterface.setPattern(1);
+-				_miniAction = 0;
+-			}
+-		} else  {
+-			_miniInterface.setPattern(1);
+-			_miniAction = 0;
+-		}
++		pointMini(mpos);
+ 
+ 		// Update the mini-interface
+ 		_miniInterface.doFrame(&bigBuf, false);
+diff -ru a/engines/tony/inventory.h b/engines/tony/inventory.h
+--- a/engines/tony/inventory.h	2026-12-25 00:44:16
++++ b/engines/tony/inventory.h	2026-12-25 00:44:24
+@@ -137,6 +137,11 @@
+ 	bool rightRelease(const RMPoint &mpos, RMTonyAction &curAction);
+ 
+ 	/**
++	 * The verb of the open mini interface under the pointer (doFrame's, and a click's when the verbs stay open)
++	 */
++	void pointMini(const RMPoint &mpos);
++
++	/**
+ 	 * Warn that an item combine is over
+ 	 */
+ 	void endCombine();

@@ -1,7 +1,7 @@
 // Twin: NudgeAI.swift
 package app.apexx.pointyclicky.hints
 
-import android.util.Log
+import app.apexx.pointyclicky.services.AppLog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -101,7 +101,7 @@ class NudgeAI(
             body.put("free", 2); body.put("step", next.id)
             Ledger.id?.let { body.put("ledger", it) }
         }
-        Log.i("nudgeai", "asking ${body.optString("mode")} for ${matcher.book.game}, step ${next?.id ?: "-"}")
+        AppLog.note("nudgeai", "asking ${body.optString("mode")} for ${matcher.book.game}, step ${next?.id ?: "-"}")
         val payload = body.toString().toByteArray()
         // One quiet retry for what's usually gone a moment later.
         var attempt = 0
@@ -111,7 +111,7 @@ class NudgeAI(
                 return once(what, payload, matcher.book.game, next?.id)
             } catch (e: Exception) {
                 if (attempt != 1 || !worthRetrying(e)) throw e
-                Log.i("nudgeai", "retrying after $e")
+                AppLog.note("nudgeai", "retrying after $e")
                 delay(Random.nextLong(800, 1500))
             }
         }
@@ -126,7 +126,7 @@ class NudgeAI(
         if (sent.code != 200) {
             val msg = json.optString("error").ifEmpty { "server ${sent.code}" }
             val reason = json.optString("reason").ifEmpty { null }
-            Log.i("nudgeai", "server ${sent.code} $msg (${reason ?: "-"})${if (sent.fellBack) " after proof fell back" else ""}")
+            AppLog.note("nudgeai", "server ${sent.code} $msg (${reason ?: "-"})${if (sent.fellBack) " after proof fell back" else ""}")
             if (sent.code == 401) AppProof.forget()
             if (sent.code == 402 && reason == "game_spent") {
                 val access = json.optJSONObject("access")
@@ -143,7 +143,7 @@ class NudgeAI(
             if (access.optString("kind") == "free" && access.has("left") && step != null)
                 FreePuzzles.heard(game, access.getInt("left"), access.optInt("of", FreePuzzles.of), step)
         }
-        Log.i("nudgeai", "$what via ${json.optString("via", "server")} (${json.optString("model", "?")}) cost=$cost")
+        AppLog.note("nudgeai", "$what via ${json.optString("via", "server")} (${json.optString("model", "?")}) cost=$cost")
         return Reply(text, cost, AnswerSource.of(json.optString("model").ifEmpty { null }))
     }
 
@@ -159,7 +159,7 @@ class NudgeAI(
         if (fellBack == null) {
             try { headers += AppProof.headers(payload) } catch (e: Exception) {
                 fellBack = AppProof.word(e)
-                Log.i("appproof", "couldn't prove this phone ($e), sending the subscription instead")
+                AppLog.note("appproof", "couldn't prove this phone ($e), sending the subscription instead")
             }
         }
         if (BuildConfig.DEBUG) DevArgs.value("-free-as")?.let { headers["X-PC-Test-Device"] = it }
@@ -207,9 +207,9 @@ class NudgeAI(
                     c.outputStream.use { it.write(payload) }
                     val code = c.responseCode
                     val text = (if (code >= 400) c.errorStream else c.inputStream)?.use { String(it.readBytes()) }
-                    Log.i("appproof", "check $code $text")
+                    AppLog.note("appproof", "check $code $text")
                 }
-            }.onFailure { Log.i("appproof", "check failed $it") }
+            }.onFailure { AppLog.note("appproof", "check failed $it") }
         }
 
         // MARK: Prompt

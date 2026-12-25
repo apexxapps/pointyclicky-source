@@ -4,7 +4,6 @@ package app.apexx.pointyclicky.services
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
-import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -118,7 +117,7 @@ object Plus {
         if (game in passProducts) return
         try {
             val (found, price) = Store.product(passID(game), subs = false)
-            if (found) passProducts = passProducts + (game to price) else Log.i("plus", "Google Play has no pass for $game")
+            if (found) passProducts = passProducts + (game to price) else AppLog.note("plus", "Google Play has no pass for $game")
         } finally { passAsked = passAsked + game }
     }
 

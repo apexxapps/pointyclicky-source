@@ -82,6 +82,15 @@ class FoldersTest {
         assertTrue(Catalog.sharers("Monkey Island 2").isEmpty())
     }
 
+    @Test fun noTwoGamesShareAShortTitle() {
+        val shorts = Catalog.all.map { it.shortTitle }
+        assertEquals("no two games share a short title", shorts.size, shorts.toSet().size)
+        assertEquals("a game alone in its cut title keeps it", "Monkey Island 2", Catalog.game("monkey2")?.shortTitle)
+        assertEquals("the Kyrandias are said whole", "The Legend of Kyrandia: Hand of Fate", k2.shortTitle)
+        assertEquals("both Indys are said whole", "Indiana Jones and the Fate of Atlantis", atlantis.shortTitle)
+        assertEquals("folders keep the cut title", "The Legend of Kyrandia", k2.shortFolderName)
+    }
+
     /** Book 3 was installed last; Book 1 had been played before it, Book 3 since. */
     @Test fun aSharedFoldersFilesSayWhoseItIs() {
         val (games, holds) = separated("k", "The Legend of Kyrandia", listOf(k1, k2, k3),

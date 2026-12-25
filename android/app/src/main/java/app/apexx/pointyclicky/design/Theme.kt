@@ -1,6 +1,7 @@
 // Twin: Theme.swift
 package app.apexx.pointyclicky.design
 
+import app.apexx.pointyclicky.services.AppLog
 import android.graphics.Bitmap
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -87,7 +88,7 @@ data class Theme(
             val out = HashMap<String, Theme>()
             for (id in themes.keys()) {
                 val t = themes.optJSONObject(id)?.let { runCatching { parse(it) }.getOrNull() }
-                if (t == null) { android.util.Log.w("theme", "the server's $id won't read; using the app's own"); continue }
+                if (t == null) { AppLog.warn("theme", "the server's $id won't read; using the app's own"); continue }
                 out[id] = t
             }
             return out

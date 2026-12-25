@@ -1,0 +1,20 @@
+{
+  "game": "sq6",
+  "mood": "Space Quest 6: the cover's deep space and its rusty nebula, ROGER WILCO's orange, the spacesuit's steel blue.",
+  "background": "#0E0B0E",
+  "panel": "#1D1619",
+  "raised": "#2D2328",
+  "edgeLight": "#5A4850",
+  "edgeDark": "#050405",
+  "text": "#F0E6E2",
+  "textOnAccent": "#2A1404",
+  "muted": "#B4A2A6",
+  "dim": "#6C5A60",
+  "accent": "#F2A051",
+  "accentDark": "#A85E1C",
+  "info": "#7CB4D8",
+  "infoDark": "#33607E",
+  "good": "#8CD670",
+  "bad": "#EC4A36",
+  "extra": "#D878B0"
+}

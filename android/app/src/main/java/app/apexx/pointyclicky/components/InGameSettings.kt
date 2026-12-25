@@ -24,12 +24,13 @@ import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.SoundSetting
 import app.apexx.pointyclicky.models.SubtitlesSetting
 import app.apexx.pointyclicky.models.ScanlinesSetting
+import app.apexx.pointyclicky.models.ControlsSetting
 import app.apexx.pointyclicky.play.ControlsGuideColumns
 
 /** The in-game Settings (13 Dec 2026; wireframe 31): what the play screen's cog opens, over
  *  the running game (the game plays on under it, its input held, so a change is heard and seen at
  *  once). Two tabs (PixelTabs): Options (the mixer, Behind the game, Scanlines, Subtitles) and
- *  Controls (the controls guide). It always opens on Options (Simon's look, 13 Dec): PlayView holds
+ *  Controls (Direct Touch | Trackpad over the controls guide, worded for the one chosen). It always opens on Options (Simon's look, 13 Dec): PlayView holds
  *  the tab. Android plays on a phone only, so this is iOS's `.dialog` style, stacked (PlayView's
  *  settingsDialog): over the game like the pause menu (the Overlay law), as wide as every dialog in
  *  play (`Space.wideDialog`), a scrolling sheet; the tabs are its title (the gear, then Options |
@@ -47,10 +48,23 @@ fun InGameSettings(tab: SettingsTab, onTab: (SettingsTab) -> Unit, game: Game, v
             Box(Modifier.fillMaxWidth()) {
                 when (tab) {
                     SettingsTab.Options -> Options(game, voice, applySound, applySubtitles)
-                    SettingsTab.Controls -> ControlsGuideColumns(game)
+                    SettingsTab.Controls -> ControlsPage(game)
                 }
             }
         }
+    }
+}
+
+/** Direct Touch | Trackpad and what the chosen one does, over the guide, which follows it. (iOS's
+ *  Adventure Deck shows the trackpad's guide alone: no deck on Android, a phone only.) */
+@Composable
+private fun ControlsPage(game: Game) {
+    PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.panel) {
+        PixelVStack(alignment = Alignment.Start, spacing = Space.tight) {
+            ControlsSteps()
+            ControlsLine()
+        }
+        ControlsGuideColumns(game)
     }
 }
 
@@ -209,4 +223,28 @@ object ScanlinesWords {
 object SubtitlesWords {
     const val TITLE = "Subtitles"
     const val ON = "On"
+}
+
+/** Controls' control (ControlsSetting): Direct Touch | Trackpad, Subtitles' kind of pair. TouchLayer
+ *  reads the same setting, so the next touch plays the new way. */
+@Composable
+fun ControlsSteps() {
+    PixelStepsPair(ControlsWords.DIRECT, ControlsWords.TRACKPAD, ControlsSetting.place(ControlsSetting.mode) == 1,
+        label = ControlsWords.TITLE) { ControlsSetting.set(ControlsSetting.modeAt(if (it) 1 else 0)) }
+}
+
+/** What the chosen way does, in a line (the in-game Settings' Controls tab, under the switch). */
+@Composable
+fun ControlsLine() {
+    val theme = LocalTheme.current
+    PixelText(if (ControlsSetting.isDirect) ControlsWords.DIRECT_LINE else ControlsWords.TRACKPAD_LINE, face = PixelFace.Small, color = theme.muted)
+}
+
+/** Controls' words (through the copy editor, 25 Dec 2026). */
+object ControlsWords {
+    const val TITLE = "Controls"
+    const val TRACKPAD = "Trackpad"
+    const val DIRECT = "Direct Touch"
+    const val TRACKPAD_LINE = "Slide anywhere to move the pointer. Tap to click where it is. Two-finger tap for a right-click."
+    const val DIRECT_LINE = "Tap to interact. Slide to explore. Hold for a right-click."
 }

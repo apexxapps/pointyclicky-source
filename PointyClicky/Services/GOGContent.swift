@@ -350,7 +350,7 @@ enum GOGContent {
                 all += files(fromV1Depot: try json(try await fetch(url)))
             }
         }
-        let (kept, root) = Trim.kept(all.map(\.path), for: game)
+        let (kept, root) = Trim.kept(all.map(\.path), for: game, sizes: Dictionary(all.map { ($0.path, $0.size) }, uniquingKeysWith: { a, _ in a }))
         guard let root, !kept.isEmpty else { throw Problem.noFiles }
         let keep = Set(kept)
         let files = all.filter { keep.contains($0.path) && $0.path.hasPrefix(root) }

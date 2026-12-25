@@ -13,7 +13,7 @@ object Prefs {
     private lateinit var staying: SharedPreferences
 
     /** Keys that stay on this phone (a new phone asks again or learns them anew). */
-    private val deviceOnly = listOf("usageInstall", "attestKeyID", "feedETag", "booksETag", "books2ETag", "mapsETag", "installOrigins", "storePrices", "freePuzzles")
+    private val deviceOnly = listOf("usageInstall", "attestKeyID", "feedETag", "booksETag", "books2ETag", "mapsETag", "installOrigins", "storePrices", "freePuzzles", "manual.v", "manual.failed", "gog.noManual")
     private fun store(key: String) = if (deviceOnly.any { key == it || key.startsWith("$it.") }) staying else moving
 
     fun start(context: Context) {

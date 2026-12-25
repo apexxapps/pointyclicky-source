@@ -220,7 +220,8 @@ protected:
 	int momentKind();
 	void momentHold(Common::KeyCode code, bool down);
 	void momentStop(const char *why);
-	bool momentLine(int kind, const Common::Point &cursor);
+	bool momentLine(int kind, const Common::Point &cursor, int *offLine = nullptr, const float *fixedS = nullptr);
+	bool hoseAt(const Common::Point &cursor, float &s);
 	void lineUpdate();
 	void axeUpdate();
 	void queueUpdate();
@@ -232,6 +233,9 @@ protected:
 	// _momAxis (from _momOrigin) is taken to _momTarget by holding _momFwd or _momBack
 	Math::Vector3d _momAxis, _momOrigin;
 	float _momTarget, _momCheckS, _momArrive;
+	float _momYaw;      // the wheelbarrow: Manny's heading when the move began (the rails' way)
+	bool _letGo;        // ... a let-go asked for, waiting for the push or pull to end
+	uint32 _letGoTime;
 	Common::KeyCode _momFwd, _momBack;
 	// the broadaxe: back to this point
 	Math::Vector3d _momPoint;

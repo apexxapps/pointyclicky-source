@@ -1,7 +1,6 @@
 // Twin: MT32Harvest.swift
 package app.apexx.pointyclicky.services
 
-import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -90,7 +89,7 @@ object MT32Harvest {
         val best = best(found)
         inGames = best
         if (best == null || best.id in declined() || offer != null || setupPair != here) return
-        Log.i("mt32", "harvest: offering ${best.control.name} + ${best.pcm.name} from ${best.games.joinToString()}")
+        AppLog.note("mt32", "harvest: offering ${best.control.name} + ${best.pcm.name} from ${best.games.joinToString()}")
         offer = best
     }
 
@@ -157,7 +156,7 @@ object MT32Harvest {
             if (outcome == MT32Outcome.NotKept) outcome.problem?.let { Sfx.play(Sfx.Error); Toast.say(it, good = false) }
             return
         }
-        Log.i("mt32", "harvest: kept ${o.control.name} + ${o.pcm.name}")
+        AppLog.note("mt32", "harvest: kept ${o.control.name} + ${o.pcm.name}")
         Toast.say(if (o.swap) "Swapped in the ${o.control.name}" else "MT-32 sound is on for every game")
     }
 
@@ -180,7 +179,7 @@ object MT32Harvest {
         val c = MT32.control; val p = MT32.pcm
         if (c == null || p == null || c.family != p.family || found.isEmpty()) return found
         val gone = withContext(Dispatchers.IO) { clear(found.map { it.seen }, c, p) }
-        if (gone.isNotEmpty()) Log.i("mt32", "Setup has ${c.name} + ${p.name}, ${gone.size} copies cleared from game folders")
+        if (gone.isNotEmpty()) AppLog.note("mt32", "Setup has ${c.name} + ${p.name}, ${gone.size} copies cleared from game folders")
         return found.filter { it.seen.file !in gone }
     }
 

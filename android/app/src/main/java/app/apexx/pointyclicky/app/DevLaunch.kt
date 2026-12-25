@@ -1,6 +1,7 @@
 // Twin: DevLaunch.swift
 package app.apexx.pointyclicky.app
 
+import app.apexx.pointyclicky.services.AppLog
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.components.AppTab
 import app.apexx.pointyclicky.engine.PTScummVM
@@ -42,13 +43,14 @@ import java.io.File
  *  Read so far: -setup -mt32 -licences -sync-test -matcher-test -unlock -reset -undo-reset
  *  -fresh-install -completed -completed-still -uncompleted -new-game -download -dl-test -dl-game -stop-after -tab -game -play -resume -plus-preview
  *  -home-upgrades -bring-back -upgrade -mt32-keep -mt32-notnow -mt32-use -mt32-remove -review
- *  -review-tell -mt32-plant -set-language -gog-install -gog-signin -gog-stand-in -prefer -gog-choose, and in the screens -perfection -files -import's tab -gog -readme -whats-best
+ *  -review-tell -report -mt32-plant -set-language -gog-install -gog-signin -gog-stand-in -prefer -gog-choose, and in the screens -perfection -files -import's tab -gog -readme -whats-best
  *  -ready -language -gog-ready -preferred-language -end-card
  *  -all-games -filter -find -typing -ask -foot -top-rated -rate, -buy-pass -buy-plus (the hint sheet's offer), and in play -typebox -type-steps -type-lower -type-hold -type-gap -type-log -vm-set -pointer-log -steps-live (and -mouse-steps' press). The rest of iOS's flags
  *  (-mt32-add/-fake/-download, -gog-test, -gog-token-file, -gog-own/-gog-owns, -hint-context, -detect, -import's work,
  *  -watch-downloads, -attest-check, -dump-themes) are read with the services they press. */
 object DevLaunch {
-    data class Jump(var tab: AppTab? = null, var route: String? = null, var game: Game? = null, var play: Pair<Game, Boolean>? = null)
+    data class Jump(var tab: AppTab? = null, var route: String? = null, var game: Game? = null, var play: Pair<Game, Boolean>? = null,
+                    var manual: app.apexx.pointyclicky.components.Manual? = null)   // the manual reader, open on a PDF
 
     private val scope = CoroutineScope(Dispatchers.Main)
 
@@ -70,6 +72,9 @@ object DevLaunch {
                 val cases = runCatching { File(Paths.documents, "matcher-cases.json").readText() }.getOrNull()
                 File(Paths.documents, "matcher-test.txt").writeText(MatcherTest.run(cases, PTScummVM::flagsInVariables).joinToString("\n"))
             }
+            // `-controls direct|trackpad`: Controls set as its Direct Touch | Trackpad does (kept, as the setting is).
+            DevArgs.value("-controls")?.let { c -> app.apexx.pointyclicky.models.ControlsSetting.set(
+                if (c == "direct") app.apexx.pointyclicky.models.ControlsSetting.DIRECT else app.apexx.pointyclicky.models.ControlsSetting.TRACKPAD) }
             // `-pointer-log`: where the game has the pointer once each press is read (as iOS's PTScummVM).
             PTScummVM.pointerLog = DevArgs.has("-pointer-log")
             // `-unlock <code>`: the seven taps and the code, for testing the private collection.
@@ -82,7 +87,7 @@ object DevLaunch {
             // choice for one game changes). (iOS's `-gameLanguage <code>`, a default read from its
             // command line, has no twin: `-prefer` sets the same value.)
             fun said(line: String) {
-                android.util.Log.i("language", line)
+                AppLog.note("language", line)
                 File(Paths.documents, "language-test.txt").appendText(line + "\n")
             }
             fun state(g: Game) = "${g.id}: language ${library.language(g).code}, start ${library.startLanguage(g) ?: "-"}, " +
@@ -172,6 +177,9 @@ object DevLaunch {
                 val files = (dir.listFiles() ?: emptyArray()).filter { !it.name.startsWith(".") }.sortedBy { it.path }
                 scope.launch { Installer.importPicked(files.map { android.net.Uri.fromFile(it) }, library) }
             }
+            // `-manual <path-or-game>`: the manual reader open on that PDF (Manual.dev: a game's id is its
+            // manual, as Manual.url finds it for a game on the device; a bare name a file in the dev mailbox; a full path as it is).
+            DevArgs.value("-manual")?.let { jump.manual = app.apexx.pointyclicky.components.Manual.dev(it) }
             // The screens' flags (Twin's part 2b), as DevLaunch.swift and RootView.swift read them.
             DevArgs.value("-plus-preview")?.let { Plus.previewPrice = it }
             // `-buy-pass <game>` and `-buy-plus` press the hint sheet's offer's buttons as its cards come up (HintOffer).
@@ -228,7 +236,7 @@ object DevLaunch {
             }
             // The review sheet without its gates (RootView.swift's `-review`, `-review-tell`).
             if (DevArgs.has("-review")) ReviewAsk.mode = ReviewAsk.Mode.Ask
-            if (DevArgs.has("-review-tell")) ReviewAsk.mode = ReviewAsk.Mode.Tell
+            if (DevArgs.has("-report") || DevArgs.has("-review-tell")) ReviewAsk.mode = ReviewAsk.Mode.Tell     // Setup's "Something wrong?"
             // `-hint-context <game>` writes what the model would see at the very start of a new game.
             DevArgs.value("-hint-context")?.let(HintBook::load)?.let { book ->
                 val m = HintMatcher(book, Recorder.reading(book.game, Journal()))

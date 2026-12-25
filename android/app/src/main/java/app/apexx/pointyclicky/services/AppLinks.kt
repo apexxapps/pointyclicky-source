@@ -26,6 +26,8 @@ object AppLinks {
 
     val version: String get() = BuildConfig.VERSION_NAME
     val build: String get() = BuildConfig.VERSION_CODE.toString()
+    /** The version a note to us carries (the review note, a problem report): a debug build says so. */
+    val versionSaid: String get() = if (BuildConfig.DEBUG) "$version-debug" else version
 
     /** A web page in the player's browser (Twin's mapping: `openURL` → `ACTION_VIEW`). */
     fun open(context: Context, url: String) {

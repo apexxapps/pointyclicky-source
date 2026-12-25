@@ -1,7 +1,7 @@
 // Twin: Recorder.swift
 package app.apexx.pointyclicky.hints
 
-import android.util.Log
+import app.apexx.pointyclicky.services.AppLog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -44,7 +44,7 @@ class Recorder private constructor(val game: String, journal: Journal, private v
         )
         restartClock()
         persist()
-        Log.i("journal", "reset")
+        AppLog.note("journal", "reset")
     }
 
     // MARK: The run clock

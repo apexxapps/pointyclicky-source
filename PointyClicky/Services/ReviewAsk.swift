@@ -21,7 +21,7 @@ final class ReviewAsk {
     static let shared = ReviewAsk()
 
     /// Why the sheet is up: the automatic ask, Setup's Rate row, or Setup's
-    /// "Something wrong? Tell us" (straight to the note, no stars).
+    /// "Something wrong? Tell us" (straight to the note, no stars, the log a tick away).
     enum Mode { case ask, rate, tell }
     /// The sheet on screen (RootView draws it over everything on the shelf).
     var mode: Mode?

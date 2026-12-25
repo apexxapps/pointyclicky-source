@@ -64,7 +64,7 @@ fun RecapCard(game: Game, text: String?, source: AnswerSource? = null, width: Fl
 private fun RecapButtons(text: String?, ask: (() -> Unit)?, hint: (() -> Unit)?, play: () -> Unit) {
     PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
         if (text == null) {
-            PixelButton(RecapWords.TITLE, Modifier.weight(1f), icon = "book", style = if (ask == null) PixelButtonStyle.Secondary else PixelButtonStyle.Primary,
+            PixelButton(RecapWords.TITLE, Modifier.weight(1f), icon = "scroll", style = if (ask == null) PixelButtonStyle.Secondary else PixelButtonStyle.Primary,
                 fullWidth = true, enabled = ask != null) { ask?.invoke() }
             PixelButton(RecapWords.PLAY, Modifier.weight(1f), icon = "play", fullWidth = true) { play() }
         } else {

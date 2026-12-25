@@ -137,6 +137,12 @@ object PTScummVM {
      *  what it did before, a silent save to or load of slot 1. */
     var gameAskedHandler: ((save: Boolean) -> Unit)? = null
         set(v) { field = v; Native.setGameAsked(v != null) }
+
+    /** Where the bridge's own lines go (the app's AppLog, which says them to logcat and keeps them
+     *  for a problem report). Unset, they go to logcat alone. Called on any thread. iOS: logSink. */
+    @Volatile var logSink: ((String) -> Unit)? = null
+    /** The engine module's own lines, the same way as the bridge's. */
+    fun log(line: String) { logSink?.invoke(line) ?: android.util.Log.i("PointyClicky", line) }
     suspend fun listSaves(): List<SaveInfo> = call<Array<Any>> { Native.listSaves(it) }.map { it as SaveInfo }
     suspend fun listSavesForGame(gameId: String, savePath: String): List<SaveInfo> =
         call<Array<Any>> { Native.listSavesForGame(gameId, savePath, it) }.map { it as SaveInfo }
@@ -148,6 +154,13 @@ object PTScummVM {
      *  (Monkey Island 2's coffin), as a load asks it (pt::engine::loadAllowed). */
     suspend fun canLoadNow(): Boolean = call { Native.canLoadNow(it) }
     suspend fun saveToSlot(slot: Int, name: String): Boolean = call { Native.saveToSlot(slot, name, it) }
+    /** A save with its picture: the game screen at its own resolution (palette applied, no cursor or
+     *  overlay), taken on the engine thread as the save is asked for, so it shows the moment the save
+     *  holds. null when the save wasn't written; `picture` null when the screen couldn't be read (the
+     *  save goes ahead without it). iOS: saveToSlot:name:pictured:. */
+    suspend fun saveToSlotPictured(slot: Int, name: String): Pictured? =
+        when (val r = call<Any?> { Native.saveToSlotPictured(slot, name, it) }) { null -> null; is Bitmap -> Pictured(r); else -> Pictured(null) }
+    class Pictured(val picture: Bitmap?)
     suspend fun loadSlot(slot: Int, force: Boolean = false): Boolean = call { Native.loadSlot(slot, force, it) }
     suspend fun quicksaveToSlot(slot: Int, name: String): Boolean = call { Native.quicksaveToSlot(slot, name, it) }
 

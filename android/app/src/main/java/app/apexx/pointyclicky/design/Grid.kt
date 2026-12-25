@@ -21,6 +21,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -84,6 +88,29 @@ fun PixelHStack(
     modifier: Modifier = Modifier, alignment: Alignment.Vertical = Alignment.CenterVertically,
     spacing: Float = Space.gap, content: @Composable RowScope.() -> Unit,
 ) = Row(modifier, Arrangement.spacedBy(ui(spacing)), alignment, content)
+
+/** A row that wraps: each item keeps its own width (a badge never breaks mid-word, as Grim's
+ *  EXPERIMENTAL did beside its play time and Voice, 23 Dec 2026), and what doesn't fit moves to
+ *  the next line, never past the edge. Twin: Grid.swift's PixelFlowRow (items at each line's top). */
+@Composable
+fun PixelFlowRow(modifier: Modifier = Modifier, spacing: Float = Space.gap, content: @Composable () -> Unit) {
+    val gap = LocalPx.current * spacing
+    Layout(content, modifier) { measurables, constraints ->
+        val gapPx = gap.roundToInt()
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val placeables = measurables.map { it.measure(Constraints()) }
+        val points = ArrayList<IntOffset>(placeables.size)
+        var x = 0; var y = 0; var line = 0; var widest = 0
+        for (p in placeables) {
+            if (x > 0 && x + p.width > width) { x = 0; y += line + gapPx; line = 0 }
+            points += IntOffset(x, y)
+            x += p.width + gapPx; line = maxOf(line, p.height); widest = maxOf(widest, x - gapPx)
+        }
+        layout(widest.coerceIn(constraints.minWidth, maxOf(constraints.minWidth, constraints.maxWidth)), (y + line).coerceAtLeast(constraints.minHeight)) {
+            placeables.forEachIndexed { i, p -> p.place(points[i]) }
+        }
+    }
+}
 
 /** A spacer that takes what's left of a row, never less than a named space. */
 @Composable

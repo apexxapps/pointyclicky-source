@@ -12,6 +12,7 @@ enum DevLaunch {
         var route: Route?                     // a page onto the shelf's stack
         var game: Game?                       // a game's page
         var play: (game: Game, resume: Bool)?
+        var manual: Manual?                   // the manual reader, open on a PDF
     }
 
     static func run(library: Library) -> Jump {
@@ -29,6 +30,8 @@ enum DevLaunch {
         if DevArgs.has("-sync-test") || DevArgs.has("-matcher-test") { MatcherTest.run() }
         // `-disc-test` (and `-sync-test`) runs the disc image reader's cases on images made there and writes disc-test.txt.
         if DevArgs.has("-sync-test") || DevArgs.has("-disc-test") { DiscImageTest.run() }
+        // `-controls direct|trackpad`: Controls set as its Direct Touch | Trackpad does (kept, as the setting is).
+        if let c = DevArgs.value("-controls") { ControlsSetting.set(c == "direct" ? ControlsSetting.direct : ControlsSetting.trackpad) }
         // `-mt32-add <path>[|<path>…]` (paths, or inside Documents: files, folders, zips) goes
         // through Setup's Add MT-32 files as if picked in Files; `-mt32-remove control|pcm` empties
         // a box. What was kept goes in mt32-test.txt.
@@ -254,6 +257,9 @@ enum DevLaunch {
                 .filter { !$0.lastPathComponent.hasPrefix(".") }.sorted { $0.path < $1.path }
             Task { await Installer.importPicked(files, into: library) }
         }
+        // `-manual <path-or-game>`: the manual reader open on that PDF (Manual.dev: a game's id is its
+        // manual, as Manual.url finds it for a game on the device; a bare name a file in Documents; a full path as it is).
+        if let arg = DevArgs.value("-manual") { jump.manual = Manual.dev(arg) }
         #endif
         if let t = DevArgs.value("-tab").flatMap(AppTab.init(rawValue:)) { jump.tab = t }
         if let p = DevArgs.value("-watch-downloads") { Downloads.shared.grantPath(p) }     // a stand-in Downloads

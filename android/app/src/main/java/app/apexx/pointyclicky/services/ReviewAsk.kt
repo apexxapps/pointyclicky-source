@@ -4,7 +4,6 @@ package app.apexx.pointyclicky.services
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import app.apexx.pointyclicky.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -116,8 +115,7 @@ object ReviewAsk {
     /** The note, with its stars (0 from "Something wrong?"), to the server, which pushes it to
      *  Simon. False if it didn't get there. */
     suspend fun send(stars: Int, note: String): Boolean {
-        val version = if (BuildConfig.DEBUG) "${AppLinks.version}-debug" else AppLinks.version
-        val body = JSONObject().put("install", Usage.install).put("stars", stars).put("note", note).put("version", version).put("platform", "android")
+        val body = JSONObject().put("install", Usage.install).put("stars", stars).put("note", note).put("version", AppLinks.versionSaid).put("platform", "android")
         replyTo?.let { body.put("email", it) }
         return Http.post("v1/feedback", body, timeoutSeconds = 15)?.status == 204
     }

@@ -4,7 +4,12 @@ package app.apexx.pointyclicky.models
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import app.apexx.pointyclicky.BuildConfig
+import app.apexx.pointyclicky.app.DevArgs
+import app.apexx.pointyclicky.services.Feed
+import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.services.Prefs
+import app.apexx.pointyclicky.services.Usage
 
 /** The player's Subtitles (Setup and the in-game Settings; 6 Dec 2026): on unless turned off.
  *  Only a game with speech drops its words; ScummVM keeps the text of a game without (pt_host's
@@ -119,4 +124,75 @@ object ScanlinesSetting {
         get() = seen.let { Prefs.int(KEY) ?: standard }
         set(v) { Prefs.set(KEY, v); seen++ }
     private var seen by mutableIntStateOf(0)
+}
+
+/** Controls (the in-game Settings' Controls tab and Setup; 25 Dec 2026): Direct Touch
+ *  (DirectTouch) or the Trackpad, one setting for every game, taken from the next touch.
+ *
+ *  Who gets which (`settle`, at the first launch of 1.9.0, before anything else writes): a new
+ *  player Direct Touch, everyone who has opened an earlier version the Trackpad they know. Written
+ *  once, so it never flips later; the one-time card on the shelf (TouchIntro) teaches the first and
+ *  invites the second. In `prefs.xml` (moves to a new phone, as iOS's backup carries the key);
+ *  watched through a snapshot counter (TouchLayer, the Settings' pair and the guide read it). */
+object ControlsSetting {
+    const val KEY = "play.controls"
+    /** Its two choices as stored (Settings show Direct Touch | Trackpad, `place`). */
+    const val TRACKPAD = 0
+    const val DIRECT = 1
+    /** Unset is the Trackpad: `settle` always writes it at launch, and nobody's play changes unasked. */
+    val mode: Int get() = seen.let { Prefs.int(KEY) ?: TRACKPAD }
+    val isDirect: Boolean get() = mode == DIRECT
+    fun set(mode: Int) { Prefs.set(KEY, mode); seen++ }
+    private var seen by mutableIntStateOf(0)
+
+    /** Direct Touch | Trackpad: a stored mode's place in the pair, and back. */
+    fun place(mode: Int): Int = if (mode == DIRECT) 0 else 1
+    fun modeAt(place: Int): Int = if (place == 0) DIRECT else TRACKPAD
+
+    /** The first launch of this version: Controls written once, Direct Touch for a new player, the
+     *  Trackpad for anyone who opened an earlier one (`returning`), and the card each is to see. */
+    fun settle() {
+        if (Prefs.has(KEY)) return
+        val old = returning
+        set(if (old) TRACKPAD else DIRECT)
+        if (Prefs.string(TouchIntro.KEY) == null) Prefs.set(TouchIntro.KEY, if (old) TouchIntro.EXISTING else TouchIntro.NEW)
+    }
+
+    /** Someone has opened an earlier version here: a mark every version since the first leaves on
+     *  its first launch, read before this launch writes any of them. The game list (Feed: its file
+     *  and tag), the free-game pick done (Installer), the usage install number, the library's file,
+     *  or a game's folder. */
+    val returning: Boolean get() {
+        if (listOf(Feed.ETAG_KEY, Installer.WELCOME_KEY, Usage.KEY).any { Prefs.has(it) }) return true
+        if (listOf(Feed.catalogFile, LibraryStore.file).any { it.exists() }) return true
+        return Paths.games.list()?.any { !it.startsWith(".") } == true
+    }
+}
+
+/** The one-time card on the shelf that tells a player about Direct Touch (25 Dec 2026;
+ *  never over a game): "How to play" for a new player, an invitation for one who knows the
+ *  trackpad. Which is written once with Controls (ControlsSetting.settle); shown, it's done. In
+ *  `prefs.xml`, with Controls. */
+object TouchIntro {
+    const val KEY = "touchIntro"
+    const val NEW = "new"
+    const val EXISTING = "existing"
+    const val DONE = "done"
+
+    /** The card still to show, if any. A debug build shows it only with `-touch-intro new|existing`
+     *  (once a launch, whatever was shown before), so screenshot rigs and Twin's fresh installs
+     *  aren't covered. */
+    val due: String? get() {
+        if (BuildConfig.DEBUG) {
+            val v = DevArgs.value("-touch-intro")
+            return if ((v == NEW || v == EXISTING) && !debugShown) v else null
+        }
+        val v = Prefs.string(KEY)
+        return if (v == NEW || v == EXISTING) v else null
+    }
+    fun shown() {
+        if (BuildConfig.DEBUG) debugShown = true
+        Prefs.set(KEY, DONE)
+    }
+    private var debugShown = false
 }

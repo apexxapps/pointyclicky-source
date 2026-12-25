@@ -12,11 +12,12 @@ import java.util.UUID
 
 /** Anonymous usage counts for the dash (16 Nov 2026), as the privacy page describes: a
  *  random install number made here (not the device's ID or anything about the player), whether
- *  this install has PointyClicky+, the app's version, the platform ("android": a phone tells the
+ *  this install has PointyClicky+, the app's version, which controls are on (Direct Touch or the
+ *  trackpad, the open ping only), the platform ("android": a phone tells the
  *  server which it is), and which game was started. Sent when the app opens and when a game
  *  starts. Fire-and-forget. Off in debug builds, so testing doesn't count. */
 object Usage {
-    private const val KEY = "usageInstall"
+    const val KEY = "usageInstall"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** This install's number, made once. A reinstall makes a new one (it stays on this phone). */
@@ -24,7 +25,7 @@ object Usage {
         get() = Prefs.string(KEY) ?: UUID.randomUUID().toString().uppercase().also { Prefs.set(KEY, it) }
 
     /** The app opened (or came back to the front). */
-    fun opened() = send(mapOf("kind" to "open"))
+    fun opened() = send(mapOf("kind" to "open", "controls" to if (app.apexx.pointyclicky.models.ControlsSetting.isDirect) "direct" else "trackpad"))
 
     /** A game started. */
     fun played(game: Game) = send(mapOf("kind" to "play", "game" to game.id))

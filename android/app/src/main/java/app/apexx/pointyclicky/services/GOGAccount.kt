@@ -6,7 +6,6 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -113,7 +112,7 @@ object GOGAccount {
     private var tokensKnown by mutableStateOf(false)
     val connected: Boolean get() = tokensKnown || fake
 
-    private const val NAME_KEY = "gogUsername"
+    const val NAME_KEY = "gogUsername"
     private const val OWNED_KEY = "gogOwned"
 
     fun start(context: Context) {
@@ -377,12 +376,11 @@ object GOGAccount {
     /** Connected, owned, and not known to lack a file we can open. */
     fun canInstall(game: Game): Boolean = connected && owns(game) && installable(game) != false
 
-    /** The game's page shows Install from GOG, not the shop's button: `canInstall`, and also a
-     *  game owned as another product than the one on sale even once GOG is known to have no
-     *  download of it we can open (a tap says so, `install`'s own words): the shop's button would
-     *  sell the player a game they own. */
-    fun offersInstall(game: Game): Boolean =
-        canInstall(game) || (connected && held(game)?.let { it.id != game.gogID } == true)
+    /** The game's page shows Install from GOG, not the shop's button, for every game the account
+     *  owns, even once GOG is known to have no download of it we can open (a tap says so,
+     *  `install`'s own words): the shop's button would sell the player a game they own (Marco's
+     *  Kyrandia 2 and 3, 23 Dec 2026: Install turned into Buy after a tap). */
+    fun offersInstall(game: Game): Boolean = connected && owns(game)
 
     val installers = listOf("mac", "linux", "windows")
 
@@ -444,6 +442,95 @@ object GOGAccount {
     fun opensHere(url: String): Boolean =
         runCatching { java.net.URI(url).path }.getOrNull()?.substringAfterLast('.', "")?.lowercase() !in setOf("dmg", "deb", "tar", "gz", "rar", "7z")
 
+    // MARK: The manual (1.9.0; docs/DESIGN.md, "The game's manual")
+
+    /** GOG's manual of a game, among its goodies (`bonus_content` of type "manuals", one file): the one
+     *  whose name says the game's language, else one naming no other language, else the first. */
+    fun manual(product: JSONObject, language: GameLanguage = GameLanguage.english): JSONObject? {
+        val all = list(product.optJSONObject("downloads")?.optJSONArray("bonus_content"))
+            .filter { it.optString("type").lowercase() == "manuals" && filesOf(it).size == 1 }
+        fun says(b: JSONObject, l: GameLanguage): Boolean {
+            val n = b.optString("name").lowercase()
+            return n.contains(l.name.lowercase()) || n.contains(l.scummvm.lowercase())
+        }
+        val others = GameLanguage.all.filter { it != GameLanguage.english }
+        return all.firstOrNull { language != GameLanguage.english && says(it, language) }
+            ?: all.firstOrNull { b -> others.none { says(b, it) } } ?: all.firstOrNull()
+    }
+
+    /** Games whose manual is on its way from GOG (`fetchManual`). */
+    private val fetchingManual = HashSet<String>()
+
+    /** A copy on the phone without its manual (one installed before 1.9.0, whose PDFs the trim threw
+     *  away, or from an installer without it), owned on GOG where GOG has the manual: fetched quietly
+     *  (24 Dec 2026: no offer, no words), as every GOG file is (the Downloader: checked, a fresh
+     *  link when refused), and filed as the game's Manual.pdf (`fileManual`). Nothing to fetch (not
+     *  connected, not owned, no manual at GOG) or a failure: nothing is said; it's asked again next
+     *  time, except that GOG having none is believed for a week (`noManual`), not asked at every page
+     *  open. Whether it's there now. */
+    suspend fun fetchManual(game: Game): Boolean {
+        if (!connected || !owns(game) || game.id in fetchingManual || noManual(game.id)) return false
+        val from = product(game) ?: return false
+        fetchingManual += game.id
+        try {
+            val product = product(from.id) ?: return false
+            val bonus = manual(product, language(game))
+            val file = bonus?.let { filesOf(it).firstOrNull() }
+            if (file == null) { markNoManual(game.id); return false }
+            val downlink = file.getString("downlink")
+            val link = link(downlink) ?: return false
+            val id = game.id + "~manual"
+            val got = try { Downloader.download(fetch(id, downlink, link) { 0L }) { _, _ -> } }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Throwable) { AppLog.note("manual", "${game.id} from GOG didn't come; asked again next time"); return false }
+            val ok = fileManual(got, app.apexx.pointyclicky.models.Paths.game(game))
+            got.parentFile?.deleteRecursively()
+            AppLog.note("manual", "${game.id} from GOG: ${if (ok) "filed" else "no PDF in it"}")
+            if (ok) Manuals.didFile()
+            return ok
+        } finally { fetchingManual -= game.id }
+    }
+
+    /** "No manual at GOG" for a game, believed this long before GOG is asked again. */
+    const val NO_MANUAL_MS = 7L * 24 * 3600 * 1000
+    const val NO_MANUAL_KEY = "gog.noManual."
+    /** GOG said it has no manual of this game within the week (`NO_MANUAL_MS`). */
+    fun noManual(gameID: String, now: Long = System.currentTimeMillis()): Boolean {
+        val at = Prefs.string(NO_MANUAL_KEY + gameID)?.toLongOrNull() ?: return false
+        return now - at < NO_MANUAL_MS && at <= now
+    }
+    fun markNoManual(gameID: String, now: Long = System.currentTimeMillis()) = Prefs.set(NO_MANUAL_KEY + gameID, now.toString())
+
+    /** A manual as GOG hands it over (a PDF, or a zip holding one: `Trim.manual` picks) filed as
+     *  `Manual.pdf` in the game's folder: written beside it first, then put in its place in one step
+     *  (a rename inside the folder), so a manual already there stays whole until the new one is.
+     *  Whether it's there. */
+    fun fileManual(file: java.io.File, folder: java.io.File): Boolean {
+        val to = java.io.File(folder, Trim.MANUAL_NAME)
+        if (!folder.isDirectory) return false
+        val passing = java.io.File(folder, Trim.MANUAL_PASSING)
+        passing.delete()
+        try {
+            if (app.apexx.pointyclicky.components.Manual.isPDF(file)) {
+                runCatching { file.copyTo(passing, overwrite = true) }.getOrNull() ?: return false
+            } else {
+                val zip = runCatching { ZipArchive(file) }.getOrNull() ?: return false
+                val ok = zip.use { z ->
+                    val files = z.entries.filter { !it.isDirectory && !it.isLink && !it.name.startsWith("__MACOSX") }
+                    val sizes = buildMap { files.forEach { putIfAbsent(it.name, it.uncompressedSize) } }
+                    val pick = Trim.manual(files.map { it.name }, sizes)
+                    val entry = files.firstOrNull { it.name == pick } ?: return@use false
+                    runCatching { z.extract(entry, passing) }.isSuccess
+                }
+                if (!ok) return false
+            }
+            // One step over whatever is there (File.renameTo replaces a file on one volume, as replaceItemAt).
+            if (!passing.renameTo(to)) return false
+            app.apexx.pointyclicky.components.Manual.reread(to)
+            return true
+        } finally { passing.delete() }
+    }
+
     /** Downloads and installs a game the player owns. Every way it can end is said here, unless
      *  the caller has its own next step (`quietIfNoFile`). */
     suspend fun install(game: Game, library: Library, quietIfNoFile: Boolean = false): GOGInstallOutcome {
@@ -492,7 +579,7 @@ object GOGAccount {
             when (val r = GOGContent.install(game, from, library, language)) {
                 GOGContent.Outcome.Installed -> return GOGInstallOutcome.Installed
                 GOGContent.Outcome.Failed -> return GOGInstallOutcome.Failed
-                is GOGContent.Outcome.Unavailable -> Log.i("gog", "GOGContent: ${game.id}: ${r.why}; using GOG's installer instead")
+                is GOGContent.Outcome.Unavailable -> AppLog.note("gog", "GOGContent: ${game.id}: ${r.why}; using GOG's installer instead")
             }
         }
         var pick = pick(game) ?: return if (Installer.finish(game.id, Installer.End.Quiet)) GOGInstallOutcome.Failed else GOGInstallOutcome.NoFile
@@ -502,6 +589,27 @@ object GOGAccount {
         if (other != null) pick = other
         else if (language != GameLanguage.english)
             Installer.expect(InstallOrigin(InstallOrigin.Route.Gog, language = GameLanguage.english.code), game.id)   // GOG has no such installer: English
+        // The setup file's link first: GOG's Mac installer for some games is a disk image (.dmg),
+        // which can't be opened here, so the next system's installer (Linux, then Windows) is
+        // taken instead, in the same language, before anything comes down (Marco's Kyrandia 2
+        // and 3, 23 Dec 2026). None left: GOG has no file we can open.
+        val tried = mutableSetOf<String>()
+        val setupLink: Link
+        while (true) {
+            val l = link(pick.downlink)
+                ?: run { Installer.finish(game.id, Installer.End.Failed(Installer.InstallError.NotHandedOver(game.shortTitle))); return GOGInstallOutcome.Failed }
+            if (opensHere(l.downlink)) { setupLink = l; break }
+            tried += pick.name
+            val rest = installers.filter { os ->
+                (when (os) { "mac" -> DownloadCandidate.Kind.Pkg; "linux" -> DownloadCandidate.Kind.Linux; else -> DownloadCandidate.Kind.Windows }).label !in tried
+            }
+            val next = product(from.id)?.let { choose(it, rest, language) }
+            if (next == null || next.name in tried) {
+                files[from.id] = null
+                return if (Installer.finish(game.id, Installer.End.Quiet)) GOGInstallOutcome.Failed else GOGInstallOutcome.NoFile
+            }
+            pick = next
+        }
         measured(game, pick.bytes)
         val factor = Installer.unpackFactor(if (pick.name == DownloadCandidate.Kind.Pkg.label) "pkg" else "exe")
         var fetched = 0L
@@ -523,15 +631,9 @@ object GOGAccount {
                 Installer.finish(game.id, Installer.End.Failed(e)); return GOGInstallOutcome.Failed     // Installer.finish decides whether the parts are kept
             }
         }
-        val link = link(pick.downlink)
-            ?: run { Installer.finish(game.id, Installer.End.Failed(Installer.InstallError.NotHandedOver(game.shortTitle))); return GOGInstallOutcome.Failed }
-        if (!opensHere(link.downlink)) {
-            files[from.id] = null
-            return if (Installer.finish(game.id, Installer.End.Quiet)) GOGInstallOutcome.Failed else GOGInstallOutcome.NoFile
-        }
         // The setup file's bar carries on from the parts; Installer.download ends the install.
         val before = fetched
-        Installer.download(game, fetch(game.id, pick.downlink, link) { size -> maxOf(0, pick.bytes - before - size) + (pick.bytes * factor).toLong() },
+        Installer.download(game, fetch(game.id, pick.downlink, setupLink) { size -> maxOf(0, pick.bytes - before - size) + (pick.bytes * factor).toLong() },
             pick.bytes, fetched, library)
         return if (library.isOnDevice(game)) GOGInstallOutcome.Installed else GOGInstallOutcome.Failed
     }

@@ -1,13 +1,13 @@
 // Twin: PointyClickyApp.swift's Orientation and PlayHostController (the play screen's own controller)
 package app.apexx.pointyclicky.play
 
+import app.apexx.pointyclicky.services.AppLog
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import app.apexx.pointyclicky.services.Sfx
-import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -37,7 +37,7 @@ object PlayHost {
      *  session ended, so two screens never steer one engine (the studio's Pixel, 1 Dec 2026). */
     fun present(from: Activity, game: Game, slot: Int?, onDismissed: (again: Boolean) -> Unit) {
         session?.let { old ->
-            Log.i("play", "a play screen was left open behind the shelf (${old.game.id}); ending it first")
+            AppLog.note("play", "a play screen was left open behind the shelf (${old.game.id}); ending it first")
             old.engine.end()
             screen?.get()?.finish()
         }

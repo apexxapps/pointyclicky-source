@@ -163,6 +163,9 @@ data class Game(
      *  each game", curated by us and served like a cover: content/endframes, tools/feed/build.py),
      *  shown only in THE END's cabinet, to a player who has finished the game. Null until chosen. */
     val endFrame: String? = null,
+    /** Our own collection's manual of the game, when the server has one (content/manuals.json, published
+     *  by tools/manuals.py; the game list's `manual`): fetched for a copy on the device (Manuals). */
+    val manual: app.apexx.pointyclicky.components.Manual.Listing? = null,
 ) {
     /** The 28×39 cover for rows: pixelated from the raw art at that size. */
     val smallCover: String get() = if (Feed.image("$cover-half") != null) "$cover-half" else "cover-generic-half"
@@ -200,17 +203,19 @@ data class Game(
     fun folderName(shared: Set<String>): String =
         if (shortFolderName.lowercase() in shared) folderName(title) else shortFolderName
     /** The short title as a folder's name: every game's folder up to 1.4.7, when games that
-     *  share it were filed over each other (Paths.separate). */
-    val shortFolderName: String get() = folderName(shortTitle)
+     *  share it were filed over each other (Paths.separate). From the cut title, never
+     *  shortTitle: folders were named before shortTitle looked at the other games, and the
+     *  list's own building (Catalog) asks this. */
+    val shortFolderName: String get() = folderName(cut(title))
 
-    /** The title before any colon or "and the", for places with one line. */
+    /** The title before any colon or "and the", for places with one line: "Monkey Island 2",
+     *  "Sam & Max". Unless another game on the list cuts to the same words: then the whole
+     *  title, so two games never share a name (the three Kyrandias were all "The Legend of
+     *  Kyrandia", both Indys "Indiana Jones"; 24 Dec 2026). */
     val shortTitle: String
         get() {
-            var t = title
-            t.indexOf(":").takeIf { it >= 0 }?.let { t = t.substring(0, it) }
-            t.indexOf(" and the ").takeIf { it >= 0 }?.let { t = t.substring(0, it) }
-            t.indexOf(" Hit the ").takeIf { it >= 0 }?.let { t = t.substring(0, it) }
-            return t
+            val t = cut(title)
+            return if (Catalog.all.any { it.id != id && cut(it.title) == t }) title else t
         }
 
     /** The title as a main title and its subtitle, apart (a game's page): split at ": "
@@ -235,6 +240,14 @@ data class Game(
     companion object {
         /** A title as a folder's name. */
         fun folderName(title: String): String = title.replace("/", "-").replace(":", "").trim(' ')
+        /** The title before any colon, "and the" or "Hit the" (shortTitle's cut, before it looks at the other games). */
+        fun cut(title: String): String {
+            var t = title
+            t.indexOf(":").takeIf { it >= 0 }?.let { t = t.substring(0, it) }
+            t.indexOf(" and the ").takeIf { it >= 0 }?.let { t = t.substring(0, it) }
+            t.indexOf(" Hit the ").takeIf { it >= 0 }?.let { t = t.substring(0, it) }
+            return t
+        }
 
         private val readmes = HashMap<String, String?>()
 
@@ -284,6 +297,7 @@ data class Game(
                 critic = o.int("critic"),
                 room = o.dbl("room")?.toFloat() ?: 1f,
                 endFrame = o.str("endFrame"),
+                manual = o.obj("manual")?.let(app.apexx.pointyclicky.components.Manual.Listing::decode),
             )
         }
     }

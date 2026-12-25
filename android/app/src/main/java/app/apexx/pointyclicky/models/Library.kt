@@ -1,9 +1,11 @@
 // Twin: Library.swift
 package app.apexx.pointyclicky.models
 
+import app.apexx.pointyclicky.services.AppLog
 import android.graphics.Bitmap
+import app.apexx.pointyclicky.design.PixelScale
+import kotlin.math.ceil
 import android.graphics.BitmapFactory
-import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -171,11 +173,25 @@ class Library {
         return Feed.image(game.scene)?.let { it to false }
     }
 
-    /** A save's picture, if it has one. */
+    /** A save's picture as the shelves show it: on the shelf's own pixel, a VGA game's. A
+     *  high-resolution game's (Grim, Blade Runner, The 7th Guest: 640 wide) is averaged down by a
+     *  whole number until it's no wider than the VGA screen, then drawn sharp like everything
+     *  else; full size it looked like a photo on a pixel-art page (24 Dec 2026). The file
+     *  keeps the whole picture: only what's shown is smaller. */
     fun picture(save: SaveSlot): Bitmap? {
         val name = save.thumbnail ?: return null
         val game = Catalog.game(save.gameID) ?: return null
-        return BitmapFactory.decodeFile(File(Paths.saves(game), name).path)
+        return BitmapFactory.decodeFile(File(Paths.saves(game), name).path)?.let(::onTheGrid)
+    }
+
+    /** onTheGrid's bitmap half: the pixels out, averaged (`gridPixels`), and back. */
+    fun onTheGrid(image: Bitmap): Bitmap {
+        val factor = gridFactor(image.width)
+        if (factor <= 1) return image
+        val w = image.width; val h = image.height
+        val pixels = IntArray(w * h).also { image.getPixels(it, 0, w, 0, 0, w, h) }
+        val out = gridPixels(pixels, w, h, factor)
+        return Bitmap.createBitmap(out, w / factor, h / factor, Bitmap.Config.ARGB_8888)
     }
 
     /** What Rewind and the game page show: quicksaves and kept moments, newest first. */
@@ -211,7 +227,7 @@ class Library {
         if (inRange.size != range.count()) return
         val oldest = inRange.minOf { it.date }
         for (stray in mine) if (stray.slot !in range && stray.date.isBefore(oldest)) {
-            Log.i("saves", "${game.id} ${SaveFiles.label(kind)} slot ${stray.slot} tidied away (older than its rotation)")
+            AppLog.note("saves", "${game.id} ${SaveFiles.label(kind)} slot ${stray.slot} tidied away (older than its rotation)")
             remove(stray, game)
         }
     }
@@ -238,7 +254,7 @@ class Library {
     /** All but the newest `leaving` seams go, each copied to SaveHistory first (`remove`). */
     private fun retireSeams(game: Game, leaving: Int) {
         for (old in seams(game).drop(maxOf(0, leaving))) {
-            Log.i("saves", "${game.id} seam in slot ${old.slot} retired to History (the newest ${SaveFiles.SEAMS_KEPT} stay)")
+            AppLog.note("saves", "${game.id} seam in slot ${old.slot} retired to History (the newest ${SaveFiles.SEAMS_KEPT} stay)")
             remove(old, game)
         }
     }
@@ -253,7 +269,7 @@ class Library {
         if (!SaveFiles.carry(save.slot, to, game, copy = false)) return false
         saves = saves.map { if (it.gameID == game.id && it.slot == save.slot) it.copy(slot = to, thumbnail = pictureName(to, game)) else it }
         persist()
-        Log.i("saves", "${game.id} slot ${save.slot} moved to kept slot $to")
+        AppLog.note("saves", "${game.id} slot ${save.slot} moved to kept slot $to")
         return true
     }
 
@@ -310,7 +326,7 @@ class Library {
         Completion.Store.save(completions)
         finished = finished + (game.id to at)
         persist()
-        Log.i("completion", "${game.id} completed (first ${record.first}, finish ${record.finishes.size}), this playthrough finished")
+        AppLog.note("completion", "${game.id} completed (first ${record.first}, finish ${record.finishes.size}), this playthrough finished")
     }
 
     /** Completed in hindsight (Completion): a save whose own journal is at or past THE END
@@ -332,12 +348,12 @@ class Library {
                     val finishes = if (earliest in record.finishes) record.finishes else (record.finishes + earliest).sorted()
                     completions = completions + (game.id to record.copy(first = earliest, finishes = finishes))
                     Completion.Store.save(completions)
-                    Log.i("completion", "${game.id} first completed earlier, by a save of $earliest")
+                    AppLog.note("completion", "${game.id} first completed earlier, by a save of $earliest")
                 }
             } else {
                 completions = completions + (game.id to Completion.Record(earliest, listOf(earliest), first.playTime))
                 Completion.Store.save(completions)
-                Log.i("completion", "${game.id} completed in hindsight (a save of $earliest is past THE END)")
+                AppLog.note("completion", "${game.id} completed in hindsight (a save of $earliest is past THE END)")
             }
             // The current playthrough is the live journal: at or past THE END by the same proof as
             // a save's (Completion.reached; a journal from before 1.6.2 never kept `ended` itself),
@@ -350,7 +366,7 @@ class Library {
             if ((finished[game.id] ?: Instant.MIN) < at) {
                 finished = finished + (game.id to at)
                 persist()
-                Log.i("completion", "${game.id} this playthrough is finished, as of $at")
+                AppLog.note("completion", "${game.id} this playthrough is finished, as of $at")
             }
         }
     }
@@ -485,7 +501,7 @@ class Library {
                 val copy = mine.firstOrNull { GameLanguage.of(it.language)?.code == entry.language } ?: first
                 owned = owned + (game.id to entry.copy(copy = copy))
                 changed = true
-                Log.i("library", "${game.id} is ${copy.description} -> ${game.versions?.edition(copy)?.id ?: "no edition in the game list"}")
+                AppLog.note("library", "${game.id} is ${copy.description} -> ${game.versions?.edition(copy)?.id ?: "no edition in the game list"}")
             }
             if (changed) persist()
         } finally { identifying = false }
@@ -540,6 +556,7 @@ class Library {
         owned = owned - game.id
         sizeCache.remove(game.id); featureCache.remove(game.id)
         Paths.game(game).deleteRecursively()
+        app.apexx.pointyclicky.services.Manuals.forget(game.id)      // our collection's manual goes with the files; saves stay
         // Nothing left to keep? Then no folder either.
         if (Paths.root(game).list()?.isEmpty() == true) Paths.root(game).delete()
         persist()
@@ -610,7 +627,7 @@ class Library {
         if (makeKeptRoom(game) == null) return Kept.NoRoom
         val slot = keepCopy(newest.slot, game) ?: return Kept.Failed
         if (seam) Journal.markSeam(game.id, slot)
-        Log.i("saves", "${game.id} ${if (seam) "rewind" else "new game"}; the place you were (slot ${newest.slot}) kept in slot $slot")
+        AppLog.note("saves", "${game.id} ${if (seam) "rewind" else "new game"}; the place you were (slot ${newest.slot}) kept in slot $slot")
         return Kept.Done(slot)
     }
 
@@ -741,9 +758,11 @@ class Library {
             var s = s0
             val usable = s.name.isNotEmpty() && !Regex("^[\\w-]+\\.[0-9]{2,3}$").matches(s.name)
             if (!usable) known[s.slot]?.takeIf { it.isNotEmpty() }?.let { s = s.named(it) }
-            // The engine's own thumbnail where it keeps one; else the picture the play screen took as it saved.
+            // The picture the app took as it made this save (sharp, full size); else the engine's own
+            // thumbnail where it keeps one (a save from the game's own menu, or one made before the
+            // app took its own). Steel Sky and others store none.
             var file = pictureName(s.slot, game)
-            s.thumbnail?.let { bmp ->
+            if (!SaveFiles.pictureIsCurrent(s.slot, game)) s.thumbnail?.let { bmp ->
                 file = SaveFiles.pictureName(s.slot, game.id)
                 Paths.writeAtomically(SaveFiles.picture(s.slot, game), ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())
             }
@@ -810,6 +829,27 @@ class Library {
         /** The engine's own list of a game's saves, with the engine idle (ScummVMEngine.listSaves):
          *  set by the engine's part of the port; empty until then. */
         var listSaves: suspend (Game) -> List<EngineSave> = { emptyList() }
+
+        /** By how much a picture this wide is cut down to sit on the VGA grid: the whole number
+         *  that brings it to no wider than the VGA screen (1: it's there already). */
+        fun gridFactor(width: Int): Int = ceil(width / PixelScale.vga.width.toDouble()).toInt()
+
+        /** ARGB pixels averaged down by `factor` (each factor × factor block one pixel, every
+         *  channel its block's mean: averaged, not one pixel in every few picked; the edge's
+         *  leftover rows and columns dropped, as iOS's whole-number size drops them). Pure, for JUnit. */
+        fun gridPixels(pixels: IntArray, width: Int, height: Int, factor: Int): IntArray {
+            val w = width / factor; val h = height / factor; val n = factor * factor
+            val out = IntArray(w * h)
+            for (y in 0 until h) for (x in 0 until w) {
+                var a = 0; var r = 0; var g = 0; var b = 0
+                for (dy in 0 until factor) for (dx in 0 until factor) {
+                    val p = pixels[(y * factor + dy) * width + x * factor + dx]
+                    a += p ushr 24; r += (p shr 16) and 0xFF; g += (p shr 8) and 0xFF; b += p and 0xFF
+                }
+                out[y * w + x] = ((a + n / 2) / n shl 24) or ((r + n / 2) / n shl 16) or ((g + n / 2) / n shl 8) or ((b + n / 2) / n)
+            }
+            return out
+        }
     }
 }
 
@@ -819,9 +859,10 @@ val LocalLibrary = staticCompositionLocalOf<Library> { error("no library") }
  *  at all is set aside (library.bad.json) rather than written over, and the backup is read
  *  instead. Entry by entry: one entry that won't read is dropped, not the whole play record. */
 class LibraryStore {
+    companion object { val file: File get() = File(Paths.appSupport, "library.json") }
     class State(val installed: Map<String, InstalledGame>, val saves: List<SaveSlot>, val finished: Map<String, Instant>)
 
-    private val file get() = File(Paths.appSupport, "library.json")
+    private val file get() = Companion.file
     private val backup get() = File(Paths.appSupport, "library.json.bak")
 
     private fun decode(text: String): State {
@@ -837,7 +878,7 @@ class LibraryStore {
     fun load(): State? {
         if (file.exists()) {
             runCatching { decode(file.readText()) }.getOrNull()?.let { return it }
-            Log.w("library", "library.json won't read; set aside, reading the backup")
+            AppLog.warn("library", "library.json won't read; set aside, reading the backup")
             val bad = File(Paths.appSupport, "library.bad.json")
             bad.delete(); file.renameTo(bad)
         }

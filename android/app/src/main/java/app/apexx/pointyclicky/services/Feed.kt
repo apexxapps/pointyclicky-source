@@ -2,7 +2,6 @@
 package app.apexx.pointyclicky.services
 
 import android.graphics.BitmapFactory
-import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +36,7 @@ object Feed {
     val folder: File get() = File(Paths.appSupport, "Feed")
     val coverFolder: File get() = File(folder, "covers")
     val catalogFile: File get() = File(folder, "catalog.json")
-    private const val ETAG_KEY = "feedETag"
+    const val ETAG_KEY = "feedETag"
 
     /** Asks once; does nothing if the server says nothing has changed. */
     suspend fun sync() {
@@ -64,7 +63,7 @@ object Feed {
                 // Refused (no token, or ours out of date) or the server's trouble: keep the list we
                 // have; with none, the Add tab offers Try again, which asks for a token afresh.
                 if (r.status == 404 && "X-PC-Shelf" in pass) ShelfPass.drop()
-                Log.i("feed", "server ${r.status}; keeping what we have")
+                AppLog.note("feed", "server ${r.status}; keeping what we have")
                 unreachable = true
                 return
             }
@@ -74,13 +73,13 @@ object Feed {
             fetchCovers((0 until games.length()).mapNotNull { games.optJSONObject(it)?.optString("cover")?.takeIf { c -> c.isNotEmpty() } }
                 .flatMap { listOf(it, "$it-half") })
             // Only adopt a feed whose games decode; a bad publish can't break the app.
-            if (!Catalog.decodes(text)) { Log.w("feed", "new feed doesn't decode; keeping the old one"); return }
+            if (!Catalog.decodes(text)) { AppLog.warn("feed", "new feed doesn't decode; keeping the old one"); return }
             Paths.writeAtomically(catalogFile, r.body)
             r.etag?.let { Prefs.set(ETAG_KEY, it) }
             Catalog.reload()
             Theme.clearCache()
             revision += 1
-            Log.i("feed", "applied version ${runCatching { JSONObject(text).optString("version") }.getOrNull()}")
+            AppLog.note("feed", "applied version ${runCatching { JSONObject(text).optString("version") }.getOrNull()}")
             // The ending stills after the list (shown only to a player who has finished a game, in THE END):
             // nothing waits for them. A box missed above is asked for again with them.
             fetchMissing(pictureNames(Catalog.all))

@@ -1,23 +1,20 @@
-// Android: none yet (follows through /twin)
+// Android: ProblemReport.kt
 import Foundation
 import UIKit
 
-/// Setup's "Send a problem report" (24 Dec 2026): the player's line and the app's own
-/// recent lines (AppLog, scrubbed), sent only when they tap Send, after "What's sent" has
-/// shown them every word of it. The server (/v1/feedback with a `log`) keeps it and tells us
+/// Setup's "Something wrong? Tell us" with its log ticked (ReviewSheet; 24 Dec 2026): the
+/// player's line and the app's own recent lines (AppLog, scrubbed), sent only when they tap
+/// Send, with "What's sent" a tap away showing every word of it. The server (/v1/feedback with a `log`) keeps it and tells us
 /// through the feedback alert; the reference code it answers with is the player's to quote.
-@MainActor @Observable
-final class ProblemReport {
-    static let shared = ProblemReport()
-    /// The sheet on screen (RootView draws it over the shelf).
-    var open = false
+@MainActor
+enum ProblemReport {
 
     /// What's sent stays under this (the server's cap is 64 KB): the newest lines win.
     static let maxBytes = 60_000
 
     /// Exactly what goes besides the player's own line: a few facts about the app and phone,
     /// then the kept lines, newest last.
-    func sent(lines: [String] = AppLog.lines()) -> String {
+    static func sent(lines: [String] = AppLog.lines()) -> String {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         let head = [
             "PointyClicky \(AppLinks.version) (\(AppLinks.build))",
@@ -37,8 +34,10 @@ final class ProblemReport {
 
     /// Sends the player's note and `sent` (what "What's sent" showed them, word for word); the
     /// reference code, or nil if it didn't get there.
-    func send(note: String, sent: String) async -> String? {
-        let body: [String: Any] = ["install": Usage.install, "stars": 0, "note": note, "version": AppLinks.versionSaid, "log": sent]
+    static func send(note: String, sent: String) async -> String? {
+        var body: [String: Any] = ["install": Usage.install, "stars": 0, "note": note, "version": AppLinks.versionSaid, "log": sent]
+        // The reply address is the review sheet's, one remembered value (ReviewAsk.email).
+        if let replyTo = ReviewAsk.shared.replyTo { body["email"] = replyTo }
         guard let (data, status) = try? await Server.post("v1/feedback", body, timeout: 20), status == 200,
               let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let code = reply["code"] as? String, !code.isEmpty else { return nil }

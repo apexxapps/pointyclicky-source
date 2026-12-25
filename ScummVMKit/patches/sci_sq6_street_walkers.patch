@@ -1,0 +1,56 @@
+SCI: SQ6: Roger is no longer locked in place by a stopped passer-by on Polysorbate LX's streets.
+The wanderers, Blaine and Elmo stop when Roger comes near and set ignoreActors to 0 as they stop. One
+that stops with its base already overlapping Roger's (it walked into him as he came into the street)
+blocks every step he tries, and it only walks on once he has moved away: no walk or exit answers again.
+A script patch on script 222 (the four doit methods) leaves ignoreActors set as they stop.
+
+diff --git a/engines/sci/engine/script_patches.cpp b/engines/sci/engine/script_patches.cpp
+--- a/engines/sci/engine/script_patches.cpp
++++ b/engines/sci/engine/script_patches.cpp
+@@ -26287,6 +26287,38 @@
+ 	PATCH_END
+ };
+ 
++// The people walking about Polysorbate LX's streets (rooms 320, 330, 340: the
++//  wanderers, Blaine and Elmo) stop and stand still when Roger comes near them,
++//  and their doit methods set ignoreActors to 0 as they stop. If one stops
++//  where its base already overlaps Roger's, which happens when it walks into
++//  him as he enters a room, neither can ever move again: every step Roger
++//  tries is blocked by the stopped walker, and the walker only moves on once
++//  Roger has walked away. The game is locked: no walk or exit answers.
++//
++// We fix this by leaving ignoreActors set as they stop: the walker still stops
++//  and stands, and Roger can step past it.
++//
++// Applies to: All versions
++// Responsible methods: wanderer:doit, wandererB:doit, blaine:doit, elmo:doit
++static const uint16 sq6StreetWalkerBlockSignature[] = {
++	SIG_MAGICDWORD,
++	0x39, 0x44,                         // pushi mover
++	0x78,                               // push1
++	0x76,                               // push0
++	0x7e, SIG_ADDTOOFFSET(+2),          // line
++	0x38, SIG_UINT16(0x014e),           // pushi ignoreActors
++	0x78,                               // push1
++	0x76,                               // push0
++	0x54, SIG_UINT16(0x000c),           // self 0c [ self mover: 0 ignoreActors: 0 ]
++	SIG_END
++};
++
++static const uint16 sq6StreetWalkerBlockPatch[] = {
++	PATCH_ADDTOOFFSET(+11),
++	0x78,                               // push1 [ self mover: 0 ignoreActors: 1 ]
++	PATCH_END
++};
++
+ // WORKAROUND: Pathfinding algorithm difference
+ //
+ // In the shuttle bay entrance (room 440), clicking on either door button
+@@ -26359,6 +26391,7 @@
+ 	{  true,    22, "fix invalid array construction",              1, sci21IntArraySignature,          sci21IntArrayPatch },
+ 	{  true,    31, "fix ExitFeature breaking icons",              2, sq6ExitFeatureIconSignature,     sq6ExitFeatureIconPatch },
+ 	{  true,    33, "disable video benchmarking",                  1, sci2BenchmarkSignature,          sci2BenchmarkPatch },
++	{  true,   222, "fix street walkers blocking roger",           4, sq6StreetWalkerBlockSignature,   sq6StreetWalkerBlockPatch },
+ 	{  true,   330, "fix polysorbate lx music volume",             1, sq6PolysorbateVolumeSignature,   sq6PolysorbateVolumePatch },
+ 	{  true,   390, "fix trash can",                               1, sq6TrashCanSignature,            sq6TrashCanPatch },
+ 	{  true,   410, "fix slow transitions",                        1, sq6SlowTransitionSignature2,     sq6SlowTransitionPatch2 },

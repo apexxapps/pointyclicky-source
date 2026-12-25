@@ -618,6 +618,7 @@ final class Library {
         sizeCache[game.id] = nil; featureCache[game.id] = nil
         let fm = FileManager.default
         try? fm.removeItem(at: Paths.game(for: game))
+        Manuals.forget(game.id)      // our collection's manual goes with the files; saves stay
         // Nothing left to keep? Then no folder either.
         if (try? fm.contentsOfDirectory(atPath: Paths.root(for: game).path))?.isEmpty == true { try? fm.removeItem(at: Paths.root(for: game)) }
         persist()
@@ -961,7 +962,8 @@ struct LibraryState: Codable {
 /// file that won't read at all is set aside (library.bad.json) rather than
 /// written over, and the backup is read instead.
 struct LibraryStore {
-    private var url: URL { Paths.appSupport.appendingPathComponent("library.json") }
+    static let file = Paths.appSupport.appendingPathComponent("library.json")
+    private var url: URL { Self.file }
     private var backup: URL { Paths.appSupport.appendingPathComponent("library.json.bak") }
 
     func load() -> LibraryState? {

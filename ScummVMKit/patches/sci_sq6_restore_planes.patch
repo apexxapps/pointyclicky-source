@@ -1,0 +1,34 @@
+SCI: SQ6: a save whose text window plane comes late in the plane list restores (no ScummVM ticket found).
+SQ6's restore (SQ6::replay, script 0) adds each plane in its list, then the screen items of each plane's casts.
+The text window's scroll bar is in the control panel's cast but on the text window's own plane, which comes
+later in the list once the window has been hidden and shown again in play: its plane
+wasn't added yet, and the restore stopped with "kAddScreenItem: Plane ... not found for screen item" (the
+scrollBar). A GMM save, the app's resume point and the walkthrough's step saves are all such saves; Continue
+into one stopped the game. For SQ6, a screen item whose plane is an object not yet added adds that plane
+first; the replay's own AddPlane for it then finds it and updates it. Found by the walkthrough's run (the save
+at the start of Orion's Belt's door, after Blaine's talk, 23 Dec 2026).
+
+diff --git a/engines/sci/graphics/frameout.cpp b/engines/sci/graphics/frameout.cpp
+index bd640ae9..6cea4bfa 100644
+--- a/engines/sci/graphics/frameout.cpp
++++ b/engines/sci/graphics/frameout.cpp
+@@ -224,6 +224,19 @@ void GfxFrameout::kernelAddScreenItem(const reg_t object) {
+ 	_segMan->getObject(object)->setInfoSelectorFlag(kInfoFlagViewInserted);
+ 
+ 	Plane *plane = _planes.findByObject(planeObject);
++	if (plane == nullptr && g_sci->getGameId() == GID_SQ6 && _segMan->isObject(planeObject)) {
++		// WORKAROUND: SQ6's restore (SQ6::replay, script 0) adds each plane
++		// in its list and then the screen items of that plane's casts. The
++		// text window's scroll bar is in the control panel's cast but on the
++		// text window's own plane, which comes later in the list once the
++		// text window has been shown again (after a conversation, the
++		// inventory): its plane wasn't added yet, and the restore stopped
++		// with "Plane not found". Add that plane first; the replay's own
++		// AddPlane for it then finds it there and updates it.
++		warning("kAddScreenItem: SQ6: plane %04x:%04x for screen item %04x:%04x added first", PRINT_REG(planeObject), PRINT_REG(object));
++		kernelAddPlane(planeObject);
++		plane = _planes.findByObject(planeObject);
++	}
+ 	if (plane == nullptr) {
+ 		error("kAddScreenItem: Plane %04x:%04x not found for screen item %04x:%04x", PRINT_REG(planeObject), PRINT_REG(object));
+ 	}

@@ -1,7 +1,6 @@
 // Twin: Upgrades.swift (and its OldSaves)
 package app.apexx.pointyclicky.services
 
-import android.util.Log
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.models.Edition
 import app.apexx.pointyclicky.components.LanguageWords
@@ -208,7 +207,7 @@ object OldSaves {
             if (move) { if (!from.renameTo(to)) { from.copyRecursively(to); from.deleteRecursively() } } else from.copyRecursively(to)
         }
         File(dest, "note.json").writeText(Note(edition, Instant.now(), move).encode())
-        Log.i("upgrade", "${game.id} saves ${if (move) "moved" else "copied"} aside")
+        AppLog.note("upgrade", "${game.id} saves ${if (move) "moved" else "copied"} aside")
         return dest
     }
 

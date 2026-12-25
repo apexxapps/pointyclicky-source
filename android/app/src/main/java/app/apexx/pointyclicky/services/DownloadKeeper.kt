@@ -20,7 +20,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.NetworkRequest
 import android.os.Build
-import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -81,7 +80,7 @@ object DownloadKeeper {
             val ids = Installs.downloading
             if (ids.isEmpty()) return
             for (id in ids) {
-                Log.w("downloads", "$id: the app was left mid-download (API ${Build.VERSION.SDK_INT}, no job to keep it): paused")
+                AppLog.warn("downloads", "$id: the app was left mid-download (API ${Build.VERSION.SDK_INT}, no job to keep it): paused")
                 paused += id; pausedEnded += id
             }
             Downloader.pauseAll()
@@ -133,7 +132,7 @@ object DownloadKeeper {
             }
         } catch (e: Exception) {
             // Not allowed now (the app wasn't in front): the transfer still runs while the process lives.
-            Log.w("downloads", "couldn't keep the process: ${e.message}")
+            AppLog.warn("downloads", "couldn't keep the process: ${e.message}")
         }
     }
 

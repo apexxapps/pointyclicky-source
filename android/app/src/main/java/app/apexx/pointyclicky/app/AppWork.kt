@@ -1,7 +1,7 @@
 // Twin: SwiftUI's `Task { … }` started from a button (an unstructured task, which outlives the view)
 package app.apexx.pointyclicky.app
 
-import android.util.Log
+import app.apexx.pointyclicky.services.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -25,18 +25,18 @@ object AppWork {
     private const val TAG = "PointyClicky"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate +
-        CoroutineExceptionHandler { _, e -> Log.e(TAG, "work failed", e) })
+        CoroutineExceptionHandler { _, e -> AppLog.error(TAG, "work failed", e) })
 
     fun launch(what: String, block: suspend CoroutineScope.() -> Unit): Job = scope.launch {
         try {
             block()
         } catch (e: CancellationException) {
-            Log.w(TAG, "$what: cancelled")
+            AppLog.warn(TAG, "$what: cancelled")
             throw e
         } catch (e: Throwable) {
             // Everything thrown, as Swift's `catch`: an Error (out of memory) is no `Exception`, and
             // one that passed here ended its work without this line (a player's Larry 6, 29 Nov 2026).
-            Log.e(TAG, "$what: failed", e)
+            AppLog.error(TAG, "$what: failed", e)
         }
     }
 }

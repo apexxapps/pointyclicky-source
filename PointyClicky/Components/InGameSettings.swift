@@ -5,7 +5,8 @@ import SwiftUI
 /// the running game on a phone (the game plays on under it, its input held, so a change is heard
 /// and seen at once), beside it on a big screen on its side (as NudgeAI is), and as a mode of the
 /// Adventure Deck upright, at the deck's own size. Two tabs: Options (the mixer, Behind the game,
-/// Scanlines, Subtitles) and Controls (the controls guide). It always opens on Options (Simon's look, 13 Dec).
+/// Scanlines, Subtitles) and Controls (Direct Touch | Trackpad over the controls guide, worded for
+/// the one chosen). It always opens on Options (Simon's look, 13 Dec).
 struct InGameSettings: View {
     enum Style { case dialog, beside, deck }
     enum Tab: Hashable { case options, controls }
@@ -33,7 +34,7 @@ struct InGameSettings: View {
             if style == .deck { PixelTabs(items: Self.tabItems, selection: $tab, big: true) }
             switch tab {
             case .options: options
-            case .controls: ControlsGuideColumns(game: game)
+            case .controls: controlsPage
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -131,6 +132,24 @@ struct InGameSettings: View {
             GridRow {
                 SettingName(SubtitlesSteps.title, size: .big, enabled: voice)
                 SubtitlesSteps(enabled: voice, big: true, apply: applySubtitles).fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+
+    // MARK: Controls
+
+    /// Direct Touch | Trackpad and what the chosen one does, over the guide, which follows it. Not
+    /// on the Adventure Deck, whose pad is a trackpad either way: there the guide is the trackpad's.
+    @ViewBuilder private var controlsPage: some View {
+        if style == .deck {
+            ControlsGuideColumns(game: game, trackpadOnly: true)
+        } else {
+            VStack(alignment: .leading, spacing: px * Space.panel) {
+                VStack(alignment: .leading, spacing: px * Space.tight) {
+                    ControlsSteps()
+                    ControlsSteps.Line()
+                }
+                ControlsGuideColumns(game: game)
             }
         }
     }
@@ -351,4 +370,34 @@ struct ScanlinesSteps: View {
     static let title = "Scanlines"
     static let gameWord = "Game"
     static let everywhereWord = "Everywhere"
+}
+
+/// Controls' control (ControlsSetting): Direct Touch | Trackpad, Subtitles' kind of pair. TouchLayer
+/// reads the same setting, so the next touch plays the new way.
+struct ControlsSteps: View {
+    @AppStorage(ControlsSetting.key) private var mode = ControlsSetting.trackpad
+    var big = false
+
+    var body: some View {
+        PixelSteps.pair(low: Self.directWord, high: Self.trackpadWord,
+                        on: Binding(get: { ControlsSetting.place(mode) }, set: { mode = ControlsSetting.mode(at: $0) }), big: big)
+            .accessibilityLabel(Self.title)
+    }
+
+    /// What the chosen way does, in a line (the in-game Settings' Controls tab, under the switch).
+    struct Line: View {
+        @Environment(\.theme) private var theme
+        @AppStorage(ControlsSetting.key) private var mode = ControlsSetting.trackpad
+        var body: some View {
+            PixelText(mode == ControlsSetting.direct ? ControlsSteps.directLine : ControlsSteps.trackpadLine, face: .small, color: theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // The words (through the copy editor, 25 Dec 2026).
+    static let title = "Controls"
+    static let trackpadWord = "Trackpad"
+    static let directWord = "Direct Touch"
+    static let trackpadLine = "Slide anywhere to move the pointer. Tap to click where it is. Two-finger tap for a right-click."
+    static let directLine = "Tap to interact. Slide to explore. Hold for a right-click."
 }

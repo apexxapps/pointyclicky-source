@@ -46,12 +46,16 @@ DEPS_ROOT=${DEPS_ROOT:-$BUILD_ROOT/mi1wma/deps}
 # *_live_subtitles.patch (11 Dec 2026, docs/SUBTITLES.md) each stand alone. toon_idle_loops.patch (13 Dec 2026)
 # is written on top of toon_flux_dance.patch (the same Character members), so it follows it.
 # gob_saves_refused_screens.patch (23 Dec 2026) is written on top of gob_saves.patch (its pt_saves.cpp), so it follows it.
+# grim_actor_collision.patch (24 Dec 2026) stands alone on the pristine tree (it goes upstream as it is); listed after the
+# grim patches, whose actor.cpp changes it sits beside. tony_verbs_stay_open.patch (25 Dec 2026) stands alone: a still
+# right click leaves Tony's verbs open for the next click (Direct Touch's hold, the trackpad's two-finger tap).
 # A patch in patches/ that is not listed, or listed and missing, stops the build: add a new one where it belongs.
 PATCHES=(
   grim_mouse.patch
   grim_edition.patch
   grim_fixes.patch
   grim_host_save.patch
+  grim_actor_collision.patch
   agos_live_subtitles.patch
   agos_saves.patch
   android_ScummVM.java.patch
@@ -95,6 +99,9 @@ PATCHES=(
   saveload.cpp.patch
   sci_audio32_fade_same_volume.patch
   sci_kq7_pathing.patch
+  sci_sq6_pathing.patch
+  sci_sq6_restore_planes.patch
+  sci_sq6_street_walkers.patch
   sci_kq7_videos.patch
   sci_kq7_randcycle.patch
   sci_kq7_system_rooms.patch
@@ -115,6 +122,7 @@ PATCHES=(
   string.cpp.patch
   tinsel_host_save.patch
   tinsel_live_subtitles.patch
+  tony_verbs_stay_open.patch
   toon_flux_dance.patch
   toon_idle_loops.patch
   toon_robot_maker.patch

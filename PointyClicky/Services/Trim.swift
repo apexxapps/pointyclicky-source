@@ -23,6 +23,9 @@ import Foundation
 ///
 /// 3. A Double Fine pack (`Pack`: Day of the Tentacle's, Monkey Island 1 and
 ///    2's) is cut after the last entry ScummVM reads.
+///
+/// 4. The game's manual, a PDF the junk rule would take, stays beside it as
+///    Manual.pdf (`manual`), for the manual reader.
 enum Trim {
     /// The junk rule, in one place. Names are matched in any case.
     enum Junk {
@@ -30,7 +33,7 @@ enum Trim {
         static let folders: Set<String> = ["__macosx", "__redist", "__support", "__installer", "dosbox", "commonappdata"]
         /// Files dropped by name (globs): Mac and Windows litter, GOG's own
         /// files and installer leftovers, DOSBox's settings, programs and
-        /// libraries for Windows, manuals and readme pages.
+        /// libraries for Windows, readme pages, and PDFs but the game's manual (`manual`).
         static let files: [String] = [
             "._*", ".ds_store", "thumbs.db", "desktop.ini",
             "goggame-*", "goggame.sdb", "webcache.zip", "gog.ico", "support.ico", "unins000.*", "unins*.exe", "unins*.dat",
@@ -132,13 +135,38 @@ enum Trim {
         return names.union(MT32.romNames)
     }
 
+    // MARK: The manual
+
+    /// The game's own manual, kept beside it as `Manual.pdf` (the manual reader, 24 Dec 2026), the
+    /// one PDF the junk rule spares: of a copy's PDFs, never a readme, licence or copy-protection
+    /// sheet, the one named as a manual (the largest such), else the largest. `sizes` by path (a
+    /// path without one counts as nothing). Nil when there's none.
+    static func manual(in paths: [String], sizes: [String: Int64] = [:]) -> String? {
+        func name(_ p: String) -> String { (p.split(separator: "/").last.map(String.init) ?? p).lowercased() }
+        let pdfs = paths.filter { p in
+            let n = name(p)
+            return n.hasSuffix(".pdf") && !n.hasPrefix(".") && !notManual.contains { n.contains($0) }
+        }
+        let named = pdfs.filter { name($0).contains("manual") }
+        return (named.isEmpty ? pdfs : named).max { (sizes[$0] ?? 0, $1) < (sizes[$1] ?? 0, $0) }
+    }
+    /// Words in a PDF's name that say it isn't the manual.
+    static let notManual = ["readme", "read me", "licen", "eula", "terms", "agreement", "protect", "warranty"]
+    /// The manual's name beside the game, where Manual.url(for:) looks after our own collection's.
+    static let manualName = "Manual.pdf"
+    /// The name a manual passes through on its way to `manualName` (never a manual itself: a dot file).
+    static let manualPassing = ".manual-moving.pdf"
+
     /// Which of these paths (relative to the game's folder or the download's
     /// top) a game keeps. Paths outside the anchor's folder go when the game
     /// has a keep list that fits; `root` is that folder ("" for the top).
-    static func kept(_ paths: [String], for game: Game) -> (keep: [String], root: String?) {
+    /// The game's manual stays too, where it sits inside the root (`manual`).
+    static func kept(_ paths: [String], for game: Game, sizes: [String: Int64] = [:]) -> (keep: [String], root: String?) {
         let safe = protected(for: game)
         let root = game.keep.first.flatMap { root(of: paths, anchor: $0) }
+        let manual = manual(in: paths.filter { root.map($0.hasPrefix) ?? true }, sizes: sizes)
         let keep = paths.filter { path in
+            if path == manual { return true }
             let name = (path.split(separator: "/").last.map(String.init) ?? path).lowercased()
             let rel = root.flatMap { path.hasPrefix($0) ? String(path.dropFirst($0.count)) : nil }
             // Protected, except a copy in a folder under the root (another language's simon2.gme).
@@ -172,7 +200,21 @@ enum Trim {
                 }
             }
         }
-        var keep = Set(kept(Array(files.keys), for: game).keep)
+        let (kept, _) = kept(Array(files.keys), for: game, sizes: files)
+        var keep = Set(kept)
+        // The manual, beside the game under the one name the reader looks for (Manual.url), exactly:
+        // an iPhone's disk minds case. Through a passing name, so a disk that doesn't (a Mac's) never
+        // takes manual.pdf and Manual.pdf for two files and removes the one it's moving.
+        if let manual = manual(in: kept, sizes: files), manual != Self.manualName {
+            let to = folder.appendingPathComponent(Self.manualName), passing = folder.appendingPathComponent(Self.manualPassing)
+            if (try? fm.moveItem(at: folder.appendingPathComponent(manual), to: passing)) != nil {
+                try? fm.removeItem(at: to)
+                if (try? fm.moveItem(at: passing, to: to)) != nil {
+                    keep.remove(manual); keep.remove(Self.manualName); keep.insert(Self.manualName)
+                    files.removeValue(forKey: Self.manualName); files[Self.manualName] = files.removeValue(forKey: manual)
+                } else { try? fm.moveItem(at: passing, to: folder.appendingPathComponent(manual)) }
+            }
+        }
         // Another ScummVM's settings under the game's own name (GOG's Mac
         // wrapper leaves samnmax.ini): told by what's in it, never read here.
         for rel in keep where rel.lowercased().hasSuffix(".ini") && (files[rel] ?? 0) < 65_536 {

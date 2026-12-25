@@ -2,7 +2,6 @@
 package app.apexx.pointyclicky.services
 
 import android.net.Uri
-import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -196,7 +195,7 @@ object MT32 {
             } catch (e: Exception) {
                 // Not a zip we can read (or it couldn't be copied in): it holds no ROMs for us, and the
                 // look goes on to the next file; said in the log so a missed ROM can be traced.
-                Log.w("MT32", "couldn't look inside ${d.name}: $e")
+                AppLog.warn("MT32", "couldn't look inside ${d.name}: $e")
             } finally { tmp.delete() }
         }
         fun file(d: DocumentFile) {

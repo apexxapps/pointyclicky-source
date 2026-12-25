@@ -19,7 +19,9 @@ import androidx.compose.runtime.setValue
  *  the ringer is silent or on vibrate, and take no audio focus (Twin's mapping, AVAudioSession
  *  `.ambient`: as system sounds they were "way too loud, even at the lowest volume", 12 Dec 2026). */
 enum class Sfx(val file: String) {
-    Tap("tap"), Confirm("confirm"), Back("back"), Download("download"), Error("error"), Pickup("pickup"), Chime("chime");
+    Tap("tap"), Confirm("confirm"), Back("back"), Download("download"), Error("error"), Pickup("pickup"), Chime("chime"),
+    /** A manual's page turning (ManualBook): paper, not a blip. */
+    Page("page");
 
     companion object {
         /** Setup's Menu sounds (MenuSounds): on unless turned off. The key is the old hidden

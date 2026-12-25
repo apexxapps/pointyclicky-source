@@ -128,6 +128,7 @@ struct PointyClickyApp: App {
     init() {
         AppLog.start()             // the bridge's lines kept from the first moment (a problem report reads them)
         Paths.prepare()            // first: older versions' Documents moved in, before anything reads it
+        ControlsSetting.settle()   // 1.9.0's first launch: Direct Touch for a new player, the Trackpad for one who knew it (before anything else leaves its mark)
         Installer.sweepStaging()   // half-finished imports from last time
         Paths.emptyOldTrash()      // resets more than a week old
         _ = Plus.shared            // listen for App Store transactions from the first moment

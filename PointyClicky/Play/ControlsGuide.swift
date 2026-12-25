@@ -39,25 +39,61 @@ enum ControlsGuide {
         var extras: [String: [String]]? = nil
         /// Who you play (15 Nov 2026: "walk Indy there"): the name {hero|fallback} becomes.
         var heroes: [String: String]? = nil
+        /// Games whose controls changed with an engine patch this app carries, game → family, read
+        /// in place of `games` (Tony's verbs stay open: tony_verbs_stay_open.patch, 1.9.0). An older
+        /// app, without the patch, ignores it and keeps the words true for it.
+        var patched: [String: String]? = nil
+        /// Direct Touch's words (ControlsSetting): one mapping for every game's rows, never a second copy of them.
+        var direct: DirectWords? = nil
+    }
+
+    /// How a row the trackpad's way reads with Direct Touch: its gesture icons swapped (`icons`: the
+    /// two-finger tap is a hold there, the hold a tap then hold), the first of `words` its sentence
+    /// holds rewritten (longest first in the file, so the most particular wins), and `rows` added to
+    /// the first part (the second finger). A row with neither icon nor words to change is true both
+    /// ways (a tap on a thing, a double tap, a slide to the top). tools/feed/build.py stops on a row
+    /// with a changed icon and no words for it.
+    struct DirectWords: Decodable, Sendable {
+        var icons: [String: [String]] = [:]
+        var words: [[String]] = []
+        var rows: [Row] = []
+
+        func row(_ r: Row) -> Row {
+            let icons = r.icons.map { $0.flatMap { self.icons[$0] ?? [$0] } }
+            guard let pair = words.first(where: { $0.count == 2 && r.detail.contains($0[0]) }) else {
+                return Row(icons: icons, image: r.image, action: r.action, detail: r.detail)
+            }
+            return Row(icons: icons, image: r.image, action: r.action, detail: r.detail.replacing(pair[0], with: pair[1], maxReplacements: 1))
+        }
     }
 
     /// Before a feed has brought the book: what's true of every game, in what
     /// it does, never in mouse words.
+    /// (Only ever the trackpad's: no game can be played before the feed, which brings Direct Touch's words.)
     static let fallback = [Group(title: "Play", rows: [
         Row(icons: ["g-slide"], action: "Point", detail: "Slide a finger anywhere to move the pointer."),
         Row(icons: ["g-tap"], action: "Act", detail: "Tap to act on what's under the pointer."),
     ])]
 
-    /// This game's groups: its family's, from the feed (content/controls.json).
-    static func groups(for game: Game) -> [Group] {
+    /// This game's groups as the player plays: its family's, from the feed (content/controls.json),
+    /// worded for the trackpad, or with `direct` through the book's one mapping (DirectWords).
+    static func groups(for game: Game, direct: Bool) -> [Group] {
         guard let book = Catalog.controls else { return fallback }
-        let groups = (book.families[book.games[game.id] ?? "default"] ?? book.families["default"] ?? fallback)
+        let family = book.patched?[game.id] ?? book.games[game.id] ?? "default"
+        let groups = (book.families[family] ?? book.families["default"] ?? fallback)
             + (book.extras?[game.id] ?? []).flatMap { book.families[$0] ?? [] }
+        let words = direct ? book.direct : nil
         let hero = book.heroes?[game.id]
-        return groups.map { g in
+        func name(_ r: Row) -> Row { Row(icons: r.icons, image: r.image, action: named(r.action, hero), detail: named(r.detail, hero)) }
+        var out = groups.map { g in
             Group(title: named(g.title, hero), intro: g.intro.map { named($0, hero) },
-                  rows: g.rows.map { Row(icons: $0.icons, image: $0.image, action: named($0.action, hero), detail: named($0.detail, hero)) })
+                  rows: g.rows.map { words?.row(name($0)) ?? name($0) })
         }
+        // Direct Touch's own rows (the second finger), after the first part's, as they are.
+        if let words, !out.isEmpty, !words.rows.isEmpty {
+            out[0] = Group(title: out[0].title, intro: out[0].intro, rows: out[0].rows + words.rows.map(name))
+        }
+        return out
     }
 
     /// `{hero|fallback}` as the hero's name, or the fallback for a game without one ("walk  there" closes up).
@@ -78,32 +114,45 @@ struct ControlsGuideColumns: View {
     /// A big screen: its rows a little further apart.
     @Environment(\.bigScreen) private var reading
     let game: Game
+    @AppStorage(ControlsSetting.key) private var controls = ControlsSetting.trackpad
+    /// Where the fingers are only ever a trackpad (the Adventure Deck's pad), whatever Controls says.
+    var trackpadOnly = false
+    private var groups: [ControlsGuide.Group] {
+        ControlsGuide.groups(for: game, direct: !trackpadOnly && controls == ControlsSetting.direct)
+    }
     /// The column a row's pictures sit in, so every row's words start at one line.
     static let pictureColumn: CGFloat = 30
     /// The least a part may have beside another, in pixels: its pictures' column and a line of words.
     static let leastColumn: CGFloat = 100
 
     var body: some View {
-        BesideOrStacked(parts: ControlsGuide.groups(for: game).count, least: Self.leastColumn) { columns }
+        BesideOrStacked(parts: groups.count, least: Self.leastColumn) { columns }
     }
 
     private var columns: some View {
-        ForEach(ControlsGuide.groups(for: game)) { group in
+        ForEach(groups) { group in
             PixelVStack(alignment: .leading, spacing: reading ? Space.panel : Space.tight) {
                 PixelText(group.title.uppercased(), face: .small, color: theme.amber)
                 if let intro = group.intro {
                     PixelText(intro, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(group.rows, id: \.self) { row($0) }
+                ForEach(group.rows, id: \.self) { ControlsGuideRow(row: $0) }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)   // one part: the whole width; beside: shared; stacked: each the whole
         }
     }
+}
 
-    private func row(_ r: ControlsGuide.Row) -> some View {
+/// One of the guide's rows: its pictures in their column, the action, what it does. The guide's,
+/// and Direct Touch's card on the shelf (TouchIntroCard).
+struct ControlsGuideRow: View {
+    @Environment(\.theme) private var theme
+    let row: ControlsGuide.Row
+
+    var body: some View {
         PixelHStack(alignment: .top, spacing: Space.gap) {
             PixelHStack(spacing: Space.line) {
-                ForEach(r.pictures, id: \.self) { picture in
+                ForEach(row.pictures, id: \.self) { picture in
                     switch picture {
                     case .gesture(let icon): PixelIcon(icon, color: theme.cream)
                     // A game's cursor at the size it is in play, not blown up (15 Nov 2026).
@@ -111,10 +160,10 @@ struct ControlsGuideColumns: View {
                     }
                 }
             }
-            .pixels(width: Self.pictureColumn, alignment: .leading)
+            .pixels(width: ControlsGuideColumns.pictureColumn, alignment: .leading)
             PixelVStack(alignment: .leading, spacing: 0) {
-                PixelText(r.action, face: .small, color: theme.cream)
-                PixelText(r.detail, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
+                PixelText(row.action, face: .small, color: theme.cream)
+                PixelText(row.detail, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .combine)

@@ -447,6 +447,17 @@ If you re-run the header dependency check after touching the bridge:
   one once McCoy has pulled his gun on him, even after a plain talk first
   (`rc02.cpp`). Script files only; no game data, no header (the bridge's
   `include/bladerunner/` copies stay good).
+- `grim_actor_collision.patch` (24 Dec 2026): Grim Fandango's beaver dam: a
+  beaver put out with the extinguisher runs at a burning one to catch fire again
+  (`bd.beaver_re_ignite`: until within 0.2), and never got there, running on the
+  spot for ever. `Actor::moveTo` gave a walking actor whose collision mode is
+  Off a sphere of its own (cdb12116f7, 2011, for set hl: Manny's mode is never
+  set there, but Raoul must stop him); the two beavers' spheres (0.154 each) held
+  them 0.308 apart. Now an Off actor is a point in `handleCollisionWith`: it
+  still runs into others' spheres and boxes, but takes up no room itself. A bug
+  in stock ScummVM (master too): it stands alone on the pristine tree, prepared
+  for upstream and not sent (docs/upstream/README.md, 20). `actor.cpp` only. The
+  Grim repo's docs/proof.md, fix 46, has the evidence and what was rechecked.
 - `grim_fixes.patch` (17 Nov 2026): Grim Fandango's known bugs that reproduce
   on our copy, fixed in our build only (docs/excellent/grim.md has the triage,
   the evidence and what was left). Both are ScummVM's own fixes made after
@@ -621,6 +632,12 @@ If you re-run the header dependency check after touching the bridge:
   found "as drawn" (its box is a mirror image: the Bone Wagon parked behind the
   tree pump's camera took the taps on the wheelbarrow); the moments' debug line
   gives Manny's feet on screen.
+  The beaver dam (24 Dec 2026, the Grim repo's docs/proof.md, fixes 44-45): with
+  the extinguisher in hand a tap on Manny puts it away (P; it was "use it on its
+  own", a spray with no finger down to let U go, which never stopped); a spray
+  the game started from a tap (on a beaver, the dam) is taken over by the next
+  press, whose lift is U let go (a hold sprays on, a tap stops it; the press
+  used to stop it at once, so a hold then sprayed nothing).
 - `grim_mouse.patch` (11 Nov 2026, first draft): Grim Fandango played
   point-and-click, Tobias Pfaff's Grim Mouse (ResidualVM 2014,
   GPL-2.0-or-later) ported to engines/grim. Off unless the config says
@@ -780,6 +797,32 @@ If you re-run the header dependency check after touching the bridge:
   start point moved onto it, as is done for barred polygons. A walk left straight
   (further than 24 pixels) is a warning in the log.
   docs/excellent/kq7.md.
+- `sci_sq6_pathing.patch` (23 Dec 2026): Space Quest 6's shuttle bay entrance (room 440)
+  has two alcoves whose walkable area narrows to a spike thinner than a pixel. A walk towards
+  one asks AvoidPath for the nearest walkable point, and near a tip none of the four whole
+  points round the nearest edge point is walkable: the fix-up failed ("Couldn't fixup end
+  position") and the walk went straight to the click; from there the next walk failed the
+  same way at its start and went straight up the wall (bugs.scummvm.org #11639, the one open
+  SQ6 ticket). For SQ6 only, `find_free_point` looks up to three pixels round for the nearest
+  walkable point before giving up. docs/excellent/sq6.md.
+- `sci_sq6_restore_planes.patch` (23 Dec 2026): Space Quest 6's restore (SQ6::replay, script
+  0) adds each plane in its list, then the screen items of each plane's casts. The text
+  window's scroll bar is in the control panel's cast but on the text window's own plane,
+  which comes later in the list once the window has been hidden and shown again in play, so
+  a restore of such a save stopped with "kAddScreenItem: Plane ... not found for screen
+  item" (a GMM save, the app's resume point: Continue stopped the game; no ScummVM ticket
+  found, found by the walkthrough's run). For SQ6, a screen item whose plane is an object not
+  yet added adds that plane first; the replay's own AddPlane then updates it.
+  docs/excellent/sq6.md.
+- `sci_sq6_street_walkers.patch` (24 Dec 2026): on Polysorbate LX's streets (rooms 320, 330,
+  340) the passers-by, Blaine and Elmo stop when Roger comes near and set ignoreActors to 0 as
+  they stop (their doit methods, script 222). One that stops with its base already over
+  Roger's, as when it walks into him as he comes into the street, blocks every step he tries,
+  and only walks on once he has moved away: no walk or exit answers again (the game locked;
+  found by the walkthrough's run, coming into the street outside the implant shop; no ScummVM
+  ticket found, and the scripts do the same in Sierra's own interpreter). A script patch
+  leaves ignoreActors set as they stop: they still stop and stand, and Roger steps past.
+  docs/excellent/sq6.md.
 - `sci_kq7_videos.patch` (12 Dec 2026): the DOS 2.00b release (GOG's) plays King's Quest
   VII's opening and both endings as Robots 91, 911 and 912, a box a quarter of the
   screen, where the Windows release plays the same films as AVIs doubled by its Full

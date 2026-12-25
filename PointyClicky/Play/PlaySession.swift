@@ -21,6 +21,8 @@ final class PlaySession {
     @ObservationIgnored lazy var engine: any GameEngine = EngineFactory.make(for: game, continuing: slot, copy: copy, language: startLanguage)
     /// The game's cursor, a finger's and a real mouse's alike (PointerSurface).
     @ObservationIgnored lazy var mouse = PlayMouse(engine: engine, minHold: ScummVMEngine.tapHold(game.id))
+    /// Direct Touch's hands (ControlsSetting), on the same mouse.
+    @ObservationIgnored lazy var direct = DirectPad(engine: engine, mouse: mouse)
     // Continue picks the journal up where it was; a fresh start wipes it.
     @ObservationIgnored lazy var recorder = Recorder(game: game.id, fresh: slot == nil)
     @ObservationIgnored lazy var hints: HintMatcher? = HintBook.load(for: game.id).map { HintMatcher(book: $0, recorder: recorder, otherLanguage: language != .english) }

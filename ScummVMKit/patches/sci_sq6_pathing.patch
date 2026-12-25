@@ -1,0 +1,49 @@
+SCI: SQ6: Roger no longer walks through the walls of the shuttle bay entrance (bugs.scummvm.org #11639).
+Room 440's walkable area has two alcoves that narrow to spikes thinner than a pixel. A walk towards one
+asks AvoidPath for the nearest walkable point, and near a tip none of the four whole points round the
+nearest edge point is walkable: the fix-up failed ("Couldn't fixup end position"), and the walk went in
+a straight line to the click; standing there, the next walk failed the same way at its start and went
+straight up the wall. For SQ6 only, find_free_point now looks up to three pixels round for the nearest
+walkable point before giving up.
+
+diff --git a/engines/sci/engine/kpathing.cpp b/engines/sci/engine/kpathing.cpp
+--- a/engines/sci/engine/kpathing.cpp
++++ b/engines/sci/engine/kpathing.cpp
+@@ -787,8 +787,36 @@
+ 			p.y++;
+ 			if (contained(p, polygon) == CONT_INSIDE) {
+ 				p.x--;
+-				if (contained(p, polygon) == CONT_INSIDE)
++				if (contained(p, polygon) == CONT_INSIDE) {
++					// WORKAROUND: SQ6's shuttle bay entrance (room 440) has two
++					// alcoves whose walkable area narrows to a spike thinner than
++					// a pixel: near a tip none of the four points round the
++					// nearest edge point is walkable, the fix-up failed, and the
++					// walk went straight, through the wall (bug #11639). Look a
++					// little further for the nearest point that is walkable.
++					if (g_sci->getGameId() == GID_SQ6) {
++						Common::Point best;
++						float bestDist = -1.0F;
++						const int fx = (int)floor(f.x), fy = (int)floor(f.y);
++						for (int dy = -3; dy <= 3; dy++) {
++							for (int dx = -3; dx <= 3; dx++) {
++								Common::Point q(fx + dx, fy + dy);
++								if (contained(q, polygon) == CONT_INSIDE)
++									continue;
++								float d = (q.x - f.x) * (q.x - f.x) + (q.y - f.y) * (q.y - f.y);
++								if (bestDist < 0.0F || d < bestDist) {
++									bestDist = d;
++									best = q;
++								}
++							}
++						}
++						if (bestDist >= 0.0F) {
++							*ret = best;
++							return PF_OK;
++						}
++					}
+ 					return PF_FATAL;
++				}
+ 			}
+ 		}
+ 	}

@@ -55,7 +55,10 @@ final class ScummVMEngine: GameEngine {
         startNumber = Self.latestStart
         Sfx.gameAudio(true)
         // ScummVM's own per-game language setting, as its launcher's would be (docs/LANGUAGES.md).
-        let args = (game.renderer.map { ["--renderer=\($0)"] } ?? []) + (language.map { ["--language=\($0)"] } ?? [])
+        var args = (game.renderer.map { ["--renderer=\($0)"] } ?? []) + (language.map { ["--language=\($0)"] } ?? [])
+        #if DEBUG
+        if DevArgs.has("-engine-log") { args.append("-d1") }   // the engine's debug(1) lines (Grim Mouse's moments) to scummvm.log
+        #endif
         vm.extraArgs = args.isEmpty ? nil : args
         // Grim Mouse: Grim played by the trackpad is point-and-click, the pointer and
         // buttons as a mouse. Chosen at boot: a save carries the mode it was made in.

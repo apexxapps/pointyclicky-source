@@ -7,7 +7,6 @@
 // streams into its own kept file, so it needs none (android/DECISIONS.md).
 package app.apexx.pointyclicky.services
 
-import android.util.Log
 import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.Library
@@ -138,6 +137,8 @@ object Downloader {
 
     /** Whether the phone has a way out (Installs' ConnectivityManager); a test sets its own. */
     @Volatile var online: () -> Boolean = { Installs.online }
+    /** The way out costs nothing to use freely (Installs.unmetered): what nobody asked for (Manuals.sync) waits for it. */
+    val unmetered: Boolean get() = Installs.unmetered
 
     /** The player stopped this game's install (or left the app on 31-33: paused): the work ends here, quietly. */
     fun checkStopped(game: String) { if (Installs.isStopped(game) || DownloadKeeper.isPaused(game)) throw Cancelled() }
@@ -227,7 +228,7 @@ object Downloader {
             for (f in folder.listFiles() ?: emptyArray()) {
                 if (f.name == "data" || f.name == "meta.json") continue
                 if (busy && now - lastTouched(f) <= ABANDONED_MS) continue
-                if (f.deleteRecursively()) { gone += "${folder.name}/${f.name}"; Log.i("downloader", "${folder.name}/${f.name} (no download needs it): deleted") }
+                if (f.deleteRecursively()) { gone += "${folder.name}/${f.name}"; AppLog.note("downloader", "${folder.name}/${f.name} (no download needs it): deleted") }
             }
         }
         return gone
@@ -244,7 +245,7 @@ object Downloader {
         for (root in listOf(partial, arrived, GOGContent.fetching)) {
             for (f in root.listFiles() ?: emptyArray()) {
                 if (game(f.name) in jobs) continue
-                if (now - lastTouched(f) > ABANDONED_MS) { Log.i("downloader", "${f.name} left for 14 days: deleted"); f.deleteRecursively(); swept += game(f.name) }
+                if (now - lastTouched(f) > ABANDONED_MS) { AppLog.note("downloader", "${f.name} left for 14 days: deleted"); f.deleteRecursively(); swept += game(f.name) }
             }
         }
         return swept
@@ -323,7 +324,7 @@ object Downloader {
      *  over now (never a bar left saying Stopping…). */
     fun cancel(gameID: String, endsNow: Boolean) {
         val mine = jobs.filterKeys { game(it) == gameID }
-        Log.i("downloader", "stop $gameID: ${mine.size} of ${jobs.size} transfers")
+        AppLog.note("downloader", "stop $gameID: ${mine.size} of ${jobs.size} transfers")
         mine.values.forEach { it.cancel(Cancelled()) }
         if (mine.isEmpty() && endsNow) launchMain { Installer.finish(gameID, Installer.End.Failed(Cancelled())) }
         scope.launch {
@@ -336,7 +337,7 @@ object Downloader {
      *  Each install's route sees `Cancelled` and ends quietly; its job stays, and the return
      *  carries it on (Installer.carryOn). */
     fun pauseAll() {
-        Log.i("downloader", "pausing ${jobs.size} transfers: the app was left")
+        AppLog.note("downloader", "pausing ${jobs.size} transfers: the app was left")
         jobs.values.forEach { it.cancel(Cancelled()) }
     }
 
@@ -373,15 +374,15 @@ object Downloader {
                     refusals++
                     val renew = f.renew ?: throw StatusError(403)       // our own server has no other link: its refusal is its answer
                     if (refusals > REFUSALS_ALLOWED) throw Installer.InstallError.NotHandedOver(title(game))
-                    Log.i("downloader", "$id refused ($refusals): a fresh link")
+                    AppLog.note("downloader", "$id refused ($refusals): a fresh link")
                     val fresh = patiently(game) { renew() }
                     if (fresh != null) url = fresh else pause(b, game)
                     continue
                 }
-                Round.Changed -> { Log.i("downloader", "$id changed at the source: starting again"); wipe(id) }
+                Round.Changed -> { AppLog.note("downloader", "$id changed at the source: starting again"); wipe(id) }
                 Round.Damaged -> {
                     damaged++
-                    Log.w("downloader", "$id didn't check out ($damaged)")
+                    AppLog.warn("downloader", "$id didn't check out ($damaged)")
                     wipe(id)
                     if (damaged >= 2) throw Installer.InstallError.DamagedDownload(title(game))
                 }
@@ -407,7 +408,7 @@ object Downloader {
         val strict = f.md5 == null
         if (meta != null && (meta.total != head.total || meta.ranged != head.ranged ||
                 (strict && meta.validator != null && head.validator != null && meta.validator != head.validator) || (meta.done && arrivedFile(id) == null))) {
-            Log.i("downloader", "$id isn't what was kept (${meta.total}/${meta.validator} now ${head.total}/${head.validator}): starting again")
+            AppLog.note("downloader", "$id isn't what was kept (${meta.total}/${meta.validator} now ${head.total}/${head.validator}): starting again")
             wipe(id); meta = null
         }
         var m = (meta ?: Meta(url, head.total, head.validator, head.name, head.ranged)).copy(url = url)

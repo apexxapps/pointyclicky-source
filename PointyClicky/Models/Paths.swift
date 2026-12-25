@@ -13,7 +13,8 @@ import Foundation
 ///         Games/
 ///             Monkey Island 2/
 ///                 Game/       the data files, exactly as imported
-///                 Saves/      monkey2.s01, .s06, .s11 ... and their pictures (see SaveFiles)
+///                 Saves/      monkey2.s01, .s06, .s11 ... and their pictures (see SaveFiles); in a
+///                             Quest for Glory, the earlier games' heroes too (pt::carryHeroes)
 ///                 Journal/    live.json for the session, j01/j06/j11.json per save
 ///         MT-32/              Setup's MT-32 ROMs (MT32)
 ///         Imports/            unpacking, emptied at launch (staging)

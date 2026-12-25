@@ -1,8 +1,8 @@
 // Twin: PointerSurface.swift (EngineMouse has no twin: the hosted engine here hears nothing but what we send)
 package app.apexx.pointyclicky.play
 
+import app.apexx.pointyclicky.services.AppLog
 import android.graphics.PointF
-import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -123,10 +123,15 @@ class MouseRules(private val width: Int, private val height: Int, private val mi
  *  their answers sent to the game. The one writer of whether the game's cursor is kept off the screen
  *  (a mouse off the picture; a fight, where every touch is the keypad's); otherwise it shows or not
  *  as the game has it (pt_cursor.h). */
-class PlayMouse(private val engine: GameEngine, minHold: Long) {
+class PlayMouse(private val engine: GameEngine, val minHold: Long) {
     private val rules = MouseRules(engine.nativeWidth, engine.nativeHeight, minHold)
     /** The trackpad, whose cursor is the same one: a finger carries on from where the mouse left it. */
     var pad: Trackpad? = null
+    /** The game's cursor, in game pixels: the trackpad's (a finger's and a mouse's alike), mid-picture
+     *  before the trackpad is up. Direct Touch moves the same one (DirectPad). */
+    var cursor: Pt
+        get() = pad?.cursor ?: Pt(engine.nativeWidth / 2f, engine.nativeHeight / 2f)
+        set(v) { pad?.restore(v) }
     /** The touch now being delivered comes from a mouse or a trackpad, whatever tool it names itself
      *  (a trackpad's two-finger scroll is a finger's touch to Android). Set before the screen hears it. */
     var speaking = false; private set
@@ -159,7 +164,7 @@ class PlayMouse(private val engine: GameEngine, minHold: Long) {
     fun step(line: String) {
         val p = line.split(":")
         val v = p.getOrNull(2)?.split("/")?.mapNotNull { it.toFloatOrNull() } ?: emptyList()
-        if (v.size != 2) { Log.i("pointer", "mouse step: ? $line"); return }
+        if (v.size != 2) { AppLog.note("pointer", "mouse step: ? $line"); return }
         val b = p.getOrNull(3) ?: ""
         act(rules.event(Pt(v[0], v[1]), p[1] == "in", b == "left", b == "right", fresh = b.isNotEmpty() && rules.holding == null, now()))
     }
@@ -168,7 +173,7 @@ class PlayMouse(private val engine: GameEngine, minHold: Long) {
     private fun now() = android.os.SystemClock.uptimeMillis()
 
     /** `-pointer-log`. */
-    private fun log(what: () -> String) { if (DevArgs.has("-pointer-log")) Log.i("pointer", what()) }
+    private fun log(what: () -> String) { if (DevArgs.has("-pointer-log")) AppLog.note("pointer", what()) }
 
     /** The button held now (MouseRules.holding): a drag that names no button keeps it. */
     val button: PointerButton? get() = rules.holding

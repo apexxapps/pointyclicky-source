@@ -1,8 +1,8 @@
 // Twin: Paths.swift
 package app.apexx.pointyclicky.models
 
+import app.apexx.pointyclicky.services.AppLog
 import android.content.Context
-import android.util.Log
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -18,7 +18,8 @@ import java.nio.file.StandardCopyOption
  *          Games/
  *              Monkey Island 2/
  *                  Game/       the data files, exactly as imported
- *                  Saves/      monkey2.s01, .s06, .s11 ... and their pictures (see SaveFiles)
+ *                  Saves/      monkey2.s01, .s06, .s11 ... and their pictures (see SaveFiles); in a
+ *                              Quest for Glory, the earlier games' heroes too (pt::carryHeroes)
  *                  Journal/    live.json for the session, j01/j06/j11.json per save
  *          MT-32/              Setup's MT-32 ROMs (MT32)
  *          Imports/            unpacking, emptied at launch (staging)
@@ -79,7 +80,7 @@ object Paths {
             val size = item.length()
             if (item.delete()) {
                 bytes += size
-                Log.i("paths", "${root.name}/${item.name} beside the game's folders: deleted")
+                AppLog.note("paths", "${root.name}/${item.name} beside the game's folders: deleted")
             }
         }
         return bytes
@@ -107,11 +108,11 @@ object Paths {
             dest.parentFile?.mkdirs()
             // (A rename inside the app's own storage: one volume, so it is whole or not at all.)
             if (source.renameTo(dest)) return true
-            Log.w("Paths", "couldn't move ${source.path} to ${dest.path}; left where it is")
+            AppLog.warn("Paths", "couldn't move ${source.path} to ${dest.path}; left where it is")
             return false
         }
         if (!isDirectory(source) || !isDirectory(dest)) {
-            Log.w("Paths", "${source.path} is already at ${dest.path}; left where it is")
+            AppLog.warn("Paths", "${source.path} is already at ${dest.path}; left where it is")
             return false
         }
         var all = true
@@ -148,7 +149,7 @@ object Paths {
             val dest = folder(g)
             if (same(dest, root)) return
             for (path in paths) adopt(File(root, path), File(dest, path))
-            Log.i("Paths", "${root.name} had ${g.id}'s things in it; moved to ${dest.name}")
+            AppLog.note("Paths", "${root.name} had ${g.id}'s things in it; moved to ${dest.name}")
         }
         for ((other, files) in others) move(files + (if (journalsOf.id == other.id) journals else emptyList()), other)
         // The game's own: the whole folder, unless another's saves live on in it (this is that game's folder).
@@ -167,6 +168,6 @@ object Paths {
             val temp = File(f.parentFile, ".tmp-" + f.name)
             temp.writeBytes(bytes)
             Files.move(temp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        }.onFailure { Log.w("Paths", "couldn't write ${f.path}: $it") }
+        }.onFailure { AppLog.warn("Paths", "couldn't write ${f.path}: $it") }
     }
 }

@@ -112,6 +112,8 @@ final class PlayMouse {
     func leave() { act(rules.leave()) }
     func finger() { act(rules.finger()) }
     var holding: PointerButton? { rules.holding }
+    /// The least a click holds its button down, ms (MouseRules.minHold; Direct Touch's too).
+    var minHold: Int { rules.minHold }
 
     /// The game in play: whether its cursor is kept off the screen, said once whatever was said before
     /// (the bridge forgets each session's hiding as it ends: pt::cursorSessionEnded).

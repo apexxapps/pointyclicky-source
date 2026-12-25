@@ -1,4 +1,4 @@
-// Android: none yet (Twin: SquashedAudio.kt)
+// Android: SquashedAudio.kt
 import Foundation
 
 /// A copy whose speech and music were compressed with the old ScummVM Tools (.BUN/.SOU),

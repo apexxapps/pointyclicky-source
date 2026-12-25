@@ -17,6 +17,7 @@ import app.apexx.pointyclicky.design.PixelVStack
 import app.apexx.pointyclicky.design.Space
 import app.apexx.pointyclicky.design.pixels
 import app.apexx.pointyclicky.models.Catalog
+import app.apexx.pointyclicky.models.ControlsSetting
 import app.apexx.pointyclicky.models.Game
 import org.json.JSONObject
 
@@ -34,28 +35,67 @@ object ControlsGuide {
 
     data class Group(val title: String, val intro: String? = null, val rows: List<Line>)
 
-    /** Before a feed has brought the book: what's true of every game, in what it does. */
+    /** How a row the trackpad's way reads with Direct Touch: its gesture icons swapped (`icons`: the
+     *  two-finger tap is a hold there, the hold a tap then hold), the first of `words` its sentence
+     *  holds rewritten (longest first in the file, so the most particular wins), and `rows` added to
+     *  the first part (the second finger). A row with neither icon nor words to change is true both
+     *  ways (a tap on a thing, a double tap, a slide to the top). */
+    data class DirectWords(val icons: Map<String, List<String>> = emptyMap(), val words: List<List<String>> = emptyList(),
+                           val rows: List<Line> = emptyList()) {
+        fun row(r: Line): Line {
+            val icons = r.icons.flatMap { this.icons[it] ?: listOf(it) }
+            val pair = words.firstOrNull { it.size == 2 && r.detail.contains(it[0]) } ?: return r.copy(icons = icons)
+            return r.copy(icons = icons, detail = r.detail.replaceFirst(pair[0], pair[1]))
+        }
+
+        companion object {
+            fun from(o: JSONObject?): DirectWords? {
+                o ?: return null
+                val icons = o.optJSONObject("icons")?.let { m -> m.keys().asSequence().associateWith { k -> strings(m.optJSONArray(k)) } } ?: emptyMap()
+                val words = o.optJSONArray("words")?.let { a -> (0 until a.length()).map { strings(a.optJSONArray(it)) } } ?: emptyList()
+                val rows = o.optJSONArray("rows")?.let { a -> (0 until a.length()).map { row(a.getJSONObject(it), null) } } ?: emptyList()
+                return DirectWords(icons, words, rows)
+            }
+        }
+    }
+
+    private fun strings(a: org.json.JSONArray?): List<String> = a?.let { (0 until it.length()).map(it::getString) } ?: emptyList()
+
+    /** Before a feed has brought the book: what's true of every game, in what it does.
+     *  (Only ever the trackpad's: no game can be played before the feed, which brings Direct Touch's words.) */
     val fallback = listOf(Group("Play", rows = listOf(
         Line(listOf("g-slide"), action = "Point", detail = "Slide a finger anywhere to move the pointer."),
         Line(listOf("g-tap"), action = "Act", detail = "Tap to act on what's under the pointer."),
     )))
 
-    /** This game's groups: its family's, from the feed (content/controls.json). */
-    fun groups(game: Game): List<Group> {
-        val book = Catalog.controls ?: return fallback
+    /** This game's groups as the player plays: its family's, from the feed (content/controls.json),
+     *  worded for the trackpad, or with `direct` through the book's one mapping (DirectWords). */
+    fun groups(game: Game, direct: Boolean): List<Group> = groups(game, Catalog.controls, direct)
+
+    /** The same from a given book (ControlsGuideTest reads content/controls.json from the checkout). */
+    fun groups(game: Game, book: JSONObject?, direct: Boolean): List<Group> {
+        book ?: return fallback
         val families = book.optJSONObject("families") ?: return fallback
-        val family = book.optJSONObject("games")?.optString(game.id)?.takeIf { it.isNotEmpty() } ?: "default"
+        // Games whose controls changed with an engine patch this app carries, read in place of `games`
+        // (Tony's verbs stay open: tony_verbs_stay_open.patch, 1.9.0). An older app ignores it.
+        val family = book.optJSONObject("patched")?.optString(game.id)?.takeIf { it.isNotEmpty() }
+            ?: book.optJSONObject("games")?.optString(game.id)?.takeIf { it.isNotEmpty() } ?: "default"
         val arr = families.optJSONArray(family) ?: families.optJSONArray("default") ?: return fallback
         // Sections a game adds after its family's, by name from `families` (the fist fights' "fight":
         // Last Crusade and Fate of Atlantis). Older apps ignore it.
         val extras = book.optJSONObject("extras")?.optJSONArray(game.id)?.let { a -> (0 until a.length()).map(a::getString) } ?: emptyList()
         val all = (listOf(arr) + extras.mapNotNull { families.optJSONArray(it) }).flatMap { a -> (0 until a.length()).map { a.getJSONObject(it) } }
         val hero = book.optJSONObject("heroes")?.optString(game.id)?.takeIf { it.isNotEmpty() }
-        return all.map { g ->
+        val words = if (direct) DirectWords.from(book.optJSONObject("direct")) else null
+        val out = all.map { g ->
             val rows = g.optJSONArray("rows")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: emptyList()
             Group(named(g.getString("title"), hero), g.optString("intro").takeIf { it.isNotEmpty() }?.let { named(it, hero) },
-                rows.map { r -> row(r, hero) })
-        }
+                rows.map { r -> row(r, hero).let { words?.row(it) ?: it } })
+        }.toMutableList()
+        // Direct Touch's own rows (the second finger), after the first part's, as they are.
+        if (words != null && out.isNotEmpty() && words.rows.isNotEmpty())
+            out[0] = out[0].copy(rows = out[0].rows + words.rows.map { it.copy(action = named(it.action, hero), detail = named(it.detail, hero)) })
+        return out
     }
 
     private fun row(r: JSONObject, hero: String?): Line = Line(
@@ -79,28 +119,36 @@ object ControlsGuide {
 @Composable
 fun ControlsGuideColumns(game: Game) {
     val theme = LocalTheme.current
-    val groups = ControlsGuide.groups(game)
+    val groups = ControlsGuide.groups(game, ControlsSetting.isDirect)
     BesideOrStacked(groups.size, LEAST_COLUMN) { part ->
         for (group in groups) {
             // One part: the whole width; beside: shared; stacked: each the whole.
             PixelVStack(part, alignment = Alignment.Start, spacing = Space.tight) {
                 PixelText(group.title.uppercase(), face = PixelFace.Small, color = theme.amber)
                 group.intro?.let { PixelText(it, face = PixelFace.Small, color = theme.muted) }
-                for (r in group.rows) PixelHStack(Modifier.clearAndSetSemantics { contentDescription = "${r.action}, ${r.detail}" },
-                    alignment = Alignment.Top, spacing = Space.gap) {
-                    PixelHStack(Modifier.pixels(width = PICTURE_COLUMN), spacing = Space.line) {
-                        for (p in r.pictures) when (p) {
-                            is ControlsGuide.Picture.Gesture -> PixelIcon(p.icon, color = theme.cream)
-                            // A game's cursor at the size it is in play, not blown up.
-                            is ControlsGuide.Picture.Image -> PixelImage(p.name, scale = 0.5f)
-                        }
-                    }
-                    PixelVStack(alignment = Alignment.Start, spacing = 0f) {
-                        PixelText(r.action, face = PixelFace.Small, color = theme.cream)
-                        PixelText(r.detail, face = PixelFace.Small, color = theme.muted)
-                    }
-                }
+                for (r in group.rows) ControlsGuideRow(r)
             }
+        }
+    }
+}
+
+/** One of the guide's rows: its pictures in their column, the action, what it does. The guide's,
+ *  and Direct Touch's card on the shelf (TouchIntroCard). */
+@Composable
+fun ControlsGuideRow(r: ControlsGuide.Line) {
+    val theme = LocalTheme.current
+    PixelHStack(Modifier.clearAndSetSemantics { contentDescription = "${r.action}, ${r.detail}" },
+        alignment = Alignment.Top, spacing = Space.gap) {
+        PixelHStack(Modifier.pixels(width = PICTURE_COLUMN), spacing = Space.line) {
+            for (p in r.pictures) when (p) {
+                is ControlsGuide.Picture.Gesture -> PixelIcon(p.icon, color = theme.cream)
+                // A game's cursor at the size it is in play, not blown up.
+                is ControlsGuide.Picture.Image -> PixelImage(p.name, scale = 0.5f)
+            }
+        }
+        PixelVStack(alignment = Alignment.Start, spacing = 0f) {
+            PixelText(r.action, face = PixelFace.Small, color = theme.cream)
+            PixelText(r.detail, face = PixelFace.Small, color = theme.muted)
         }
     }
 }

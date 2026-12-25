@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -94,9 +95,16 @@ class PlayButtons(
  *  (one tap path, touched as `Space.panel` more all round, which takes no room in the layout: Twin's
  *  mapping); only the key goes down. `marked`: UI over the picture (`uiScanlines`); not in the
  *  Actions row, whose bubble marks it. */
+/** A finger is playing the game (PlayView, from TouchLayer's `playing`): the play keys take no touch
+ *  meanwhile, so a second finger is the game's, never a key's (iOS's `.allowsHitTesting(!fingerDown)`
+ *  on the HUD; 25 Dec 2026). Compose gives a pointer to the first thing that takes it, so a key
+ *  takes nothing while it's held, and the touch reaches the TouchLayer under it. */
+val LocalHudHeld = compositionLocalOf { false }
+
 @Composable
 fun PlayKey(button: PlayButton, modifier: Modifier = Modifier, named: Boolean = true, nameLeading: Boolean = false, marked: Boolean = true) {
     val px = LocalPx.current; val theme = LocalTheme.current
+    val held = LocalHudHeld.current
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     KeyFeel(pressed)
@@ -120,7 +128,9 @@ fun PlayKey(button: PlayButton, modifier: Modifier = Modifier, named: Boolean = 
                 val p = m.measure(c)
                 layout(p.width - t - t, p.height - t - t) { p.place(-t, -t) }
             }
-            .clickable(source, null, role = Role.Button) { Sfx.play(Sfx.Tap); button.action() }
+            // No touch of its own while a finger plays the game (LocalHudHeld): with nothing to take it here,
+            // a second finger goes on to the play screen's TouchLayer, the game's.
+            .then(if (held) Modifier else Modifier.clickable(source, null, role = Role.Button) { Sfx.play(Sfx.Tap); button.action() })
             .clearAndSetSemantics { contentDescription = button.spoken ?: button.label; role = Role.Button }
             .padding(ui(Space.panel)),
     ) {

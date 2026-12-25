@@ -71,6 +71,8 @@ struct RootView: View {
     @State private var wide = false
     /// Setup is the tab showing (the wide layouts: it switches in place like Home, Library and Add).
     @State private var setupTab = false
+    /// Direct Touch's one-time card still to show (TouchIntro), read once the launch has settled.
+    @State private var touchIntro: String?
     @Environment(\.displayScale) private var displayScale
 
     /// The system keyboard is over the screen: its end frame overlaps the screen by more than a
@@ -168,14 +170,16 @@ struct RootView: View {
         .overlay {
             if let mode = ReviewAsk.shared.mode, !playing, library.celebration == nil { ReviewSheet(mode: mode) }
         }
-        // Setup's problem report. Never over a game.
-        .overlay {
-            if ProblemReport.shared.open, !playing { ProblemReportSheet() }
-        }
         // MT-32 files a game came with: offered on the shelf, never over a game, an install or its toast.
         .overlay {
             if let offer = MT32Harvest.shared.offer, !playing, Toast.shared.message == nil, Installs.shared.stage.isEmpty {
                 MT32OfferDialog(offer: offer)
+            }
+        }
+        // Direct Touch's card, once, as the app opens: on the shelf, never over a game or another box.
+        .overlay {
+            if let which = touchIntro, !playing, library.celebration == nil, ReviewAsk.shared.mode == nil, MT32Harvest.shared.offer == nil {
+                TouchIntroCard(which: which) { touchIntro = nil }
             }
         }
         // GOG's sign-in, whichever screen started it: Connecting…, or that it didn't work.
@@ -201,6 +205,10 @@ struct RootView: View {
         .preferredColorScheme(.dark)
         .modifier(SquatStatusBar(squat: squat))
         .persistentSystemOverlays(playing ? .hidden : .automatic)
+        // In play, a swipe in from an edge (home, Control Centre, notifications) needs a second
+        // swipe: the whole screen is the game's, and a slide that starts at an edge is a slide in
+        // the game, not a way out (Kevin's report, 24 Dec 2026). Outside play, the system's way.
+        .defersSystemGestures(on: playing ? .all : [])
         // The feed first: everything about games (names, covers, what files
         // identify them) comes from it, so recognising games, Steel Sky's
         // first unpack and dev shortcuts all wait for it.
@@ -220,6 +228,7 @@ struct RootView: View {
             // before the library kept it, before anything can start a game.
             await library.identifyCopies()
             applyLaunchArguments()
+            touchIntro = TouchIntro.due
             #if DEBUG
             Shot.reach(.launched)
             #endif
@@ -331,6 +340,7 @@ struct RootView: View {
             async let gog: Void = GOGAccount.shared.refresh()        // a connected GOG account's library
             _ = await (shelves, extras, gog)
             library.rescore()
+            Task { await Manuals.shared.sync(library) }     // installed games' manuals from our collection; nothing waits
             serverRefresh = nil
             #if DEBUG
             Shot.reach(.server)
@@ -378,8 +388,7 @@ struct RootView: View {
         if let t = jump.tab { tab = t }
         #if DEBUG
         if DevArgs.has("-review") { ReviewAsk.shared.mode = .ask }          // the sheet, without the gates
-        if DevArgs.has("-review-tell") { ReviewAsk.shared.mode = .tell }
-        if DevArgs.has("-report") { ProblemReport.shared.open = true }      // Setup's problem report sheet
+        if DevArgs.has("-report") || DevArgs.has("-review-tell") { ReviewAsk.shared.mode = .tell }      // Setup's "Something wrong?"
         #endif
         if let r = jump.route { push(r) }
         if let g = jump.game { path.append(g) }
@@ -387,6 +396,7 @@ struct RootView: View {
         // `-rewind-page` (with `-game <id>`): that game's Rewind page over its page.
         if DevArgs.has("-rewind-page"), let g = jump.game { path.append(Route.rewind(g.id)) }
         #endif
+        if let manual = jump.manual { ManualReader.open(manual) }
         if let (game, resume) = jump.play {
             Task {
                 await library.refreshSaves()           // `-resume` needs the save list first

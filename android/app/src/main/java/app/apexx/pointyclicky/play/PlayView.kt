@@ -1,10 +1,10 @@
 // Twin: PlayView.swift, PlayView+Shot.swift
 package app.apexx.pointyclicky.play
 
+import app.apexx.pointyclicky.services.AppLog
 import app.apexx.pointyclicky.app.AppWork
 import android.graphics.Bitmap
 import android.graphics.PointF
-import android.util.Log
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -48,6 +48,9 @@ import app.apexx.pointyclicky.components.PlayButton
 import app.apexx.pointyclicky.components.PlayButtons
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.PixelButton
+import app.apexx.pointyclicky.components.Manual
+import app.apexx.pointyclicky.components.ManualReader
+import app.apexx.pointyclicky.components.ManualWords
 import app.apexx.pointyclicky.components.TypeBox
 import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.components.PixelButtonStyle
@@ -60,6 +63,12 @@ import app.apexx.pointyclicky.components.reduceMotion
 import app.apexx.pointyclicky.design.CRTOverlay
 import app.apexx.pointyclicky.design.ownScanlines
 import app.apexx.pointyclicky.models.ScanlinesSetting
+import app.apexx.pointyclicky.models.ControlsSetting
+import app.apexx.pointyclicky.design.appToDevice
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemGestures
+import app.apexx.pointyclicky.components.LocalHudHeld
 import app.apexx.pointyclicky.components.StartAgainDialog
 import app.apexx.pointyclicky.design.Edges
 import app.apexx.pointyclicky.design.LocalTheme
@@ -135,6 +144,10 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
     var engineUp by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<Notice?>(null) }
     var showActions by remember { mutableStateOf(false) }
+    var fingerDown by remember { mutableStateOf(false) }               // a finger is playing the game (TouchLayer's `playing`)
+    /** Direct Touch's hands (ControlsSetting), on the same mouse (iOS: PlaySession.direct; here beside
+     *  the mouse, which is the play Activity's). */
+    val direct = remember(mouse) { DirectPad(session.engine, mouse) }
     /** Fight mode (Fight): the keypad's nine keys over the game. */
     var fighting by remember { mutableStateOf(false) }
     // The type box is open (the tray's Type): our keyboard and field over the game, which runs on
@@ -176,7 +189,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
     var roomCheckpointDue by remember { mutableStateOf(false) }
 
     fun say(text: String, good: Boolean) {
-        Log.i("notice", text)
+        AppLog.note("notice", text)
         notice = Notice(text, if (good) "check" else "close", good)
         view.performHapticFeedback(if (good) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT)
     }
@@ -239,8 +252,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
         val before = lastAutosave
         lastAutosave = System.currentTimeMillis()
         return when (val r = session.save(SaveFiles.Kind.Auto, wait, library)) {
-            is PlaySession.SaveResult.Saved -> { Log.i("autosave", "slot ${r.slot}"); true }
-            PlaySession.SaveResult.NotCalm -> { lastAutosave = before; Log.i("autosave", "skipped, not calm"); false }
+            is PlaySession.SaveResult.Saved -> { AppLog.note("autosave", "slot ${r.slot}"); true }
+            PlaySession.SaveResult.NotCalm -> { lastAutosave = before; AppLog.note("autosave", "skipped, not calm"); false }
             PlaySession.SaveResult.Failed, PlaySession.SaveResult.NoRoom -> false
         }
     }
@@ -380,7 +393,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
         AppWork.launch("leave the game: its deadline") {
             delay(LEAVE_LIMIT)
             if (left) return@launch
-            Log.i("play", "leaving waited ${LEAVE_LIMIT / 1000} s for the engine; going anyway (${PTScummVM.sessionDescription})")
+            AppLog.note("play", "leaving waited ${LEAVE_LIMIT / 1000} s for the engine; going anyway (${PTScummVM.sessionDescription})")
             leave()
         }
         AppWork.launch("leave the game") {
@@ -411,7 +424,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
      *  runs on the session's own scope, which outlives the Activity (Twin's mapping R5). */
     fun leaveApp() {
         if (session.paused || quitting) return
-        Log.i("play", "leaving the front; saving and pausing")
+        AppLog.note("play", "leaving the front; saving and pausing")
         mouse.leave()                      // no button stays held while the app is away
         session.pause(after = { if (booted && resumeOK) autosave(wait = 3.0) })
         // no twin: iOS's 5 s deadline Task that ends its background task (beginBackgroundTask); Android doesn't freeze the app at once (R5)
@@ -491,6 +504,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
         // `sound:<music|speech|effects>:<step>` sets a mixer step as its steps do,
         // `glow:N` sets Behind the game's step as the Settings' steps do,
         // `scanlines:off`, `scanlines:game` or `scanlines:everywhere` sets Scanlines as its Off | Game | Everywhere does,
+        // `controls:direct` or `controls:trackpad` sets Controls as its Direct Touch | Trackpad does,
+        // `touch:down:<id>:<x>/<y>`, `touch:move:…`, `touch:up:<id>`, `touch:wait:<ms>` is a finger as Direct Touch hears it (DirectPad.step),
         // `mouse:<in|out>:<x>/<y>[:left|:right]` is one event of a real mouse, in game pixels (PlayMouse.step).
         if (DevArgs.has("-steps-live")) AppWork.launch("dev -steps-live") {
             LiveSteps.follow("live-type.txt") { line ->
@@ -505,6 +520,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                     "shortcut" -> GameShortcut.of(game.id).firstOrNull()?.let { engine.press(it) }   // the game's own key, as its Actions key presses it
                     "pause" -> session.pause()
                     "recap" -> showRecap()                 // as the pause menu's The story so far
+                    "manual" -> Manual.of(game)?.let { ManualReader.open(it, overPlay = true) }   // as the pause menu's The manual
+                    "manual:close" -> ManualReader.closeOverPlay()                                          // as its ✕
                     "resume" -> session.resume()
                     "tray" -> showActions = !showActions
                     "fight" -> if (game.id in Fight.GAMES) toggleFight()
@@ -517,6 +534,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                     "scanlines:off" -> ScanlinesSetting.where = ScanlinesSetting.OFF
                     "scanlines:game" -> ScanlinesSetting.where = ScanlinesSetting.GAME
                     "scanlines:everywhere" -> ScanlinesSetting.where = ScanlinesSetting.EVERYWHERE
+                    "controls:trackpad" -> ControlsSetting.set(ControlsSetting.TRACKPAD)
+                    "controls:direct" -> ControlsSetting.set(ControlsSetting.DIRECT)
                     else -> if (line.startsWith("sound:")) {
                                 val parts = line.split(":")
                                 val c = SoundSetting.Channel.entries.firstOrNull { it.raw == parts.getOrNull(1) }
@@ -525,6 +544,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                             }
                             else if (line.startsWith("glow:")) BackdropSetting.glow = line.drop(5).toIntOrNull() ?: BackdropSetting.glow
                             else if (line.startsWith("mouse:")) mouse.step(line)
+                            else if (line.startsWith("touch:")) direct.step(line)
                             else runTypeSteps(line, { typist }, ::openTypeBox)
                 }
             }
@@ -605,7 +625,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             // card: after two seconds it's let go and the fallback timer counts on, the same read
             // waited on next time round (one at a time: BoundedRead).
             val answer = read.answer(PlaySession.READ_LIMIT) { engine.captureState() }
-            if (answer == null) Log.i("play", "a state read didn't answer in ${PlaySession.READ_LIMIT / 1000} s (${PTScummVM.sessionDescription})")
+            if (answer == null) AppLog.note("play", "a state read didn't answer in ${PlaySession.READ_LIMIT / 1000} s (${PTScummVM.sessionDescription})")
             else if (answer.value != null) engineUp = true
             if (engineUp) break
             // The game stopped (its LaunchedEffect says so): nothing left to wait for.
@@ -646,7 +666,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
         val start = System.nanoTime()
         while (!engineUp && session.ran(start) * 1000 < PlaySession.BOOT_LIMIT) delay(1000)
         if (engineUp || quitting || stoppedEarly != null) return@LaunchedEffect
-        Log.i("play", "the engine never came up in ${PlaySession.BOOT_LIMIT / 1000} s (${PTScummVM.sessionDescription})")
+        AppLog.note("play", "the engine never came up in ${PlaySession.BOOT_LIMIT / 1000} s (${PTScummVM.sessionDescription})")
         stuckAtBoot = true
         booted = true
     }
@@ -703,15 +723,24 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             // The trackpad is the whole screen, glow and all, not only the picture (14 Nov            // 2026). The HUD sits above it. The sides are kept from Android's back gesture. (No
             // pointer, no click while the type box is open: its Overlay's dim takes every touch. Nor
             // in fight mode: every touch is the keypad's then, FightPad, never the pointer.)
-            if (!fighting) TouchLayer(engine, scale, mouse, onTouch = { if (showActions) showActions = false }) {
+            if (!fighting) TouchLayer(engine, scale, mouse, onTouch = { if (showActions) showActions = false }, playing = { fingerDown = it },
+                direct = direct, picture = android.graphics.RectF(gutter, (h - ph) / 2, gutter + pw, (h + ph) / 2)) {
                 // A mouse or trackpad of the player's own: over the picture, while nothing is over the game
                 // (iOS's `nothingOver`: no type box, dialog, pause or panel).
                 val dialog = dialogUp(stoppedEarly != null, stuckAtBoot && !engineUp, failedSlot != null, rewinding, recap != null, booted, session.paused, panel)
                 if (booted && typist == null && !dialog && !session.paused && panel == null && !quitting)
                     PointerSurface(mouse, Modifier.align(Alignment.Center).devicePixels(pw, ph))
             }
-            Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().pixels(width = EDGE_STRIP).systemGestureExclusion())
-            Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().pixels(width = EDGE_STRIP).systemGestureExclusion())
+            // An edge swipe is a slide in the game, not a way out (iOS's defersSystemGestures in play; Kevin's
+            // report, 24 Dec 2026): each side kept from the back gesture over the whole height and as wide as
+            // the phone's own back-gesture edge (its sensitivity setting), at least EDGE_STRIP; the system's
+            // 200 dp cap doesn't apply while the bars are stickily hidden, as they are here (PlayActivity).
+            // The top and the foot ask for a second swipe by that same immersive mode.
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val gestures = WindowInsets.systemGestures
+            val least = appToDevice(EDGE_STRIP)
+            Box(Modifier.align(Alignment.CenterStart).devicePixels(maxOf(least, gestures.getLeft(density, LayoutDirection.Ltr).toFloat()), h).systemGestureExclusion())
+            Box(Modifier.align(Alignment.CenterEnd).devicePixels(maxOf(least, gestures.getRight(density, LayoutDirection.Ltr).toFloat()), h).systemGestureExclusion())
             if (fighting) {
                 // Fight mode over the game: the keypad's nine keys on the picture alone (FightPad).
                 FightPad(Modifier.align(Alignment.Center).devicePixels(pw, ph), faint = Fight.faint, press = ::fightKey)
@@ -756,6 +785,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             val open by animateFloatAsState(if (showActions) 1f else 0f, tween(if (still) 0 else PlayRules.actionsMotion, easing = EaseOut), label = "actions")
             // The corner keys sit centred in the dead space either side of the game, not hugging the
             // screen's edges, a `Space.hud` from the top and the foot (the picture fills the height).
+            // While a finger plays the game, the keys take no other: a second finger is the game's (TouchLayer's `playing`).
+            CompositionLocalProvider(LocalHudHeld provides fingerDown) {
             PixelVStack(Modifier.fillMaxSize().pad(Edges.Vertical, Space.hud), spacing = 0f) {
                 PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Top, spacing = 0f) {
                     PlayKey(b.menu, Modifier.gutterInset(Edges.Leading, gutter), named = false)
@@ -777,6 +808,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                     // Hints get their own corner: it's where PointyClicky+ is offered (7 Nov 2026).
                     b.hint?.let { PlayKey(it, Modifier.gutterInset(Edges.Trailing, gutter), named = false) }
                 }
+            }
             }
 
             AnimatedVisibility(notice != null, Modifier.align(Alignment.TopCenter).pad(Edges.Top, Space.panel),
@@ -808,7 +840,13 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                                 }
                             }
                             // The story so far, any time (after Recap.AWAY_MS it opens by itself, or is offered).
-                            PixelButton(RecapWords.TITLE, icon = "book", fullWidth = true) { showRecap() }
+                            // Beside it, the game's own manual when it has one (Manual.url), opened over the paused game.
+                            PixelHStack(Modifier.fillMaxWidth(), spacing = Space.row) {
+                                PixelButton(RecapWords.TITLE, Modifier.weight(1f), icon = "scroll", fullWidth = true) { showRecap() }
+                                Manual.of(game)?.let { manual ->
+                                    PixelButton(ManualWords.OPEN, Modifier.weight(1f), icon = "book", fullWidth = true) { ManualReader.open(manual, overPlay = true) }
+                                }
+                            }
                             // It only pauses (13 Dec 2026): Behind the game, Subtitles and Controls
                             // moved to the cog's Settings.
                             PixelButton("Leave game", icon = "door", style = PixelButtonStyle.Ghost, fullWidth = true) { quit() }

@@ -1,7 +1,7 @@
 // Twin: Recap.swift
 package app.apexx.pointyclicky.hints
 
-import android.util.Log
+import app.apexx.pointyclicky.services.AppLog
 import app.apexx.pointyclicky.components.AnswerSource
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.GameLanguage
@@ -64,14 +64,14 @@ object Recap {
         val json = runCatching { JSONObject(String(sent.body)) }.getOrElse { JSONObject() }
         val text = json.optString("text")
         if (sent.code != 200 || text.isEmpty()) {
-            Log.i("recap", "server ${sent.code} ${json.optString("reason").ifEmpty { "-" }}")
+            AppLog.note("recap", "server ${sent.code} ${json.optString("reason").ifEmpty { "-" }}")
             null
         } else {
             Kept.keep(text, asking.key)
             text
         }
     } catch (e: Exception) {
-        Log.i("recap", "$e")
+        AppLog.note("recap", "$e")
         null
     }
 

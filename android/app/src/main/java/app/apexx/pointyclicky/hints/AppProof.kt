@@ -1,11 +1,11 @@
 // Twin: AppProof.swift (server: server/api/src/keyattest.ts, integrity.ts; the contract: android/SERVER.md)
 package app.apexx.pointyclicky.hints
 
+import app.apexx.pointyclicky.services.AppLog
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import android.util.Base64
-import android.util.Log
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.services.Http
@@ -95,7 +95,7 @@ object AppProof {
         val reply = post("v1/attest/android", body)
         if (!reply.optBoolean("ok")) throw Refused("not ok")
         Prefs.set(KEY, keyId); Prefs.set(COUNTER, 0)
-        Log.i("appproof", "attested (${reply.optString("env", "?")})")
+        AppLog.note("appproof", "attested (${reply.optString("env", "?")})")
         return keyId
     }
 
@@ -121,7 +121,7 @@ object AppProof {
     suspend fun integrity(binding: ByteArray): String? {
         if (cloudProject == 0L) return null
         val hash = MessageDigest.getInstance("SHA-256").digest(binding).joinToString("") { "%02x".format(it) }
-        return Store.integrity(cloudProject, hash).also { if (it == null) Log.i("appproof", "no integrity token") }
+        return Store.integrity(cloudProject, hash).also { if (it == null) AppLog.note("appproof", "no integrity token") }
     }
 
     private suspend fun post(path: String, body: JSONObject): JSONObject {

@@ -1,7 +1,7 @@
 // Twin: HintMatcher.swift
 package app.apexx.pointyclicky.hints
 
-import android.util.Log
+import app.apexx.pointyclicky.services.AppLog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -52,7 +52,7 @@ class HintMatcher(
                 // made from here on carries it.
                 journal = journal.copy(ended = true)
                 persist()
-                Log.i("hints", "THE END (${book.game})")
+                AppLog.note("hints", "THE END (${book.game})")
                 event = EndEvent.Reached
             } else if (journal.ended == true && !s.inCutscene && s.room in bookRooms && !holds(end.`when`, live = true)) {
                 // Past THE END, the player in control in the game proper where the end's state no
@@ -60,7 +60,7 @@ class HintMatcher(
                 // the game started again by itself or from its own menu (Maniac Mansion's restart,
                 // Discworld's RestartGame). A new playthrough: a new journal, as a new game's.
                 recorder.reset(fromStart = true)
-                Log.i("hints", "a new playthrough after THE END (${book.game})")
+                AppLog.note("hints", "a new playthrough after THE END (${book.game})")
                 return EndEvent.NewPlaythrough
             }
         }
@@ -445,7 +445,7 @@ class HintMatcher(
     }
 
     private fun persist() = recorder.persist()
-    private fun log(s: String) { runCatching { Log.i("hints", s) } }
+    private fun log(s: String) { runCatching { AppLog.note("hints", s) } }
 
     private companion object {
         /** How long "not in control" has to last before it's believed. The games' own idle beats read the

@@ -2,7 +2,6 @@
 // through PCDecode (cpp/pc_decode_jni.c): shared, not ported.
 package app.apexx.pointyclicky.services
 
-import android.util.Log
 import app.apexx.pointyclicky.models.GameLanguage
 import java.io.File
 import java.io.RandomAccessFile
@@ -197,7 +196,7 @@ class InnoSetup(val file: File) {
         }
         val marks = own.map { (_, f, _) -> GameLanguage.all.filter { mentions(f, it) }.toSet() }
         val (named, counting, taken) = InnoSetup.language(language, marks)
-        if (named.isNotEmpty()) Log.i("InnoSetup", "the game's files name ${named.map { it.code }}, their own ${counting.map { it.code }}; ${language.code} asked, ${taken?.code ?: "all"} taken")
+        if (named.isNotEmpty()) AppLog.note("InnoSetup", "the game's files name ${named.map { it.code }}, their own ${counting.map { it.code }}; ${language.code} asked, ${taken?.code ?: "all"} taken")
         for ((rel, f, parts) in own) {
             if (taken != null && !wanted(f, taken)) continue
             if (!parts.all { it.first < data.size }) continue

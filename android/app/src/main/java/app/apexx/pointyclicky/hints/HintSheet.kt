@@ -1,10 +1,10 @@
 // Twin: HintSheet.swift
 package app.apexx.pointyclicky.hints
 
+import app.apexx.pointyclicky.services.AppLog
 import app.apexx.pointyclicky.app.PlatformWords
 import app.apexx.pointyclicky.app.AppWork
 import app.apexx.pointyclicky.components.AnswerSource
-import android.util.Log
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -235,7 +235,7 @@ fun HintSheet(matcher: HintMatcher, nudgeAI: NudgeAI, game: Game, close: () -> U
         buying = true
         AppWork.launch("purchase") {
             val how = when (what) { Plus.Buying.Plus -> Plus.buy(); is Plus.Buying.Pass -> Plus.buyPass(what.game) }
-            Log.i("plus", "$what -> $how")
+            AppLog.note("plus", "$what -> $how")
             buying = false
             if (how == Plus.Bought.Yes) celebrate(what)
         }
@@ -332,7 +332,7 @@ fun explain(error: Exception): Trouble {
                 reason == "empty" -> return Trouble(Trouble.NO_ANSWER)
                 reason?.startsWith("upstream") == true -> return Trouble("NudgeAI couldn't think just now. Try again in a moment.")
                 code in 500..599 && reason == null -> return Trouble("NudgeAI's server is down for a moment. Try again shortly.")
-                code == 400 -> { Log.i("nudgeai", "unexplained $error"); return Trouble("NudgeAI didn't understand the question. Try again, or update the app.") }
+                code == 400 -> { AppLog.note("nudgeai", "unexplained $error"); return Trouble("NudgeAI didn't understand the question. Try again, or update the app.") }
                 reason == null && error.msg.firstOrNull()?.isLetter() == true && !error.msg.startsWith("server ") ->
                     return Trouble(error.msg.replaceFirstChar { it.uppercase() } + ".")   // an older server's own words
             }
@@ -341,7 +341,7 @@ fun explain(error: Exception): Trouble {
         is NudgeAI.Failure.Empty -> return Trouble(Trouble.NO_ANSWER)
         is IOException -> return Trouble("Couldn't reach NudgeAI. Check your connection and try again.")
     }
-    Log.i("nudgeai", "unexplained failure $error")
+    AppLog.note("nudgeai", "unexplained failure $error")
     return Trouble("NudgeAI is having a moment.")
 }
 

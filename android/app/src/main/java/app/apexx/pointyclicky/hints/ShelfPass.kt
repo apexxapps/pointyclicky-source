@@ -1,7 +1,7 @@
 // Twin: ShelfPass.swift (server: server/api/src/shelf.ts; the contract: android/SERVER.md §7)
 package app.apexx.pointyclicky.hints
 
-import android.util.Log
+import app.apexx.pointyclicky.services.AppLog
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.services.AppLinks
@@ -65,7 +65,7 @@ object ShelfPass {
             send(signed, AppProof.headers(signed))?.let { return it }
         } catch (e: Exception) {
             why = "shelf ${AppProof.word(e)}"
-            Log.i("shelfpass", "couldn't prove this phone ($e), trying the fallbacks")
+            AppLog.note("shelfpass", "couldn't prove this phone ($e), trying the fallbacks")
         }
         // The fallbacks, a hint's (AppProof.fallback): the subscription, a Hint Pass (the body names
         // its game), and Play Integrity for a real copy that holds neither.
@@ -87,7 +87,7 @@ object ShelfPass {
         val token = json?.optString("token")?.takeIf { it.isNotEmpty() }
         val expires = json?.optDouble("expires", Double.NaN)?.takeIf { !it.isNaN() }
         if (r.status != 200 || token == null || expires == null) {
-            Log.i("shelfpass", "no token (${r.status})")
+            AppLog.note("shelfpass", "no token (${r.status})")
             return null
         }
         return token to expires.toLong()

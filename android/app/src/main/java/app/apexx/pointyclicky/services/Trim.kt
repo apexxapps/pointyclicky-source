@@ -1,7 +1,6 @@
 // Twin: Trim.swift
 package app.apexx.pointyclicky.services
 
-import android.util.Log
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.Paths
 import java.io.File
@@ -13,7 +12,8 @@ import java.util.concurrent.ConcurrentHashMap
  *  case, relative to the game's root; the FIRST pattern is the anchor that says which folder is
  *  the root). Never removed: the signature and required files, MT-32 ROMs, and files an engine
  *  reads that look like junk. 3. A Double Fine pack (`Pack`: Day of the Tentacle's, Monkey Island 1 and 2's) is cut
- *  after the last entry ScummVM reads. */
+ *  after the last entry ScummVM reads. 4. The game's manual, a PDF the junk rule would take, stays
+ *  beside it as Manual.pdf (`manual`), for the manual reader. */
 object Trim {
     object Junk {
         val folders = setOf("__macosx", "__redist", "__support", "__installer", "dosbox", "commonappdata")
@@ -100,11 +100,37 @@ object Trim {
         return names + MT32.romNames
     }
 
-    /** Which of these paths a game keeps, and the root its keep list found ("" the top). */
-    fun kept(paths: List<String>, game: Game): Pair<List<String>, String?> {
+    // MARK: The manual
+
+    /** The game's own manual, kept beside it as `Manual.pdf` (the manual reader, 24 Dec 2026), the
+     *  one PDF the junk rule spares: of a copy's PDFs, never a readme, licence or copy-protection
+     *  sheet, the one named as a manual (the largest such), else the largest. `sizes` by path (a
+     *  path without one counts as nothing). Null when there's none. */
+    fun manual(paths: List<String>, sizes: Map<String, Long> = emptyMap()): String? {
+        fun name(p: String) = p.substringAfterLast('/').lowercase()
+        val pdfs = paths.filter { p ->
+            val n = name(p)
+            n.endsWith(".pdf") && !n.startsWith(".") && notManual.none { n.contains(it) }
+        }
+        val named = pdfs.filter { name(it).contains("manual") }
+        // The largest; between equals, the first by name (iOS: max of (size, path) with the path reversed).
+        return (named.ifEmpty { pdfs }).maxWithOrNull(compareBy<String> { sizes[it] ?: 0L }.thenByDescending { it })
+    }
+    /** Words in a PDF's name that say it isn't the manual. */
+    val notManual = listOf("readme", "read me", "licen", "eula", "terms", "agreement", "protect", "warranty")
+    /** The manual's name beside the game, where Manual.url looks after our own collection's. */
+    const val MANUAL_NAME = "Manual.pdf"
+    /** The name a manual passes through on its way to `MANUAL_NAME` (never a manual itself: a dot file). */
+    const val MANUAL_PASSING = ".manual-moving.pdf"
+
+    /** Which of these paths a game keeps, and the root its keep list found ("" the top). The game's
+     *  manual stays too, where it sits inside the root (`manual`). */
+    fun kept(paths: List<String>, game: Game, sizes: Map<String, Long> = emptyMap()): Pair<List<String>, String?> {
         val safe = protectedNames(game)
         val root = game.keep.firstOrNull()?.let { root(paths, it) }
+        val manual = manual(paths.filter { p -> root?.let { p.startsWith(it) } ?: true }, sizes)
         val keep = paths.filter { path ->
+            if (path == manual) return@filter true
             val name = path.substringAfterLast('/').lowercase()
             val rel = root?.let { if (path.startsWith(it)) path.drop(it.length) else null }
             // Protected, except a copy in a folder under the root (another language's simon2.gme).
@@ -129,7 +155,21 @@ object Trim {
             val rel = f.relativeTo(base).path
             if (f.isDirectory && !java.nio.file.Files.isSymbolicLink(f.toPath())) dirs += rel else files[rel] = f.length()
         }
-        val keep = kept(files.keys.toList(), game).first.toMutableSet()
+        val kept = kept(files.keys.toList(), game, files).first
+        val keep = kept.toMutableSet()
+        // The manual, beside the game under the one name the reader looks for (Manual.url), exactly:
+        // Android's disk minds case. Through a passing name, as iOS (whose Mac disk doesn't), so
+        // manual.pdf and Manual.pdf are never taken for two files and the one moving removed.
+        manual(kept, files)?.takeIf { it != MANUAL_NAME }?.let { manual ->
+            val to = File(base, MANUAL_NAME); val passing = File(base, MANUAL_PASSING)
+            if (File(base, manual).renameTo(passing)) {
+                to.delete()
+                if (passing.renameTo(to)) {
+                    keep -= manual; keep -= MANUAL_NAME; keep += MANUAL_NAME
+                    files.remove(MANUAL_NAME); files[MANUAL_NAME] = files.remove(manual) ?: 0L
+                } else passing.renameTo(File(base, manual))
+            }
+        }
         // Another ScummVM's settings under the game's own name (GOG's Mac wrapper leaves samnmax.ini).
         for (rel in keep.toList()) if (rel.lowercase().endsWith(".ini") && (files[rel] ?: 0) < 65_536) {
             val head = runCatching { File(base, rel).inputStream().use { it.readExactly(16) } }.getOrNull()
@@ -142,7 +182,7 @@ object Trim {
         for (rel in keep) Pack.files[rel.substringAfterLast('/').lowercase()]?.let { out.bytes += Pack.cut(File(base, rel), it) }
         // Deepest first, so a folder whose folders went goes too.
         for (rel in dirs.sortedByDescending { it.length }) { val d = File(base, rel); if (d.list()?.isEmpty() == true) d.delete() }
-        if (out.removed.isNotEmpty()) Log.i("trim", "${game.id} dropped ${out.removed.size} files, ${out.bytes / 1_000_000} MB")
+        if (out.removed.isNotEmpty()) AppLog.note("trim", "${game.id} dropped ${out.removed.size} files, ${out.bytes / 1_000_000} MB")
         return out
     }
 
@@ -190,7 +230,7 @@ object Trim {
             val end = end(file, layout) ?: return 0
             val size = file.length()
             if (end < (1L shl 20) || size <= end) return 0
-            return runCatching { RandomAccessFile(file, "rw").use { it.setLength(end) }; Log.i("trim", "${file.name} cut, ${size - end} bytes"); size - end }.getOrDefault(0)
+            return runCatching { RandomAccessFile(file, "rw").use { it.setLength(end) }; AppLog.note("trim", "${file.name} cut, ${size - end} bytes"); size - end }.getOrDefault(0)
         }
     }
 

@@ -1,8 +1,8 @@
 // Twin: PlaySession.swift
 package app.apexx.pointyclicky.play
 
+import app.apexx.pointyclicky.services.AppLog
 import android.graphics.Bitmap
-import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -229,16 +229,20 @@ class PlaySession(
     private suspend fun write(slot: Int, name: String, library: Library, seam: Boolean = false): Boolean {
         writing = true
         try {
-            if (!engine.save(slot, name)) return false
+            val written = engine.save(slot, name) ?: return false
             library.noteName(name, slot, game)
-            // Our own picture of the moment, for engines that keep none in the save.
-            engine.screenshot()?.let { image ->
-                withContext(Dispatchers.IO) {
+            // The save's picture: the game screen at its own resolution, taken as the save was made
+            // (sharper than an engine's half-size thumbnail, and there for engines that keep none).
+            // None read: the slot's old picture goes (it showed the save before) and the engine's
+            // thumbnail stands in (syncSaves).
+            val to = SaveFiles.picture(slot, game)
+            withContext(Dispatchers.IO) {
+                val image = written.picture
+                if (image != null) {
                     Paths.saves(game).mkdirs()
-                    val to = SaveFiles.picture(slot, game)
                     val temp = File(to.parentFile, ".copy-" + to.name)
                     runCatching { temp.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }; temp.renameTo(to) }
-                }
+                } else to.delete()
             }
             library.journalSaved(game, slot, recorder.runNow(), seam)
             if (engine.supportsSaves) library.syncSaves(game, engine.listSaves())
@@ -256,7 +260,7 @@ class PlaySession(
             if (written <= opened) continue
             val journal = File(root, SaveFiles.journal(s))
             if (journal.exists() && journal.lastModified() >= written - 2000) continue
-            Log.i("saves", "${game.id} slot $s was saved from the game's own menu; its journal follows")
+            AppLog.note("saves", "${game.id} slot $s was saved from the game's own menu; its journal follows")
             library.journalSaved(game, s, recorder.runNow())
         }
     }

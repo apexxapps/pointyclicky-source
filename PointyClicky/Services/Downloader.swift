@@ -149,6 +149,11 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
     private let path = NWPathMonitor()
     private let onlineNow = Mutex(true)
     var online: Bool { onlineNow.withLock { $0 } }
+    private let unmeteredNow = Mutex(false)
+    /// The way out costs the player nothing to use freely: online, not mobile data or a personal
+    /// hotspot (`isExpensive`), not Low Data Mode (`isConstrained`). What nobody asked for (Manuals.sync)
+    /// waits for it; anything the player is waiting on goes on any network.
+    var unmetered: Bool { unmeteredNow.withLock { $0 } }
 
     /// Waits while the phone has no way out, checking for a stop.
     func waitForConnection(_ game: String) async throws {
@@ -269,7 +274,10 @@ final class Downloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendabl
 
     override init() {
         super.init()
-        path.pathUpdateHandler = { [weak self] p in self?.onlineNow.withLock { $0 = p.status == .satisfied } }
+        path.pathUpdateHandler = { [weak self] p in
+            self?.onlineNow.withLock { $0 = p.status == .satisfied }
+            self?.unmeteredNow.withLock { $0 = p.status == .satisfied && !p.isExpensive && !p.isConstrained }
+        }
         path.start(queue: DispatchQueue(label: "downloader.path", qos: .utility))
         let nc = NotificationCenter.default
         nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in

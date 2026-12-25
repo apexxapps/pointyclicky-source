@@ -2,8 +2,8 @@
 import SwiftUI
 
 /// Setup's While you play card: the settings' rows (SettingRows) as the in-game Settings have them,
-/// Music, Speech and Effects (SoundRows), Behind the game (BackdropSteps), Scanlines (ScanlinesSteps) and Subtitles
-/// (SubtitlesSteps), each part with its note across both columns.
+/// Music, Speech and Effects (SoundRows), Behind the game (BackdropSteps), Scanlines (ScanlinesSteps), Subtitles
+/// (SubtitlesSteps) and Controls (ControlsSteps, Direct Touch | Trackpad, on the in-game Settings' Controls tab), each part with its note across both columns.
 struct WhileYouPlay: View {
     @Environment(\.theme) private var theme
 
@@ -27,6 +27,8 @@ struct WhileYouPlay: View {
         note(Self.scanlinesNote)
         SettingLine(name: SettingName(SubtitlesSteps.title, size: .large, stacked: stacked), stacked: stacked) { SubtitlesSteps() }
         note(Self.subtitlesNote)
+        SettingLine(name: SettingName(ControlsSteps.title, size: .large, stacked: stacked), stacked: stacked) { ControlsSteps() }
+        note(Self.controlsNote)
     }
 
     private func note(_ text: String) -> some View {
@@ -38,5 +40,7 @@ struct WhileYouPlay: View {
     static let soundNote = "Music, speech and effects are the same in every game. In a game, the cog's Settings change them as you listen."
     static let backdropNote = "While you play, the space around the game glows in the scene's own colours. Set how much, from plain black to the full glow."
     static let scanlinesNote = "Game draws a faint dark line along each row of the game's pixels, like an old monitor. The picture's edges darken a little too. Everywhere adds the same lines to the app, but not the dark edges. Off shows everything plain."
+    static let controlsNote = [(ControlsSteps.directWord, ControlsSteps.directLine), (ControlsSteps.trackpadWord, ControlsSteps.trackpadLine)]
+        .map { "\($0): \($1.prefix(1).lowercased() + $1.dropFirst())" }.joined(separator: " ")
     static let subtitlesNote = "Off hides them only while Speech is on in a game with voices. In a game without voices, the words are the dialogue, so they stay."
 }

@@ -1,7 +1,6 @@
 // Twin: GOGContent.swift
 package app.apexx.pointyclicky.services
 
-import android.util.Log
 import app.apexx.pointyclicky.models.GOGProduct
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.GameLanguage
@@ -273,7 +272,7 @@ object GOGContent {
                 all += filesFromV1Depot(json(fetch("https://gog-cdn-fastly.gog.com/content-system/v1/manifests/$gid/$os/$timestamp/$name")))
             }
         }
-        val (kept, root) = Trim.kept(all.map { it.path }, game)
+        val (kept, root) = Trim.kept(all.map { it.path }, game, buildMap { all.forEach { putIfAbsent(it.path, it.size) } })
         if (root == null || kept.isEmpty()) throw Problem("the build hasn't the files the keep list names")
         val keep = kept.toSet()
         val files = all.filter { it.path in keep && it.path.startsWith(root) }
@@ -314,13 +313,13 @@ object GOGContent {
         if (plan.language != language && plan.languages.isEmpty() && GOGAccount.hasInstaller(game, language))
             return Outcome.Unavailable("the build is ${plan.language.name} only")
         Installer.expect(InstallOrigin(InstallOrigin.Route.Gog, language = plan.language.code), game.id)    // the language that is coming, said by the plan
-        Log.i("gog", "GOGContent: ${game.id} from build gen${plan.generation} (${plan.os}) in ${plan.language.code}: ${plan.files.size} files, ${plan.bytes / 1_000_000} MB, download ${plan.download / 1_000_000} MB")
+        AppLog.note("gog", "GOGContent: ${game.id} from build gen${plan.generation} (${plan.os}) in ${plan.language.code}: ${plan.files.size} files, ${plan.bytes / 1_000_000} MB, download ${plan.download / 1_000_000} MB")
         GOGAccount.measured(game, plan.download)
         val dir = folder(game)
         // What's kept is carried on only for the same build's files; another build starts from nothing.
         val print = fingerprint(plan); val stamp = File(dir, ".plan")
         if (runCatching { stamp.readText() }.getOrNull() != print) {
-            if (dir.exists()) Log.i("gog", "GOGContent: ${game.id}: another build than what's kept: starting again")
+            if (dir.exists()) AppLog.note("gog", "GOGContent: ${game.id}: another build than what's kept: starting again")
             dir.deleteRecursively()
         }
         dir.mkdirs()
@@ -357,7 +356,7 @@ object GOGContent {
                 done += file.download; show(0)
             }
         } catch (e: Throwable) {       // an install always ends: an Error too (Twin's row; the 256 MB was an OutOfMemoryError, which no `Exception` catch takes)
-            Log.w("gog", "GOGContent: ${game.id} stopped: ${e.javaClass.simpleName}: ${e.message}")
+            AppLog.warn("gog", "GOGContent: ${game.id} stopped: ${e.javaClass.simpleName}: ${e.message}")
             // What came down is kept for the next try where it can carry on from it (Installer.finish decides).
             Installer.finish(id, Installer.End.Failed(Downloader.plain(e)))      // a full disk is said as such, and keeps what's here
             return Outcome.Failed
@@ -410,7 +409,7 @@ object GOGContent {
                 val buf = ByteArray(8 shl 20)
                 while (true) { val n = input.read(buf); if (n < 0) break; hasher.update(buf, 0, n) }
             }
-            if (index0 > 0) Log.i("gog", "GOGContent: ${file.path} carried on from piece $index0 of ${pieces.size}")
+            if (index0 > 0) AppLog.note("gog", "GOGContent: ${file.path} carried on from piece $index0 of ${pieces.size}")
             var written = pieces.take(index0).sumOf { it.bytes }
             progress(written)
             FileOutputStream(part, true).use { out ->
@@ -428,7 +427,7 @@ object GOGContent {
             }
             val sum = hasher.digest().joinToString("") { "%02x".format(it) }
             if (file.md5 != null && file.md5.lowercase() != sum) {
-                Log.w("gog", "GOGContent: ${file.path} didn't check out (try ${attempt + 1}): fetched again from nothing")
+                AppLog.warn("gog", "GOGContent: ${file.path} didn't check out (try ${attempt + 1}): fetched again from nothing")
                 part.delete()
                 return@repeat
             }
@@ -458,7 +457,7 @@ object GOGContent {
                 if (chunk != null) runCatching { open(body, chunk) }.getOrNull()?.let { return it }
                 if (chunk == null && range != null && body.size.toLong() == range.last - range.first + 1) return body
                 damaged++
-                Log.w("gog", "GOGContent: a piece of $gameID arrived damaged ($damaged)")
+                AppLog.warn("gog", "GOGContent: a piece of $gameID arrived damaged ($damaged)")
                 if (damaged >= DAMAGED_ALLOWED) throw Installer.InstallError.DamagedDownload(Downloader.title(gameID))
             } catch (x: Downloader.StatusError) {
                 if (x.code !in listOf(401, 403, 404, 410)) { if (Downloader.passing(x)) { Downloader.pause(b, gameID); continue } else throw x }
@@ -466,7 +465,7 @@ object GOGContent {
                 refused++
                 if (refused >= endpoints.size) {
                     refused = 0; renewals++
-                    Log.i("gog", "GOGContent: every CDN refused a piece of $gameID (${x.code}): a fresh secure link ($renewals)")
+                    AppLog.note("gog", "GOGContent: every CDN refused a piece of $gameID (${x.code}): a fresh secure link ($renewals)")
                     if (renewals > Downloader.REFUSALS_ALLOWED) throw Installer.InstallError.NotHandedOver(Downloader.title(gameID))
                     if (!links.renew()) Downloader.pause(b, gameID)
                 }

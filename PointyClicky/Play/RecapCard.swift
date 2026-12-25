@@ -54,7 +54,7 @@ struct RecapCard: View {
     private var buttons: some View {
         PixelHStack(spacing: Space.gap) {
             if text == nil {
-                PixelButton(RecapWords.title, icon: "book", style: ask == nil ? .secondary : .primary, fullWidth: true) { ask?() }
+                PixelButton(RecapWords.title, icon: "scroll", style: ask == nil ? .secondary : .primary, fullWidth: true) { ask?() }
                     .disabled(ask == nil)
                 PixelButton(RecapWords.play, icon: "play", fullWidth: true) { play() }
             } else {

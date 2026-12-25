@@ -1,7 +1,7 @@
 // Twin: DownloadTest.swift
 package app.apexx.pointyclicky.app
 
-import android.util.Log
+import app.apexx.pointyclicky.services.AppLog
 import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.Paths
 import app.apexx.pointyclicky.services.Downloader
@@ -24,7 +24,7 @@ object DownloadTest {
     fun run(url: String, scope: CoroutineScope) {
         val id = DevArgs.value("-dl-game") ?: "sky"
         val out = File(Paths.documents, "dl-test.txt")
-        fun say(line: String) { Log.i("dl-test", line); synchronized(this) { out.appendText("${Instant.now()} $line\n") } }
+        fun say(line: String) { AppLog.note("dl-test", line); synchronized(this) { out.appendText("${Instant.now()} $line\n") } }
         val server = URL(url).let { "${it.protocol}://${it.authority}" }
         Installs.stage[id] = Installs.Stage.Downloading(0.0)
         Installs.begin(id)

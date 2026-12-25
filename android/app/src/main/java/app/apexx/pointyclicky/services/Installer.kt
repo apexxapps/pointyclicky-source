@@ -4,7 +4,6 @@ package app.apexx.pointyclicky.services
 import android.net.Uri
 import android.os.Process
 import android.os.StatFs
-import android.util.Log
 import app.apexx.pointyclicky.app.AppWork
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.app.PlatformWords
@@ -84,7 +83,7 @@ object Installer {
      *  Fame wall too). Not in the app, so it stays small and a game can be updated or withdrawn from
      *  the server. */
     val freeOffer = listOf("sky", "queen", "lure")
-    private const val WELCOME_KEY = "freePickDone"
+    const val WELCOME_KEY = "freePickDone"
     private var welcomeUsed = false
 
     fun welcomeOffer(library: Library): List<Game> {
@@ -197,7 +196,7 @@ object Installer {
         // Paused by the player leaving the app (31-33): nothing is said or deleted, and the job stays
         // for the return to carry on (DownloadKeeper). Asked on every end, so none is left over.
         if (DownloadKeeper.pausedBehind(gameID) && end !is End.Installed && !stopped) {
-            Log.i("PointyClicky", "install $gameID paused: the app was left")
+            AppLog.note("PointyClicky", "install $gameID paused: the app was left")
             // Back already (its transfer took a while to end): carried on now, not at the next launch.
             if (DownloadKeeper.inFront) carryOn(Library.shared)
             return false
@@ -214,7 +213,7 @@ object Installer {
         // the game (whose next try needs it fetched again) take it all (docs/DOWNLOADS.md).
         if (stopped || !keepsDownload(end)) Downloader.clear(gameID)
         // Every end that isn't "installed" says so in the log, so none is silent (Twin's download row).
-        Log.w("PointyClicky", "install $gameID ended: " + when {
+        AppLog.warn("PointyClicky", "install $gameID ended: " + when {
             stopped -> "stopped"
             end is End.Failed -> "${end.error.javaClass.simpleName}: ${end.error.message ?: ""}"
             else -> "quiet (the route said why)"
@@ -479,7 +478,7 @@ object Installer {
             val game = Catalog.game(id) ?: run { forgetJob(id); null } ?: continue
             if (Installs.stage[id] != null) continue
             if (library.isOnDevice(game)) { forgetJob(id); continue }
-            Log.i("PointyClicky", "install: carrying on $id (${job.route.code})")
+            AppLog.note("PointyClicky", "install: carrying on $id (${job.route.code})")
             AppWork.launch("carry on $id") {
                 when (job.route) {
                     Job.Route.Free -> download(game, library)
@@ -881,8 +880,8 @@ object Installer {
             val to = File(folder, place)
             if (to.exists()) continue
             to.parentFile?.mkdirs()
-            if (from.renameTo(to)) Log.i("install", "${game.id} gathered $place")
-            else Log.w("install", "${game.id} couldn't gather $place")
+            if (from.renameTo(to)) AppLog.note("install", "${game.id} gathered $place")
+            else AppLog.warn("install", "${game.id} couldn't gather $place")
         }
     }
 
@@ -1001,7 +1000,7 @@ object Installer {
         val failure: InstallError? = if (copies?.isEmpty() == true) InstallError.NotPlayable(game.shortTitle)
             else copies?.let { startNeed(game, it, dest) }?.let { InstallError.CantStart(game.shortTitle, it) }
         if (failure != null) {
-            Log.w("install", "${game.id} can't start from its folder as placed (${failure.javaClass.simpleName}); not filed")
+            AppLog.warn("install", "${game.id} can't start from its folder as placed (${failure.javaClass.simpleName}); not filed")
             forceRemove(dest)
             if (replacing) old.renameTo(dest)
             // A first copy that never went in leaves no empty folder behind (never one with saves in it).

@@ -216,7 +216,18 @@ struct AndroidPlatform : pt::Platform {
         auto *p = new std::function<void()>(std::move(fn));
         env()->CallStaticVoidMethod(g_native, m_postIdle, (jlong)(intptr_t)p);
     }
-    void log(const std::string &line) override { __android_log_write(ANDROID_LOG_INFO, "PointyClicky", line.c_str()); }
+    /// Every line the bridge and the core write for themselves (24 Dec 2026): to the app's log
+    /// keeper (Native.log → PTScummVM.logSink → AppLog, which says it to logcat too) once the shell is
+    /// up; to logcat alone before then. As bytes, never NewStringUTF: a game's name in its own
+    /// encoding isn't modified UTF-8. Any thread. Twin: PTScummVM.mm's PTLog.
+    void log(const std::string &line) override {
+        if (!g_vm || !g_native || !m_log) { __android_log_write(ANDROID_LOG_INFO, "PointyClicky", line.c_str()); return; }
+        JNIEnv *e = env();
+        jbyteArray b = bytes(e, line);
+        e->CallStaticVoidMethod(g_native, m_log, b);
+        if (e->ExceptionCheck()) { e->ExceptionClear(); __android_log_write(ANDROID_LOG_INFO, "PointyClicky", line.c_str()); }
+        e->DeleteLocalRef(b);
+    }
 };
 
 AndroidPlatform g_platform;
@@ -275,7 +286,7 @@ FN(nativeInit)(JNIEnv *e, jclass cls, jstring root) {
     m_quitEvent = e->GetStaticMethodID(cls, "quitEvent", "()V");
     m_suspend = e->GetStaticMethodID(cls, "suspend", "(Z)V");
     m_complete = e->GetStaticMethodID(cls, "complete", "(JLjava/lang/Object;)V");
-    m_log = e->GetStaticMethodID(cls, "log", "(Ljava/lang/String;)V");
+    m_log = e->GetStaticMethodID(cls, "log", "([B)V");
     m_gameAsked = e->GetStaticMethodID(cls, "gameAsked", "(Z)V");
     m_makeSave = e->GetStaticMethodID(cls, "makeSave", "(I[BIIIIID[BIIZ)Ljava/lang/Object;");
     m_makeState = e->GetStaticMethodID(cls, "makeState", "([BI[B[I[[B[I[I[I[[B[I[[B[B[[BZ[[B[I[I[B[B[B[B)Ljava/lang/Object;");
@@ -440,6 +451,19 @@ FN(canLoadNow)(JNIEnv *, jclass, jlong token) {
 }
 FN(saveToSlot)(JNIEnv *e, jclass, jint slot, jstring name, jlong token) {
     g_host->saveToSlot(slot, str(e, name), [token](bool ok) { complete(token, boxBool(env(), ok)); });
+}
+/// A save with its picture (Host::saveToSlotPictured): null when it wasn't written, else the
+/// picture as a Bitmap, or Boolean.TRUE when the screen couldn't be read. iOS: saveToSlot:name:pictured:.
+FN(saveToSlotPictured)(JNIEnv *e, jclass, jint slot, jstring name, jlong token) {
+    g_host->saveToSlotPictured(slot, str(e, name), [token](bool ok, std::optional<pt::Image> img) {
+        JNIEnv *e = env();
+        if (!ok) { complete(token, nullptr); return; }
+        if (!img) { complete(token, boxBool(e, true)); return; }
+        jbyteArray px = bytes(e, img->rgba);
+        jobject o = e->CallStaticObjectMethod(g_native, m_makeImage, px, img->width, img->height);
+        e->DeleteLocalRef(px);
+        complete(token, o);
+    });
 }
 FN(quicksaveToSlot)(JNIEnv *e, jclass, jint slot, jstring name, jlong token) {
     g_host->quicksaveToSlot(slot, str(e, name), [token](bool ok) { complete(token, boxBool(env(), ok)); });

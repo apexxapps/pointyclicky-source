@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -70,6 +69,7 @@ internal object Native {
     @JvmStatic external fun canSaveNow(token: Long)
     @JvmStatic external fun canLoadNow(token: Long)
     @JvmStatic external fun saveToSlot(slot: Int, name: String, token: Long)
+    @JvmStatic external fun saveToSlotPictured(slot: Int, name: String, token: Long)
     @JvmStatic external fun quicksaveToSlot(slot: Int, name: String, token: Long)
     @JvmStatic external fun loadSlot(slot: Int, force: Boolean, token: Long)
     @JvmStatic external fun captureState(full: Boolean, stringNumber: Int, token: Long)
@@ -101,7 +101,11 @@ internal object Native {
     @JvmStatic fun launch(args: Array<String>) = EngineHost.launch(args)
     @JvmStatic fun quitEvent() = EngineHost.quitEvent()
     @JvmStatic fun suspend(paused: Boolean) = EngineHost.suspend(paused)
-    @JvmStatic fun log(line: String) { Log.i("PointyClicky", line) }
+    /** Any thread: a line the bridge or the core wrote (pt_jni.cpp's Platform::log), to the app's
+     *  log keeper (PTScummVM.logSink) once it is set, else to logcat alone. */
+    @JvmStatic fun log(line: ByteArray) {
+        PTScummVM.log(utf8(line))
+    }
     /** Main thread: the game's own Save (true) or Restore (false) button (PTScummVM.gameAskedHandler). */
     @JvmStatic fun gameAsked(save: Boolean) { PTScummVM.gameAskedHandler?.invoke(save) }
 

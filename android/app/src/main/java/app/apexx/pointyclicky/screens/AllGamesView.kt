@@ -1,6 +1,7 @@
 // Twin: AllGamesView.swift
 package app.apexx.pointyclicky.screens
 
+import app.apexx.pointyclicky.services.AppLog
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -107,7 +108,7 @@ fun AllGamesView(open: (Game) -> Unit, toTop: () -> Unit) {
             } else if (filter != AllGames.Filter.All) {
                 GameWall(shelf, scores = true, open = open)
             } else {
-                PixelTextField(query, { query = it }, onSubmit = { focus.clearFocus() }, prompt = AllGames.PROMPT, focus = searching, search = true)
+                PixelTextField(query, { query = it; AppLog.typed(it) }, onSubmit = { focus.clearFocus() }, prompt = AllGames.PROMPT, focus = searching, search = true)
                 // The other order, named by what a press gives.
                 PixelButton(if (topRated) AllGames.SORT_AZ else AllGames.SORT_TOP, style = PixelButtonStyle.Ghost, fullWidth = true) { topRated = !topRated }
                 if (shown.isEmpty() && typed.isNotEmpty()) PixelText(AllGames.nothing(typed), color = theme.cream)

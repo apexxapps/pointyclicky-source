@@ -1,9 +1,9 @@
 // Twin: PlayView+Signoff.swift (rewindProof only; the sign-off rig itself has no twin)
 package app.apexx.pointyclicky.play
 
+import app.apexx.pointyclicky.services.AppLog
 import android.graphics.Bitmap
 import android.graphics.PointF
-import android.util.Log
 import app.apexx.pointyclicky.hints.Journal
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.Library
@@ -115,6 +115,6 @@ object RewindProof {
 
     private fun write(out: JSONObject) {
         runCatching { File(Paths.documents, "rewind-proof.json").writeText(out.toString()) }
-        Log.i("signoff", out.toString())
+        AppLog.note("signoff", out.toString())
     }
 }

@@ -176,6 +176,11 @@ public:
     void detectGamesIn(const std::vector<std::string> &folders, std::function<void(std::vector<std::vector<Detected>>)> done);
     void canSaveNow(std::function<void(bool)> done);
     void saveToSlot(int slot, const std::string &name, std::function<void(bool)> done);
+    /// The same, with the save's picture: the game screen at its own resolution (engine::screenshot),
+    /// read on the engine thread as the save is asked for, so it shows the moment the save holds;
+    /// nullopt when the save wasn't written or the screen couldn't be read (the save goes ahead
+    /// without it). iOS's PTScummVM saveToSlot:name:pictured: keeps its own (its shell's queue).
+    void saveToSlotPictured(int slot, const std::string &name, std::function<void(bool, std::optional<Image>)> done);
     void quicksaveToSlot(int slot, const std::string &name, std::function<void(bool)> done);
     void loadSlot(int slot, bool force, std::function<void(bool)> done);
 
@@ -336,6 +341,16 @@ bool muteAll();
 std::string iniText(const std::string &dataChroot, bool mt32, const std::map<std::string, std::string> &extra);
 /// Both files of one MT-32 machine among `names` (any case).
 bool hasRomPair(const std::vector<std::string> &names);
+/// Quest for Glory's heroes travel from one game to the next: a game's import screen lists
+/// only the earlier games' character files in its own save folder (engines/sci/engine/file.cpp,
+/// DirSeeker::firstFile: `qfg1vga-*` and the like, 1 KB or less), and each game has a folder
+/// of its own. So before such a game starts, every earlier game's hero file in the sibling game
+/// folders (`savePath`/../../<any game>/<Saves>) is copied into `savePath`: where it isn't yet,
+/// or the original is newer and different (the copy here is never newer kept over it). The
+/// original stays where its game wrote it. The ids the game imports from (none for others):
+std::vector<std::string> heroSources(const std::string &bareId);
+/// The copying; returns the names copied (for the log). Called by both shells' startGame.
+std::vector<std::string> carryHeroes(const std::string &bareId, const std::string &savePath);
 /// Where a SCUMM game keeps its flags (ScummEngine::readVar): version 3 and below as bits of the
 /// variables, flag n bit n & 15 of Var[n >> 4], except Indy 3 on FM Towns and Loom on PC Engine,
 /// which have a flag table of their own. The reader gives the flags from wherever the game keeps

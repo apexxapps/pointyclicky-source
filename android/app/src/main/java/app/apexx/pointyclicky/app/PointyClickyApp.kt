@@ -1,6 +1,7 @@
 // Twin: PointyClickyApp.swift
 package app.apexx.pointyclicky.app
 
+import app.apexx.pointyclicky.services.AppLog
 import android.app.Application
 import app.apexx.pointyclicky.design.PixelFonts
 import app.apexx.pointyclicky.models.Installs
@@ -31,11 +32,13 @@ class PointyClickyApp : Application() {
     override fun onCreate() {
         super.onCreate()
         if (getProcessName() != packageName) return
+        AppLog.start(this)              // the bridge's lines kept from the first moment (a problem report reads them)
         Assets.start(this)
         Paths.start(this)
         Prefs.start(this)
         PixelFonts.load(assets)
         Paths.prepare()                 // first, before anything reads the player's data
+        app.apexx.pointyclicky.models.ControlsSetting.settle()   // 1.9.0's first launch: Direct Touch for a new player, the Trackpad for one who knew it (before anything else leaves its mark)
         Saf.start(this)
         GOGAccount.start(this)
         Installer.sweepStaging()        // half-finished imports from last time, a set-aside copy put back

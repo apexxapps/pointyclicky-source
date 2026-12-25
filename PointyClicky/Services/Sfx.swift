@@ -6,6 +6,8 @@ import AVFoundation
 /// set them (iOS has one volume for an app's sound), at half of it.
 enum Sfx: String, CaseIterable {
     case tap, confirm, back, download, error, pickup, chime
+    /// A manual's page turning (ManualBook): paper, not a blip.
+    case page
 
     /// Setup's Menu sounds (MenuSounds; two players' reports, 12 Dec 2026): on unless turned off.
     /// The key is the old hidden default's, so anyone who set it (the screenshot tooling) keeps it.

@@ -1,0 +1,52 @@
+diff --git a/engines/grim/actor.cpp b/engines/grim/actor.cpp
+index b337784..1f5afe0 100644
+--- a/engines/grim/actor.cpp
++++ b/engines/grim/actor.cpp
+@@ -776,22 +776,19 @@ void Actor::stopTurning() {
+ }
+ 
+ void Actor::moveTo(const Math::Vector3d &pos) {
+-	// The walking actor doesn't always have the collision mode set, but it must however check
+-	// the collisions. E.g. the set hl doesn't set Manny's mode, but it must check for
+-	// collisions with Raoul.
+-	// On the other hand, it must not *set* the sphere mode, it must just use it for this call:
+-	// the set xb sets Manny's collision scale as 1 and mode as Off. If you then go to set tb
+-	// and talk to Doug at the photo window, Manny's mode *must be* Off, otherwise Doug will
+-	// collide, miss the target point and will walk away, leaving Manny waiting for him at
+-	// the window forever.
+-	CollisionMode mode = _collisionMode;
+-	if (_collisionMode == CollisionOff) {
+-		mode = CollisionSphere;
+-	}
+-
++	// The walking actor checks the collisions even when its own mode is Off: e.g. the set hl
++	// doesn't set Manny's mode, but Raoul must stop him (and call Manny's collision handler).
++	// An actor whose mode is Off takes up no room of its own, though: it runs into the others'
++	// spheres and boxes as a point (handleCollisionWith). In bd an extinguished beaver (Off)
++	// runs at a burning one until within 0.2 of it, to catch fire again; given a sphere of its
++	// own it was held about 0.3 away and ran on the spot forever.
++	// The mode is only read here, never set: the set xb sets Manny's collision scale as 1 and
++	// mode as Off. If you then go to set tb and talk to Doug at the photo window, Manny's mode
++	// *must be* Off, otherwise Doug will collide, miss the target point and will walk away,
++	// leaving Manny waiting for him at the window forever.
+ 	Math::Vector3d moveVec = pos - _pos;
+ 	for (Actor *a : g_grim->getActiveActors()) {
+-		handleCollisionWith(a, mode, &moveVec);
++		handleCollisionWith(a, _collisionMode, &moveVec);
+ 	}
+ 	_pos += moveVec;
+ }
+@@ -2132,6 +2129,13 @@ bool Actor::handleCollisionWith(Actor *actor, CollisionMode mode, Math::Vector3d
+ 	CollisionMode mode1 = mode;
+ 	CollisionMode mode2 = actor->_collisionMode;
+ 
++	// A moving actor whose own mode is Off is a point: it still runs into the other's
++	// sphere or box, but brings no sphere of its own (see moveTo).
++	if (mode1 == CollisionOff) {
++		mode1 = CollisionSphere;
++		size1 = 0.f;
++	}
++
+ 	if (mode1 == CollisionSphere && mode2 == CollisionSphere) {
+ 		Math::Vector3d pos = p1 + *vec;
+ 		float distance = (pos - p2).getMagnitude();

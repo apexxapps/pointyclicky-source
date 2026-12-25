@@ -5,7 +5,6 @@ import android.content.res.AssetManager
 import android.media.midi.MidiDevice
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import android.view.SurfaceHolder
 import org.scummvm.scummvm.SAFFSTree
 import org.scummvm.scummvm.ScummVM
@@ -106,7 +105,7 @@ internal object EngineHost {
 
 /** ScummVM.java, hosted: no launcher, no on-screen controls, no keyboard, no OSD. */
 internal class EngineThread(assets: AssetManager, private val context: Context) :
-    ScummVM(assets, null, { code -> Log.i("PointyClicky", "engine thread ended ($code)") }) {
+    ScummVM(assets, null, { code -> PTScummVM.log("PTScummVM: engine thread ended ($code)") }) {
 
     override fun hosted() = true
     override fun waitForSession(): Array<String> = EngineHost.next()
@@ -116,7 +115,7 @@ internal class EngineThread(assets: AssetManager, private val context: Context) 
         val m = context.resources.displayMetrics
         values[0] = m.xdpi; values[1] = m.ydpi; values[2] = m.density
     }
-    override fun displayMessageOnOSD(msg: String) { Log.i("PointyClicky", "engine OSD (not shown): $msg") }
+    override fun displayMessageOnOSD(msg: String) { PTScummVM.log("PTScummVM: engine OSD (not shown): $msg") }
     override fun openUrl(url: String) {}
     override fun hasTextInClipboard() = false
     override fun getTextFromClipboard() = ""

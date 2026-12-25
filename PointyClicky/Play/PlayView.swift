@@ -34,6 +34,7 @@ struct PlayView: View {
     @State var session: PlaySession
     var engine: any GameEngine { session.engine }
     @State var booted = false                           // card done and the engine drawing the game
+    @State private var fingerDown = false               // a finger is playing the game (TouchLayer.playing)
     @State private var continuing = false               // a Continue is still to come or opening the save: the card stays up
     /// The recap over a game just continued (RecapCard): up, its words once they've come.
     @State private var recap: RecapUp?
@@ -163,8 +164,9 @@ struct PlayView: View {
                 // Upright over the Adventure Deck it is the deck's surface alone (                // 11 Dec 2026): the game's half takes no touch, so a line is skipped by the pad's tap.
                 let pad = stage.deck ? stage.deckArea : CGRect(origin: .zero, size: stage.window)
                 TouchLayer(engine: engine, mouse: session.mouse, scale: TouchLayer.speed(picture: scale, native: engine.nativeSize, bigScreen: stage.bigScreen, pad: stage.deck ? pad.height : nil),
-                           onTouch: touched, contact: stage.deck ? { deckFeel.take($0) } : { _ in }, twoClicks: stage.deck,
-                           pinch: stage.zooms.map { z in { pinched($0, z) } })
+                           onTouch: touched, contact: stage.deck ? { deckFeel.take($0) } : { _ in }, twoClicks: stage.deck, playing: { fingerDown = $0 },
+                           pinch: stage.zooms.map { z in { pinched($0, z) } },
+                           direct: stage.deck ? nil : (session.direct, stage.picture))
                     .frame(width: pad.width, height: pad.height)
                     .position(x: pad.midX, y: pad.midY)
                     // Where the pinch exists, VoiceOver's way between the layouts (no pinch needed).
@@ -190,7 +192,8 @@ struct PlayView: View {
                         FightKeysLevel().position(x: p.maxX + p.minX / 2, y: p.midY)
                     }
                 }
-                if stage.deck { deckChrome(stage) } else if stage.framed { framedChrome(stage, buttons: buttons(m)) } else { hud(stage, buttons: buttons(m)) }
+                // While a finger plays the game, the buttons take no other: a second finger is the mouse's (TouchLayer.playing).
+                if stage.deck { deckChrome(stage) } else if stage.framed { framedChrome(stage, buttons: buttons(m)).allowsHitTesting(!fingerDown) } else { hud(stage, buttons: buttons(m)).allowsHitTesting(!fingerDown) }
                 if pinchHint, stage.zooms != nil, m == 0, morph == nil, dialog == nil, typist == nil {
                     PinchHint(stage: stage).transition(.opacity)
                 }
@@ -254,6 +257,7 @@ struct PlayView: View {
         .ignoresSafeArea()
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        .defersSystemGestures(on: .all)     // an edge swipe needs a second one to leave the game (RootView)
         .animation(.easeOut(duration: 0.2), value: notice)
         .task(id: notice?.id) {
             guard notice != nil else { return }
@@ -315,13 +319,15 @@ struct PlayView: View {
             if DevArgs.has("-typebox") { Task { try? await Task.sleep(for: .seconds(6)); openTypeBox() } }
             if let steps = DevArgs.value("-type-steps") { Task { await runTypeSteps(steps) } }
             // `-steps-live` (LiveSteps): the type box's steps as they are written to
-            // Documents/live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `skip`, `rewind`, `pause`, `resume`, `tray`, `fight`, `hints`, `type`, `shortcut` (the game's own key in Actions: GameShortcut), `settings`, `menu` or `quit` presses that button,
+            // Documents/live-type.txt; a line of just `quicksave`, `quickload`, `moment`, `skip`, `rewind`, `pause`, `resume`, `tray`, `fight`, `hints`, `type`, `shortcut` (the game's own key in Actions: GameShortcut), `settings`, `menu`, `manual` (the pause menu's The manual; `manual:close` its ✕) or `quit` presses that button,
             // `settings:controls` opens Settings on its Controls tab, `settings:close` shuts them, `hints:close` shuts NudgeAI,
             // `mouse:<in|out>:<x>/<y>[:left|:right]` is one event of a real mouse, in game pixels (PlayMouse.step),
             // `sound:<music|speech|effects>:<step>` sets a mixer step as its steps do,
             // `deck:dimple`, `deck:ripple` or `deck:rest` holds the Adventure Deck's look (DeckFeel.hold),
             // `glow:N` sets Behind the game's step as the Settings' steps do,
-            // `scanlines:off`, `scanlines:game` or `scanlines:everywhere` sets Scanlines as its Off | Game | Everywhere does.
+            // `scanlines:off`, `scanlines:game` or `scanlines:everywhere` sets Scanlines as its Off | Game | Everywhere does,
+            // `controls:direct` or `controls:trackpad` sets Controls as its Direct Touch | Trackpad does,
+            // `touch:down:<id>:<x>/<y>`, `touch:move:…`, `touch:up:<id>`, `touch:wait:<ms>` is a finger as Direct Touch hears it (DirectPad.step).
             if DevArgs.has("-steps-live") {
                 Task {
                     await LiveSteps.follow("live-type.txt") { line in
@@ -334,6 +340,8 @@ struct PlayView: View {
                         case "rewind": rewinding = true
                         case "pause": session.pause()
                         case "recap": showRecap()                 // as the pause menu's The story so far
+                        case "manual": if let m = Manual.of(game) { ManualReader.open(m, overPlay: true) }   // as the pause menu's The manual
+                        case "manual:close": ManualReader.closeOverPlay()                                   // as its ✕
                         case "resume": session.resume()
                         case "tray": setActions(!showActions)
                         case "fight": if Fight.games.contains(game.id) { toggleFight() }
@@ -357,6 +365,9 @@ struct PlayView: View {
                         case "scanlines:off": UserDefaults.standard.set(ScanlinesSetting.off, forKey: ScanlinesSetting.key)
                         case "scanlines:game": UserDefaults.standard.set(ScanlinesSetting.game, forKey: ScanlinesSetting.key)
                         case "scanlines:everywhere": UserDefaults.standard.set(ScanlinesSetting.everywhere, forKey: ScanlinesSetting.key)
+                        case "controls:trackpad": ControlsSetting.set(ControlsSetting.trackpad)
+                        case "controls:direct": ControlsSetting.set(ControlsSetting.direct)
+                        case _ where line.hasPrefix("touch:"): await session.direct.step(line)
                         default: await runTypeSteps(line)
                         }
                     }
@@ -911,7 +922,13 @@ struct PlayView: View {
                 }
             }
             // The story so far, any time (after Recap.away it opens by itself, or is offered).
-            PixelButton(RecapWords.title, icon: "book", fullWidth: true) { showRecap() }
+            // Beside it, the game's own manual when it has one (Manual.url), opened over the paused game.
+            PixelHStack(spacing: Space.row) {
+                PixelButton(RecapWords.title, icon: "scroll", fullWidth: true) { showRecap() }
+                if let manual = Manual.of(game) {
+                    PixelButton(ManualWords.open, icon: "book", fullWidth: true) { ManualReader.open(manual, overPlay: true) }
+                }
+            }
             leaveButton
         }
     }

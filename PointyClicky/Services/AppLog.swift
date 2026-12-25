@@ -1,4 +1,4 @@
-// Android: none yet (the problem report follows through /twin)
+// Android: AppLog.kt
 import Foundation
 import UIKit
 
@@ -7,7 +7,7 @@ import UIKit
 /// `PTScummVM.logSink`), which says it to the system log as NSLog did, scrubs it, and keeps it
 /// in a ring on disk: the last `keep` lines of the last `window`, whichever is less, in
 /// Library/Caches (never backed up, never in iCloud). Nothing leaves the phone by itself: only
-/// Setup's "Send a problem report" (ProblemReport) sends it, scrubbed again, after the player
+/// Setup's "Something wrong? Tell us", its log ticked (ProblemReport), sends it, scrubbed again, after the player
 /// has seen exactly what goes. ScummVM's own warnings stay the engine's (not kept here).
 final class AppLog: @unchecked Sendable {
     /// At most this many lines, and none older than `window`.

@@ -1,8 +1,8 @@
 // Twin: Activity.swift
 package app.apexx.pointyclicky.models
 
+import app.apexx.pointyclicky.services.AppLog
 import android.content.Context
-import android.util.Log
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -10,7 +10,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.services.Downloader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +85,12 @@ object Installs {
     @Volatile private var offline = false
     /** The phone has a way out (Downloader waits for it). */
     val online: Boolean get() = !offline
+    /** The way out costs the player nothing to use freely (iOS: not `isExpensive`, not `isConstrained`):
+     *  online and not metered (mobile data, a hotspot; a network Android calls metered is the one Data
+     *  Saver restricts, so its Low Data twin is in this too). What nobody asked for (Manuals.sync) waits
+     *  for it; anything the player is waiting on goes on any network. */
+    @Volatile private var free = false
+    val unmetered: Boolean get() = !offline && free
     private var started = false
 
     fun start(context: Context) {
@@ -93,15 +98,21 @@ object Installs {
         started = true
         val cm = context.getSystemService(ConnectivityManager::class.java)
         offline = cm.activeNetwork == null
+        free = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }?.let(::costsNothing) ?: false
         cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) { offline = false }
-            override fun onLost(network: Network) { offline = true }
+            override fun onLost(network: Network) { offline = true; free = false }
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 offline = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                free = costsNothing(caps)
             }
         })
         CoroutineScope(SupervisorJob() + Dispatchers.Main).launch { watch() }
     }
+
+    private fun costsNothing(caps: NetworkCapabilities) =
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED)
 
     /** A download that has stopped coming in says so instead of looking frozen (14 Nov     *  2026): no connection, or no bytes for a while, is "Waiting for a connection…"; the next
      *  bytes put it back. Every two seconds, only looking at what's already here. */
@@ -174,7 +185,7 @@ object Toast {
 
     fun say(text: String, good: Boolean = true, arrived: String? = null) {
         this.good = good; message = text; readyGame = arrived
-        if (BuildConfig.DEBUG) Log.i("toast", text)    // the dev tools read what was said (a toast is gone in seconds)
+        AppLog.note("toast", text)    // a toast is gone in seconds: the dev tools and a problem report read what was said
     }
     /** "Monkey Island 2 is ready": a download arrived, by any route. */
     fun ready(game: Game) = ready(game.id, game.title)

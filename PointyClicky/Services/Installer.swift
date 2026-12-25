@@ -70,7 +70,7 @@ enum Installer {
     /// All games (Steel Sky and Amazon Queen on the Hall of Fame wall too). Not in the app bundle, so the app stays small and a
     /// game can be updated or withdrawn from the server.
     static let freeOffer = ["sky", "queen", "lure"]
-    private static let welcomeKey = "freePickDone"
+    nonisolated static let welcomeKey = "freePickDone"
 
     /// What a brand-new player's Home offers: the free games, until they've
     /// picked one or said no thanks, and only while their library is empty.

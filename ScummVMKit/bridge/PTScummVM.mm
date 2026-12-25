@@ -579,6 +579,7 @@ static NSString *chrootPath(NSString *absolute) {
         return;
     }
     [NSFileManager.defaultManager createDirectoryAtPath:savePath withIntermediateDirectories:YES attributes:nil error:nil];
+    for (const std::string &hero : pt::carryHeroes(bareId.UTF8String, savePath.UTF8String)) PTLog(@"PTScummVM: hero carried over: %s", hero.c_str());
 
     // Our few preferences live in one ini next to the engine's own log file.
     // Rewritten on every start so the keys below always win. It holds no game
