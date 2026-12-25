@@ -17,7 +17,7 @@ import kotlin.math.hypot
 
 /** Direct Touch (25 Dec 2026), the standard way to play for a new player, beside the trackpad
  *  (ControlsSetting): the game's pointer goes where a finger taps, and a slide still moves it the
- *  trackpad's way. One set for every game:
+ *  trackpad's way. One set for every game, the trackpad's grammar (TrackpadTouch) at the finger:
  *
  *    tap                       a left click AT the finger (the pointer goes there)
  *    tap tap                   a double-click there
@@ -37,7 +37,9 @@ import kotlin.math.hypot
  *
  *  Pure rules, in the touch's own units (device pixels on Android): TouchLayer gives them each
  *  finger's down, move and up and the hold's moment (`holdAt`), DirectPad does what they answer. The
- *  timings and the slop are the trackpad's (TouchFeel). JUnit: DirectTouchTest, iOS's cases one for one. */
+ *  timings and the slop are the trackpad's (TouchFeel), and so are the feels (TouchHaptic: a held button's thunk
+ *  comes once it is clearly held, still or dragging, never on a double-click's second tap). JUnit:
+ *  DirectTouchTest, iOS's cases one for one. */
 class DirectTouch<ID>(
     /** How far a finger may wander and still be still (TouchFeel.slop); set between touches. */
     var slop: Float,
@@ -56,7 +58,7 @@ class DirectTouch<ID>(
         data class Release(val button: PointerButton) : Act()
         /** A slide has begun: the names under the pointer are felt as it crosses them. */
         data object Pointing : Act()
-        data class Feel(val feel: DirectFeel) : Act()
+        data class Feel(val feel: TouchHaptic) : Act()
         /** Every finger is up; `dragged`: one finger alone slid (Grim's flick reads it). */
         data class Lifted(val dragged: Boolean) : Act()
     }
@@ -92,6 +94,8 @@ class DirectTouch<ID>(
     private var lastButtonTap: Long? = null
     /** The second finger landed while the first was resting: the two may yet be a pinch (`mayPinch`). */
     private var pinchable = false
+    /** The held left button has been felt grabbing (held still, or dragged), so its let go is felt too. */
+    private var grabbed = false
 
     /** When the hold falls due (null: none can now): TouchLayer calls `holdDue` then. */
     var holdAt: Long? = null; private set
@@ -118,8 +122,9 @@ class DirectTouch<ID>(
         // Tap, then at once touch and hold: the left held at the pointer (a quick lift: the double-click).
         val t = lastButtonTap
         if (pairs && t != null && now - t < TouchFeel.AGAIN_MS) {
-            buttonHeld = true; lastButtonTap = null; holdAt = null; pinchable = false
-            return listOf(Act.Press(PointerButton.Left), Act.Feel(DirectFeel.Click))
+            buttonHeld = true; lastButtonTap = null; pinchable = false; grabbed = false
+            holdAt = now + TouchFeel.HOLD_MS     // the grab's feel, if it stays
+            return listOf(Act.Press(PointerButton.Left), Act.Feel(TouchHaptic.Click))
         }
         holdAt = now + TouchFeel.HOLD_MS
         return emptyList()
@@ -128,13 +133,13 @@ class DirectTouch<ID>(
     private fun first(id: ID, p: Pt, now: Long): List<Act> {
         fingers.clear(); fingers[id] = Finger(p, p); primary = id
         most = 1; dragged = false
-        button = null; buttonHeld = false; lastButtonTap = null; pinchable = false
+        button = null; buttonHeld = false; lastButtonTap = null; pinchable = false; grabbed = false
         val t = lastTap
         if (pairs && t != null && now - t.second < TouchFeel.AGAIN_MS && distance(p, t.first) < reach) {
             // Tap, then at once touch and hold: the left button held, where the tap was. A quick lift
             // lets go at once: the game's double-click, its second click never kept back.
-            phase = Phase.Held; holdAt = null; lastTap = null
-            return listOf(Act.Point(t.first), Act.Press(PointerButton.Left), Act.Feel(DirectFeel.Click))
+            phase = Phase.Held; holdAt = now + TouchFeel.HOLD_MS; lastTap = null   // the grab's feel, if it stays
+            return listOf(Act.Point(t.first), Act.Press(PointerButton.Left), Act.Feel(TouchHaptic.Click))
         }
         phase = Phase.Pending; holdAt = now + TouchFeel.HOLD_MS
         return emptyList()
@@ -152,8 +157,8 @@ class DirectTouch<ID>(
             Phase.Pointer -> {
                 if (id == primary) {
                     if (!dragged) {
-                        if (distance(f.start, to) <= slop) emptyList() else { dragged = true; listOf(Act.Pointing, Act.Nudge(step)) }
-                    } else listOf(Act.Nudge(step))
+                        if (distance(f.start, to) <= slop) emptyList() else { dragged = true; grab() + listOf(Act.Pointing, Act.Nudge(step)) }
+                    } else grab() + listOf(Act.Nudge(step))      // the second finger's held button, dragged: its thunk
                 } else {
                     if (id == button && !buttonMoved && distance(f.start, to) > slop) {
                         buttonMoved = true
@@ -162,7 +167,7 @@ class DirectTouch<ID>(
                     emptyList()
                 }
             }
-            Phase.Held -> if (id == primary) listOf(Act.Point(to)) else emptyList()
+            Phase.Held -> if (id == primary) (if (distance(f.start, to) > slop) grab() else emptyList()) + listOf(Act.Point(to)) else emptyList()
             Phase.Spent, Phase.Idle -> emptyList()
         }
     }
@@ -173,7 +178,7 @@ class DirectTouch<ID>(
         when (phase) {
             Phase.Pending -> {
                 // A tap: a click where it landed.
-                acts += listOf(Act.Point(f.start), Act.Tap, Act.Feel(DirectFeel.Click))
+                acts += listOf(Act.Point(f.start), Act.Tap, Act.Feel(TouchHaptic.Click))
                 lastTap = f.start to now
                 phase = Phase.Idle
             }
@@ -186,7 +191,7 @@ class DirectTouch<ID>(
                 }
             }
             Phase.Held -> {
-                if (fingers.isEmpty()) { acts += Act.Release(PointerButton.Left); lastTap = null }
+                if (fingers.isEmpty()) { acts += letGo(); lastTap = null }
                 else if (id == primary) primary = fingers.keys.firstOrNull()
             }
             Phase.Spent, Phase.Idle -> {}
@@ -205,13 +210,15 @@ class DirectTouch<ID>(
                 // Held still: a right click where it is, and nothing more from this touch.
                 val at = primary?.let { fingers[it]?.start } ?: Pt(0f, 0f)
                 phase = Phase.Spent; lastTap = null
-                listOf(Act.Point(at), Act.Click(PointerButton.Right), Act.Feel(DirectFeel.Hold))
+                listOf(Act.Point(at), Act.Click(PointerButton.Right), Act.Feel(TouchHaptic.RightClick))
             }
             Phase.Pointer -> {
-                if (button == null || buttonMoved || buttonSpent || buttonHeld) emptyList()
-                else { buttonSpent = true; lastButtonTap = null; listOf(Act.Click(PointerButton.Right), Act.Feel(DirectFeel.Hold)) }
+                if (buttonHeld) grab()
+                else if (button == null || buttonMoved || buttonSpent) emptyList()
+                else { buttonSpent = true; lastButtonTap = null; listOf(Act.Click(PointerButton.Right), Act.Feel(TouchHaptic.RightClick)) }
             }
-            Phase.Held, Phase.Spent, Phase.Idle -> emptyList()
+            Phase.Held -> grab()
+            Phase.Spent, Phase.Idle -> emptyList()
         }
     }
 
@@ -219,7 +226,7 @@ class DirectTouch<ID>(
     fun cancel(): List<Act> {
         val acts = ArrayList<Act>()
         if (phase == Phase.Held || buttonHeld) acts += Act.Release(PointerButton.Left)
-        phase = Phase.Idle; fingers.clear(); primary = null; button = null; buttonHeld = false; pinchable = false
+        phase = Phase.Idle; fingers.clear(); primary = null; button = null; buttonHeld = false; pinchable = false; grabbed = false
         holdAt = null; lastTap = null; lastButtonTap = null
         return acts
     }
@@ -227,26 +234,38 @@ class DirectTouch<ID>(
     /** The second finger has lifted: its tap, or the end of its held button. */
     private fun buttonLifted(now: Long): List<Act> {
         button = null; holdAt = null; pinchable = false
-        if (buttonHeld) { buttonHeld = false; return listOf(Act.Release(PointerButton.Left)) }
+        if (buttonHeld) { buttonHeld = false; return letGo() }
         if (buttonMoved || buttonSpent) return emptyList()
         lastButtonTap = now
-        return listOf(Act.Click(PointerButton.Left), Act.Feel(DirectFeel.Click))
+        return listOf(Act.Click(PointerButton.Left), Act.Feel(TouchHaptic.Click))
     }
 
     private fun finish(): List<Act> {
         val acts = ArrayList<Act>()
-        if (buttonHeld) { acts += Act.Release(PointerButton.Left); buttonHeld = false }
+        if (buttonHeld) { acts += letGo(); buttonHeld = false }
         val alone = dragged && most == 1
         phase = Phase.Idle; primary = null; button = null; holdAt = null
         acts += Act.Lifted(alone)
         return acts
     }
 
+    /** The held left button, felt as it grabs (once: held still, or dragged; with the second finger
+     *  held, the first's slide); nothing while no button is held. */
+    private fun grab(): List<Act> {
+        if (!(phase == Phase.Held || buttonHeld) || grabbed) return emptyList()
+        grabbed = true
+        return listOf(Act.Feel(TouchHaptic.Grab))
+    }
+
+    /** The held left button let go: a faint tick only if its grab was felt (a quick double-click's isn't). */
+    private fun letGo(): List<Act> {
+        val felt = grabbed
+        grabbed = false
+        return if (felt) listOf(Act.Release(PointerButton.Left), Act.Feel(TouchHaptic.LetGo)) else listOf(Act.Release(PointerButton.Left))
+    }
+
     private fun distance(a: Pt, b: Pt) = hypot(a.x - b.x, a.y - b.y)
 }
-
-/** What a finger feels: a click's light tap, a hold's firmer one. */
-enum class DirectFeel { Click, Hold }
 
 /** Direct Touch's left button as the game's look has it when it's sent, the trackpad's tap rule
  *  (GameEngine.tap) for every left click and press: mid-line (TALKING) the game's skip-line input,
@@ -281,8 +300,8 @@ class DirectPad(private val engine: GameEngine, private val mouse: PlayMouse) {
     var scale = 1f
     /** How near a second touch lands to a tap to be its pair, device pixels (TouchFeel.AGAIN_REACH app pixels). */
     var reach = TouchFeel.AGAIN_REACH_POINTS
-    /** The play screen's: a haptic (TouchLayer's), the hover ticks' start, Grim's coat taps. */
-    var felt: (DirectFeel) -> Unit = {}
+    /** The play screen's: a haptic (TouchLayer's, TouchHaptic), the hover ticks' start, Grim's coat taps. */
+    var felt: (TouchHaptic) -> Unit = {}
     var pointing: () -> Unit = {}
     /** One finger's tap while Grim's coat is open, where it landed (it goes by the screen's thirds, not the pointer). */
     var coatTap: (Pt) -> Unit = {}

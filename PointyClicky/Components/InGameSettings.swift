@@ -394,10 +394,10 @@ struct ControlsSteps: View {
         }
     }
 
-    // The words (through the copy editor, 25 Dec 2026).
+    // The words (through the copy editor, 25 Dec 2026; the trackpad's hold, 1.9.1).
     static let title = "Controls"
     static let trackpadWord = "Trackpad"
     static let directWord = "Direct Touch"
-    static let trackpadLine = "Slide anywhere to move the pointer. Tap to click where it is. Two-finger tap for a right-click."
+    static let trackpadLine = "Slide anywhere to move the pointer. Tap to click where it is. Hold for a right-click."
     static let directLine = "Tap to interact. Slide to explore. Hold for a right-click."
 }

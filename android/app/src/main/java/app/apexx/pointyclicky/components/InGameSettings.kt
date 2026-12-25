@@ -240,11 +240,11 @@ fun ControlsLine() {
     PixelText(if (ControlsSetting.isDirect) ControlsWords.DIRECT_LINE else ControlsWords.TRACKPAD_LINE, face = PixelFace.Small, color = theme.muted)
 }
 
-/** Controls' words (through the copy editor, 25 Dec 2026). */
+/** Controls' words (through the copy editor, 25 Dec 2026; the trackpad's hold, 1.9.1). */
 object ControlsWords {
     const val TITLE = "Controls"
     const val TRACKPAD = "Trackpad"
     const val DIRECT = "Direct Touch"
-    const val TRACKPAD_LINE = "Slide anywhere to move the pointer. Tap to click where it is. Two-finger tap for a right-click."
+    const val TRACKPAD_LINE = "Slide anywhere to move the pointer. Tap to click where it is. Hold for a right-click."
     const val DIRECT_LINE = "Tap to interact. Slide to explore. Hold for a right-click."
 }

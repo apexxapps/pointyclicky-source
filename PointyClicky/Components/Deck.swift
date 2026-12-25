@@ -96,7 +96,7 @@ final class DeckFeel {
 /// The deck as the trackpad: a sunken surface with a field of single-pixel dots. Under the
 /// finger the dots grow (a pixel, a cross, a square, a rounded blob), never brighter, and shrink
 /// back on lift; a tap is a ring of bigger dots spreading out from where it was, then gone; a
-/// two-finger tap two small swells (9 Dec 2026, from Grok's working field: "dots, not
+/// right click (a hold, from 1.9.1: the trackpad's grammar) two small swells (9 Dec 2026, from Grok's working field: "dots, not
 /// lines, and no change in brightness and glow, just a change in dot size"). Nothing loops or
 /// blinks; with Reduce Motion the ring is skipped (the haptic, TouchLayer's, stays). The first
 /// time, a line says how it works, until a few touches.
@@ -113,7 +113,7 @@ struct DeckSurface: View {
     static let learntKey = "deckLearnt"
     /// After this many touches on the pad the first-use line fades.
     static let learnAfter = 3
-    /// The steps a lifted dimple and a two-finger tap's fade in.
+    /// The steps a lifted dimple and a right click's fade in.
     static let fadeSteps = 3
     /// How long they take to fade, in `fadeSteps` steps.
     static let fade: Double = Double(fadeSteps) * Wide.deckRippleStep
@@ -128,7 +128,7 @@ struct DeckSurface: View {
         .clipShape(PixelRoundRect(radius: Int(Wide.deckCorner), px: px))
         .overlay(alignment: .bottom) {
             if !learnt, !busy {
-                PixelText("Slide to move · Tap to click · Two-finger tap to right-click", face: .small, color: theme.muted)
+                PixelText("Slide to move · Tap to click · Hold to right-click", face: .small, color: theme.muted)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                     .padding(px * Space.screen)

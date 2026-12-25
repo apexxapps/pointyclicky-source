@@ -4,12 +4,12 @@ package app.apexx.pointyclicky
 import app.apexx.pointyclicky.models.ControlsSetting
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.play.ControlsGuide
-import app.apexx.pointyclicky.play.DirectFeel
 import app.apexx.pointyclicky.play.DirectLook
 import app.apexx.pointyclicky.play.DirectTouch
 import app.apexx.pointyclicky.play.DirectTouch.Act
 import app.apexx.pointyclicky.play.PointerButton
 import app.apexx.pointyclicky.play.TouchFeel
+import app.apexx.pointyclicky.play.TouchHaptic
 import app.apexx.pointyclicky.play.Trackpad.Pt
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -40,6 +40,8 @@ class DirectTouchTest {
         assertEquals(listOf(Act.Tap), presses(acts))
         assertEquals(Act.Point(a), second.first())
         assertEquals(listOf(Act.Press(left), Act.Release(left)), presses(second))
+        // A double-click is felt as two light taps, no grab.
+        assertEquals(listOf(Act.Feel(TouchHaptic.Click), Act.Feel(TouchHaptic.Click)), (acts + second).filterIsInstance<Act.Feel>())
     }
 
     @Test fun tapThenHoldDragsWithTheLeftHeld() {
@@ -48,9 +50,20 @@ class DirectTouchTest {
         val acts = r.down("2", a, at(0.2))
         val dragTo = r.move("2", b, at(0.8)); val let1 = r.up("2", at(1.0))
         assertEquals(listOf(Act.Press(left)), presses(acts))
-        assertEquals(listOf(Act.Point(b)), dragTo)
+        assertEquals(listOf(Act.Feel(TouchHaptic.Grab), Act.Point(b)), dragTo)
         assertEquals(listOf(Act.Release(left)), presses(let1))
         assertEquals(null, r.holdAt)
+        // A held button's feels: a light tap as it lands, a thunk as it drags, a tick as it lets go.
+        assertTrue(acts.contains(Act.Feel(TouchHaptic.Click)) && let1.contains(Act.Feel(TouchHaptic.LetGo)))
+    }
+
+    @Test fun tapThenHoldHeldStillIsGrabbedFeltAndLetGo() {
+        val r = r()
+        r.down("1", a, at(0.0)); r.up("1", at(0.1))
+        val still = r.down("2", a, at(0.2)) + r.holdDue(at(0.6)) + r.up("2", at(0.9))
+        assertEquals(listOf(Act.Press(left), Act.Release(left)), presses(still))
+        assertEquals(listOf(Act.Feel(TouchHaptic.Grab), Act.Feel(TouchHaptic.LetGo)),
+            still.filter { it == Act.Feel(TouchHaptic.Grab) || it == Act.Feel(TouchHaptic.LetGo) })
     }
 
     @Test fun aSecondTouchFarAwayOrLateIsItsOwnTap() {
@@ -70,7 +83,7 @@ class DirectTouchTest {
         val acts = r.holdDue(at(0.4))
         val after = r.move("1", b, at(0.6)) + r.up("1", at(0.7))
         assertEquals(at(0.0) + TouchFeel.HOLD_MS, due)
-        assertEquals(listOf(Act.Point(a), Act.Click(right), Act.Feel(DirectFeel.Hold)), acts)
+        assertEquals(listOf(Act.Point(a), Act.Click(right), Act.Feel(TouchHaptic.RightClick)), acts)
         assertTrue(presses(after).isEmpty())
         // A tap after a hold is a tap, not a tap-hold.
         assertEquals(listOf(Act.Tap), presses(r.down("2", a, at(0.8)) + r.up("2", at(0.85))))
@@ -105,14 +118,14 @@ class DirectTouchTest {
         acts = r.down("3", b, at(0.7))
         val slid = r.move("1", Pt(190f, 120f), at(1.0)); val released = r.up("3", at(1.5))
         assertEquals(listOf(Act.Press(left)), presses(acts))
-        assertEquals(listOf(Act.Nudge(Pt(30f, 20f))), slid)
+        assertEquals(listOf(Act.Feel(TouchHaptic.Grab), Act.Nudge(Pt(30f, 20f))), slid)
         assertEquals(listOf(Act.Release(left)), presses(released))
 
         r = sliding()
         r.down("2", b, at(0.5))
         acts = r.holdDue(at(0.9)) + r.up("2", at(1.0))
         assertEquals("a hold is a right click at the pointer", listOf(Act.Click(right)), presses(acts))
-        assertTrue(acts.contains(Act.Feel(DirectFeel.Hold)))
+        assertTrue(acts.contains(Act.Feel(TouchHaptic.RightClick)))
 
         r = sliding()
         r.down("2", b, at(0.5)); r.move("2", Pt(260f, 150f), at(0.6))
@@ -191,11 +204,19 @@ class DirectTouchTest {
 
     @Test fun theGuidesMappingSwapsTheIconAndTheMostParticularWords() {
         val words = ControlsGuide.DirectWords(icons = mapOf("g-two" to listOf("g-hold"), "g-hold" to listOf("g-tap", "g-hold")),
-            words = listOf(listOf("Tap a thing with two fingers", "Hold a thing"), listOf("Tap with two fingers", "Touch and hold")))
-        val looked = words.row(ControlsGuide.Line(listOf("g-two"), action = "Look", detail = "Tap a thing with two fingers to look at it."))
-        val walked = words.row(ControlsGuide.Line(listOf("g-tap"), action = "Walk", detail = "Tap a place to walk there."))
+            words = listOf(listOf("Tap to act on what's under the pointer.", "Tap a thing to act on it."),
+                listOf("Tap a thing with two fingers", "Hold a thing"), listOf("Tap with two fingers", "Touch and hold")),
+            only = listOf("Tap to act on what's under the pointer."))
+        val looked = words.row(ControlsGuide.Line(listOf("g-two"), action = "Look", detail = "Tap a thing with two fingers to look at it."), direct = true)
+        val walked = words.row(ControlsGuide.Line(listOf("g-tap"), action = "Walk", detail = "Tap a place to walk there."), direct = true)
         assertEquals(listOf("g-hold"), looked.icons); assertEquals("Hold a thing to look at it.", looked.detail); assertEquals("Look", looked.action)
         assertEquals("a row true both ways is left as it is", listOf("g-tap"), walked.icons); assertEquals("Tap a place to walk there.", walked.detail)
+        // The one grammar's swap reads on the trackpad too (hold to look); Direct Touch's own words stay Direct Touch's.
+        val padLooked = words.row(ControlsGuide.Line(listOf("g-two"), action = "Look", detail = "Tap a thing with two fingers to look at it."), direct = false)
+        assertEquals(listOf("g-hold"), padLooked.icons); assertEquals("Hold a thing to look at it.", padLooked.detail)
+        val act = ControlsGuide.Line(listOf("g-tap"), action = "Act", detail = "Tap to act on what's under the pointer.")
+        assertEquals(act.detail, words.row(act, direct = false).detail)
+        assertEquals("Tap a thing to act on it.", words.row(act, direct = true).detail)
     }
 
     @Test fun theControlsPairDirectTouchFirstBothWays() {
@@ -204,17 +225,20 @@ class DirectTouchTest {
         assertEquals(ControlsSetting.TRACKPAD, ControlsSetting.modeAt(ControlsSetting.place(ControlsSetting.TRACKPAD)))
     }
 
-    /** The checkout's own book (content/controls.json, what the feed carries): with Direct Touch every
-     *  game's rows read through the mapping, Precision is added to the first part, and Tony reads its
-     *  patched family (tony_verbs_stay_open.patch). */
+    /** The checkout's own book (content/controls.json, what the feed carries): both ways every game's
+     *  rows read through the one grammar's mapping (no two-finger icon left), Precision is Direct Touch's
+     *  alone, under the first part's Advanced controls heading, and Tony reads its patched family
+     *  (tony_verbs_stay_open.patch). */
     @Test fun theBookReadsForDirectTouch() {
         val book = JSONObject(File("../../content/controls.json").readText())
         val game = Game(id = "monkey", title = "Monkey Island")
         val pad = ControlsGuide.groups(game, book, direct = false)
         val touch = ControlsGuide.groups(game, book, direct = true)
         assertEquals(pad.size, touch.size)
-        assertTrue("Precision added to the first part", touch[0].rows.any { it.action == "Precision" } && pad[0].rows.none { it.action == "Precision" })
-        assertTrue("no two-finger icon left with Direct Touch", touch.flatMap { it.rows }.filter { it.action != "Precision" }.none { "g-two" in it.icons })
+        assertTrue("Precision under the first part's Advanced controls", touch[0].advanced.orEmpty().any { it.action == "Precision" }
+            && touch[0].rows.none { it.action == "Precision" } && pad.all { it.advanced == null })
+        assertTrue("no two-finger icon left, either way", (touch + pad).flatMap { it.rows }.none { "g-two" in it.icons })
+        assertTrue("the trackpad reads the hold too", pad.flatMap { it.rows }.any { it.detail.startsWith("Hold a thing") })
         val tony = Game(id = "tony", title = "Tony Tough")
         val family = book.getJSONObject("patched").getString("tony")
         assertEquals(book.getJSONObject("families").getJSONArray(family).getJSONObject(0).getString("title"),

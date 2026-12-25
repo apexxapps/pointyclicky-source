@@ -164,7 +164,7 @@ struct PlayView: View {
                 // Upright over the Adventure Deck it is the deck's surface alone (                // 11 Dec 2026): the game's half takes no touch, so a line is skipped by the pad's tap.
                 let pad = stage.deck ? stage.deckArea : CGRect(origin: .zero, size: stage.window)
                 TouchLayer(engine: engine, mouse: session.mouse, scale: TouchLayer.speed(picture: scale, native: engine.nativeSize, bigScreen: stage.bigScreen, pad: stage.deck ? pad.height : nil),
-                           onTouch: touched, contact: stage.deck ? { deckFeel.take($0) } : { _ in }, twoClicks: stage.deck, playing: { fingerDown = $0 },
+                           onTouch: touched, contact: stage.deck ? { deckFeel.take($0) } : { _ in }, playing: { fingerDown = $0 },
                            pinch: stage.zooms.map { z in { pinched($0, z) } },
                            direct: stage.deck ? nil : (session.direct, stage.picture))
                     .frame(width: pad.width, height: pad.height)
@@ -368,6 +368,9 @@ struct PlayView: View {
                         case "controls:trackpad": ControlsSetting.set(ControlsSetting.trackpad)
                         case "controls:direct": ControlsSetting.set(ControlsSetting.direct)
                         case _ where line.hasPrefix("touch:"): await session.direct.step(line)
+                        // The trackpad's finger (TouchLayer.step); `pad:wait:<ms>` pauses between its steps.
+                        case _ where line.hasPrefix("pad:wait:"): try? await Task.sleep(for: .milliseconds(Int(line.dropFirst(9)) ?? 100))
+                        case _ where line.hasPrefix("pad:"): NotificationCenter.default.post(name: TouchLayer.stepNote, object: line)
                         default: await runTypeSteps(line)
                         }
                     }

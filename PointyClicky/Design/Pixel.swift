@@ -128,7 +128,7 @@ enum Wide {
     // Pinch to immersive (where PixelScale.canImmerse): Framed and Immersive, and only a pinch on
     // the play surface between them (11 Dec 2026; PlayPinch, TouchLayer.pinch). The tunables:
     /// How far the two fingers' span must change, in points, before a pinch is a pinch: anything
-    /// less stays a two-finger tap (the right click) or a two-finger slide.
+    /// less stays two fingers resting or sliding (no button: there is no two-finger click from 1.9.1).
     static let pinchThreshold: CGFloat = 36
     /// On release, the share of the way to the other layout past which it goes there.
     static let pinchCommit: CGFloat = 0.5

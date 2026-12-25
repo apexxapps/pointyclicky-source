@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import app.apexx.pointyclicky.components.BesideOrStacked
+import app.apexx.pointyclicky.components.TouchIntroWords
 import app.apexx.pointyclicky.design.LocalTheme
 import app.apexx.pointyclicky.design.PixelFace
 import app.apexx.pointyclicky.design.PixelHStack
@@ -33,17 +34,25 @@ object ControlsGuide {
         val pictures: List<Picture> get() = icons.map { Picture.Gesture(it) } + listOfNotNull(image?.let { Picture.Image(it) })
     }
 
-    data class Group(val title: String, val intro: String? = null, val rows: List<Line>)
+    /** `advanced`: Direct Touch's own rows (the second finger), under the part's others with their own
+     *  heading, "Advanced controls", as on the intro card (TouchIntroCard). Never in the feed: set by `groups`. */
+    data class Group(val title: String, val intro: String? = null, val rows: List<Line>, val advanced: List<Line>? = null)
 
-    /** How a row the trackpad's way reads with Direct Touch: its gesture icons swapped (`icons`: the
-     *  two-finger tap is a hold there, the hold a tap then hold), the first of `words` its sentence
-     *  holds rewritten (longest first in the file, so the most particular wins), and `rows` added to
-     *  the first part (the second finger). A row with neither icon nor words to change is true both
-     *  ways (a tap on a thing, a double tap, a slide to the top). */
+    /** How a row as the feed words it (the trackpad to 1.9.0: two fingers for the right button, a hold
+     *  for the left) reads now. Both ways to play share one grammar from 1.9.1 (25 Dec 2026: hold
+     *  right-clicks, tap then hold holds the button), so in both its gesture icons are swapped (`icons`:
+     *  the two-finger tap is a hold, the hold a tap then hold) and the first of `words` its sentence
+     *  holds rewritten (longest first in the file, so the most particular wins). `only` names the
+     *  phrases of `words` that are Direct Touch's alone (a tap where you touch, a slide that clicks
+     *  nothing), and `rows` are Direct Touch's too, added to the first part under its "Advanced
+     *  controls" heading (the second finger). 1.9.0 read the whole mapping with Direct Touch alone, and
+     *  ignores `only`. A row with neither icon nor words to change is true both ways (a tap on a
+     *  thing, a double tap, a slide to the top). */
     data class DirectWords(val icons: Map<String, List<String>> = emptyMap(), val words: List<List<String>> = emptyList(),
-                           val rows: List<Line> = emptyList()) {
-        fun row(r: Line): Line {
+                           val only: List<String> = emptyList(), val rows: List<Line> = emptyList()) {
+        fun row(r: Line, direct: Boolean): Line {
             val icons = r.icons.flatMap { this.icons[it] ?: listOf(it) }
+            val words = if (direct) words else words.filter { it.firstOrNull() !in only }
             val pair = words.firstOrNull { it.size == 2 && r.detail.contains(it[0]) } ?: return r.copy(icons = icons)
             return r.copy(icons = icons, detail = r.detail.replaceFirst(pair[0], pair[1]))
         }
@@ -53,8 +62,9 @@ object ControlsGuide {
                 o ?: return null
                 val icons = o.optJSONObject("icons")?.let { m -> m.keys().asSequence().associateWith { k -> strings(m.optJSONArray(k)) } } ?: emptyMap()
                 val words = o.optJSONArray("words")?.let { a -> (0 until a.length()).map { strings(a.optJSONArray(it)) } } ?: emptyList()
+                val only = strings(o.optJSONArray("only"))     // an older feed has none
                 val rows = o.optJSONArray("rows")?.let { a -> (0 until a.length()).map { row(a.getJSONObject(it), null) } } ?: emptyList()
-                return DirectWords(icons, words, rows)
+                return DirectWords(icons, words, only, rows)
             }
         }
     }
@@ -69,7 +79,7 @@ object ControlsGuide {
     )))
 
     /** This game's groups as the player plays: its family's, from the feed (content/controls.json),
-     *  worded for the trackpad, or with `direct` through the book's one mapping (DirectWords). */
+     *  through the book's one mapping (DirectWords) for the one grammar, and with `direct` Direct Touch's own words and rows. */
     fun groups(game: Game, direct: Boolean): List<Group> = groups(game, Catalog.controls, direct)
 
     /** The same from a given book (ControlsGuideTest reads content/controls.json from the checkout). */
@@ -86,15 +96,15 @@ object ControlsGuide {
         val extras = book.optJSONObject("extras")?.optJSONArray(game.id)?.let { a -> (0 until a.length()).map(a::getString) } ?: emptyList()
         val all = (listOf(arr) + extras.mapNotNull { families.optJSONArray(it) }).flatMap { a -> (0 until a.length()).map { a.getJSONObject(it) } }
         val hero = book.optJSONObject("heroes")?.optString(game.id)?.takeIf { it.isNotEmpty() }
-        val words = if (direct) DirectWords.from(book.optJSONObject("direct")) else null
+        val words = DirectWords.from(book.optJSONObject("direct"))
         val out = all.map { g ->
             val rows = g.optJSONArray("rows")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } } ?: emptyList()
             Group(named(g.getString("title"), hero), g.optString("intro").takeIf { it.isNotEmpty() }?.let { named(it, hero) },
-                rows.map { r -> row(r, hero).let { words?.row(it) ?: it } })
+                rows.map { r -> row(r, hero).let { words?.row(it, direct) ?: it } })
         }.toMutableList()
-        // Direct Touch's own rows (the second finger), after the first part's, as they are.
-        if (words != null && out.isNotEmpty() && words.rows.isNotEmpty())
-            out[0] = out[0].copy(rows = out[0].rows + words.rows.map { it.copy(action = named(it.action, hero), detail = named(it.detail, hero)) })
+        // Direct Touch's own rows (the second finger), under the first part's, headed as on the intro card.
+        if (direct && words != null && out.isNotEmpty() && words.rows.isNotEmpty())
+            out[0] = out[0].copy(advanced = words.rows.map { it.copy(action = named(it.action, hero), detail = named(it.detail, hero)) })
         return out
     }
 
@@ -127,6 +137,10 @@ fun ControlsGuideColumns(game: Game) {
                 PixelText(group.title.uppercase(), face = PixelFace.Small, color = theme.amber)
                 group.intro?.let { PixelText(it, face = PixelFace.Small, color = theme.muted) }
                 for (r in group.rows) ControlsGuideRow(r)
+                group.advanced?.takeIf { it.isNotEmpty() }?.let { advanced ->
+                    PixelText(TouchIntroWords.ADVANCED_TITLE.uppercase(), face = PixelFace.Small, color = theme.amber)
+                    for (r in advanced) ControlsGuideRow(r)
+                }
             }
         }
     }

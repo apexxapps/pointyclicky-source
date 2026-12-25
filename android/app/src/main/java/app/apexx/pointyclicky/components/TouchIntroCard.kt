@@ -20,7 +20,8 @@ import app.apexx.pointyclicky.play.ControlsGuideRow
  *  ✕: it waits for its answer.
  *    new       "How to play": Direct Touch's gestures, the second finger (Precision) among them, each
  *              with its gesture icon (the guide's rows, ControlsGuideRow), and where the Trackpad is.
- *    existing  an invitation to the Trackpad's players: the same gestures, Try it | Keep the trackpad.
+ *    existing  an invitation to the Trackpad's players: the same gestures, Try it | Keep the trackpad,
+ *              and a line saying the Trackpad's own hold changed with 1.9.1 (TrackpadTouch: hold right-clicks).
  *  Either way it's shown once (TouchIntro.shown) and the choice stays in Settings. */
 @Composable
 fun TouchIntroCard(which: String, done: () -> Unit) {
@@ -48,6 +49,7 @@ fun TouchIntroCard(which: String, done: () -> Unit) {
             PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
                 PixelText(TouchIntroWords.INVITE_INTRO, color = theme.cream)
                 GestureList()
+                PixelText(TouchIntroWords.INVITE_TRACKPAD, face = PixelFace.Small, color = theme.cream)
                 PixelText(TouchIntroWords.INVITE_LATER, face = PixelFace.Small, color = theme.muted)
             }
         }
@@ -90,6 +92,7 @@ object TouchIntroWords {
     const val NEW_BUTTON = "Let's play"
     const val INVITE_TITLE = "Direct Touch"
     const val INVITE_INTRO = "A new way to play. Tap to interact with the game, or slide to explore with the pointer."
+    const val INVITE_TRACKPAD = "The Trackpad changes too: hold now right-clicks, and tap, then hold keeps the button down."
     const val INVITE_LATER = "Switch between Direct Touch and Trackpad any time in Setup or a game's Settings."
     const val TRY_BUTTON = "Try Direct Touch"
     const val KEEP_BUTTON = "Keep the trackpad"

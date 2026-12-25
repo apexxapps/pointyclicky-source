@@ -506,6 +506,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
         // `scanlines:off`, `scanlines:game` or `scanlines:everywhere` sets Scanlines as its Off | Game | Everywhere does,
         // `controls:direct` or `controls:trackpad` sets Controls as its Direct Touch | Trackpad does,
         // `touch:down:<id>:<x>/<y>`, `touch:move:…`, `touch:up:<id>`, `touch:wait:<ms>` is a finger as Direct Touch hears it (DirectPad.step),
+        // `pad:down`, `pad:move:<dx>/<dy>`, `pad:up`, `pad:cancel` the trackpad's finger (TouchLayer's step; `pad:wait:<ms>` pauses between them),
         // `mouse:<in|out>:<x>/<y>[:left|:right]` is one event of a real mouse, in game pixels (PlayMouse.step).
         if (DevArgs.has("-steps-live")) AppWork.launch("dev -steps-live") {
             LiveSteps.follow("live-type.txt") { line ->
@@ -545,6 +546,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                             else if (line.startsWith("glow:")) BackdropSetting.glow = line.drop(5).toIntOrNull() ?: BackdropSetting.glow
                             else if (line.startsWith("mouse:")) mouse.step(line)
                             else if (line.startsWith("touch:")) direct.step(line)
+                            else if (line.startsWith("pad:wait:")) delay(line.drop(9).toLongOrNull() ?: 100)
+                            else if (line.startsWith("pad:")) PadSteps.take?.invoke(line)
                             else runTypeSteps(line, { typist }, ::openTypeBox)
                 }
             }

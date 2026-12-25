@@ -258,15 +258,25 @@ enum SaveSyncTest {
               ProblemReport.sent(lines: (0..<2000).map { "line \($0) " + String(repeating: "x", count: 80) }).utf8.count <= ProblemReport.maxBytes
               && ProblemReport.sent(lines: (0..<2000).map { "line \($0) " }).hasSuffix("line 1999 "))
 
-        // 16. Direct Touch (DirectTouch): every gesture of its one set, and the guide's one mapping.
+        // 16. Direct Touch (DirectTouch) and the trackpad (TrackpadTouch): every gesture of the one
+        // grammar, each way, and the guide's one mapping.
         DirectTouchTest.run(check)
+        TrackpadTouchTest.run(check)
         let words = ControlsGuide.DirectWords(icons: ["g-two": ["g-hold"], "g-hold": ["g-tap", "g-hold"]],
-                                              words: [["Tap a thing with two fingers", "Hold a thing"], ["Tap with two fingers", "Touch and hold"]])
-        let looked = words.row(.init(icons: ["g-two"], action: "Look", detail: "Tap a thing with two fingers to look at it."))
-        let walked = words.row(.init(icons: ["g-tap"], action: "Walk", detail: "Tap a place to walk there."))
+                                              words: [["Tap to act on what's under the pointer.", "Tap a thing to act on it."],
+                                                      ["Tap a thing with two fingers", "Hold a thing"], ["Tap with two fingers", "Touch and hold"]],
+                                              only: ["Tap to act on what's under the pointer."])
+        let looked = words.row(.init(icons: ["g-two"], action: "Look", detail: "Tap a thing with two fingers to look at it."), direct: true)
+        let walked = words.row(.init(icons: ["g-tap"], action: "Walk", detail: "Tap a place to walk there."), direct: true)
         check("direct: the guide's mapping swaps the icon and the most particular words",
               looked.icons == ["g-hold"] && looked.detail == "Hold a thing to look at it." && looked.action == "Look")
         check("direct: a row true both ways is left as it is", walked.icons == ["g-tap"] && walked.detail == "Tap a place to walk there.")
+        let padLooked = words.row(.init(icons: ["g-two"], action: "Look", detail: "Tap a thing with two fingers to look at it."), direct: false)
+        let act = ControlsGuide.Row(icons: ["g-tap"], action: "Act", detail: "Tap to act on what's under the pointer.")
+        check("trackpad: the one grammar's swap reads on the trackpad too (hold to look)",
+              padLooked.icons == ["g-hold"] && padLooked.detail == "Hold a thing to look at it.")
+        check("trackpad: Direct Touch's own words stay Direct Touch's",
+              words.row(act, direct: false).detail == act.detail && words.row(act, direct: true).detail == "Tap a thing to act on it.")
         check("controls: the Direct Touch | Trackpad pair, Direct Touch first, both ways",
               ControlsSetting.place(ControlsSetting.direct) == 0 && ControlsSetting.mode(at: 0) == ControlsSetting.direct
               && ControlsSetting.mode(at: ControlsSetting.place(ControlsSetting.trackpad)) == ControlsSetting.trackpad)

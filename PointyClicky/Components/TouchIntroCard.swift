@@ -6,7 +6,8 @@ import SwiftUI
 /// ✕: it waits for its answer.
 ///   new       "How to play": Direct Touch's gestures, the second finger (Precision) among them, each
 ///             with its gesture icon (the guide's rows, ControlsGuideRow), and where the Trackpad is.
-///   existing  an invitation to the Trackpad's players: the same gestures, Try it | Keep the trackpad.
+///   existing  an invitation to the Trackpad's players: the same gestures, Try it | Keep the trackpad,
+///             and a line saying the Trackpad's own hold changed with 1.9.1 (TrackpadTouch: hold right-clicks).
 /// Inviting, not a manual (Simon's reviewer, 25 Dec 2026): one short line a row, the two ways as equals.
 /// Either way it's shown once (TouchIntro.shown) and the choice stays in Settings.
 struct TouchIntroCard: View {
@@ -39,6 +40,7 @@ struct TouchIntroCard: View {
             PixelVStack(alignment: .leading, spacing: Space.header) {
                 PixelText(Self.inviteIntro, color: theme.cream).fixedSize(horizontal: false, vertical: true)
                 gestureList
+                PixelText(Self.inviteTrackpad, face: .small, color: theme.cream).fixedSize(horizontal: false, vertical: true)
                 PixelText(Self.inviteLater, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -84,6 +86,7 @@ struct TouchIntroCard: View {
     static let newButton = "Let's play"
     static let inviteTitle = "Direct Touch"
     static let inviteIntro = "A new way to play. Tap to interact with the game, or slide to explore with the pointer."
+    static let inviteTrackpad = "The Trackpad changes too: hold now right-clicks, and tap, then hold keeps the button down."
     static let inviteLater = "Switch between Direct Touch and Trackpad any time in Setup or a game's Settings."
     static let tryButton = "Try Direct Touch"
     static let keepButton = "Keep the trackpad"
