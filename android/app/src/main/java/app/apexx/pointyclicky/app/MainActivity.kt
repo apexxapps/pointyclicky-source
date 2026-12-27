@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
         private var pending by mutableStateOf(false)
     }
 
-    /** The notification permission, asked the first time a download starts (NotificationAsk). */
+    /** The notification permission, asked the first time a game the player asked for starts coming in (NotificationAsk). */
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {

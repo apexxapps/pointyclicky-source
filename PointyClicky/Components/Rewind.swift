@@ -16,7 +16,9 @@ enum RewindWords {
     /// starts in the moment, which every scene allows, so the page never says it.
     /// In play, the very beginning chosen but the game wouldn't save where you are: no new game.
     static let cantStartAgain = "\(cantSave), so we haven't started again. Try again in a moment."
-    static let sceneHolds = "We can't rewind from this scene. Try again once you've moved on."
+    /// (Through the copy editor, 26 Dec 2026.) The way that always works is said (a player in Steel Sky's restore panel, 26 Dec 2026): from the
+    /// game's page, Rewind starts the game in the moment.
+    static let sceneHolds = "This scene won't let us rewind. Leave the game and use Rewind on its page instead. Rewind there works from anywhere."
     /// In play or from a game's page, the player's own kept moments fill every kept slot (seams
     /// make room for themselves): no rewind (through the copy editor, 9 Dec 2026).
     static let noRoom = "Every kept slot holds a moment you saved, so there's no room to keep where you are. We haven't rewound."

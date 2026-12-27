@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -37,6 +38,7 @@ import app.apexx.pointyclicky.design.PixelIcon
 import app.apexx.pointyclicky.design.PixelText
 import app.apexx.pointyclicky.design.Space
 import app.apexx.pointyclicky.design.lifted
+import app.apexx.pointyclicky.design.side
 import app.apexx.pointyclicky.design.pixelPanel
 import app.apexx.pointyclicky.design.ui
 import app.apexx.pointyclicky.design.pixelFill
@@ -61,7 +63,8 @@ private object ButtonPad { const val H = 6f; const val V = 4f; const val BIG_H =
 fun PixelButton(
     title: String, modifier: Modifier = Modifier, icon: String? = null, trailing: String? = null, star: Boolean = false,
     detail: String? = null, style: PixelButtonStyle = PixelButtonStyle.Secondary, fullWidth: Boolean = false,
-    big: Boolean = false, caps: Boolean = false, enabled: Boolean = true, label: String? = null, action: () -> Unit,
+    big: Boolean = false, caps: Boolean = false, enabled: Boolean = true, label: String? = null, pairedHeight: Boolean = false,
+    action: () -> Unit,
 ) {
     val theme = LocalTheme.current
     val fill = when (style) {
@@ -77,15 +80,18 @@ fun PixelButton(
         PixelButtonStyle.Download -> Palette.greenLight; PixelButtonStyle.Danger -> Palette.redLight
         PixelButtonStyle.Destructive -> Palette.redMutedLight; else -> theme.edgeLight
     }
+    // A coloured key's own side; null, the key's side from its fill (KeyTop: `Color.side`).
     val dark = when (style) {
         PixelButtonStyle.Primary -> theme.amberDark; PixelButtonStyle.Download -> Palette.greenDark; PixelButtonStyle.Danger -> Palette.redDark
-        else -> theme.edgeDark
+        else -> null
     }
     val padH = if (style == PixelButtonStyle.Link) 0f else if (title.isEmpty()) ButtonPad.ICON else if (big) ButtonPad.BIG_H else ButtonPad.H
     val padV = if (big) ButtonPad.BIG_V else ButtonPad.V
     PixelKey(
-        modifier = modifier.semantics { label?.let { contentDescription = it } },   // its words are its name (iOS), else its label
-        fill = fill, light = light, dark = dark, shadow = if (fill != null) dark else null, fullWidth = fullWidth, enabled = enabled,
+        modifier = modifier.then(if (pairedHeight) Modifier.fillMaxHeight() else Modifier)
+            .semantics { label?.let { contentDescription = it } },   // its words are its name (iOS), else its label
+        fill = fill, light = light, dark = dark, shadow = if (fill != null) theme.edgeDark else null, fullWidth = fullWidth,
+        fillsHeight = pairedHeight, enabled = enabled,
         onClick = {
             Sfx.play(if (style == PixelButtonStyle.Primary || style == PixelButtonStyle.Download) Sfx.Confirm else Sfx.Tap)
             action()
@@ -110,12 +116,15 @@ fun PixelButton(
 /** The one press (STYLE.md: "it physically presses down one pixel"): a bevelled key that goes
  *  down a pixel onto its shadow, with the key feel (`keyFeel`: a firm tick down, a soft one up).
  *  PixelButton and RevealRow wear it; the tap's sound is the action's. No `fill`: no chrome, as a
- *  ghost button; no `shadow`: a key lying flat. `margin`: clear pixels round the key that are
+ *  ghost button; no `shadow`: a key lying flat. No `dark`: the key's side is its fill taken down
+ *  (`Color.side`), never the gap's near-black, so every key reads as tall as it is (STYLE.md,
+ *  "Buttons"). `margin`: clear pixels round the key that are
  *  still its touch (the type box's caps, a pixel inside their cells). */
 @Composable
 fun PixelKey(
     modifier: Modifier = Modifier, fill: Color? = null, light: Color? = null, dark: Color? = null, shadow: Color? = null,
-    fullWidth: Boolean = false, enabled: Boolean = true, margin: Float = 0f, onClick: () -> Unit, content: @Composable () -> Unit,
+    fullWidth: Boolean = false, fillsHeight: Boolean = false, enabled: Boolean = true, margin: Float = 0f, onClick: () -> Unit,
+    content: @Composable () -> Unit,
 ) {
     val px = LocalPx.current
     val source = remember { MutableInteractionSource() }
@@ -129,16 +138,17 @@ fun PixelKey(
             .drawBehind { if (shadow != null) pixelFill(NotchedRect.path(Size(size.width, size.height - px), px, Offset(0f, px)), shadow) }
             .padding(bottom = ui(1f)),   // room for the shadow
     ) {
-        KeyTop(pressed, fill, light, dark, if (fullWidth) Modifier.fillMaxWidth() else Modifier, content)
+        KeyTop(pressed, fill, light, dark, Modifier.then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
+            .then(if (fillsHeight) Modifier.fillMaxHeight() else Modifier), content)
     }
 }
 
-/** The key's top: the panel, a pixel down while pressed. */
+/** The key's top: the panel, a pixel down while pressed; its side `dark`, else its fill's (`Color.side`). */
 @Composable
 private fun KeyTop(pressed: Boolean, fill: Color?, light: Color?, dark: Color?, modifier: Modifier, content: @Composable () -> Unit) {
     Box(
         modifier.offset(y = if (pressed) ui(1f) else ui(0f))
-            .then(if (fill != null) Modifier.pixelPanel(fill, light, dark, pressed) else Modifier),
+            .then(if (fill != null) Modifier.pixelPanel(fill, light, dark ?: fill.side, pressed) else Modifier),
         contentAlignment = Alignment.Center,
     ) { content() }
 }

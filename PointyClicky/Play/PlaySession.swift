@@ -220,7 +220,7 @@ final class PlaySession {
         await running {
             guard await waitForLoad(maxWait: 10) else { return .sceneHolds }
             switch await keepPlace(library: library) {
-            case .saved(let seam): return await load(slot: slot, library: library) ? .rewound(seam: seam) : .failed
+            case .saved(let seam): return await load(slot: slot, how: .rewind, library: library) ? .rewound(seam: seam) : .failed
             case .noRoom: return .noRoom
             case .notCalm, .failed: return .notCalm
             }
@@ -276,8 +276,37 @@ final class PlaySession {
     /// journal again. `verify` (Continue) also waits for the scene to change,
     /// since a load can be accepted and still not take; engines that can't
     /// report a room are trusted. `force`: load past a start screen that
-    /// switches loading off (MI2's "Check one").
-    func load(slot: Int, force: Bool = false, verify: Bool = false, library: Library) async -> Bool {
+    /// switches loading off (MI2's "Check one"). Watched by the crash catch (CrashCatch): its
+    /// marker before, gone once the game has run `CrashCatch.settle` after a load that took (or the
+    /// player holds it first), at once after one refused. `how` is the report's word for it (a Continue when verified, else a load).
+    func load(slot: Int, force: Bool = false, verify: Bool = false, how: CrashCatch.How? = nil, library: Library) async -> Bool {
+        let booted = engine.bootSlot == slot && force
+        // A game that booted into its save wrote its marker as it started (ScummVMEngine.start).
+        let watch = booted ? CrashCatch.current(game, slot: slot) : CrashCatch.loading(game, slot: slot, how: how ?? (verify ? .continue : .load))
+        let ok = await loadNow(slot: slot, force: force, verify: verify, library: library)
+        if let watch {
+            if ok { settle(watch) } else { CrashCatch.clear(watch) }
+        }
+        return ok
+    }
+
+    /// The honest "loaded and running": the game's own running time (`ran`: never while held under a
+    /// pause or the app away) past `CrashCatch.settle` since the load took, or the player holding the game
+    /// first (a pause, THE STORY SO FAR, leaving the app: the engine ran the load fine, and a marker kept
+    /// past that would ask falsely after iOS reaps the app). The screen gone first: done too.
+    private func settle(_ watch: CrashCatch.Marker) {
+        let from = ContinuousClock.now
+        Task { [weak self] in
+            var ranFree = false             // let go since the load: a hold from here is the player's
+            while let s = self, s.ran(since: from) < CrashCatch.settle, !(ranFree && s.held) {
+                ranFree = ranFree || !s.held
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            CrashCatch.clear(watch)
+        }
+    }
+
+    private func loadNow(slot: Int, force: Bool, verify: Bool, library: Library) async -> Bool {
         // An engine that booted straight into this save (Steel Sky) has loaded it already.
         if engine.bootSlot == slot, force {
             if library.journalLoaded(game, slot: slot) { recorder.reload() } else { recorder.reset(fromStart: false) }

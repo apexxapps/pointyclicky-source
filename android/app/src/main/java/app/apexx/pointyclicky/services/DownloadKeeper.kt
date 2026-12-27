@@ -1,7 +1,7 @@
 // No iOS twin: iOS's background URLSession needs nothing shown. API 34+: a user-initiated data
 // transfer job, with the notification Android requires for it (Twin's Settled list, 26 Nov 2026:
 // accepted, worded by us, one low-importance channel, the permission asked the moment the first
-// download starts). 31-33: no foreground service (Twin's Settled list, 27 Nov 2026), so a download
+// game the player asked for starts coming in). 31-33: no foreground service (Twin's Settled list, 27 Nov 2026), so a download
 // runs only while the app is open: leaving the app stops it, and coming back says so (Twin's mapping).
 package app.apexx.pointyclicky.services
 
@@ -30,6 +30,7 @@ import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.Toast
+import app.apexx.pointyclicky.play.PlayHost
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -109,6 +110,7 @@ object DownloadKeeper {
             val downloading = Installs.downloading.isNotEmpty()
             if (downloading && !running) {
                 running = true
+                NotificationAsk.gameComingIn()      // a game the player asked for: the job's notification needs it
                 begin()
                 ticking = main.launch { while (true) { notifyNow(); delay(1000) } }
             } else if (!downloading && running) {
@@ -190,20 +192,26 @@ object DownloadKeeper {
     }
 }
 
-/** The notification permission, asked the first time a download starts, never at launch (Twin's
- *  Settled list); 34+ only, the one place a download has a notification (the job's). Refused, the
- *  download still runs; only its notification is hidden. */
+/** The notification permission: asked once, the first time a game the player asked for starts
+ *  coming in (DownloadKeeper.update, as its job begins), never at launch (Twin's Settled list);
+ *  34+ only, the one place a download has a notification (the job's). Never for a quiet transfer
+ *  (a manual, anything no tap started: none makes a game "downloading", so none starts the job),
+ *  and never over a game in play (Android 1.9.1: a quiet manual fetch as Fate of Atlantis opened
+ *  brought the prompt up over the game); skipped there, it waits for the next game coming in.
+ *  Refused, the download still runs; only its notification is hidden. */
 object NotificationAsk {
     private const val ASKED = "notificationAsked"
     /** Set by the Activity on screen: asks Android's own prompt. */
     var ask: (() -> Unit)? = null
+    /** The phone's API level and whether a game is in play: a test's stand-ins. */
+    internal var sdk: Int = Build.VERSION.SDK_INT
+    internal var inPlay: () -> Boolean = { PlayHost.session != null }
 
-    fun firstDownload() {
-        if (Build.VERSION.SDK_INT < 34 || Prefs.bool(ASKED)) return
-        CoroutineScope(Dispatchers.Main).launch {
-            val asker = ask ?: return@launch
-            Prefs.set(ASKED, true)
-            asker()
-        }
+    /** A game the player asked for has started coming in (on the main thread). */
+    fun gameComingIn() {
+        if (sdk < 34 || Prefs.bool(ASKED) || inPlay()) return
+        val asker = ask ?: return
+        Prefs.set(ASKED, true)
+        asker()
     }
 }

@@ -66,6 +66,9 @@ class ScummVMEngine(
     private val retired: Boolean get() = started && !ownsSession
 
     /** The save this engine booted into, when the game's `continue` is at-boot; null otherwise. */
+    /** The save this start restores (at boot or once the game is up), null for a new game. */
+    private val continuing: Int? = continuing
+
     override val bootSlot: Int? = if (game.continueMode == app.apexx.pointyclicky.models.ContinueMode.AtBoot) continuing else null
 
     private val vm = PTScummVM
@@ -116,6 +119,7 @@ class ScummVMEngine(
         vm.mt32Path = if (MT32.playsFromSetup(game, copy)) MT32.folder.path else null
         vm.bootSaveFile = bootSlot?.let { SaveFiles.files(game)[it]?.path }
         vm.startGame(game.id, Paths.game(game).path, Paths.saves(game).path, bootSlot ?: -1) { code -> exitCode = code }
+        app.apexx.pointyclicky.services.LastSession.began(game.id, continuing)   // cleared as the play screen goes; still there next launch, the run ended in play
         DevArgs.value("-mouse-steps")?.let { steps -> scope.launch { runMouseSteps(steps) } }
         if (DevArgs.has("-steps-live")) scope.launch { LiveSteps.follow("live-mouse.txt") { runMouseSteps(it) } }
     }

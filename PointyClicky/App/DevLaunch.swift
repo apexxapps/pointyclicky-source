@@ -19,7 +19,8 @@ enum DevLaunch {
         var jump = Jump()
         if DevArgs.has("-dump-themes") { Theme.dumpAll() }
         if DevArgs.has("-setup") { jump.route = .setup }
-        if DevArgs.has("-mt32") { jump.route = .mt32 }     // Setup, open at MT-32 sound
+        if DevArgs.has("-mt32") { jump.route = .setupAt(.mt32) }     // Setup, open at MT-32 sound
+        if DevArgs.has("-setup"), DevArgs.has("-about") { jump.route = .setupAt(.about) }   // Setup at About as a notice's button opens it (a big screen: that card alone)
         if DevArgs.has("-licences") { jump.route = .licences }
         // `-attest-check` proves this install to the hint server (no hint is asked, nothing spent).
         if DevArgs.has("-attest-check") { Task { await NudgeAI.checkProof() } }

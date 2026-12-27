@@ -277,7 +277,6 @@ object Downloader {
      *  one still going (its caller gone) is ended and waited for first; a caller that stops
      *  waiting takes its transfer with it; progress reaches only the name's current caller. */
     private suspend fun run(id: String, progress: (Long, Long) -> Unit, work: suspend ((Long, Long) -> Unit) -> File): File {
-        NotificationAsk.firstDownload()
         val done = CompletableDeferred<File>()
         waiters[id] = done
         try { jobs.remove(id)?.let { it.cancel(Cancelled()); it.join() } }

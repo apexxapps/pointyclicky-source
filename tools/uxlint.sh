@@ -56,6 +56,9 @@ for f in $(find PointyClicky -name '*.swift'); do
   [ "$f" = PointyClicky/App/PointyClickyApp.swift ] || grep -nE 'userInterfaceIdiom' "$f" | while IFS=: read -r n _; do report "$f:$n" "ask the window's width (Layout), never the device: one design, arranged per window"; done
   # Tabs are always PixelTabs; PixelFilter is only for filters (STYLE.md: Tabs).
   grep -nE 'PixelFilter\(.*(\bTab\.|\bPane\.|\$tab\b|\$pane\b)' "$f" | while IFS=: read -r n _; do report "$f:$n" "tabs are always PixelTabs; PixelFilter is only for filters (STYLE.md: Tabs)"; done
+  # A row with a Spacer made touchable is a row you tap: .tapRow(), the whole row and 44 points
+  # tall (STYLE.md: Rows you tap). Only catches the row written in place, not a label from another view.
+  awk '/Spacer\(\)/ { s = NR } /\.touchable\(\)/ && s && NR - s <= 4 && !/tapRow.s one exception/ { print NR }' "$f" | while read -r n; do report "$f:$n" "a row you tap wears .tapRow(): the whole row, at least 44 points (STYLE.md: Rows you tap)"; done
 done
 
 # Art is drawn one UI pixel per image pixel, so every file must be the size

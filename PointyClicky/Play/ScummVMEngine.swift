@@ -29,18 +29,21 @@ final class ScummVMEngine: GameEngine {
     /// The save this engine booted into, when the game's `continue` is at-boot
     /// (see ContinueMode); nil otherwise.
     let bootSlot: Int?
+    /// The save this start restores (at boot or once the game is up), nil for a new game.
+    let continuing: Int?
 
     /// The copy as ScummVM identified it (an edition without MT-32 music never gets it).
     let copy: DetectedCopy?
 
-    /// The language to start in (ScummVM's code), for a copy that holds several and a player
-    /// who chose one (Library.startLanguage); nil starts the copy as it comes, as ever.
+    /// The language to start in (ScummVM's code), for a copy that holds several, played in one
+    /// chosen or preferred (Library.startLanguage); nil starts the copy as it comes, as ever.
     let language: String?
 
     init(game: Game, continuing slot: Int? = nil, copy: DetectedCopy? = nil, language: String? = nil) {
         self.game = game
         self.copy = copy
         self.language = language
+        continuing = slot
         bootSlot = game.continueMode == .atBoot ? slot : nil
         nativeSize = game.nativeSize
         vm.nativeSize = nativeSize
@@ -89,11 +92,14 @@ final class ScummVMEngine: GameEngine {
         // MT-32 sound from Setup, for a game whose music was arranged for it (MT32.status).
         vm.mt32Path = MT32.playsFromSetup(game, copy: copy) ? MT32.folder.path : nil
         vm.bootSaveFile = bootSlot.flatMap { SaveFiles.files(for: game)[$0]?.path }
+        // A game that boots into its save loads it as it starts: the crash catch's marker first (CrashCatch).
+        if let bootSlot { CrashCatch.loading(game, slot: bootSlot, how: .continue) }
         vm.startGame(game.id, dataPath: Paths.game(for: game).path, savePath: Paths.saves(for: game).path,
                      loadSlot: bootSlot ?? -1) { [weak self] code in
             // The bridge calls back on the main thread.
             MainActor.assumeIsolated { self?.exitCode = code }
         }
+        LastSession.began(game: game.id, slot: continuing)     // cleared as the play screen goes; still there next launch, the run ended in play
         #if DEBUG
         if DevArgs.has("-wtlab") { let lab = WalkLab(engine: self); self.lab = lab; lab.run() }
         else if DevArgs.has("-vmtest") { runSelfTest() }

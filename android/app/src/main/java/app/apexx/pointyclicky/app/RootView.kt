@@ -74,6 +74,7 @@ import app.apexx.pointyclicky.services.Feed
 import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.services.Sfx
 import app.apexx.pointyclicky.services.Usage
+import app.apexx.pointyclicky.services.Noticeboard
 import app.apexx.pointyclicky.play.EngineFactory
 import app.apexx.pointyclicky.play.PlayHost
 import kotlinx.coroutines.Job
@@ -189,6 +190,8 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
     fun cameToFront() {
         ReviewAsk.noteSession()
         Usage.opened()                           // counted once a day per install (the server keeps one row)
+        Noticeboard.cameBack()                   // back after a long time away: a new session, the next card may show
+        Noticeboard.refresh()                    // the studio's word and the store's newest (docs/NOTICES.md)
         refreshServer()
     }
 
@@ -244,6 +247,7 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
     }
     // Back to the front: the server may have changed things meanwhile; saves copied in too.
     // (A resume before the launch's work has said so itself is the launch's own.)
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { Noticeboard.leftApp() }     // a long time away is a new session
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (!Launch.fronted) return@LifecycleEventEffect
         cameToFront()
@@ -328,7 +332,8 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
     }
 }
 
-/** A page pushed onto the shelf: a game's page, Setup (at MT-32 sound for "mt32") or Licences,
+/** A page pushed onto the shelf: a game's page, Setup (at a card for "setup:<focus>": MT-32 sound, a
+ *  notice's section) or Licences,
  *  under the pixel back bar. */
 @Composable
 private fun Page(route: String, play: (Game, Int?) -> Unit, back: () -> Unit) {
@@ -342,7 +347,7 @@ private fun Page(route: String, play: (Game, Int?) -> Unit, back: () -> Unit) {
             when {
                 route.startsWith("game:") -> Catalog.game(route.removePrefix("game:"))?.let { GameDetailView(it, play) }
                 route == "licences" -> LicencesView()
-                else -> SettingsView(focusMT32 = route == "mt32", back = back)
+                else -> SettingsView(focus = route.takeIf { it.startsWith("setup:") }?.removePrefix("setup:"), back = back)
             }
         }
     }

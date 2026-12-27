@@ -1,9 +1,10 @@
 // Android: app/RootView.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
-/// The pages pushed onto the shelf's stack besides a game's own page; `rewind`, a game's
+/// The pages pushed onto the shelf's stack besides a game's own page; `setupAt`, Setup opened at
+/// one section (a game's page: MT-32 sound; a notice's `setup` button); `rewind`, a game's
 /// moments as their own page (RewindPage).
-enum Route: Hashable { case setup, licences, mt32, rewind(String) }
+enum Route: Hashable { case setup, licences, setupAt(SettingsView.Focus), rewind(String) }
 
 /// Pushes a page onto the shelf's stack, for a button that opens one (Rewind on a game's page), or
 /// a game's own page (a frame's record in THE END's cabinet). A struct, not a bare closure, so the
@@ -73,6 +74,8 @@ struct RootView: View {
     @State private var setupTab = false
     /// Direct Touch's one-time card still to show (TouchIntro), read once the launch has settled.
     @State private var touchIntro: String?
+    /// The crash catch's ask still to make (CrashCatch.pending), read once the launch has settled.
+    @State private var crashAsk: (marker: CrashCatch.Marker, game: Game)?
     @Environment(\.displayScale) private var displayScale
 
     /// The system keyboard is over the screen: its end frame overlaps the screen by more than a
@@ -110,10 +113,16 @@ struct RootView: View {
                         typing = Self.keyboardUp(note)
                     }
                     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
+                    #if DEBUG
+                    // Developer › Notices: a sample loaded, back to Home to see it.
+                    .onReceive(NotificationCenter.default.publisher(for: DevNotices.home)) { _ in
+                        path = NavigationPath(); setupTab = false; tab = .home
+                    }
+                    #endif
                     .navigationDestination(for: Route.self) { route in
                         switch route {
                         case .setup: SettingsView().pixelNavigation(title: "", tabLike: true).modifier(wideHeader).modifier(shelves)
-                        case .mt32: SettingsView(focus: .mt32).pixelNavigation(title: "").modifier(wideHeader).modifier(shelves)
+                        case .setupAt(let focus): SettingsView(focus: focus).pixelNavigation(title: "").modifier(wideHeader).modifier(shelves)
                         case .licences: LicencesView().pixelNavigation(title: "").modifier(wideHeader).modifier(shelves)
                         case .rewind(let id):
                             if let game = Catalog.game(id) { RewindPage(game: game, play: start).modifier(wideHeader).modifier(shelves) }
@@ -182,6 +191,13 @@ struct RootView: View {
                 TouchIntroCard(which: which) { touchIntro = nil }
             }
         }
+        // The crash catch's ask (CrashAskCard): on Home alone, never over a game, a page or another box.
+        .overlay {
+            if let ask = crashAsk, tab == .home, path.isEmpty, !setupTab, !playing, touchIntro == nil, library.celebration == nil,
+               ReviewAsk.shared.mode == nil, MT32Harvest.shared.offer == nil {
+                CrashAskCard(marker: ask.marker, game: ask.game) { crashAsk = nil }
+            }
+        }
         // GOG's sign-in, whichever screen started it: Connecting…, or that it didn't work.
         // Out here, clear of the screens a new feed draws again.
         .overlay { GOGFlow() }
@@ -229,6 +245,8 @@ struct RootView: View {
             await library.identifyCopies()
             applyLaunchArguments()
             touchIntro = TouchIntro.due
+            crashAsk = CrashCatch.pending()
+            Task { await CrashCatch.flush(library: library) }   // a crash catch's saves still to send
             #if DEBUG
             Shot.reach(.launched)
             #endif
@@ -243,7 +261,9 @@ struct RootView: View {
                 cameToFront()
                 CloudSaves.shared.sync(library)          // saves made on another device meanwhile
                 if !playing { Task { await library.refreshSaves() } }   // and saves copied in from Files or a computer
+                Task { await CrashCatch.flush(library: library) }        // a crash catch's saves still to send
             }
+            if phase == .background { Noticeboard.shared.leftApp() }     // a long time away is a new session
         }
         // "Open in PointyClicky": a zip or a disc image (.iso) handed over by Safari, Files, Mail
         // or AirDrop is imported there and then. Opened in place, the original stays where it is; a copy
@@ -326,6 +346,11 @@ struct RootView: View {
         if !playing { Orientation.lock(Orientation.menus) }
         ReviewAsk.shared.noteSession()
         Usage.opened()                           // counted once a day per install (the server keeps one row)
+        #if DEBUG
+        DevNotices.launch(library)               // dev: `-board-sample <n>`
+        #endif
+        Noticeboard.shared.cameBack()            // back after a long time away: a new session, the next card may show
+        Noticeboard.shared.refresh()             // the studio's word and the store's newest (docs/NOTICES.md)
         refreshServer()
     }
 
@@ -388,7 +413,10 @@ struct RootView: View {
         if let t = jump.tab { tab = t }
         #if DEBUG
         if DevArgs.has("-review") { ReviewAsk.shared.mode = .ask }          // the sheet, without the gates
-        if DevArgs.has("-report") || DevArgs.has("-review-tell") { ReviewAsk.shared.mode = .tell }      // Setup's "Something wrong?"
+        // `-crash-ask <game>`: the crash catch's ask for that game's newest save (`-crash-ask-send`: Send pressed).
+        if let g = DevArgs.value("-crash-ask").flatMap(Catalog.game) { CrashCatch.fake(g, library: library) }
+        // Setup's "Something wrong?" (`-report-game <id>`: as if opened from that game's page)
+        if DevArgs.has("-report") { ReviewAsk.shared.tell(about: DevArgs.value("-report-game").flatMap(Catalog.game)) }
         #endif
         if let r = jump.route { push(r) }
         if let g = jump.game { path.append(g) }

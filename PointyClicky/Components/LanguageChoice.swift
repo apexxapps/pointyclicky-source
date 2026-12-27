@@ -18,7 +18,7 @@ struct LanguageButton: View {
     }
 }
 
-/// Every word the language choice says, in one place (through the copy editor, 28 Nov 2026, the preferred language's with them).
+/// Every word the language choice says, in one place (through the copy editor, 28 Nov 2026, the preferred language's with them; the missing language's note and Setup's new line, 26 Dec 2026).
 enum LanguageWords {
     static let title = "Language"
     static func button(_ l: GameLanguage) -> String { "Language: \(l.name)" }
@@ -39,7 +39,7 @@ enum LanguageWords {
     // The preferred game language: Setup's card, its choice, and your GOG games' list.
     static let preferred = "Game language"
     /// Under the setting in Setup, and in its choice when that opens from the list.
-    static let preferredNote = "Games you install from GOG come in this language. Where GOG has no copy in it, the game comes in English. You can still pick another language for one game on its page. PointyClicky's own screens stay in English."
+    static let preferredNote = "A game starts in this language when your copy has it. Games you install from GOG come in it too. Where GOG has no copy in it, the game comes in English. You can still pick another language for one game on its page. PointyClicky's own screens stay in English."
     /// Over your GOG games: the preferred language, and the way to its choice.
     static func installLanguage(_ l: GameLanguage) -> String { "Preferred: \(l.name)" }
     /// A game's line in your GOG games: the language it comes in, and when that is English
@@ -51,9 +51,41 @@ enum LanguageWords {
     static func ready(_ game: Game, in l: GameLanguage) -> String { "\(game.title) is ready in \(l.name)" }
     static let notNow = "Not now"
     static let download = "Download"
+    /// Under Your version, when the copy here can't be played in the preferred language
+    /// (LanguageLack): the lead, then what the copy is and why there's no other.
+    static func lackLead(_ preferred: GameLanguage) -> String { "Not in \(preferred.name)" }
+    static func lack(_ lack: LanguageLack, preferred p: GameLanguage, copy: GameLanguage, several: Bool) -> String {
+        let yours = several ? "Your copy doesn't have \(p.name)." : "Your copy is in \(copy.name) only."
+        switch lack {
+        case .gogHasCopy: return "\(yours) GOG has a \(p.name) copy of the game."
+        case .notTheVersionWePlay: return "\(yours) GOG lists \(p.name), but the version of the game we play doesn't have it."
+        case .englishOnlyOnGOG: return "\(yours) GOG has the game in English only."
+        case .notOnGOGInIt: return "\(yours) GOG doesn't have the game in \(p.name) either."
+        case .notOnGOG: return "\(yours) The game isn't on GOG."
+        case .copyOnly: return yours
+        }
+    }
     /// GOG's answer had no copy in the language asked for.
     static func fellBack(_ game: Game, wanted: GameLanguage, got: GameLanguage) -> String {
         "GOG has no \(wanted.name) copy of \(game.shortTitle) that PointyClicky can open, so this one is in \(got.name)."
+    }
+}
+
+/// Under Your version: the preferred language, and why the copy here can't be played in it
+/// (LanguageLack), the lead in amber over the reason, as the best version's note is.
+struct LanguageLackNote: View {
+    @Environment(\.theme) private var theme
+    @Environment(Library.self) private var library
+    let lack: LanguageLack
+    let game: Game
+    var body: some View {
+        let preferred = GOGAccount.shared.preferred
+        PixelVStack(alignment: .leading, spacing: Space.tight) {
+            PixelText(LanguageWords.lackLead(preferred).uppercased(), face: .small, color: theme.amber)
+            PixelText(LanguageWords.lack(lack, preferred: preferred, copy: library.language(of: game), several: !library.languages(of: game).isEmpty),
+                      face: .small, color: theme.cream)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

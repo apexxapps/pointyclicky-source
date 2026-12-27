@@ -24,6 +24,7 @@ import app.apexx.pointyclicky.components.MT32SetupLink
 import app.apexx.pointyclicky.components.QualityChecklist
 import app.apexx.pointyclicky.components.QualityMark
 import app.apexx.pointyclicky.components.SectionHeader
+import app.apexx.pointyclicky.design.tapRow
 import app.apexx.pointyclicky.design.PixelImage
 import app.apexx.pointyclicky.design.pixelPanel
 import app.apexx.pointyclicky.design.pixelShadow
@@ -178,7 +179,7 @@ fun PerfectionView(perfection: Perfection, open: (Game) -> Unit) {
         if (perfection.notChecked.isNotEmpty()) PerfectionSection("Not checked") {
             PixelText("PointyClicky can't tell which version these are, so they don't count.", face = PixelFace.Small, color = theme.muted)
             perfection.notChecked.forEach { g ->
-                PixelHStack(Modifier.fillMaxWidth().clickable { open(g) }, spacing = Space.gap) {
+                PixelHStack(Modifier.clickable { open(g) }.tapRow(), spacing = Space.gap) {
                     EndStamped(g, small = true) { PixelImage(g.smallCover) }
                     PixelText(g.shortTitle, face = PixelFace.Small, color = theme.muted)
                 }
@@ -203,7 +204,7 @@ private fun PerfectionRow(perfection: Perfection, game: Game, best: Boolean, ope
     PixelHStack(Modifier.fillMaxWidth().pixelPanel(fill = theme.panel).pad(Space.row), alignment = Alignment.Top, spacing = Space.gap) {
         Box(Modifier.clickable { open(game) }) { Box(Modifier.pixelShadow(depth = 1f)) { EndStamped(game, small = true) { PixelImage(game.smallCover) } } }
         PixelVStack(Modifier.weight(1f), alignment = Alignment.Start, spacing = Space.row) {
-            PixelHStack(Modifier.fillMaxWidth().clickable { open(game) }, alignment = Alignment.Top, spacing = Space.gap) {
+            PixelHStack(Modifier.fillMaxWidth().clickable { open(game) }, alignment = Alignment.Top, spacing = Space.gap) {   // tapRow's one exception: the name opens what the cover beside it opens, a touch over 48 dp
                 PixelText(game.shortTitle, Modifier.weight(1f), face = PixelFace.Small, color = theme.cream, maxLines = 2)
                 if (best) QualityMark(true)   // the corner is the star's alone
             }

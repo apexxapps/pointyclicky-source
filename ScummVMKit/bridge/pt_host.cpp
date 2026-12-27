@@ -66,6 +66,44 @@ template<> EngineManager *Common::Singleton<EngineManager>::_singleton;
 #include <OpenGLES/ES2/gl.h>
 #endif
 
+// MARK: - The engine's warnings, kept (pt_host.h)
+
+namespace pt {
+
+std::string WarningGate::pass(const char *message) {
+    std::string text = message ? message : "";
+    while (!text.empty() && (text.back() == '\n' || text.back() == ' ' || text.back() == '!')) text.pop_back();
+    if (text.empty()) return "";
+    // Said at every start, on every phone, and meaning nothing: the files a build without ScummVM's
+    // launcher has no use for, and the game's folder added to the search twice.
+    static const char *const quiet[] = { "generateZipSet: Could not find", "Could not find theme", "SearchSet::add: archive" };
+    for (const char *q : quiet) if (text.compare(0, strlen(q), q) == 0) return "";
+    std::string kind;
+    for (char c : text) if (!(c >= '0' && c <= '9')) kind += c; else if (kind.empty() || kind.back() != '#') kind += '#';
+    std::lock_guard<std::mutex> g(_lock);
+    int &seen = _kinds[kind];
+    seen++;
+    if (seen > perKind || _kept >= perSession) {
+        _dropped++;
+        if (_kinds.size() > 500) _kinds.erase(kind);        // a flood of new kinds never grows the map without end
+        return "";
+    }
+    _kept++;
+    return "engine warning: " + text;
+}
+
+std::string WarningGate::reset() {
+    std::lock_guard<std::mutex> g(_lock);
+    std::string said = _dropped ? "engine warning: " + std::to_string(_dropped) + " more this session, not kept ("
+        + std::to_string(_kinds.size()) + (_kinds.size() == 1 ? " kind)" : " kinds)") : "";
+    _kinds.clear(); _kept = 0; _dropped = 0;
+    return said;
+}
+
+WarningGate &warnings() { static WarningGate gate; return gate; }
+
+} // namespace pt
+
 // The room adapters (ScummVMKit/rooms/<engine>/pt_room.cpp): the one list, for both platforms.
 #define PT_ROOM_ADAPTERS(X) \
     X(sci) X(gob) X(agos) X(kyra) X(tinsel) X(sky) X(sword1) X(sword2) X(queen) X(drascula) \
@@ -460,6 +498,10 @@ void Host::startGame(const std::string &gameIdIn, const std::string &dataPath, c
     for (const std::string &e : extraArgs) args.push_back(e);
     extraArgs.clear();
     args.push_back("-p"); args.push_back(*data); args.push_back(gameId);
+    {   // a session that never ended (a fatal) says its unkept warnings here (iOS: PTScummVM.mm's start)
+        std::string unkept = warnings().reset();
+        if (!unkept.empty()) _p.log(unkept);
+    }
     _p.log("PTScummVM: args" + std::accumulate(args.begin(), args.end(), std::string(), [](const std::string &a, const std::string &x) { return a + " " + x; }));
 
     _gameId = bareId;
@@ -484,6 +526,10 @@ void Host::sessionEnded(int code) {
     // and was stopped (base_main_no_launcher.patch). The host says so in its own words.
     if (pt_launcherRefused && code >= 0) code = kNoGame;
     _p.log("PTScummVM: session ended with code " + std::to_string(code) + " (quit requested by host: " + std::to_string(_quitSent) + ")");
+    {
+        std::string unkept = warnings().reset();
+        if (!unkept.empty()) _p.log(unkept);
+    }
     _running = false;
     // Nothing suspended carries into the next session (its boot would wait on a resume no one sends).
     if (_paused) { _paused = false; _p.suspend(false); }

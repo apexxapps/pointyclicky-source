@@ -727,11 +727,16 @@ struct Overlay<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        GeometryReader { g in
-            OverlayPlace(room: Self.clear(of: g.frame(in: .global), screen: screen, px: px)) { content }
-                .frame(width: g.size.width, height: g.size.height)
+        // The overlay reaches into the safe area (the dim to the glass), but a page's own bar there (a
+        // pushed page's Back, the tab bar: a safe-area inset, drawn over it) is never under its box.
+        GeometryReader { page in
+            let within = page.frame(in: .global)
+            GeometryReader { g in
+                OverlayPlace(room: Self.clear(of: g.frame(in: .global), screen: screen, px: px, within: within)) { content }
+                    .frame(width: g.size.width, height: g.size.height)
+            }
+            .ignoresSafeArea(.container)
         }
-        .ignoresSafeArea(.container)
         // The dim closes the box as its ✕ does: what the placed ✕ says (OverlayCloseKey), read here
         // and stopped here, so an Overlay further out never hears it.
         .backgroundPreferenceValue(OverlayCloseKey.self) { close in
@@ -745,16 +750,22 @@ struct Overlay<Content: View>: View {
     /// How far in from each side of `frame` (the overlay, in the window) a box must keep: the safe
     /// area and its margin where the frame reaches the screen's edge, a `screen` step from the
     /// frame's own edge where it doesn't (upstairs: the band across the middle).
-    static func clear(of frame: CGRect, screen: ScreenEdges, px: CGFloat) -> EdgeInsets {
+    /// `within` is the page inside its safe area: where a bar of the page's own sits above or below
+    /// it (more than the screen's safe area), the box keeps a `screen` step clear of that bar too.
+    static func clear(of frame: CGRect, screen: ScreenEdges, px: CGFloat, within: CGRect? = nil) -> EdgeInsets {
         let s = screen.insets, end = px * Space.dialogMargin, side = px * Space.screen
         func edge(_ safe: CGFloat, _ margin: CGFloat, _ reach: CGFloat) -> CGFloat { max(safe + margin, end) - reach }
+        /// A page's bar on one side: how far in the page starts, if that's past the screen's safe area.
+        func bar(_ inset: CGFloat, _ safe: CGFloat, _ reach: CGFloat) -> CGFloat { inset > max(0, safe - reach) + 1 ? inset + side : 0 }
         // Across, the two sides keep the same room (the wider's), so a box as wide as the room is
         // still centred where the safe area isn't even (the closed Duo's status strip, down one side).
         let across = max(max(edge(s.leading, side, frame.minX), side), max(edge(s.trailing, side, screen.size.width - frame.maxX), side))
+        let page = within ?? frame
         return EdgeInsets(
-            top: max(edge(s.top, end, frame.minY), side),
+            top: max(edge(s.top, end, frame.minY), side, bar(page.minY - frame.minY, s.top, frame.minY)),
             leading: across,
-            bottom: max(edge(s.bottom, end, screen.size.height - frame.maxY), side),
+            bottom: max(edge(s.bottom, end, screen.size.height - frame.maxY), side,
+                        bar(frame.maxY - page.maxY, s.bottom, screen.size.height - frame.maxY)),
             trailing: across)
     }
 }

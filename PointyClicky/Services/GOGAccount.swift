@@ -261,9 +261,22 @@ final class GOGAccount {
         return all.count > 1 ? all : []
     }
 
+    /// The languages GOG's shop lists this game in (its product's own list, which may name
+    /// languages the copy we play hasn't: Monkey Island 2's Special Edition), in the table's
+    /// order: nil until asked (`list`), and for a game that isn't on GOG.
+    func listed(_ game: Game) -> [GameLanguage]? { listings[game.id] }
+    private var listings: [String: [GameLanguage]] = [:]
+
+    /// Asks GOG's public product answer which languages it lists the game in, once a run
+    /// (asked again next time if GOG doesn't answer). No sign-in needed.
+    func list(_ game: Game) async {
+        guard listings[game.id] == nil, let from = product(of: game), let answer = await product(from.id) else { return }
+        listings[game.id] = GameLanguage.ordered((answer.languages ?? [:]).keys.compactMap { GameLanguage.gog($0)?.code })
+    }
+
     /// Setup's "Game language" (GameLanguage.preferred keeps it), as the screens
     /// watch it: the language a game comes in from GOG where GOG has that game in it, English
-    /// where it hasn't. Only the setting's own choice writes it.
+    /// where it hasn't, and the one a copy that holds it plays in. Only the setting's own choice writes it.
     var preferred: GameLanguage {
         get { access(keyPath: \.preferred); return GameLanguage.preferred }
         set {
@@ -394,6 +407,8 @@ final class GOGAccount {
         struct Bonus: Decodable { let name: String; let files: [File]; let total_size: Int64?; var type: String? = nil }
         struct Downloads: Decodable { let installers: [Installer]?; let bonus_content: [Bonus]? }
         let downloads: Downloads?
+        /// The languages GOG's shop lists the game in, by GOG's code ("de": "Deutsch").
+        var languages: [String: String]? = nil
     }
 
     /// The game list's `gog_files`, in order: "mac", "linux" and "windows"

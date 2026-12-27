@@ -70,7 +70,7 @@ enum Shot {
     static let gameSettle: Duration = .seconds(8)
 
     /// What the screens report as they get there.
-    enum Mark: String { case launched, server, upgrade, welcome, hints, cursor, game }
+    enum Mark: String { case launched, server, upgrade, welcome, hints, cursor, game, notice }
 
     @MainActor private static var reached: Set<Mark> = []
     @MainActor private static var written = false

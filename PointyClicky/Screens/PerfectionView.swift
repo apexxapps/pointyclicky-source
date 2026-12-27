@@ -89,7 +89,7 @@ struct PerfectionView: View {
                 PixelText(game.shortTitle, face: .small, color: theme.muted)
                 Spacer()
             }
-            .touchable()
+            .tapRow()
         }
         .buttonStyle(.plain)
     }
@@ -109,7 +109,7 @@ struct PerfectionView: View {
                         Spacer()
                         if best { QualityMark(best: true) }   // the corner is the star's alone; a to-do's checklist speaks for it
                     }
-                    .touchable()
+                    .touchable()   // tapRow's one exception: the name opens what the box beside it opens, a touch over 44 points
                 }
                 .buttonStyle(.plain)
                 QualityChecklist(game: game, standing: perfection.standings[game.id] ?? library.standing(of: game), compact: true)

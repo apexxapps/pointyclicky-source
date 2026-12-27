@@ -57,7 +57,7 @@ object DevLaunch {
     fun run(library: Library): Jump {
         val jump = Jump()
         if (DevArgs.has("-setup")) jump.route = "setup"
-        if (DevArgs.has("-mt32")) jump.route = "mt32"     // Setup, open at MT-32 sound
+        if (DevArgs.has("-mt32")) jump.route = "setup:mt32"     // Setup, open at MT-32 sound
         if (DevArgs.has("-licences")) jump.route = "licences"
         // `-gog-signin` presses Connect GOG once the screen asked for is up (`-setup`, `-tab add
         // -filter gog`, or `-game <id> -gog`); `-gog-stand-in` answers in GOG's place (GOGStandIn).

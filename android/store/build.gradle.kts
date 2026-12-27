@@ -1,4 +1,4 @@
-// :store: Google Play's own libraries (Billing, In-App Review, Integrity), and the only code that
+// :store: Google Play's own libraries (Billing, In-App Review, In-App Updates, Integrity), and the only code that
 // calls them, in a process of their own (`:store`) that never loads ScummVM. No iOS twin: StoreKit,
 // the review prompt and App Attest are the OS's on iOS. Why, and the rules: android/DECISIONS.md
 // (30 Nov 2026, "Google's libraries in a process of their own") and Twin's Settled list.
@@ -29,5 +29,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.billing.ktx)
     implementation(libs.play.review.ktx)
+    implementation(libs.play.app.update)
     implementation(libs.play.integrity)
 }

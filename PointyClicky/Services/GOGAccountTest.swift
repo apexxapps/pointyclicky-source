@@ -52,13 +52,20 @@ enum GOGAccountTest {
             check(coming([en, de, fr], fr, de) == Coming(language: fr, choice: true, lacks: nil), "language: French chosen for one game over German preferred: French, nothing claimed missing")
             check(coming([en, de], en, de) == Coming(language: en, choice: true, lacks: nil), "language: English chosen for one game over German preferred: English by choice, not for want of German")
             check(coming([en, de], fr, de) == Coming(language: en, choice: true, lacks: nil), "language: a choice GOG hasn't for the game: English")
-            // The preference itself: English until set, and set by nothing but itself.
+            // The preference itself: the device's language until set (English where the table hasn't
+            // it: 26 Dec 2026), and set by nothing but itself.
+            let device = GameLanguage.device
+            check(device(["de-DE"]) == de && device(["fr-CA", "en-GB"]) == fr && device(["cs-CZ"]).code == "cs" && device(["pt-BR"]).code == "br",
+                  "language: a device in a language the table has starts the preference there")
+            check(device(["en-GB"]) == en && device(["ja-JP", "de-DE"]) == en && device(["pt-PT"]) == en && device(["br-FR"]) == en && device([]) == en,
+                  "language: any other device starts it at English (the first language only; Portugal's Portuguese and Breton aren't Brazil's)")
             let defaults = UserDefaults.standard, had = defaults.string(forKey: "gameLanguage"), gog = GOGAccount.shared
             defaults.removeObject(forKey: "gameLanguage")
-            check(GameLanguage.preferred == en && gog.preferred == en, "language: the preferred language starts at English (whatever the device's is)")
+            let start = device(Locale.preferredLanguages)
+            check(GameLanguage.preferred == start && gog.preferred == start, "language: the preferred language starts at the device's (\(start.code))")
             if let game = Catalog.game("samnmax") {
                 gog.choose(de, for: game)
-                check(GameLanguage.preferred == en && defaults.string(forKey: "gameLanguage") == nil, "language: choosing German for one game leaves the preferred language alone")
+                check(GameLanguage.preferred == start && defaults.string(forKey: "gameLanguage") == nil, "language: choosing German for one game leaves the preferred language alone")
                 gog.preferred = fr
                 check(GameLanguage.preferred == fr && gog.preferred == fr && defaults.string(forKey: "gameLanguage") == "fr", "language: Setup's choice sets it")
                 check(gog.language(for: game) == .english, "language: a game GOG hasn't answered for is English, whatever is chosen or preferred")
@@ -66,6 +73,33 @@ enum GOGAccountTest {
                 gog.forgetChoice(for: game)
             } else { check(false, "language: samnmax is in the catalogue") }
             if let had { defaults.set(had, forKey: "gameLanguage") } else { defaults.removeObject(forKey: "gameLanguage") }
+            // The language a copy here plays in (Library.language): the game's own choice, else the
+            // preferred one where the copy holds it, else the copy's own, else English (Steel Sky, 26 Dec 2026).
+            func plays(chosen: GameLanguage? = nil, holds: [GameLanguage] = [], preferred: GameLanguage, asked: GameLanguage? = nil, own: GameLanguage? = nil) -> GameLanguage {
+                Library.language(chosen: chosen, holds: holds, preferred: preferred, asked: asked, own: own)
+            }
+            check(plays(holds: [en, de, fr], preferred: de, own: en) == de, "language: Deutsch preferred, a copy that holds it plays in it (Steel Sky)")
+            check(plays(chosen: fr, holds: [en, de, fr], preferred: de, own: en) == fr, "language: the game's own choice stands over the preferred language")
+            check(plays(holds: [en, fr], preferred: de, own: en) == en && plays(preferred: de, own: fr) == fr && plays(preferred: de) == en,
+                  "language: a copy without it plays in its own language, else English")
+            check(plays(holds: [en, de], preferred: de, asked: en) == de && plays(preferred: de, asked: en, own: en) == en,
+                  "language: the English asked of GOG isn't a choice: a copy that holds the preferred one plays in it")
+
+            // Why a copy here can't be played in the preferred language (LanguageLack), from GOG's answers alone.
+            typealias Lack = LanguageLack
+            func lack(_ preferred: GameLanguage, playable: Bool = false, onGOG: Bool = true, copies: [GameLanguage]?, listed: [GameLanguage]?) -> Lack? {
+                Lack.of(preferred: preferred, playable: playable, onGOG: onGOG, copies: copies, listed: listed)
+            }
+            check(lack(en, copies: [], listed: [en]) == nil && lack(de, playable: true, copies: [], listed: [en]) == nil,
+                  "language: nothing said with English preferred, or a copy that plays the preferred language")
+            check(lack(de, onGOG: false, copies: nil, listed: nil) == .notOnGOG, "language: a game not on GOG says so (DreamWeb)")
+            check(lack(de, copies: [en, de, fr], listed: [en, de, fr]) == .gogHasCopy, "language: GOG has a German copy of its own (Sam & Max)")
+            check(lack(de, copies: [], listed: [en, de, fr]) == .notTheVersionWePlay, "language: GOG lists German, but the one copy we play hasn't it (Monkey Island 2)")
+            check(lack(de, copies: [], listed: [en]) == .englishOnlyOnGOG && lack(pl, copies: [], listed: [en, de]) == .notOnGOGInIt,
+                  "language: GOG English only (Loom); GOG with others but not Polish")
+            check(lack(de, copies: nil, listed: [en, de]) == .copyOnly && lack(de, copies: [], listed: nil) == .copyOnly,
+                  "language: until GOG has said both, nothing is claimed of it")
+
             check(LanguageWords.coming(coming([], nil, de)) == "English · no Deutsch copy" && LanguageWords.coming(coming([en, de], nil, de)) == "Deutsch",
                   "language: a game's line names the language, and the preferred one GOG lacks")
 

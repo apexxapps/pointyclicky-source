@@ -10,6 +10,8 @@ struct EdgeTab: View {
     let icon: String
     /// What VoiceOver says.
     let label: String
+    /// The amber pip on its corner (UpdatePip: this phone is behind the store).
+    var pip = false
     let action: () -> Void
     @State private var pressed = false
 
@@ -23,6 +25,7 @@ struct EdgeTab: View {
                 .overlay(alignment: .top) { Rectangle().fill(theme.edgeLight).frame(height: px).padding(.leading, px) }
                 .overlay(alignment: .leading) { Rectangle().fill(theme.edgeLight).frame(width: px).padding(.vertical, px) }
                 .overlay(alignment: .bottom) { Rectangle().fill(theme.edgeDark).frame(height: px).padding(.leading, px) }
+                .updatePip(pip)
                 .offset(x: pressed ? px : 0)
         }
         .buttonStyle(PressTracking(pressed: $pressed))

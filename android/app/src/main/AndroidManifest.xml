@@ -4,8 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Downloads that keep going when the app is put away: a user-initiated data transfer job on
-         14+, and the notification Android requires for it (asked the first time a download
-         starts). Never a foreground service (Twin's Settled list; `twin.py manifest` refuses one):
+         14+, and the notification Android requires for it (asked the first time a game the
+         player asked for starts coming in, never for a quiet transfer or over a game in play). Never a foreground service (Twin's Settled list; `twin.py manifest` refuses one):
          on 12-13 a download lasts only while the app is open. -->
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

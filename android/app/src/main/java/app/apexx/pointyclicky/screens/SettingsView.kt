@@ -47,6 +47,7 @@ import app.apexx.pointyclicky.components.PixelRow
 import app.apexx.pointyclicky.components.PixelTextField
 import app.apexx.pointyclicky.components.ScreenTitle
 import app.apexx.pointyclicky.components.SectionHeader
+import app.apexx.pointyclicky.design.tapRow
 import app.apexx.pointyclicky.design.Edges
 import app.apexx.pointyclicky.design.LocalTheme
 import app.apexx.pointyclicky.design.PixelFace
@@ -68,15 +69,19 @@ import app.apexx.pointyclicky.services.MT32Slot
 import app.apexx.pointyclicky.services.Plus
 import app.apexx.pointyclicky.services.ReviewAsk
 import app.apexx.pointyclicky.services.Sfx
+import app.apexx.pointyclicky.services.Noticeboard
+import app.apexx.pointyclicky.components.UpdateRow
+import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.launch
 
 /** Setup: the small, plain screen behind the cog. GOG, the preferred game language, While you play, Menu sounds, About and the links the store wants, the
  *  version, MT-32 sound, a wipe, and the Apexx Apps mark at the bottom. Seven taps on the mark ask
- *  for a password, which the server checks (Extras). `focusMT32`: opened at MT-32 sound (a game's
- *  page links to it); the dev flags `-purchases`, `-while-you-play` and `-about` open it at Your purchases,
- *  at While you play and at About PointyClicky (iOS's Focus). */
+ *  for a password, which the server checks (Extras). `focus`: opened at one card, by a notice's board
+ *  name (iOS's SettingsView.Focus(board:)): "gog", "language", "controls" (While you play), "purchases",
+ *  "mt32" (a game's page links to it) or "about"; the dev flags `-purchases`, `-while-you-play` and
+ *  `-about` open it at Your purchases, at While you play and at About PointyClicky. */
 @Composable
-fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
+fun SettingsView(focus: String? = null, back: () -> Unit) {
     val library = LocalLibrary.current
     val scope = rememberCoroutineScope()
     var askingCode by rememberSaveable { mutableStateOf(false) }
@@ -84,23 +89,22 @@ fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
     var removingROM by remember { mutableStateOf<MT32Slot?>(null) }
     var choosingLanguage by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
-    var mt32Top by remember { mutableIntStateOf(-1) }
-    var purchasesTop by remember { mutableIntStateOf(-1) }
-    var playTop by remember { mutableIntStateOf(-1) }
+    /** Where each card a focus can name starts on the page, once laid out. */
+    val tops = remember { mutableStateMapOf<String, Int>() }
     var playHeight by remember { mutableIntStateOf(0) }
-    val focusPurchases = DevArgs.has("-purchases")          // dev: Setup, open at Your purchases
-    val focusPlay = DevArgs.has("-while-you-play")           // dev: Setup, open at While you play
-    val focusAbout = DevArgs.has("-about")                   // dev: Setup, open at About PointyClicky
-    var aboutTop by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(purchasesTop) { if (focusPurchases && !focusMT32 && purchasesTop >= 0) scroll.animateScrollTo(purchasesTop) }
-    // dev: `-panel-end` with it: that card's foot (While you play's Controls), as iOS's anchor .bottom.
-    LaunchedEffect(playTop) {
-        if (focusPlay && !focusMT32 && !focusPurchases && playTop >= 0)
-            scroll.animateScrollTo(if (DevArgs.has("-panel-end")) (playTop + playHeight - scroll.viewportSize).coerceAtLeast(0) else playTop)
+    val want = focus ?: when {
+        DevArgs.has("-purchases") -> "purchases"            // dev: Setup, open at Your purchases
+        DevArgs.has("-while-you-play") -> "controls"        // dev: Setup, open at While you play
+        DevArgs.has("-about") -> "about"                    // dev: Setup, open at About PointyClicky
+        else -> null
     }
-    LaunchedEffect(aboutTop) { if (focusAbout && !focusMT32 && !focusPurchases && !focusPlay && aboutTop >= 0) scroll.animateScrollTo(aboutTop) }
-    // Once the page is laid out: to MT-32 sound (ScrollViewReader's scrollTo).
-    LaunchedEffect(mt32Top) { if (focusMT32 && mt32Top >= 0) scroll.animateScrollTo(mt32Top) }
+    // Once the page is laid out: to the card asked for (ScrollViewReader's scrollTo). dev: `-panel-end`
+    // with While you play: that card's foot (its Controls), as iOS's anchor .bottom.
+    LaunchedEffect(want?.let { tops[it] }) {
+        val top = want?.let { tops[it] } ?: return@LaunchedEffect
+        scroll.animateScrollTo(if (want == "controls" && DevArgs.has("-panel-end")) (top + playHeight - scroll.viewportSize).coerceAtLeast(0) else top)
+    }
+    fun at(name: String) = Modifier.onGloballyPositioned { tops[name] = it.positionInParent().y.toInt() }
     LaunchedEffect(Unit) {                                       // dev: the preferred language's choice
         if (DevArgs.has("-preferred-language")) choosingLanguage = true
     }
@@ -112,20 +116,20 @@ fun SettingsView(focusMT32: Boolean = false, back: () -> Unit) {
             PixelVStack(Modifier.fillMaxWidth().verticalScroll(scroll).pad(Edges.Horizontal, Space.screen).pad(Edges.Top, Space.header),
                 alignment = Alignment.Start, spacing = Space.screen) {
                 ScreenTitle(SetupWords.TITLE)
-                Box(Modifier.fillMaxWidth().pixelCard()) { GOGPanel() }
-                Language { choosingLanguage = true }
+                Box(Modifier.fillMaxWidth().then(at("gog")).pixelCard()) { GOGPanel() }
+                Box(Modifier.fillMaxWidth().then(at("language"))) { Language { choosingLanguage = true } }
                 // While you play: Behind the game (the glow around a game, in steps to black) and Subtitles.
-                WhileYouPlay(Modifier.pixelCard().onGloballyPositioned { playHeight = it.size.height; playTop = it.positionInParent().y.toInt() })
+                WhileYouPlay(Modifier.pixelCard().onGloballyPositioned { playHeight = it.size.height; tops["controls"] = it.positionInParent().y.toInt() })
                 // Menu sounds: the app's clicks and blips, on or off.
                 MenuSounds(Modifier.pixelCard())
                 // Always there outside a debug build: Amya's 2.3 rejection was a subscription the reviewer couldn't find.
                 if (Plus.price != null || Plus.active || !Plus.isDebug || previewPrice != null) PlusCard(previewPrice)
-                Box(Modifier.fillMaxWidth().onGloballyPositioned { purchasesTop = it.positionInParent().y.toInt() }) { Purchases() }
+                Box(Modifier.fillMaxWidth().then(at("purchases"))) { Purchases() }
                 if (BuildConfig.DEBUG) DevFree()
-                Box(Modifier.fillMaxWidth().pixelCard().onGloballyPositioned { mt32Top = it.positionInParent().y.toInt() }) {
+                Box(Modifier.fillMaxWidth().pixelCard().then(at("mt32"))) {
                     MT32Panel { removingROM = it }
                 }
-                Box(Modifier.fillMaxWidth().onGloballyPositioned { aboutTop = it.positionInParent().y.toInt() }) { About() }
+                Box(Modifier.fillMaxWidth().then(at("about"))) { About() }
                 StartOver { confirmWipe = true }
                 Apexx { askingCode = true }
                 PixelGap(Space.screen)
@@ -219,6 +223,13 @@ private fun About() {
     PixelVStack(Modifier.fillMaxWidth().pixelCard(), alignment = Alignment.Start, spacing = Space.header) {
         SectionHeader("About PointyClicky")
         PixelRow("Version", if (BuildConfig.DEBUG) "${AppLinks.version} (${AppLinks.build}) · debug" else AppLinks.version)
+        // This phone behind the store (docs/NOTICES.md): there until it's up to date ("Restart to update"
+        // once Google Play has downloaded it).
+        Noticeboard.behind?.let { newer ->
+            UpdateRow(newer, restart = Noticeboard.downloaded) {
+                if (Noticeboard.downloaded) Noticeboard.restart() else (context as? android.app.Activity)?.let(Noticeboard::update)
+            }
+        }
         // Both through the review sheet (16 Nov 2026): the stars, then the store or a note;
         // "Something wrong?" can send the app's log too (24 Dec 2026).
         AboutRow("star", "Rate PointyClicky", "chevron-right") { ReviewAsk.mode = ReviewAsk.Mode.Rate }
@@ -239,7 +250,7 @@ private fun About() {
 @Composable
 private fun AboutRow(icon: String, title: String, trailing: String, action: () -> Unit) {
     val theme = LocalTheme.current
-    PixelHStack(Modifier.fillMaxWidth().clickable { Sfx.play(Sfx.Tap); action() }.pad(Edges.Vertical, Space.line), spacing = Space.row) {
+    PixelHStack(Modifier.clickable { Sfx.play(Sfx.Tap); action() }.tapRow().pad(Edges.Vertical, Space.line), spacing = Space.row) {
         PixelIcon(icon, color = theme.amber)
         PixelText(title, color = theme.cream)
         PixelSpacer()

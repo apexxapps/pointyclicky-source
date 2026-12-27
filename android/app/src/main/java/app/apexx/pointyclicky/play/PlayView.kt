@@ -447,7 +447,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
     // Left as the game came up, it goes on coming up: no pause menu over the card, nothing yet to pause.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (!booted && session.paused && recap == null) session.resume() }
     // Bank the time played so far: a game swiped away from Recents never reaches quit().
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session.bankTime(library) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session.bankTime(library); app.apexx.pointyclicky.services.LastSession.away(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { app.apexx.pointyclicky.services.LastSession.away(false) }
     // A call or another app's sound: paused as leaving is (GameAudio, Twin's mapping R11).
     LaunchedEffect(Unit) { GameAudio.onFocus = { lost -> if (lost) leaveApp() } }
 
@@ -877,6 +878,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             // under the dim, which holds its input; its ✕ (or a tap on the dim) goes back to it.
             if (panel == SidePanel.Settings && !menuUp && !session.paused && !rewinding && failedSlot == null && stoppedEarly == null && !quitting) {
                 InGameSettings(settingsTab, { settingsTab = it }, game, voice = game.hasVoice || Installer.Feature.Voice in library.features(game),
+                    subtitles = SubtitlesSetting.reach(game, library.language(game)),
                     applySound = { engine.applySound() }, applySubtitles = { engine.setSubtitles(SubtitlesSetting.shown) }) { show(null) }
             }
             if (booted && failedSlot != null) {

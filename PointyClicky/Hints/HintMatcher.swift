@@ -52,9 +52,10 @@ final class HintMatcher {
     /// journal is scored the same way later without the game running.
     @discardableResult
     func update(_ reading: GameState) -> EndEvent? {
-        // The book says how its game keeps flags (Loom's bits in the variables).
-        var s = reading
-        s.bitsInVars = book.bitsInVars
+        // (A flag is read where the reader puts it for the edition running, pt::flagsInVariables:
+        // a book's `bitsInVars` is for apps before 1.5.1, and is not read here. Loom's VGA talkie
+        // keeps its flags in a table of their own, its FM Towns release in the variables, 26 Dec 2026.)
+        let s = reading
         outSince = s.inCutscene ? outSince ?? .now : nil
         state = s
         var event: EndEvent?

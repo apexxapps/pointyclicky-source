@@ -169,8 +169,9 @@ final class NudgeAI {
     /// The request, proven by App Attest; or, when this phone can't prove
     /// itself, by the subscription alone (`X-PC-Proof: subscription; <why>`),
     /// so a paying player is never stopped by a key. Also says whether it fell back.
-    /// The game's Hint Pass, when held, goes with it either way (X-PC-Pass). A hint's, or a recap's (`path`).
-    func send(_ payload: Data, game: String, path: String = "v1/hint") async throws -> (Data, Int, HTTPURLResponse?, Bool) {
+    /// The game's Hint Pass, when held, goes with it either way (X-PC-Pass). A hint's, or a recap's, the case
+    /// file's or a report with files (`path`; `timeout` for a report's few MB).
+    func send(_ payload: Data, game: String, path: String = "v1/hint", timeout: TimeInterval = 40) async throws -> (Data, Int, HTTPURLResponse?, Bool) {
         var req = URLRequest(url: AppLinks.server.appendingPathComponent(path))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -196,7 +197,7 @@ final class NudgeAI {
         req.httpBody = payload
         // The server may hand a busy model's question down to the next one
         // (about 32 s at the very worst); usually it answers in a few seconds.
-        req.timeoutInterval = 40
+        req.timeoutInterval = timeout
         let (data, response) = try await URLSession.shared.data(for: req)
         let http = response as? HTTPURLResponse
         return (data, http?.statusCode ?? 0, http, fellBack != nil)

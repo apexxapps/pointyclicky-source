@@ -24,6 +24,7 @@
 #include "common/language.h"
 #include "common/platform.h"
 #include "common/fs.h"
+#include "common/log.h"
 #include "graphics/surface.h"
 #include "backends/platform/ios7/ios7_common.h"
 #include "backends/platform/ios7/ios7_video.h"
@@ -76,6 +77,14 @@ static void PTLog(NSString *format, ...) {
 }
 
 static inline bool engineInPlay() { return pt::engine::inPlay(); }
+
+// The engine's warnings into the app's log, through the shared gate (pt_host.h, WarningGate): any thread.
+// Its errors come by the backend's fatal path (PTScummVMHostError), its debug lines never.
+static void PTEngineLogHeard(LogMessageType::Type type, int, uint32, const char *message) {
+    if (type != LogMessageType::kWarning) return;
+    std::string kept = pt::warnings().pass(message);
+    if (!kept.empty()) PTLog(@"%s", kept.c_str());
+}
 
 // Declared extern by the backend and normally defined by ios7_main.mm, which
 // is left out of the library because it defines main().
@@ -657,6 +666,9 @@ static NSString *chrootPath(NSString *absolute) {
     _supportsState = NO;
     _maximumSaveSlot = 0;
     _session++;
+    Common::setLogWatcher(PTEngineLogHeard);
+    std::string unkept = pt::warnings().reset();             // a session that never ended (a fatal) says its count here
+    if (!unkept.empty()) PTLog(@"%s", unkept.c_str());
 
     PTScummVMGameView *view = (PTScummVMGameView *)self.gameView;
     __block PTScummVM *me = self;
@@ -685,6 +697,8 @@ static NSString *chrootPath(NSString *absolute) {
 - (void)sessionEndedWithCode:(int)code {
     if (!_isRunning) return;
     PTLog(@"PTScummVM: session ended with code %d (quit requested by host: %d)", code, _quitSent);
+    std::string unkept = pt::warnings().reset();
+    if (!unkept.empty()) PTLog(@"%s", unkept.c_str());
     _isRunning = NO;
     // Nothing suspended carries into the next session (its boot would wait on a resume no one sends).
     if (_paused) { _paused = NO; [self.engineView applicationResume]; }

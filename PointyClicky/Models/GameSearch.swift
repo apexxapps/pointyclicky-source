@@ -90,6 +90,16 @@ enum AskList {
         named.filter { GameSearch.matches($0.name, words) && Catalog.game($0.game.game) == nil }.map(\.game)
     }
 
+    /// Games a player can vote for whose engine the app doesn't carry (ScummVMKit/engines.sh), so
+    /// ScummVM's detection here can't name them: by the file names that tell each apart (every one
+    /// of them, anywhere in what was added, in lower case), from its engine's own detection and
+    /// start (ScummVM 2026.4). Adding one is its vote, as for any game we don't play
+    /// (Installer.identify, then `asking`). The one home for these; a game gains a line when a
+    /// player's files for it met "doesn't look like a game PointyClicky knows".
+    static let unbuilt: [String: [String]] = [
+        "dragons": ["bigfile.dat", "dtspeech.xa"],      // Blazing Dragons (PlayStation): its data, and the speech its start checks
+    ]
+
     /// The vote for a game by its ScummVM id (what detection names), for a game we don't play.
     static func asking(_ game: String) -> Askable? {
         Catalog.game(game) == nil ? file.games.first { $0.game == game } : nil

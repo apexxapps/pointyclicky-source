@@ -19,6 +19,8 @@ final class Fold {
     static let shared = Fold()
     /// The inner screen is open, some or all of the way: the fold is across the window.
     private(set) var open = false
+    /// This device has a hinge at all (an iPhone Duo, folded or open): a notice's `device: duo`.
+    private(set) var hinged = false
 
     private init() {}
 
@@ -26,8 +28,9 @@ final class Fold {
     /// Part open like a laptop needs nothing of its own: held that way the device turns, and play
     /// upright is already the Adventure Deck (16 Dec 2026; iOS doesn't let a big screen's app
     /// lock its way up anyway).
-    fileprivate func update(_ now: Bool) {
+    fileprivate func update(_ now: Bool, hinged: Bool) {
         if now != open { open = now }
+        if hinged != self.hinged { self.hinged = hinged }
     }
 }
 
@@ -67,7 +70,7 @@ final class WindowWatch: UIView {
                 case .partiallyOpen, .fullyOpen: true
                 default: false
                 }
-                Fold.shared.update(open)
+                Fold.shared.update(open, hinged: update.hinge != nil)
                 Orientation.refresh()
                 // And once more when the screen has settled on its new size.
                 Task { @MainActor in try? await Task.sleep(for: .milliseconds(400)); Orientation.refresh() }

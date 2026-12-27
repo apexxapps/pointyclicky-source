@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import app.apexx.pointyclicky.design.Edges
+import app.apexx.pointyclicky.design.tapRow
 import app.apexx.pointyclicky.design.LocalTheme
 import app.apexx.pointyclicky.design.PixelFace
 import app.apexx.pointyclicky.design.PixelHStack
@@ -98,15 +100,16 @@ private fun RomBox(slot: MT32Slot, pick: () -> Unit, askRemove: (MT32Slot) -> Un
     val theme = LocalTheme.current
     val rom = MT32.rom(slot)
     val label = slot.label
-    PixelHStack(Modifier.fillMaxWidth().pixelPanel(fill = if (rom == null) theme.edgeDark else theme.raised, pressed = rom == null).pad(Space.row), spacing = Space.gap) {
+    // The button is the whole box but the bin: its pad inside the touch, a row at least TAP_ROW_LEAST tall (tapRow).
+    PixelHStack(Modifier.fillMaxWidth().pixelPanel(fill = if (rom == null) theme.edgeDark else theme.raised, pressed = rom == null), spacing = 0f) {
         val spoken = rom?.let { "$label: ${it.name}, in place" } ?: "$label: not yet. Add MT-32 files"
         PixelHStack(Modifier.weight(1f).clickable { if (!MT32.busy) { Sfx.play(Sfx.Tap); pick() } }
-            .clearAndSetSemantics { contentDescription = spoken; onClick { pick(); true } }, spacing = Space.gap) {
+            .clearAndSetSemantics { contentDescription = spoken; onClick { pick(); true } }.tapRow().pad(Space.row), spacing = Space.gap) {
             PixelText(rom?.let { "$label: ${it.name}" } ?: "$label: not yet", color = if (rom == null) theme.muted else theme.cream)
             if (rom != null) QualityMark(false)   // the files: valid; the star is the pair's, on the line below
             PixelSpacer()
         }
-        if (rom != null) PixelButton("", icon = "trash", style = PixelButtonStyle.Destructive, label = "Remove the ${slot.file}") { askRemove(slot) }
+        if (rom != null) PixelButton("", Modifier.pad(Edges.Vertical, Space.row).pad(Edges.Trailing, Space.row), icon = "trash", style = PixelButtonStyle.Destructive, label = "Remove the ${slot.file}") { askRemove(slot) }
     }
 }
 

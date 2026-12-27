@@ -139,6 +139,8 @@ enum MatcherTest {
         s.inventoryIds = r["inventoryIds"] as? [Int] ?? []
         s.inCutscene = r["inCutscene"] as? Bool ?? false
         s.vars = r["values"] as? [String: Int] ?? [:]          // value(of:) reads a named key first
+        s.raw = r["raw"] as? [Int] ?? []                        // the variables and flags as the reader gives them
+        s.bits = (r["bits"] as? [Int] ?? []).map { UInt8($0) }
         return s
     }
 

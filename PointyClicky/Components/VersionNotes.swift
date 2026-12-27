@@ -210,12 +210,12 @@ struct MT32SetupLink: View {
             PixelIcon("chevron-right", color: theme.dim)
         }
         if button {
-            NavigationLink(value: Route.mt32) {
+            NavigationLink(value: Route.setupAt(.mt32)) {
                 row.pad(.horizontal, Space.panel).pad(.vertical, Space.row).frame(maxWidth: .infinity)
             }
             .buttonStyle(PixelKey(fill: theme.raised, shadow: theme.edgeDark))
         } else {
-            NavigationLink(value: Route.mt32) { row.pad(.vertical, Space.line).touchable() }
+            NavigationLink(value: Route.setupAt(.mt32)) { row.pad(.vertical, Space.line).tapRow() }
                 .buttonStyle(.plain)
         }
     }

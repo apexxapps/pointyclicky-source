@@ -38,6 +38,7 @@ struct WideHeader: View {
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
                 box(active: inSetup, action: openSettings) { PixelIcon("gear", color: inSetup ? theme.amber : theme.dim) }
+                    .updatePip(Noticeboard.shared.behind != nil)     // this phone behind the store (docs/NOTICES.md)
                     .accessibilityLabel(SettingsView.title)
             }
             .pad(.horizontal, Space.screen)

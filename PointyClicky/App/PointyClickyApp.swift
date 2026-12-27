@@ -98,6 +98,8 @@ enum Orientation {
     static func dismissPlay() {
         guard let top else { return }
         playing = false
+        LastSession.left()                                 // a clean leave: the next launch says nothing of it (Diagnostics)
+        CrashCatch.left()                                  // and no load is under way (CrashCatch)
         AppDelegate.orientationLock = menus
         top.dismiss(animated: false) { lock(menus) }
     }
@@ -127,7 +129,8 @@ struct PointyClickyApp: App {
 
     init() {
         AppLog.start()             // the bridge's lines kept from the first moment (a problem report reads them)
-        Paths.prepare()            // first: older versions' Documents moved in, before anything reads it
+        Diagnostics.start()        // how the last run ended (its marker, MetricKit), and memory, heat and power watched from here
+        Paths.prepare()            // before anything reads Documents (the log and Diagnostics above touch only Caches and Application Support): older versions' Documents moved in
         ControlsSetting.settle()   // 1.9.0's first launch: Direct Touch for a new player, the Trackpad for one who knew it (before anything else leaves its mark)
         Installer.sweepStaging()   // half-finished imports from last time
         Paths.emptyOldTrash()      // resets more than a week old

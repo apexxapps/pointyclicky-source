@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import app.apexx.pointyclicky.design.tapRow
 import app.apexx.pointyclicky.design.Edges
 import app.apexx.pointyclicky.design.LocalTheme
 import app.apexx.pointyclicky.design.PixelFace
@@ -41,7 +42,7 @@ import app.apexx.pointyclicky.services.Sfx
 import app.apexx.pointyclicky.services.Upgrades
 import kotlinx.coroutines.launch
 
-/** Where a link goes on the shelf's stack ("setup", "mt32", "licences", "game:<id>"): RootView's
+/** Where a link goes on the shelf's stack ("setup", "setup:<focus>", "licences", "game:<id>"): RootView's
  *  NavigationLink twin, provided by RootView. */
 val LocalOpenRoute = staticCompositionLocalOf<(String) -> Unit> { {} }
 
@@ -161,7 +162,7 @@ enum class MT32Ask(val words: String) { Files("Add the MT-32 files"), Gold("Add 
 @Composable
 fun MT32SetupLink(ask: MT32Ask, button: Boolean = false) {
     val theme = LocalTheme.current; val open = LocalOpenRoute.current
-    val go = { Sfx.play(Sfx.Tap); open("mt32") }
+    val go = { Sfx.play(Sfx.Tap); open("setup:mt32") }
     @Composable fun row() = PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
         PixelIcon("plus", color = theme.amber)
         if (button) PixelText(ask.words.uppercase(), face = PixelFace.Small, color = theme.cream, maxLines = 1)
@@ -173,7 +174,7 @@ fun MT32SetupLink(ask: MT32Ask, button: Boolean = false) {
         PixelKey(fill = theme.raised, shadow = theme.edgeDark, fullWidth = true, onClick = go) {
             Box(Modifier.pad(Edges.Horizontal, Space.panel).pad(Edges.Vertical, Space.row)) { row() }
         }
-    } else Box(Modifier.clickable(onClick = go).pad(Edges.Vertical, Space.line)) { row() }
+    } else Box(Modifier.clickable(onClick = go).tapRow().pad(Edges.Vertical, Space.line)) { row() }
 }
 
 /** What we do on top of the files you bring (`adds`), a line each: a small amber label inside Your version. */

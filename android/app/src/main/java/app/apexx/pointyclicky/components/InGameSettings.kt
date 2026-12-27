@@ -40,6 +40,7 @@ import app.apexx.pointyclicky.play.ControlsGuideColumns
  *  wide layouts: android/DECISIONS.md.) */
 @Composable
 fun InGameSettings(tab: SettingsTab, onTab: (SettingsTab) -> Unit, game: Game, voice: Boolean,
+                   subtitles: SubtitlesSetting.Reach = SubtitlesSetting.Reach.Live,
                    applySound: () -> Unit, applySubtitles: () -> Unit, done: () -> Unit) {
     Overlay {
         PixelDialog(InGameSettingsWords.TITLE, width = Space.wideDialog, kind = OverlayKind.Sheet, close = done,
@@ -47,7 +48,7 @@ fun InGameSettings(tab: SettingsTab, onTab: (SettingsTab) -> Unit, game: Game, v
             icon = InGameSettingsWords.ICON) {
             Box(Modifier.fillMaxWidth()) {
                 when (tab) {
-                    SettingsTab.Options -> Options(game, voice, applySound, applySubtitles)
+                    SettingsTab.Options -> Options(voice, subtitles, applySound, applySubtitles)
                     SettingsTab.Controls -> ControlsPage(game)
                 }
             }
@@ -77,8 +78,10 @@ enum class SettingsTab { Options, Controls }
  *  columns, never down one of them (14 Dec 2026: Settings whole on every phone). Every
  *  setting here is for every game, so no section says so. */
 @Composable
-private fun Options(game: Game, voice: Boolean, applySound: () -> Unit, applySubtitles: () -> Unit) {
+private fun Options(voice: Boolean, subtitles: SubtitlesSetting.Reach, applySound: () -> Unit, applySubtitles: () -> Unit) {
     val theme = LocalTheme.current
+    // Subtitles' Off | On can be changed: a copy with speech and subtitles to switch.
+    val subtitlesEnabled = voice && subtitles != SubtitlesSetting.Reach.None
     PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(ui(Space.screen)), Alignment.Top) {
             PixelVStack(Modifier.weight(1f), alignment = Alignment.Start, spacing = Space.header) {
@@ -90,14 +93,16 @@ private fun Options(game: Game, voice: Boolean, applySound: () -> Unit, applySub
                 SettingColumn(stacked = true) { s ->
                     SettingRow(BackdropWords.TITLE, stacked = s) { BackdropSteps() }
                     SettingRow(ScanlinesWords.TITLE, stacked = s) { ScanlinesSteps() }
-                    SettingRow(SubtitlesWords.TITLE, enabled = voice, stacked = s) { SubtitlesSteps(enabled = voice, apply = applySubtitles) }
+                    SettingRow(SubtitlesWords.TITLE, enabled = subtitlesEnabled, stacked = s) { SubtitlesSteps(enabled = subtitlesEnabled, dimmedOff = voice, apply = applySubtitles) }
                 }
             }
         }
-        // Why Speech and Subtitles are dimmed; or, in a game with voices whose engine reads
-        // Subtitles only as it starts, that a change waits for then.
+        // Why Speech and Subtitles are dimmed; why Subtitles alone is (a copy whose voices have no
+        // subtitles); or, in a game with voices whose engine reads Subtitles only as it starts, that a
+        // change waits for then.
         if (!voice) PixelText(InGameSettingsWords.NO_VOICES, face = PixelFace.Small, color = theme.cream)
-        else if (!SubtitlesSetting.live(game)) PixelText(InGameSettingsWords.NEXT_START, face = PixelFace.Small, color = theme.muted)
+        else if (subtitles == SubtitlesSetting.Reach.None) PixelText(InGameSettingsWords.NO_SUBTITLES, face = PixelFace.Small, color = theme.cream)
+        else if (subtitles == SubtitlesSetting.Reach.NextStart) PixelText(InGameSettingsWords.NEXT_START, face = PixelFace.Small, color = theme.muted)
     }
 }
 
@@ -172,11 +177,12 @@ fun SoundRows(voice: Boolean = true, large: Boolean = false, stacked: Boolean = 
 }
 
 /** Subtitles' control (SubtitlesSetting): Off | On, the steps' two ends with no steps between, the
- *  chosen one lit. Where the game has no voices it is dimmed, shown On, and can't be changed
- *  (`enabled`): the words are the dialogue there. `apply` tells the running game at once. */
+ *  chosen one lit. Dimmed (`enabled` false) it can't be changed and shows what the game does: On where
+ *  the game has no voices (the words are the dialogue there), Off in a copy whose voices have no
+ *  subtitles (`dimmedOff`). `apply` tells the running game at once. */
 @Composable
-fun SubtitlesSteps(enabled: Boolean = true, apply: () -> Unit = {}) {
-    PixelStepsPair(SoundWords.OFF, SubtitlesWords.ON, SubtitlesSetting.on || !enabled,
+fun SubtitlesSteps(enabled: Boolean = true, dimmedOff: Boolean = false, apply: () -> Unit = {}) {
+    PixelStepsPair(SoundWords.OFF, SubtitlesWords.ON, if (enabled) SubtitlesSetting.on else !dimmedOff,
         label = SubtitlesWords.TITLE, enabled = enabled) { SubtitlesSetting.on = it; apply() }
 }
 
@@ -192,6 +198,7 @@ object InGameSettingsWords {
     const val SCREEN = "Screen"
     const val NO_VOICES = "No voices in this game: Speech is off, and its words always show."
     const val NEXT_START = "A change to Subtitles shows the next time this game starts."
+    const val NO_SUBTITLES = "No subtitles in this copy: its lines are only spoken, so keep Speech on."
 }
 
 /** The mixer's words (the wireframe's, signed off 13 Dec 2026). */

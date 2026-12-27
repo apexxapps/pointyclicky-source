@@ -26,19 +26,32 @@ object SubtitlesSetting {
      *  and wordless). */
     val shown: Boolean get() = on || SoundSetting.level(SoundSetting.Channel.Speech) == 0
 
+    /** What Off | On does in a copy with speech (docs/SUBTITLES.md), for the in-game Settings: changes it
+     *  at once; at the game's next start (they say so); or nothing, because the copy has no subtitles
+     *  (they dim the row at Off and say so). */
+    enum class Reach { Live, NextStart, None }
+
     /** The engines that take a change mid-game (their syncSoundSettings rereads it,
-     *  docs/SUBTITLES.md). Elsewhere the tickbox takes effect at the game's next start, and the
-     *  in-game Settings say so (`live`). */
+     *  docs/SUBTITLES.md). Elsewhere Off | On takes effect at the game's next start. */
     val liveEngines = setOf("scumm", "sword1", "sword2", "queen", "kyra", "saga", "tony", "bladerunner", "stark", "dreamweb",
         "sky", "agos", "tinsel", "sci",   // 1.6.2: ScummVMKit/patches/*_live_subtitles.patch
         "toon")   // its own syncSoundSettings rereads it, films included (a player's SUBTITLES.PAK)
-    /** Games in those engines where the tickbox does nothing mid-game: Simon 1's English talkie has
-     *  no subtitles, KQ5 CD and GK2 none to switch, and LSL6 hires only shows or hides its text
-     *  window when a save is restored. */
-    val notLive = setOf("simon1", "kq5", "gk2", "lsl6hires")
+    /** Games in those engines with no subtitles to switch: KQ5 CD (SCI1.0 ignores the setting) and
+     *  GK2 (its films have none). */
+    val none = setOf("kq5", "gk2")
+    /** Simon 1's English and German talkies: ScummVM turns their subtitles off whatever the setting
+     *  (AGOSEngine::init and our agos_live_subtitles.patch: "don't have full subtitles"); its other
+     *  languages take a change at once. The engine goes by the language it starts in
+     *  (Library.startLanguage, else ScummVM's default "en"), which is the language played here. */
+    val noneIn = mapOf("simon1" to setOf("en", "de"))
+    /** LSL6 hires only shows or hides its text window when a save is restored. */
+    val nextStart = setOf("lsl6hires")
 
-    /** The tickbox changes this game at once (its engine rereads it mid-game). */
-    fun live(game: Game): Boolean = game.engineID in liveEngines && game.id !in notLive
+    /** What Off | On does in this game, played in this language. */
+    fun reach(game: Game, language: GameLanguage): Reach {
+        if (game.id in none || noneIn[game.id]?.contains(language.code) == true) return Reach.None
+        return if (game.engineID in liveEngines && game.id !in nextStart) Reach.Live else Reach.NextStart
+    }
 }
 
 /** The sound mixer (the in-game Settings and Setup's While you play; 13 Dec 2026): Music,

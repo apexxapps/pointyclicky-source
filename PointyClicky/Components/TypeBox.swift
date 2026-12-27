@@ -181,8 +181,8 @@ struct TypeKeys {
                     // The whole cell is the touch, not only the cap.
                     .contentShape(Rectangle().inset(by: -px * Space.line))
             }
-            .buttonStyle(send ? PixelKey(fill: theme.amber, light: theme.amber.lifted(0.5), dark: theme.amberDark, shadow: theme.amberDark)
-                              : PixelKey(fill: theme.raised, light: theme.edgeLight, dark: theme.edgeDark, shadow: theme.edgeDark))
+            .buttonStyle(send ? PixelKey(fill: theme.amber, light: theme.amber.lifted(0.5), dark: theme.amberDark, shadow: theme.edgeDark)
+                              : PixelKey(fill: theme.raised, light: theme.edgeLight, shadow: theme.edgeDark))
             .padding(px * Space.line)
             .disabled(keys.busy)
         }

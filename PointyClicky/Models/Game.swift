@@ -421,6 +421,10 @@ struct InstalledGame: Codable, Hashable {
     /// The language chosen for this copy (a GameLanguage code): the player's choice among
     /// those it holds, or the one asked of GOG. nil: as the copy comes (Library.language).
     var language: String? = nil
+    /// `language` is the player's choice on the game's page (Library.setLanguage), so it stands
+    /// over the preferred language; nil for one asked of GOG, and for a choice made before this
+    /// was kept, which counts as one unless the copy came from GOG (Library.chosen).
+    var chose: Bool? = nil
     /// The languages this copy can be played in, as ScummVM tells them and in its own
     /// codes ("gb", "de": GameLanguage.playable): nil until asked (identifyCopies); two
     /// or more languages is a choice on its page.

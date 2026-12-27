@@ -252,11 +252,73 @@ enum SaveSyncTest {
         check("report: the ring keeps the newest \(AppLog.keep), none past its window, nothing typed key by key",
               kept.count == AppLog.keep && kept.last?.hasSuffix("line: \(AppLog.keep + 19)") == true
               && !kept.contains { $0.contains("old:") || $0.contains("type:") })
+        let again = AppLog(file: base.appendingPathComponent("applog/again.txt"))
+        for i in 0..<5 { again.add("hints: room=1", now: t0.addingTimeInterval(Double(i))) }
+        let pendingRun = again.current(now: t0.addingTimeInterval(10)).map { String($0.dropFirst(20)) }
+        again.add("hints: room=2", now: t0.addingTimeInterval(6))
+        let saidRun = again.current(now: t0.addingTimeInterval(10)).map { String($0.dropFirst(20)) }
+        check("report: the same line again is counted, not kept, and said once",
+              pendingRun == ["hints: room=1", AppLog.repeatsLine(4)] && saidRun == ["hints: room=1", AppLog.repeatsLine(4), "hints: room=2"])
         let reread = AppLog(file: base.appendingPathComponent("applog/log.txt")).current(now: t0.addingTimeInterval(AppLog.window + 700))
         check("report: the ring comes back from disk as it was", reread == kept)
         check("report: what's sent stays under the cap, newest lines kept",
               ProblemReport.sent(lines: (0..<2000).map { "line \($0) " + String(repeating: "x", count: 80) }).utf8.count <= ProblemReport.maxBytes
               && ProblemReport.sent(lines: (0..<2000).map { "line \($0) " }).hasSuffix("line 1999 "))
+
+        // 15b. A report's diagnostics (Diagnostics): MetricKit's crash, hang and exit counts read from
+        //      their JSON, the run that ended in play joined to a crash of the same span, the ends kept
+        //      (no copy twice, the newest `keep`), and the head always sent whole however long the log.
+        let crashJSON = Data("""
+        {"timeStampBegin":"2026-12-26 09:00:00 +0000","timeStampEnd":"2026-12-26 10:00:00 +0000",
+         "crashDiagnostics":[{"diagnosticMetaData":{"exceptionType":1,"exceptionCode":0,"signal":11,
+           "terminationReason":"Namespace SIGNAL, Code 11","appVersion":"1.9.1","appBuildVersion":"412","osVersion":"iPhone OS 26.3"},
+           "callStackTree":{"callStackPerThread":true,"callStacks":[
+             {"threadAttributed":false,"callStackRootFrames":[{"binaryName":"libsystem_kernel.dylib","offsetIntoBinaryTextSegment":1}]},
+             {"threadAttributed":true,"callStackRootFrames":[{"binaryName":"PointyClicky","offsetIntoBinaryTextSegment":4096,
+               "subFrames":[{"binaryName":"PointyClicky","offsetIntoBinaryTextSegment":255,"subFrames":[{"binaryName":"libdyld.dylib","offsetIntoBinaryTextSegment":16}]}]}]}]}}],
+         "hangDiagnostics":[{"diagnosticMetaData":{"hangDuration":"3.2 sec","osVersion":"iPhone OS 26.3"},
+           "callStackTree":{"callStacks":[{"threadAttributed":true,"callStackRootFrames":[{"binaryName":"UIKitCore","offsetIntoBinaryTextSegment":32}]}]}}]}
+        """.utf8)
+        let marker = LastSession.Marker(game: "kq7", slot: 2, controls: "Direct Touch", began: Date(timeIntervalSince1970: 1_798_277_400), away: nil)
+        let crashes = Diagnostics.diagnostics(json: crashJSON, unclean: marker)
+        check("report: a crash says its exception, signal, reason, versions and the run in play it ended",
+              crashes.count == 2 && crashes[0].lines[0].contains("EXC_BAD_ACCESS code 0") && crashes[0].lines[0].contains("SIGSEGV")
+              && crashes[0].lines[0].contains("Namespace SIGNAL, Code 11") && crashes[0].lines[0].contains("app 1.9.1 (412), iPhone OS 26.3")
+              && crashes[0].lines[0].contains("while playing kq7 (restoring save 2, Direct Touch)"))
+        check("report: a crash's stack is its own thread's, innermost first, library and offset",
+              Array(crashes[0].lines.dropFirst()) == ["  0 PointyClicky +0x1000", "  1 PointyClicky +0xff", "  2 libdyld.dylib +0x10"])
+        check("report: a hang says how long and where", crashes[1].lines == ["hang of 3.2 sec (iOS's report for 2026-12-26 09:00:00 to 2026-12-26 10:00:00 UTC); iPhone OS 26.3", "  0 UIKitCore +0x20"])
+        check("report: a crash far from the run in play doesn't name it",
+              !(Diagnostics.diagnostics(json: crashJSON, unclean: .init(game: "kq7", slot: 2, controls: "", began: Date(timeIntervalSince1970: 1_700_000_000)))[0].lines[0].contains("kq7")))
+        let exitJSON = Data("""
+        {"timeStampBegin":"2026-12-25 00:00:00 +0000","timeStampEnd":"2026-12-26 00:00:00 +0000","applicationExitMetrics":{
+          "foregroundExitData":{"cumulativeNormalAppExitCount":4,"cumulativeMemoryResourceLimitExitCount":2,"cumulativeAppWatchdogExitCount":0},
+          "backgroundExitData":{"cumulativeMemoryPressureExitCount":1}}}
+        """.utf8)
+        check("report: iOS's count of how runs ended, only the kinds that happened",
+              Diagnostics.exits(json: exitJSON) == ["how runs ended (iOS's count for 2026-12-25 00:00:00 to 2026-12-26 00:00:00 UTC): in front: memory limit 2, normal 4; in the background: memory pressure 1"]
+              && Diagnostics.exits(json: Data("{}".utf8)) == nil)
+        check("report: a run that ended in play is said with its game, save, controls and where the app was",
+              LastSession.ended(marker) == "the last run ended without leaving cleanly while playing kq7 (restoring save 2, Direct Touch); the app was in front; the game began 2026-12-26 09:30:00 UTC"
+              && LastSession.ended(.init(game: "monkey2", slot: nil, controls: "Trackpad", began: marker.began, away: marker.began.addingTimeInterval(60))).contains("a new game, Trackpad); the app was away (in the background since 2026-12-26 09:31:00 UTC)"))
+        let loadMark = CrashCatch.Marker(game: "kq7", slot: 2, file: "kq7.002", how: .continue, began: marker.began)
+        check("crash catch: a load still marked asks, unless the last run ended away or the marker is stale",
+              CrashCatch.asks(loadMark, lastRun: marker, now: marker.began.addingTimeInterval(60))
+              && CrashCatch.asks(loadMark, lastRun: nil, now: marker.began.addingTimeInterval(60))
+              && !CrashCatch.asks(loadMark, lastRun: .init(game: "kq7", slot: 2, controls: "", began: marker.began, away: marker.began.addingTimeInterval(3)), now: marker.began.addingTimeInterval(60))
+              && !CrashCatch.asks(loadMark, lastRun: nil, now: marker.began.addingTimeInterval(CrashCatch.fresh + 1)))
+        let runEnds = Diagnostics.Ends(file: base.appendingPathComponent("applog/ends.json"))
+        for i in 0..<(Diagnostics.Ends.keep + 3) { runEnds.add(["end \(i)"], at: t0.addingTimeInterval(Double(i))) }
+        runEnds.add(["end 10"], at: t0.addingTimeInterval(20))
+        runEnds.add(["too old"], at: t0.addingTimeInterval(-Diagnostics.Ends.window - 1))
+        let endLines = runEnds.lines(now: t0.addingTimeInterval(30))
+        check("report: the ends keep the newest \(Diagnostics.Ends.keep), none twice, none past the window",
+              endLines.count == Diagnostics.Ends.keep && endLines.last?.hasSuffix(" end 10") == true && !endLines.contains { $0.contains("too old") })
+        let longLog = ProblemReport.sent(lines: (0..<3000).map { "line \($0) " + String(repeating: "x", count: 80) }, ends: endLines)
+        check("report: the head and the ends always go whole, the log gets what's left, under the cap",
+              longLog.utf8.count <= ProblemReport.maxBytes && longLog.contains("== \(ProblemReport.Section.device) ==\nMemory: ")
+              && endLines.allSatisfy { longLog.contains($0) } && longLog.contains("== \(ProblemReport.Section.log) ==") && longLog.hasSuffix("line 2999 " + String(repeating: "x", count: 80)))
+        check("report: with no ends known, it says so", ProblemReport.sent(lines: [], ends: []).contains("== \(ProblemReport.Section.ends) ==\n\(ProblemReport.Section.noEnds)"))
 
         // 16. Direct Touch (DirectTouch) and the trackpad (TrackpadTouch): every gesture of the one
         // grammar, each way, and the guide's one mapping.

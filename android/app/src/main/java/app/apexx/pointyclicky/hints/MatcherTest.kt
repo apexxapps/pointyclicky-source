@@ -68,6 +68,8 @@ object MatcherTest {
         inventory = Json.strings(r.optJSONArray("inventory")), inventoryIds = Json.ints(r.optJSONArray("inventoryIds")),
         inCutscene = r.optBoolean("inCutscene", false),
         vars = Json.intMap(r.optJSONObject("values")),          // value(of:) reads a named key first
+        raw = Json.ints(r.optJSONArray("raw")),                  // the variables and flags as the reader gives them
+        bits = Json.ints(r.optJSONArray("bits")).map { it.toByte() }.toByteArray(),
     )
 
     /** What the twin's `summary()` gives, compared key by key with what the case expects. */

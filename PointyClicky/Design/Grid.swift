@@ -205,4 +205,11 @@ extension View {
     func pixelGrid(play: Bool = false) -> some View { modifier(PixelGrid(play: play)) }
     /// A transparent view that still takes touches.
     func touchable() -> some View { contentShape(Rectangle()) }
+    /// A row that's a button (Setup's About rows, a link line with a chevron): the whole row is
+    /// the touch, the room its Spacer leaves too, and it stands at least 44 points tall
+    /// (`TapArea.least`), its contents centred in that height. Every tappable row wears it
+    /// (STYLE.md, "Rows you tap").
+    func tapRow() -> some View {
+        frame(maxWidth: .infinity, minHeight: TapArea.least, alignment: .leading).contentShape(Rectangle())
+    }
 }

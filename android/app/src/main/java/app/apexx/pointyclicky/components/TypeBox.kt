@@ -106,7 +106,7 @@ private fun Cap(key: TypeKey, width: Float, row: Float, busy: Boolean, press: (T
     val ink = if (send) theme.ink else theme.cream
     PixelKey(
         fill = if (send) theme.amber else theme.raised, light = if (send) theme.amber.lifted(SEND_LIFT) else theme.edgeLight,
-        dark = if (send) theme.amberDark else theme.edgeDark, shadow = if (send) theme.amberDark else theme.edgeDark,
+        dark = if (send) theme.amberDark else null, shadow = theme.edgeDark,
         enabled = !busy, margin = Space.line,
         onClick = { Sfx.play(if (send) Sfx.Confirm else Sfx.Tap); press(key) },
     ) {

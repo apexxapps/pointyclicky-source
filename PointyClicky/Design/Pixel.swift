@@ -424,6 +424,11 @@ enum Palette {
     /// NudgeAI's own purple (its panel's title bar beside the game on an iPad), and its light line.
     static let nudge      = Color(hex: 0x7B3FC4)
     static let nudgeLight = Color(hex: 0xC9B0F0)
+    /// The update card's cyan panel (docs/NOTICES.md: never taken for the studio's amber), its
+    /// light edge, and the sunken well its lines sit in; Setup's Update row wears the panel too.
+    static let updatePanel = Color(hex: 0x183844)
+    static let updateLight = Color(hex: 0x3A8EA0)
+    static let updateWell = Color(hex: 0x0F2630)
 }
 
 extension Color {
@@ -433,6 +438,15 @@ extension Color {
         UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
         func up(_ v: CGFloat) -> CGFloat { v + (1 - v) * amount }
         return Color(red: up(r), green: up(g), blue: up(b), opacity: a)
+    }
+
+    /// A key's side from its fill (its bottom and right bevel): the same hue, a little deeper and
+    /// darker, as the accent's dark is from the accent. Distinct from the fill and from a bevel's
+    /// near-black, so the side reads as part of the key (STYLE.md, "Keys").
+    var side: Color {
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(self).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return Color(UIColor(hue: h, saturation: min(1, s * 1.25), brightness: b * 0.72, alpha: a))
     }
 
     init(hex: UInt32, alpha: Double = 1) {

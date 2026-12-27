@@ -19,8 +19,9 @@ import java.util.TimeZone
  *  keeps it in a ring on disk: the last `KEEP` lines of the last `WINDOW_MS`, whichever is less, in
  *  the app's cache folder (never backed up). Nothing leaves the phone by itself: only Setup's
  *  "Something wrong? Tell us", its log ticked (ProblemReport), sends it, scrubbed again, after the
- *  player has seen exactly what goes. ScummVM's own warnings stay the engine's (not kept here); so do the store
- *  process's lines (`:store` can't reach the app's process: DECISIONS.md, 24 Dec 2026). */
+ *  player has seen exactly what goes. ScummVM's warnings come too, through the bridge's gate (pt_host.h,
+ *  WarningGate: so many a session and no more), its debug lines never; the store
+ *  process's lines stay its own (`:store` can't reach the app's process: DECISIONS.md, 24 Dec 2026). */
 class AppLog(private val file: File) {
     private val lock = Any()
     private val ring = ArrayList<String>()
@@ -28,6 +29,10 @@ class AppLog(private val file: File) {
     private var written = 0
     private val typedTexts = ArrayList<String>()
     private var device: String? = null
+    /** The last kept line's text (no stamp), and how many times since it came again. */
+    private var lastText = ""
+    private var repeats = 0
+    private var repeatedAt = 0L
 
     /** A line said and kept (`now`: for the tests). `level`: logcat's, and nothing else. */
     fun add(line: String, now: Long = System.currentTimeMillis(), level: Int = Log.INFO, error: Throwable? = null) {
@@ -37,19 +42,41 @@ class AppLog(private val file: File) {
         synchronized(lock) {
             loadIfNeeded(now)
             val clean = Scrub.text(line.take(LINE_MAX), secrets()).replace("\n", " ⏎ ")
-            val kept = "${stamp(now)} $clean"
-            ring += kept
-            if (ring.size > KEEP) ring.subList(0, ring.size - KEEP).clear()
-            append(kept)
+            // The same line again (the hint reader's every two seconds): counted, not kept, so the ring
+            // holds hours rather than minutes; said as one line when another comes, or every `REPEATS_SAID`.
+            if (clean == lastText) {
+                repeats += 1; repeatedAt = now
+                if (repeats >= REPEATS_SAID) keepRepeats()
+                return
+            }
+            keepRepeats()
+            lastText = clean
+            keep("${stamp(now)} $clean")
         }
+    }
+
+    private fun keepRepeats() {
+        if (repeats == 0) return
+        keep("${stamp(repeatedAt)} ${repeatsLine(repeats)}")
+        repeats = 0
+    }
+
+    private fun keep(kept: String) {
+        ring += kept
+        if (ring.size > KEEP) ring.subList(0, ring.size - KEEP).clear()
+        append(kept)
     }
 
     fun current(now: Long = System.currentTimeMillis()): List<String> = synchronized(lock) {
         loadIfNeeded(now)
         val since = stamp(now - WINDOW_MS)
         val s = secrets()
-        ring.filter { it >= since }.map { Scrub.text(it, s) }
+        val pending = if (repeats > 0) listOf("${stamp(repeatedAt)} ${repeatsLine(repeats)}") else emptyList()
+        (ring + pending).filter { it >= since }.map { Scrub.text(it, s) }
     }
+
+    /** Lines from elsewhere in a report (its head, Diagnostics) scrubbed as the kept lines are. */
+    fun scrub(lines: List<String>): List<String> = synchronized(lock) { val s = secrets(); lines.map { Scrub.text(it, s) } }
 
     /** Last time's lines, those still in the window (the stamp sorts as text). */
     private fun loadIfNeeded(now: Long) {
@@ -102,6 +129,9 @@ class AppLog(private val file: File) {
         const val WINDOW_MS = 24L * 3600 * 1000
         /** A line longer than this is cut (one line never pushes the rest out). */
         const val LINE_MAX = 600
+        /** A run of the same line is said once in this many. */
+        const val REPEATS_SAID = 100
+        fun repeatsLine(n: Int) = "(the line before, $n more time${if (n == 1) "" else "s"} to here)"
         /** Lines never kept, only said: what was typed key by key, and the dev rigs' floods. */
         val UNKEPT = setOf("type", "type-steps", "pinch", "pointer", "mouse step")
 
@@ -141,6 +171,8 @@ class AppLog(private val file: File) {
 
         /** The lines kept, oldest first, scrubbed again with everything known now. */
         fun lines(): List<String> = shared?.current() ?: emptyList()
+        /** Lines from elsewhere in a report (its head, Diagnostics) scrubbed as the kept lines are. */
+        fun scrubbed(lines: List<String>): List<String> = shared?.scrub(lines) ?: lines.map { Scrub.text(it, emptyList()) }
 
         private fun stamp(ms: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
             .apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))

@@ -200,8 +200,6 @@ struct HintBook: Codable, ShelfItem {
     let voice: String
     var paths: [Path] = []
     var characters: [String: Int] = [:]   // several heroes: name -> actor number (the engine's "ego")
-    /// Flags kept as bits of the variables (SCUMM v3: Loom): `b<n>` is bit n & 15 of Var[n >> 4].
-    var bitsInVars = false
     /// Values its engine keeps by name, not in arrays (The Longest Journey): the
     /// key a step names ("v89900002") -> its archive's key in the engine's state
     /// store, so the reader can find it when its archive isn't loaded.
@@ -242,7 +240,6 @@ struct HintBook: Codable, ShelfItem {
         voice = try c.decode(String.self, forKey: .voice)
         paths = try c.decodeIfPresent([Path].self, forKey: .paths) ?? []
         characters = try c.decodeIfPresent([String: Int].self, forKey: .characters) ?? [:]
-        bitsInVars = try c.decodeIfPresent(Bool.self, forKey: .bitsInVars) ?? false
         probe = try c.decodeIfPresent([String: String].self, forKey: .probe) ?? [:]
         chaptersClose = try c.decodeIfPresent(Bool.self, forKey: .chaptersClose) ?? false
         forks = try c.decodeIfPresent([Fork].self, forKey: .forks) ?? []

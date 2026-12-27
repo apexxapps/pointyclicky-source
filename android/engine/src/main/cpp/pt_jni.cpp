@@ -257,7 +257,14 @@ void suspendWhileAsked() {
 /// and says the game stopped; the thread is parked for good (iOS: OSystem_iOS7::fatalError). Not by
 /// ScummVM's own error handler (android_hostErrorHandler), which every engine swaps for its own as it is
 /// made (engines/engine.cpp): an error in a game then ended in exit(1), the app gone without a word (21 Dec 2026).
+/// Its warnings come here too, into the app's log through the shared gate (pt_host.h, WarningGate); its
+/// debug lines never.
 void errorHeard(LogMessageType::Type type, int, uint32, const char *message) {
+    if (type == LogMessageType::kWarning) {
+        std::string kept = pt::warnings().pass(message);
+        if (!kept.empty()) g_platform.log(kept);
+        return;
+    }
     if (type != LogMessageType::kError) return;
     std::string text = message ? message : "ScummVM fatal error";
     if (g_system) g_system->logMessage(type, text.c_str());

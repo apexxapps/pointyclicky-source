@@ -19,8 +19,6 @@ class HintBook(
     val game: String,
     val voice: String,
     val characters: Map<String, Int>,
-    /** Flags kept as bits of the variables (SCUMM v3: Loom): `b<n>` is bit n & 15 of Var[n >> 4]. */
-    val bitsInVars: Boolean,
     /** Values its engine keeps by name, not in arrays (The Longest Journey). */
     val probe: Map<String, String>,
     /** The chapters only go forward (Blade Runner's Acts, The Longest Journey's chapters). */
@@ -167,7 +165,7 @@ class HintBook(
             }
             return HintBook(
                 game = req(o, "game"), voice = req(o, "voice"),
-                characters = Json.intMap(o.obj("characters")), bitsInVars = o.bool("bitsInVars") ?: false,
+                characters = Json.intMap(o.obj("characters")),
                 probe = Json.stringMap(o.obj("probe")), chaptersClose = o.bool("chaptersClose") ?: false,
                 forks = forks,
                 facts = Json.objects(o.arr("facts")).map { Fact(req(it, "id"), it.str("title"), Condition.of(it.obj("when"))) },

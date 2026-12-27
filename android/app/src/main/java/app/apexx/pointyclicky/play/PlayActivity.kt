@@ -55,6 +55,7 @@ object PlayHost {
      *  is no longer the one in play (ended by a later present) only closes. */
     fun dismiss(activity: Activity, session: PlaySession) {
         if (session === this.session) {
+            app.apexx.pointyclicky.services.LastSession.left()   // a clean leave: the next launch says nothing of it (Diagnostics)
             session.engine.end()
             this.session = null
             screen = null

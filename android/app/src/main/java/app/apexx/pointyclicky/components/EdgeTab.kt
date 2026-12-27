@@ -73,7 +73,8 @@ import app.apexx.pointyclicky.services.Sfx
  *  corners that show, square where it meets the glass, the bevel on its open sides. Home uses it
  *  for the cog beside the wordmark. It sits out past the pane's margin, to the glass. */
 @Composable
-fun EdgeTab(icon: String, label: String, modifier: Modifier = Modifier, action: () -> Unit) {
+fun EdgeTab(icon: String, label: String, modifier: Modifier = Modifier, pip: Boolean = false, action: () -> Unit) {
+    // `pip`: the amber pip on its corner (updatePip: this phone is behind the store).
     // `label`: what TalkBack says.
     val px = LocalPx.current; val theme = LocalTheme.current
     val source = remember { MutableInteractionSource() }
@@ -89,6 +90,7 @@ fun EdgeTab(icon: String, label: String, modifier: Modifier = Modifier, action: 
                 drawRect(theme.edgeLight, Offset(0f, px), Size(px, size.height - px * BOTH_ENDS))
                 drawRect(theme.edgeDark, Offset(px, size.height - px), Size(size.width - px, px))
             }
+            .updatePip(pip)
             .padding(start = ui(Space.panel), end = ui(Space.header), top = ui(Space.header), bottom = ui(Space.header)),
     ) { PixelIcon(icon, color = theme.muted) }
 }

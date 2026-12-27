@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -203,6 +204,11 @@ object Palette {
     val filmEdge = hex(0x2E2A3A)
     val filmBase = hex(0x050407)
     val filmHole = hex(0x2A2638)
+    /** The update card's cyan panel (docs/NOTICES.md: never taken for the studio's amber), its light
+     *  edge, and the sunken well its lines sit in; Setup's Update row wears the panel too. */
+    val updatePanel = hex(0x183844)
+    val updateLight = hex(0x3A8EA0)
+    val updateWell = hex(0x0F2630)
 }
 
 fun hex(rgb: Int, alpha: Float = 1f): Color =
@@ -215,6 +221,15 @@ fun hex(string: String): Color = hex(string.trim('#', ' ').toIntOrNull(16) ?: 0x
 fun Color.lifted(amount: Float): Color {
     fun up(v: Float) = v + (1 - v) * amount
     return Color(up(red), up(green), up(blue), alpha)
+}
+
+/** A key's side from its fill (its bottom and right bevel): the same hue, a little deeper and
+ *  darker, as the accent's dark is from the accent. Distinct from the fill and from a bevel's
+ *  near-black, so the side reads as part of the key (STYLE.md, "Buttons"). */
+val Color.side: Color get() {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(toArgb(), hsv)
+    return Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], minOf(1f, hsv[1] * 1.25f), hsv[2] * 0.72f))).copy(alpha = alpha)
 }
 
 // MARK: - Type

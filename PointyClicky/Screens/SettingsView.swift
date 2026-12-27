@@ -14,8 +14,23 @@ struct SettingsView: View {
     /// Its name, everywhere it's said: the screen's title, the cog's VoiceOver label on the
     /// phone's Home and in the big screen's header.
     static let title = "Setup"
-    /// A section to open at (a game's page links to MT-32 sound).
-    enum Focus: Hashable { case mt32, purchases, whileYouPlay, about }
+    /// A section to open at (a game's page links to MT-32 sound; a notice's `setup` button, by its
+    /// board name: docs/NOTICES.md).
+    enum Focus: Hashable {
+        case gog, language, whileYouPlay, purchases, mt32, about
+        /// The names a notice's `setup` button may give; any other is no notice on this build.
+        init?(board name: String) {
+            switch name {
+            case "gog": self = .gog
+            case "language": self = .language
+            case "controls": self = .whileYouPlay
+            case "purchases": self = .purchases
+            case "mt32": self = .mt32
+            case "about": self = .about
+            default: return nil
+            }
+        }
+    }
     var focus: Focus? = nil
     @Environment(\.layout) private var layout
     @State private var prompts = SetupPrompts()
@@ -30,7 +45,6 @@ struct SettingsView: View {
                         #if DEBUG
                         if DevArgs.has("-purchases") { focus = .purchases }   // dev: Setup, open at Your purchases
                         if DevArgs.has("-while-you-play") { focus = .whileYouPlay }   // dev: Setup, open at While you play
-                        if DevArgs.has("-about") { focus = .about }   // dev: Setup, open at About PointyClicky
                         #endif
                         guard let focus, layout == .compact else { return }
                         try? await Task.sleep(for: .milliseconds(150))
@@ -47,6 +61,7 @@ struct SettingsView: View {
         #if DEBUG
         .onAppear {                                       // dev: the preferred language's choice
             if DevArgs.has("-preferred-language") { prompts.choosingLanguage = true }
+            if DevArgs.has("-notices-list") { prompts.devNotices = true }   // dev: Developer › Notices open
         }
         #endif
     }
@@ -58,6 +73,8 @@ struct SettingsView: View {
     var confirmWipe = false
     var removingROM: MT32.Slot?
     var choosingLanguage = false
+    /// Developer › Notices (DEBUG builds only: App/DevNotices.swift).
+    var devNotices = false
 }
 
 // MARK: The page, in its three layouts
@@ -87,7 +104,9 @@ private struct CompactSetup: View {
         PixelVStack(alignment: .leading, spacing: Space.screen) {
             ScreenTitle(SettingsView.title)
             GOGCard()
+                .id(SettingsView.Focus.gog)
             LanguageCard()
+                .id(SettingsView.Focus.language)
             WhileYouPlayCard()
                 .id(SettingsView.Focus.whileYouPlay)
             SoundsCard()
@@ -116,6 +135,8 @@ private struct FocusedSetup: View {
         PixelVStack(alignment: .leading, spacing: Space.screen) {
             SectionHeader(title: SettingsView.title, accent: true)
             switch focus {
+            case .gog: GOGCard()
+            case .language: LanguageCard()
             case .mt32: MT32Card()
             case .purchases: PurchaseCards()
             case .whileYouPlay: WhileYouPlayCard()
@@ -237,10 +258,12 @@ private struct AboutCard: View {
         PixelVStack(alignment: .leading, spacing: Space.header) {
             SectionHeader(title: "About PointyClicky")
             PixelRow(label: "Version", value: versionLabel)
+            // This phone behind the store (docs/NOTICES.md): there until it's up to date.
+            if let newer = Noticeboard.shared.behind { UpdateRow(version: newer) { Noticeboard.openStore() } }
             // Both through the review sheet (16 Nov 2026): the stars, then the App Store or a note;
             // "Something wrong?" can send the app's log too (24 Dec 2026).
             AboutRow(icon: "star", title: "Rate PointyClicky") { ReviewAsk.shared.mode = .rate }
-            AboutRow(icon: "mouth", title: "Something wrong? Tell us") { ReviewAsk.shared.mode = .tell }
+            AboutRow(icon: "mouth", title: ReviewSheet.Words.tellRow) { ReviewAsk.shared.tell() }
             AboutLink(icon: "info", title: "What's New", url: AppLinks.page("whatsnew"))
             AboutLink(icon: "bulb", title: "Support", url: AppLinks.page("support"))
             AboutLink(icon: "lock", title: "Privacy Policy", url: AppLinks.page("privacy"))
@@ -279,6 +302,7 @@ private struct AboutRowLabel: View {
             PixelIcon(trailing, color: theme.dim)
         }
         .pad(.vertical, Space.line)
+        .tapRow()
     }
 }
 
@@ -323,9 +347,11 @@ private struct StartOverCard: View {
 }
 
 #if DEBUG
-/// Xcode builds only: try the free puzzles on a phone that has PointyClicky+.
+/// Xcode builds only: try the free puzzles on a phone that has PointyClicky+, and every kind of
+/// notice on Home (Notices: App/DevNotices.swift).
 private struct DevFreeCard: View {
     @State private var testingFree = Plus.testingFree
+    @Environment(SetupPrompts.self) private var prompts
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -337,6 +363,7 @@ private struct DevFreeCard: View {
             }
             PixelText("Only in builds from Xcode. NudgeAI treats this phone as having bought nothing: three puzzles in each game, then the offer.",
                       face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
+            AboutRow(icon: "info", title: "Notices") { prompts.devNotices = true }
         }
         .pixelCard()
     }
@@ -464,6 +491,9 @@ private struct SetupPromptLayer: View {
         if let slot = prompts.removingROM { RemoveROMPrompt(slot: slot) }
         if prompts.confirmWipe { WipePrompt() }
         if prompts.choosingLanguage { PreferredLanguageDialog { prompts.choosingLanguage = false } }
+        #if DEBUG
+        if prompts.devNotices { DevNoticesSheet { prompts.devNotices = false } }
+        #endif
     }
 }
 

@@ -88,9 +88,10 @@ fun ReviewSheet(mode: ReviewAsk.Mode) {
     }
     LaunchedEffect(Unit) {
         if (mode != ReviewAsk.Mode.Tell) return@LaunchedEffect
-        // dev: `-report-note <words>` written in, `-report-shown` the log open, `-report-send` sent.
+        // dev: `-report-note <words>` written in, `-report-shown` the log open (and written to Documents/report-sent.txt), `-report-send` sent.
         DevArgs.value("-report-note")?.let { note = it }
         showingLog = DevArgs.has("-report-shown")
+        if (showingLog) runCatching { java.io.File(app.apexx.pointyclicky.models.Paths.documents, "report-sent.txt").writeText(log) }   // the whole of it, for a check
         if (DevArgs.has("-report-send")) submit()
     }
     Overlay {
@@ -150,7 +151,7 @@ fun ReviewSheet(mode: ReviewAsk.Mode) {
 
 /** The log's words (through the copy editor, 24 Dec 2026; iOS's ReviewSheet.Words). */
 object ReviewWords {
-    const val WITH_LOG = "Add the app's log from the last 24 hours. Your GOG name, email addresses and anything typed in a game or search are taken out first."
+    const val WITH_LOG = "Add the app's log and how the app last closed, from the last 24 hours, plus the phone's state now and your last three games' save lists (never what's in them). Your GOG name, email addresses, the device's name and anything typed in a game or search are taken out first."
     const val REVEAL = "WHAT'S SENT"
     const val REVEAL_NOTE = "See every word before it goes"
     const val SHOWN = "WHAT'S SENT, WORD FOR WORD"

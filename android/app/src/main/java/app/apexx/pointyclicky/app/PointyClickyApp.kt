@@ -19,6 +19,7 @@ import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.services.Prefs
 import app.apexx.pointyclicky.services.Sfx
 import app.apexx.pointyclicky.services.Plus
+import app.apexx.pointyclicky.services.Noticeboard
 import app.apexx.pointyclicky.services.Usage
 import app.apexx.pointyclicky.play.GameAudio
 import app.apexx.pointyclicky.play.ScummVMEngine
@@ -36,6 +37,7 @@ class PointyClickyApp : Application() {
         Assets.start(this)
         Paths.start(this)
         Prefs.start(this)
+        app.apexx.pointyclicky.services.Diagnostics.start(this)   // how the last run ended (its marker, Android's exit reasons), and memory, heat and power watched from here
         PixelFonts.load(assets)
         Paths.prepare()                 // first, before anything reads the player's data
         app.apexx.pointyclicky.models.ControlsSetting.settle()   // 1.9.0's first launch: Direct Touch for a new player, the Trackpad for one who knew it (before anything else leaves its mark)
@@ -46,6 +48,7 @@ class PointyClickyApp : Application() {
         GameAudio.start(this)
         app.apexx.pointyclicky.hints.Ledger.start(this)   // this phone's name for its free count (FreePuzzles)
         Plus.start(this)                // listen for Play purchases from the first moment
+        Noticeboard.start(this)         // what this phone has answered (docs/NOTICES.md)
         Usage.entitled = { Plus.entitled }
         DownloadKeeper.start(this)
         Paths.emptyOldTrash()           // resets more than a week old

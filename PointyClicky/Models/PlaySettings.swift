@@ -13,20 +13,32 @@ enum SubtitlesSetting {
     /// (never both silent and wordless).
     static var shown: Bool { on || SoundSetting.level(.speech) == 0 }
 
+    /// What Off | On does in a copy with speech (docs/SUBTITLES.md), for the in-game Settings: changes it
+    /// at once; at the game's next start (they say so); or nothing, because the copy has no subtitles
+    /// (they dim the row at Off and say so).
+    enum Reach { case live, nextStart, none }
+
     /// The engines that take a change mid-game (their syncSoundSettings rereads
     /// it, docs/SUBTITLES.md). Elsewhere Off | On takes effect at the game's
-    /// next start, and the in-game Settings say so (`live`).
+    /// next start.
     static let liveEngines: Set<String> = ["scumm", "sword1", "sword2", "queen", "kyra", "saga", "tony", "bladerunner", "stark", "dreamweb",
                                            "sky", "agos", "tinsel", "sci",   // 1.6.2: ScummVMKit/patches/*_live_subtitles.patch
                                            "toon"]   // its own syncSoundSettings rereads it, films included (a player's SUBTITLES.PAK)
-    /// Games in those engines where Off | On does nothing mid-game: Simon 1's
-    /// English talkie has no subtitles, KQ5 CD and GK2 none to switch, and LSL6
-    /// hires only shows or hides its text window when a save is restored.
-    static let notLive: Set<String> = ["simon1", "kq5", "gk2", "lsl6hires"]
+    /// Games in those engines with no subtitles to switch: KQ5 CD (SCI1.0 ignores the setting) and
+    /// GK2 (its films have none).
+    static let none: Set<String> = ["kq5", "gk2"]
+    /// Simon 1's English and German talkies: ScummVM turns their subtitles off whatever the setting
+    /// (AGOSEngine::init and our agos_live_subtitles.patch: "don't have full subtitles"); its other
+    /// languages take a change at once. The engine goes by the language it starts in
+    /// (Library.startLanguage, else ScummVM's default "en"), which is the language played here.
+    static let noneIn: [String: Set<String>] = ["simon1": ["en", "de"]]
+    /// LSL6 hires only shows or hides its text window when a save is restored.
+    static let nextStart: Set<String> = ["lsl6hires"]
 
-    /// Off | On changes this game at once (its engine rereads it mid-game).
-    static func live(_ game: Game) -> Bool {
-        liveEngines.contains(game.engineID) && !notLive.contains(game.id)
+    /// What Off | On does in this game, played in this language.
+    static func reach(_ game: Game, language: GameLanguage) -> Reach {
+        if none.contains(game.id) || noneIn[game.id]?.contains(language.code) == true { return .none }
+        return liveEngines.contains(game.engineID) && !nextStart.contains(game.id) ? .live : .nextStart
     }
 }
 

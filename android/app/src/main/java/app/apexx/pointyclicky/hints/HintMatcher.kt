@@ -39,8 +39,10 @@ class HintMatcher(
      *  journal, so a save's journal is scored the same way later without the game running. Returns
      *  what the reading did to THE END (EndEvent), the one edge the play screen acts on. */
     fun update(reading: GameState): EndEvent? {
-        // The book says how its game keeps flags (Loom's bits in the variables).
-        val s = reading.copy(bitsInVars = book.bitsInVars)
+        // (A flag is read where the reader puts it for the edition running, pt::flagsInVariables:
+        // a book's `bitsInVars` is for apps before 1.5.1, and is not read here. Loom's VGA talkie
+        // keeps its flags in a table of their own, its FM Towns release in the variables, 26 Dec 2026.)
+        val s = reading
         outSince = if (s.inCutscene) outSince ?: System.currentTimeMillis() else null
         state = s
         var event: EndEvent? = null

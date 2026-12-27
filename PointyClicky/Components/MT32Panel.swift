@@ -90,7 +90,8 @@ struct MT32Panel: View {
     private func box(_ slot: MT32.Slot) -> some View {
         let rom = mt32.rom(slot)
         let label = slot.label
-        return PixelHStack(spacing: Space.gap) {
+        // The button is the whole box but the bin: its pad inside the touch, a row of at least 44 points (tapRow).
+        return PixelHStack(spacing: 0) {
             Button {
                 guard !mt32.busy else { return }
                 Sfx.play(.tap); said = nil; picking = true
@@ -100,16 +101,18 @@ struct MT32Panel: View {
                     if rom != nil { QualityMark(best: false) }   // the files: valid; the star is the pair's, on the line below
                     Spacer()
                 }
-                .touchable()
+                .pad(Space.row)
+                .tapRow()
             }
             .buttonStyle(.plain)
             .accessibilityLabel(rom.map { "\(label): \($0.name), in place" } ?? "\(label): not yet. Add MT-32 files")
             if rom != nil {
                 PixelButton("", icon: "trash", style: .destructive) { askRemove(slot) }
                     .accessibilityLabel("Remove the \(slot.file)")
+                    .pad(.vertical, Space.row)
+                    .pad(.trailing, Space.row)
             }
         }
-        .pad(Space.row)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Empty, a well to fill; filled, raised like everything else that's in place.
         .pixelPanel(fill: rom == nil ? theme.edgeDark : theme.raised, pressed: rom == nil)

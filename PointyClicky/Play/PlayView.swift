@@ -292,11 +292,13 @@ struct PlayView: View {
         // play goes on, not a beat lost (19 Dec 2026).
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             AppLog.note("play: in the background; saving and pausing")
+            LastSession.away(true)
             leaveApp()
             session.bankTime(library)      // an app closed from the switcher never reaches quit()
         }
         // Left as the game came up, it goes on coming up: no pause menu over the card, nothing yet to pause.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            LastSession.away(false)
             if !booted, session.paused, recap == nil { session.resume() }
         }
         .onAppear {
@@ -945,7 +947,8 @@ struct PlayView: View {
     /// The in-game Settings' page, dressed for where it opens (InGameSettings.Style); every change
     /// reaches the running game at once.
     private func settingsPanel(_ style: InGameSettings.Style, stacked: Bool = false) -> some View {
-        InGameSettings(tab: $settingsTab, game: game, voice: voice, style: style, stacked: stacked,
+        InGameSettings(tab: $settingsTab, game: game, voice: voice, subtitles: SubtitlesSetting.reach(game, language: session.language),
+                       style: style, stacked: stacked,
                        applySound: { engine.applySound() },
                        applySubtitles: { engine.setSubtitles(SubtitlesSetting.shown) })
     }

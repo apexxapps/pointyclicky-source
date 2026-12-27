@@ -75,12 +75,13 @@ struct PixelButton: View {
         default: return theme.edgeLight
         }
     }
-    private var dark: Color {
+    /// A coloured key's own side; nil, the key's side from its fill (PixelKeyFace: `Color.side`).
+    private var dark: Color? {
         switch style {
         case .primary: return theme.amberDark
         case .download: return Palette.greenDark
         case .danger: return Palette.redDark
-        default: return theme.edgeDark
+        default: return nil
         }
     }
 
@@ -111,7 +112,7 @@ struct PixelButton: View {
             .frame(maxWidth: fullWidth ? .infinity : nil, maxHeight: fillsHeight ? .infinity : nil)
             .contentShape(Rectangle().inset(by: style == .link ? -px * Self.pad.h : 0))
         }
-        .buttonStyle(style == .ghost || style == .link ? PixelKey() : PixelKey(fill: fill, light: light, dark: dark, shadow: dark))
+        .buttonStyle(style == .ghost || style == .link ? PixelKey() : PixelKey(fill: fill, light: light, dark: dark, shadow: theme.edgeDark))
     }
 }
 
@@ -120,7 +121,8 @@ struct PixelButton: View {
 /// (`keyFeel`: a firm tick down, a soft one up).
 /// PixelButton and RevealRow (the hint sheet's steps) wear it; the tap's
 /// sound is the action's (a confirm or a tap). No `fill`: no chrome, as a
-/// ghost button; no `shadow`: a key lying flat.
+/// ghost button; no `shadow`: a key lying flat. No `dark`: the key's side is its fill taken down
+/// (`Color.side`), never the gap's near-black, so every key reads as tall as it is (STYLE.md, "Buttons").
 struct PixelKey: ButtonStyle {
     var fill: Color? = nil
     var light: Color? = nil
@@ -143,7 +145,7 @@ struct PixelKeyFace<Label: View>: View {
 
     var body: some View {
         label
-            .if(fill != nil) { $0.pixelPanel(fill: fill, light: light, dark: dark, pressed: pressed) }
+            .if(fill != nil) { $0.pixelPanel(fill: fill, light: light, dark: dark ?? fill?.side, pressed: pressed) }
             .offset(y: pressed ? px : 0)
             .padding(.bottom, px) // room for the shadow
             .background(alignment: .bottom) {

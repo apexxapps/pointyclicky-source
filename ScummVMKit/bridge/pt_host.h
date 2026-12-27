@@ -231,6 +231,27 @@ private:
     std::vector<Job> _nextJobs;          // asked for while a start waits on the last session's end: the next game's (main thread)
 };
 
+// MARK: - The engine's warnings, kept (any thread)
+
+/// ScummVM's warning() lines, brought into the app's log (26 Dec 2026: a problem report's log
+/// should answer most questions by itself). Each shell hears them through Common::setLogWatcher and
+/// asks here first, so a game warning on every frame can't push the rest of the log out: each kind of
+/// warning (its text with the numbers taken out) is kept at most `perKind` times a session, and at most
+/// `perSession` in all. Debug lines are never asked about (the shells pass only warnings). `reset` starts
+/// a session's count afresh and answers what the last one heard and didn't keep ("" when nothing).
+class WarningGate {
+public:
+    static constexpr int perKind = 3, perSession = 40;
+    /// The line to keep ("engine warning: …"), or "" when this one goes unkept.
+    std::string pass(const char *message);
+    std::string reset();
+private:
+    std::mutex _lock;
+    std::map<std::string, int> _kinds;
+    int _kept = 0, _dropped = 0;
+};
+WarningGate &warnings();
+
 // MARK: - The engine thread's reads and writes (engine thread only)
 
 namespace engine {

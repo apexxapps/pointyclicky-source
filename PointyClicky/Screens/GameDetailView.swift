@@ -58,6 +58,10 @@ struct GameDetailView: View {
         .task(id: library.isOnDevice(game) && library.origin(of: game)?.route == .gog && gog.canInstall(game)) {
             if library.isOnDevice(game), library.origin(of: game)?.route == .gog, gog.canInstall(game) { await gog.measure(game) }
         }
+        // The copy here can't be played in the preferred language: GOG's public answers say why (LanguageLack).
+        .task(id: lackAsks) {
+            if lackAsks { async let copies: Void = gog.measure(game); async let listing: Void = gog.list(game); _ = await (copies, listing) }
+        }
         // An install landed while the page was open, by any route (GOG, a free
         // game, the private collection, a folder or files picked): the moment.
         .onChange(of: library.isOnDevice(game)) { was, now in
@@ -206,7 +210,7 @@ struct GameDetailView: View {
 
     private func versionSection(onDevice: Bool, wide: Bool) -> VersionSection {
         VersionSection(game: game, onDevice: onDevice, wide: wide, languageChoice: onDevice && languageChoice,
-                       old: oldSaves, dialog: $dialog)
+                       lack: onDevice ? lack : nil, old: oldSaves, dialog: $dialog)
     }
 
     /// The dialog over the page; each closes by setting `dialog` back to nil.
@@ -286,6 +290,19 @@ struct GameDetailView: View {
     }
     /// The copy here has a language to choose: one it holds, or another copy on GOG.
     private var languageChoice: Bool { !library.languages(of: game).isEmpty || !otherCopies.isEmpty }
+    /// Why the copy here can't be played in the preferred language, if it can't (LanguageLack):
+    /// from what GOG has said (`lackAsks` asks it).
+    private var lack: LanguageLack? {
+        let preferred = gog.preferred
+        return LanguageLack.of(preferred: preferred, playable: !lackAsks, onGOG: gog.product(of: game) != nil,
+                               copies: gog.coming(game).map { _ in gog.languages(game) }, listed: gog.listed(game))
+    }
+    /// The copy here can't be played in the preferred language, which isn't English: GOG is asked why.
+    private var lackAsks: Bool {
+        let preferred = gog.preferred
+        return library.isOnDevice(game) && preferred != .english
+            && library.language(of: game) != preferred && !library.languages(of: game).contains(preferred)
+    }
 
     /// The upgrade on offer for the copy here, if any (Upgrades).
     private var upgrade: Upgrades.Offer? { Upgrades.offer(for: game, in: library) }
@@ -568,6 +585,8 @@ private struct VersionSection: View {
     let wide: Bool
     /// The copy here has a language to choose (GameDetailView.languageChoice).
     let languageChoice: Bool
+    /// Why the copy here can't be played in the preferred language (GameDetailView.lack).
+    let lack: LanguageLack?
     /// Saves an upgrade moved aside, if any (OldSaves).
     let old: (url: URL, note: OldSaves.Note)?
     @Binding var dialog: GameDetailView.Dialog?
@@ -578,7 +597,7 @@ private struct VersionSection: View {
         let edition = onDevice ? library.edition(of: game) : nil
         let showBest = !(edition?.best ?? false)
         let adds = game.adds(for: edition, onDevice: onDevice)
-        if copy != nil || (showBest && game.bestNote != nil) || (!wide && !adds.isEmpty) || old != nil || languageChoice {
+        if copy != nil || (showBest && game.bestNote != nil) || (!wide && !adds.isEmpty) || old != nil || languageChoice || lack != nil {
             PixelVStack(alignment: .leading, spacing: Space.header) {
                 SectionHeader(title: onDevice ? "Your version" : "Which version is best?")
                 PixelVStack(alignment: .leading, spacing: Space.row) {
@@ -588,6 +607,7 @@ private struct VersionSection: View {
                     }
                     if showBest, let note = game.bestNote { BestVersionNote(text: note, lead: onDevice) }
                     if !wide, !adds.isEmpty { WeAddNote(lines: adds) }
+                    if let lack { LanguageLackNote(lack: lack, game: game) }
                     if languageChoice { LanguageButton(language: library.language(of: game)) { dialog = .language } }
                     if onDevice, let old {
                         PixelButton("Bring back your \(old.note.edition) saves", icon: "clock", style: .ghost, fullWidth: true) { dialog = .bringBack }
@@ -600,7 +620,8 @@ private struct VersionSection: View {
 }
 
 /// Two ways out, side by side, in the muted red of a door to something that can't be undone
-/// (Setup's Start over's): back to the start, or off the device. Bringing the saves back is a ghost.
+/// (Setup's Start over's): back to the start, or off the device. Bringing the saves back is a ghost, and
+/// so is "Something wrong? Tell us", opened about this game.
 private struct WaysOut: View {
     let game: Game
     let phase: GameDetailView.Phase
@@ -617,5 +638,7 @@ private struct WaysOut: View {
         if library.canUndoReset(game) {
             PixelButton("Bring back the saves you reset", icon: "clock", style: .ghost, fullWidth: true) { library.undoReset(game) }
         }
+        // Setup's "Something wrong? Tell us", about this game (ReviewAsk.tellAbout).
+        PixelButton(ReviewSheet.Words.tellRow, icon: "mouth", style: .ghost, fullWidth: true) { ReviewAsk.shared.tell(about: game) }
     }
 }

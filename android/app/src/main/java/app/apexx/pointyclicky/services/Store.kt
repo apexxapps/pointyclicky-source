@@ -37,6 +37,7 @@ object Store {
     private val incoming by lazy {
         Messenger(Handler(Looper.getMainLooper()) { msg ->
             if (msg.what == StoreWire.CHANGED) changed?.invoke()
+            else if (msg.what == StoreWire.UPDATE_DOWNLOADED) Noticeboard.downloadFinished()
             else waiting.remove(msg.arg1)?.complete(Bundle(msg.data))
             true
         })
@@ -133,6 +134,32 @@ object Store {
         if (runCatching { activity.startActivity(intent) }.isFailure) { waiting.remove(request); return@withContext StoreWire.FAILED }
         answer.await()?.getInt(StoreWire.BOUGHT, StoreWire.FAILED) ?: StoreWire.FAILED
     }
+
+    /** How Google Play's in-app update began (the notices' Update: Noticeboard.update). */
+    enum class UpdateOutcome { Started, Downloaded, Declined, None }
+
+    /** Play's flexible update dialog over `activity`, from the store's process (Updates there). */
+    suspend fun update(activity: Activity): UpdateOutcome = withContext(Dispatchers.Main.immediate) {
+        messenger() ?: return@withContext UpdateOutcome.None       // bound first: the download's end is told to us
+        val request = next++
+        val answer = CompletableDeferred<Bundle?>()
+        waiting[request] = answer
+        val intent = Intent().setComponent(ComponentName(activity.packageName, StoreWire.ACTIVITY))
+            .putExtra(StoreWire.OP, StoreWire.OP_UPDATE).putExtra(StoreWire.REPLY, incoming).putExtra(StoreWire.REQUEST, request)
+        if (runCatching { activity.startActivity(intent) }.isFailure) { waiting.remove(request); return@withContext UpdateOutcome.None }
+        when (answer.await()?.getInt(StoreWire.HOW, StoreWire.NONE)) {
+            StoreWire.STARTED -> UpdateOutcome.Started
+            StoreWire.ALREADY -> UpdateOutcome.Downloaded
+            StoreWire.DECLINED -> UpdateOutcome.Declined
+            else -> UpdateOutcome.None
+        }
+    }
+
+    /** A flexible update downloaded and waiting for its restart. */
+    suspend fun updateDownloaded(): Boolean = ask(StoreWire.UPDATE_STATE, seconds = 10)?.getBoolean(StoreWire.DOWNLOADED) == true
+
+    /** Install what Play downloaded: Play restarts the app (nothing comes back). */
+    suspend fun completeUpdate() { withContext(Dispatchers.Main.immediate) { messenger()?.let { runCatching { it.send(Message.obtain(null, StoreWire.UPDATE_COMPLETE, next++, 0).apply { replyTo = incoming }) } } } }
 
     /** Play's review card over `activity` (Play decides whether it shows; nothing comes back). */
     fun review(activity: Activity) {

@@ -501,7 +501,7 @@ final class Library {
         if var entry = owned[game.id] {
             entry.onDevice = true; entry.folder = folder
             // New files: their language is the one asked of GOG, until ScummVM has looked (identifyCopies).
-            if let origin { entry.origin = origin; entry.copy = nil; entry.placedAt = .now; entry.language = origin.language; entry.languages = nil }
+            if let origin { entry.origin = origin; entry.copy = nil; entry.placedAt = .now; entry.language = origin.language; entry.chose = nil; entry.languages = nil }
             owned[game.id] = entry
         } else {
             owned[game.id] = InstalledGame(gameID: game.id, installedAt: .now, folder: folder,
@@ -573,27 +573,43 @@ final class Library {
 
     // MARK: Languages (docs/LANGUAGES.md)
 
-    /// The language this game is played in here: the one chosen, else the copy's own as ScummVM
-    /// names it, else English. What its page says, and what NudgeAI answers in.
+    /// The language this game is played in here, the one rule (docs/LANGUAGES.md): the one chosen
+    /// for it on its page; else Setup's preferred language where the copy holds it; else the one
+    /// asked of GOG, or the copy's own as ScummVM names it; else English. What its page says, what
+    /// a start is given (startLanguage) and what NudgeAI answers in.
     func language(of game: Game) -> GameLanguage {
         guard let entry = owned[game.id] else { return .english }
-        return entry.language.flatMap(GameLanguage.of) ?? GameLanguage.of(entry.copy?.language) ?? .english
+        return Self.language(chosen: chosen(entry), holds: languages(of: game), preferred: GameLanguage.preferred,
+                             asked: entry.language.flatMap(GameLanguage.of), own: GameLanguage.of(entry.copy?.language))
+    }
+    /// The rule itself (`-gog-test` checks it): `holds`, the languages the copy can be played in where
+    /// there are several; `asked`, the language asked of GOG; `own`, the copy's as ScummVM names it.
+    nonisolated static func language(chosen: GameLanguage?, holds: [GameLanguage], preferred: GameLanguage, asked: GameLanguage?, own: GameLanguage?) -> GameLanguage {
+        chosen ?? (holds.contains(preferred) ? preferred : nil) ?? asked ?? own ?? .english
+    }
+    /// The player's own choice for this copy (setLanguage), if any. A language asked of GOG isn't
+    /// one: it was the preferred language, or English, when the copy came.
+    private func chosen(_ entry: InstalledGame) -> GameLanguage? {
+        guard let l = entry.language.flatMap(GameLanguage.of), entry.chose ?? (entry.origin?.route != .gog) else { return nil }
+        return l
     }
     /// The languages the copy here can be played in, where there are two or more (English first when it has it).
     func languages(of game: Game) -> [GameLanguage] {
         let all = GameLanguage.ordered(owned[game.id]?.languages ?? [])
         return all.count > 1 ? all : []
     }
-    /// The start's word for the language (ScummVM's `--language`, in the copy's own code):
-    /// the one chosen among those a copy holds; or a copy's one language when that isn't
-    /// English, which is what ScummVM's launcher sets for it (without it Broken Sword,
-    /// Simon and Kyrandia put English text and letters over a German copy's speech).
-    /// An English copy, and one ScummVM names no language for, starts as it always has.
+    /// The start's word for the language (ScummVM's `--language`, in the copy's own code): the
+    /// one it's played in (language(of:)), among those a copy holds, when that was chosen or isn't
+    /// the copy's own; or a copy's one language when that isn't English, which is what ScummVM's
+    /// launcher sets for it (without it Broken Sword, Simon and Kyrandia put English text and
+    /// letters over a German copy's speech).
+    /// An English copy played in English, and one ScummVM names no language for, starts as it always has.
     func startLanguage(of game: Game) -> String? {
         guard let entry = owned[game.id] else { return nil }
-        if let chosen = entry.language, languages(of: game).count > 1,
-           let own = entry.languages?.first(where: { GameLanguage.of($0)?.code == chosen }) { return own }
-        if let own = entry.copy?.language, let l = GameLanguage.of(own), l != .english { return own }
+        let l = language(of: game), own = GameLanguage.of(entry.copy?.language)
+        if languages(of: game).contains(l), chosen(entry) != nil || l != own,
+           let code = entry.languages?.first(where: { GameLanguage.of($0) == l }) { return code }
+        if let code = entry.copy?.language, let own, own != .english { return code }
         return nil
     }
 
@@ -603,6 +619,7 @@ final class Library {
     @MainActor func setLanguage(_ language: GameLanguage, for game: Game) {
         guard var entry = owned[game.id], languages(of: game).contains(language) else { return }
         entry.language = language.code
+        entry.chose = true
         owned[game.id] = entry
         persist()
         relook.insert(game.id)

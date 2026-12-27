@@ -22,6 +22,13 @@ struct HomeView: View {
     @State private var upgrade: Game?
     /// Play again asked on the card (a playthrough that has reached its ending): its confirm.
     @State private var startAgain: Game?
+    /// A notice's `more` sheet, open over Home, and the card it came from (docs/NOTICES.md).
+    @State private var noticeSheet: (sheet: BoardSheet, card: NoticeCard)?
+    /// Playing now's card's width, for a wide column's notice (NoticeSlot).
+    @State private var cardWidth: CGFloat = 0
+    @Environment(\.pushRoute) private var pushRoute
+    @Environment(\.openURL) private var openURL
+    @Environment(\.bigScreen) private var bigScreen
 
     /// What the empty card says: the one game there, or how to start.
     private var emptyMessage: String {
@@ -44,7 +51,7 @@ struct HomeView: View {
     @Environment(\.screen) private var screen
 
     var body: some View {
-        ScrollView {
+        ScrollView { Group {
             let compact = layout == .compact
             if compact || !welcome.isEmpty {
                 // A phone under its header; on a big screen a first launch's welcome is the whole of
@@ -65,10 +72,15 @@ struct HomeView: View {
             } else {
                 iPad
             }
-        }
+        } }
         .overlay {
             if let game = startAgain {
                 StartAgainDialog(game: game, close: { startAgain = nil }, play: play)
+            }
+        }
+        .overlay {
+            if let open = noticeSheet {
+                NoticeSheet(sheet: open.sheet, press: { press($0, on: open.card) }, close: { noticeSheet = nil })
             }
         }
         // Dev `-home-end`: Home opens scrolled to its foot (the iPad's shelf, the phone's first launch, for
@@ -111,10 +123,12 @@ struct HomeView: View {
     private var iPad: some View {
         PixelVStack(alignment: .leading, spacing: Wide.shelfGap) {
             PixelVStack(alignment: .leading, spacing: Space.screen) {
+                // Playing now's card's width, on its edges (docs/NOTICES.md, "Where the card goes").
+                notice
                 Dashboard(items: library.inProgress) {
                     playingNow
                 } hero: {
-                    PixelVStack(alignment: .leading, spacing: Space.screen) { notice; primary }
+                    primary
                 } sideHeading: {
                     SectionHeader(title: "Also in play")
                 } card: { game in
@@ -183,8 +197,103 @@ struct HomeView: View {
         }
     }
 
-    /// A better copy of a game here (Upgrades): said once on Home, and on its page until taken.
+    /// The board's card for Home now (the update first, then the studio's word: Noticeboard). Never
+    /// at a first launch before the free games are on the shelf (docs/NOTICES.md).
+    private var boardCard: NoticeCard? {
+        guard welcome.isEmpty, !library.games.isEmpty else { return nil }
+        return Noticeboard.shared.card(noticePhone)
+    }
+
+    /// Home's one notice, above Playing now: the board's card, else a better copy of a game here.
     @ViewBuilder private var notice: some View {
+        if let card = boardCard {
+            NoticeSlot(card: card, width: cardWidth, press: { press($0, on: card) },
+                       whole: { press(BoardButton(label: BoardText(""), action: .more(card.whole)), on: card) },
+                       shown: devShown(card))
+        } else {
+            upgradeNotice
+        }
+    }
+
+    /// A DEBUG build's: the card drawn, logged, and `-board-press` taken.
+    private func devShown(_ card: NoticeCard) -> (() async -> Void)? {
+        #if DEBUG
+        return {
+            AppLog.note("notices: on Home: %@", card.logName); Shot.reach(.notice)
+            await devPress(card)
+        }
+        #else
+        return nil
+        #endif
+    }
+
+    /// What a notice's `to` is asked of (NoticePhone): this phone, as it knows itself.
+    private var noticePhone: NoticePhone {
+        NoticePhone(library: library, device: Fold.shared.hinged ? "duo" : bigScreen ? "ipad" : "phone")
+    }
+
+    /// A notice's button: answered (or put off) on the board, then done (docs/NOTICES.md, "Actions").
+    private func press(_ button: BoardButton, on card: NoticeCard) {
+        Noticeboard.shared.press(button, on: card)
+        if case .more(let sheet) = button.action { noticeSheet = (sheet, card); return }
+        noticeSheet = nil
+        switch button.action {
+        case .close, .snooze, .more, .unknown: break
+        case .update: Noticeboard.openStore()
+        case .add: tab = .add
+        case .review: ReviewAsk.shared.mode = .rate
+        case .tell: ReviewAsk.shared.tell()
+        case .whatsNew: openURL(AppLinks.page("whatsnew"))
+        case .url(let url): openURL(url)
+        case .walkthrough(let id): openURL(AppLinks.page("walkthroughs/\(id)"))
+        case .gog(let id): if let url = Catalog.game(id).flatMap(Noticeboard.gogLink) { openURL(url) }
+        case .game(let id): if let game = Catalog.game(id) { pushRoute(game) }
+        case .play(let id): if let game = Catalog.game(id) { play(game, library.newestSlot(for: game)) }
+        case .setup(let focus): if let focus { pushRoute(.setupAt(focus)) } else { openSettings() }
+        }
+    }
+
+    #if DEBUG
+    /// The steps of `-board-press` still to take, across the cards they reach (a press can bring the next).
+    @State private var devSteps: [String]? = nil
+    /// Dev `-board-press <steps>`: the card's buttons pressed, as if tapped, a couple of seconds apart:
+    /// `1` or `2` a card's button, `x` its ✕, `w` its words (the whole notice's sheet), `s1`/`s2` a
+    /// sheet's button, `sx` the sheet's ✕, and `n` (after an answer) a new session a few seconds later, as if the app had opened afresh.
+    private func devPress(_ card: NoticeCard) async {
+        if devSteps == nil { devSteps = DevArgs.value("-board-press")?.split(separator: ",").map(String.init) ?? [] }
+        while let step = devSteps?.first {
+            try? await Task.sleep(for: .seconds(2))
+            if Task.isCancelled { return }
+            devSteps?.removeFirst()
+            AppLog.note("notices: dev press %@", step)
+            let sheet = step.hasPrefix("s"), key = sheet ? String(step.dropFirst()) : step
+            if sheet, key == "x" { noticeSheet = nil; continue }
+            if !sheet, key == "x" { press(BoardButton(label: BoardText("✕"), action: .close), on: card); devNewSession(); return }
+            if !sheet, key == "w" { press(BoardButton(label: BoardText(""), action: .more(card.whole)), on: card); continue }
+            let buttons = sheet ? (noticeSheet?.sheet.buttons ?? []) : card.buttons
+            guard let n = Int(key), buttons.indices.contains(n - 1) else { continue }
+            press(buttons[n - 1], on: noticeSheet?.card ?? card)
+            if case .more = buttons[n - 1].action { continue }
+            devNewSession()
+            return
+        }
+    }
+
+    /// `n` next in `-board-press`: a new session (Noticeboard.newSession) a few seconds on, outliving
+    /// the card that was answered (no card shows until then).
+    private func devNewSession() {
+        guard devSteps?.first == "n" else { return }
+        devSteps?.removeFirst()
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            AppLog.note("notices: dev new session")
+            Noticeboard.shared.newSession()
+        }
+    }
+    #endif
+
+    /// A better copy of a game here (Upgrades): said once on Home, and on its page until taken.
+    @ViewBuilder private var upgradeNotice: some View {
         if let up = upgrade, let offer = Upgrades.offer(for: up, in: library), Installs.shared.stage[up.id] == nil {
             UpgradeNotice(offer: offer, game: up, library: library, title: "A better copy of \(up.shortTitle)",
                           dismiss: { Upgrades.shownOnHome(up, in: library); upgrade = nil }) {
@@ -200,8 +309,14 @@ struct HomeView: View {
         }
     }
 
+    /// The game in play, or the empty card, its width measured for a wide column's notice.
+    private var primary: some View {
+        primaryCard
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardWidth = $0 }
+    }
+
     /// The game in play, or the empty card. (A new player's free-game pick is FirstAdventure.)
-    @ViewBuilder private var primary: some View {
+    @ViewBuilder private var primaryCard: some View {
         if let game = library.nowPlaying {
             // The save's picture, else the game's own scene; with neither, the box beside the words.
             let scene = library.scene(of: game)
@@ -242,7 +357,7 @@ struct HomeView: View {
     private var header: some View {
         ZStack(alignment: .trailing) {
             Logo().frame(maxWidth: .infinity)
-            EdgeTab(icon: "gear", label: SettingsView.title) { openSettings() }
+            EdgeTab(icon: "gear", label: SettingsView.title, pip: Noticeboard.shared.behind != nil) { openSettings() }
         }
     }
 }

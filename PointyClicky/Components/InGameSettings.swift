@@ -18,6 +18,9 @@ struct InGameSettings: View {
     let game: Game
     /// This copy has speech (the game's flag or its files): without, Speech and Subtitles are dimmed.
     let voice: Bool
+    /// What Subtitles' Off | On does in this copy (SubtitlesSetting.reach): in one with no subtitles
+    /// (Simon 1's English talkie) the row is dimmed at Off.
+    var subtitles = SubtitlesSetting.Reach.live
     var style = Style.dialog
     /// Every name over its control (SettingColumn), whatever fits: a phone's sheet, and beside the game
     /// where the panel is too narrow for names beside (PlayRules.namesBeside, G7).
@@ -99,8 +102,8 @@ struct InGameSettings: View {
             SettingColumn(size: size, stacked: stacked ? true : nil) { s in
                 SettingLine(name: SettingName(BackdropSteps.title, size: size, stacked: s), stacked: s) { BackdropSteps() }
                 SettingLine(name: SettingName(ScanlinesSteps.title, size: size, stacked: s), stacked: s) { ScanlinesSteps() }
-                SettingLine(name: SettingName(SubtitlesSteps.title, size: size, enabled: voice, stacked: s), stacked: s) {
-                    SubtitlesSteps(enabled: voice, apply: applySubtitles)
+                SettingLine(name: SettingName(SubtitlesSteps.title, size: size, enabled: subtitlesEnabled, stacked: s), stacked: s) {
+                    SubtitlesSteps(enabled: subtitlesEnabled, dimmedOff: voice, apply: applySubtitles)
                 }
             }
             if note { voiceNote }
@@ -130,8 +133,8 @@ struct InGameSettings: View {
                 ScanlinesSteps(big: true).fixedSize(horizontal: true, vertical: false)
             }
             GridRow {
-                SettingName(SubtitlesSteps.title, size: .big, enabled: voice)
-                SubtitlesSteps(enabled: voice, big: true, apply: applySubtitles).fixedSize(horizontal: true, vertical: false)
+                SettingName(SubtitlesSteps.title, size: .big, enabled: subtitlesEnabled)
+                SubtitlesSteps(enabled: subtitlesEnabled, dimmedOff: voice, big: true, apply: applySubtitles).fixedSize(horizontal: true, vertical: false)
             }
         }
     }
@@ -154,15 +157,21 @@ struct InGameSettings: View {
         }
     }
 
-    /// There is a line on voices to show (`voiceNote`).
-    private var hasVoiceNote: Bool { !voice || !SubtitlesSetting.live(game) }
+    /// Subtitles' Off | On can be changed: a copy with speech and subtitles to switch.
+    private var subtitlesEnabled: Bool { voice && subtitles != .none }
 
-    /// Why Speech and Subtitles are dimmed; or, in a game with voices whose engine reads
-    /// Subtitles only as it starts, that a change waits for then.
+    /// There is a line on voices to show (`voiceNote`).
+    private var hasVoiceNote: Bool { !voice || subtitles != .live }
+
+    /// Why Speech and Subtitles are dimmed; why Subtitles alone is (a copy whose voices have no
+    /// subtitles); or, in a game with voices whose engine reads Subtitles only as it starts, that a
+    /// change waits for then.
     @ViewBuilder private var voiceNote: some View {
         if !voice {
             PixelText(Self.noVoicesLine, face: .small, color: theme.cream).fixedSize(horizontal: false, vertical: true)
-        } else if !SubtitlesSetting.live(game) {
+        } else if subtitles == .none {
+            PixelText(Self.noSubtitlesLine, face: .small, color: theme.cream).fixedSize(horizontal: false, vertical: true)
+        } else if subtitles == .nextStart {
             PixelText(Self.nextStartLine, face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -202,6 +211,7 @@ struct InGameSettings: View {
     static let screenWord = "Screen"
     static let noVoicesLine = "No voices in this game: Speech is off, and its words always show."
     static let nextStartLine = "A change to Subtitles shows the next time this game starts."
+    static let noSubtitlesLine = "No subtitles in this copy: its lines are only spoken, so keep Speech on."
 }
 
 /// The settings' rows (13 Dec 2026: Subtitles a proper row, not an afterthought): each
@@ -339,12 +349,15 @@ struct SoundRows: View {
 struct SubtitlesSteps: View {
     @AppStorage(SubtitlesSetting.key) private var on = true
     var enabled = true
+    /// Dimmed, it shows what the game does: On in a game without voices (its words always show), Off
+    /// in a copy whose voices have no subtitles.
+    var dimmedOff = false
     var big = false
     var apply: () -> Void = {}
 
     var body: some View {
         PixelSteps.pair(low: SoundRows.offWord, high: Self.onWord,
-                   on: Binding(get: { on || !enabled ? 1 : 0 }, set: { on = $0 == 1; apply() }),
+                   on: Binding(get: { enabled ? (on ? 1 : 0) : (dimmedOff ? 0 : 1) }, set: { on = $0 == 1; apply() }),
                    enabled: enabled, big: big)
             .accessibilityLabel(Self.title)
     }

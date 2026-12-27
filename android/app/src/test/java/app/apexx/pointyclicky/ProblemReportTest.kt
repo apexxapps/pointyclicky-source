@@ -2,6 +2,8 @@
 package app.apexx.pointyclicky
 
 import app.apexx.pointyclicky.services.AppLog
+import app.apexx.pointyclicky.services.Diagnostics
+import app.apexx.pointyclicky.services.LastSession
 import app.apexx.pointyclicky.services.ProblemReport
 import app.apexx.pointyclicky.services.Scrub
 import org.junit.After
@@ -57,9 +59,85 @@ class ProblemReportTest {
 
     @Test fun whatsSentStaysUnderTheCapNewestKept() {
         val head = listOf("PointyClicky 1.8.4 (1)", "Android 16 (API 36) · Google Pixel 10a · en-GB", "GOG: not connected")
-        val long = ProblemReport.sent((0 until 2000).map { "line $it " + "x".repeat(80) }, head)
+        val long = ProblemReport.sent((0 until 2000).map { "line $it " + "x".repeat(80) }, head, emptyList(), emptyList())
         assertTrue("under the cap", long.toByteArray().size <= ProblemReport.MAX_BYTES)
-        assertTrue("the newest lines kept", ProblemReport.sent((0 until 2000).map { "line $it " }, head).endsWith("line 1999 "))
+        assertTrue("the newest lines kept", ProblemReport.sent((0 until 2000).map { "line $it " }, head, emptyList(), emptyList()).endsWith("line 1999 "))
         assertTrue("the facts first", long.startsWith(head.joinToString("\n") + "\n\n"))
+    }
+
+    // Twin: SaveSyncTest.swift's section 15b (a report's diagnostics), with Android's own readers
+    // (ApplicationExitInfo's tombstone and ANR trace) where iOS reads MetricKit's JSON.
+
+    @Test fun theSameLineAgainIsCountedNotKept() {
+        val again = AppLog(File(base, "applog/again.txt")); val t0 = 1_800_000_000_000L
+        for (i in 0 until 5) again.add("hints: room=1", now = t0 + i * 1000L)
+        val pending = again.current(now = t0 + 10_000).map { it.drop(20) }
+        again.add("hints: room=2", now = t0 + 6000)
+        val said = again.current(now = t0 + 10_000).map { it.drop(20) }
+        assertEquals(listOf("hints: room=1", AppLog.repeatsLine(4)), pending)
+        assertEquals(listOf("hints: room=1", AppLog.repeatsLine(4), "hints: room=2"), said)
+    }
+
+    /** A protobuf written by hand, for the tombstone reader's cases. */
+    private class Pb {
+        val out = java.io.ByteArrayOutputStream()
+        private fun varint(v: Long) { var x = v; while (true) { if (x and 0x7f.inv().toLong() == 0L) { out.write(x.toInt()); return }; out.write(((x and 0x7f) or 0x80).toInt()); x = x ushr 7 } }
+        fun int(field: Int, v: Long) = apply { varint((field shl 3).toLong()); varint(v) }
+        fun bytes(field: Int, b: ByteArray) = apply { varint(((field shl 3) or 2).toLong()); varint(b.size.toLong()); out.write(b) }
+        fun str(field: Int, s: String) = bytes(field, s.toByteArray())
+        fun msg(field: Int, m: Pb) = bytes(field, m.out.toByteArray())
+    }
+
+    @Test fun aNativeCrashsTombstoneSaysItsSignalAbortAndTheCrashingThreadsFrames() {
+        fun frame(pc: Long, file: String, fn: String = "") = Pb().int(1, pc).str(6, file).let { if (fn.isNotEmpty()) it.str(4, fn).int(5, 12) else it }
+        val crashing = Pb().int(1, 4242).str(2, "ScummVM").msg(4, frame(0x1a2b, "/data/app/x/lib/arm64/libscummvm.so", "Sci::Kernel::call"))
+            .msg(4, frame(0xff, "/apex/com.android.runtime/lib64/bionic/libc.so"))
+        val other = Pb().int(1, 1).str(2, "main").msg(4, frame(0x10, "/system/lib64/libart.so"))
+        val tomb = Pb().int(6, 4242).msg(10, Pb().int(1, 11).str(2, "SIGSEGV").str(4, "SEGV_MAPERR").int(8, 1).int(9, 0x10))
+            .str(14, "").msg(15, Pb().str(1, "null pointer dereference"))
+            .msg(16, Pb().int(1, 1).msg(2, other)).msg(16, Pb().int(1, 4242).msg(2, crashing))
+        val said = Diagnostics.tombstone(tomb.out.toByteArray())
+        assertEquals("tombstone: SIGSEGV (11) SEGV_MAPERR, fault address 0x10; cause: null pointer dereference", said[0])
+        assertEquals(listOf("  thread 4242 \"ScummVM\":", "  0 libscummvm.so +0x1a2b (Sci::Kernel::call+12)", "  1 libc.so +0xff"), said.drop(1))
+        val aborted = Diagnostics.tombstone(Pb().int(6, 7).msg(10, Pb().int(1, 6).str(2, "SIGABRT")).str(14, "Out of memory").out.toByteArray())
+        assertEquals(listOf("tombstone: SIGABRT (6); abort: Out of memory"), aborted)
+        assertEquals("a broken tombstone says what it can", "tombstone:", Diagnostics.tombstone(byteArrayOf(0x0a, 0x7f))[0])
+    }
+
+    @Test fun anAnrSaysTheMainThreadsTop() {
+        val trace = "----- pid 1 -----\n\"Signal Catcher\" daemon\n  native: #00 pc 1 libc.so\n\n\"main\" prio=5 tid=1 Blocked\n  | group=\"main\"\n" +
+            "  at app.apexx.pointyclicky.models.Library.save(Library.kt:12)\n  - waiting to lock <0x1> held by thread 22\n  at android.os.Handler.dispatch(Handler.java:1)\n\n\"other\"\n  at x\n"
+        assertEquals(listOf("ANR, main thread: \"main\" prio=5 tid=1 Blocked", "  at app.apexx.pointyclicky.models.Library.save(Library.kt:12)",
+            "  - waiting to lock <0x1> held by thread 22", "  at android.os.Handler.dispatch(Handler.java:1)"), Diagnostics.anrMain(trace))
+        assertEquals(emptyList<String>(), Diagnostics.anrMain("no threads here"))
+    }
+
+    @Test fun aRunThatEndedInPlayIsSaidWithItsGameSaveControlsWhereAndAndroidsReason() {
+        val began = 1_798_277_400_000L     // 2026-12-26 09:30:00 UTC
+        val m = LastSession.Marker("kq7", 2, "Direct Touch", began)
+        assertEquals("the last run ended without leaving cleanly while playing kq7 (restoring save 2, Direct Touch); the app was in front; the game began 2026-12-26 09:30:00 UTC; Android says: low memory (Android's low-memory killer)",
+            LastSession.ended(m, Diagnostics.reasonName(android.app.ApplicationExitInfo.REASON_LOW_MEMORY)))
+        assertTrue(LastSession.ended(m.copy(game = "monkey2", slot = null, controls = "Trackpad", away = began + 60_000), null)
+            .contains("a new game, Trackpad); the app was away (in the background since 2026-12-26 09:31:00 UTC); the game began"))
+        assertEquals("the marker comes back as written", m, LastSession.Marker.of(m.json()))
+    }
+
+    @Test fun theEndsKeepTheNewestNoneTwiceNonePastTheWindow() {
+        val ends = Diagnostics.Ends(File(base, "applog/ends.json"))
+        val now = System.currentTimeMillis()
+        for (i in 0 until Diagnostics.Ends.KEEP + 3) ends.add(listOf("end $i"), now - 60_000 + i * 1000L)
+        ends.add(listOf("end 10"), now - 1000)
+        ends.add(listOf("too old"), now - Diagnostics.Ends.WINDOW_MS - 1000)
+        val lines = ends.lines(now)
+        assertEquals(Diagnostics.Ends.KEEP, lines.size)
+        assertTrue(lines.last().endsWith(" end 10"))
+        assertFalse(lines.any { it.contains("too old") })
+        val head = listOf("PointyClicky 1.9.1 (1)")
+        val long = ProblemReport.sent((0 until 3000).map { "line $it " + "x".repeat(80) }, head, listOf("Memory: device 8.0 GB"), lines)
+        assertTrue("the head and the ends always go whole, the log gets what's left, under the cap",
+            long.toByteArray().size <= ProblemReport.MAX_BYTES && long.contains("== ${ProblemReport.Section.DEVICE} ==\nMemory: ") &&
+                lines.all { long.contains(it) } && long.contains("== ${ProblemReport.Section.LOG} ==") && long.endsWith("line 2999 " + "x".repeat(80)))
+        assertTrue("with no ends known, it says so", ProblemReport.sent(emptyList(), head, emptyList(), emptyList())
+            .contains("== ${ProblemReport.Section.ENDS} ==\n${ProblemReport.Section.NO_ENDS}"))
     }
 }

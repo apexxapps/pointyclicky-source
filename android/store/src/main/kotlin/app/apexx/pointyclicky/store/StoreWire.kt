@@ -29,13 +29,22 @@ object StoreWire {
     const val CHANGED = 4
     /** The purchase screen's answer: BOUGHT. */
     const val BUY = 5
+    /** The update screen's answer (OP_UPDATE): HOW (STARTED, ALREADY, DECLINED or NONE). */
+    const val UPDATE = 6
+    /** Has a flexible update finished downloading? Answer: DOWNLOADED. */
+    const val UPDATE_STATE = 7
+    /** Install what Play downloaded: the app restarts. No answer comes back. */
+    const val UPDATE_COMPLETE = 8
+    /** Sent by the store, unasked: the flexible update has downloaded ("Restart to update"). */
+    const val UPDATE_DOWNLOADED = 9
 
     // MARK: The purchase screen's extras (ACTIVITY)
 
-    /** "buy" (ID, SUBS, REPLY, REQUEST) or "review". */
+    /** "buy" (ID, SUBS, REPLY, REQUEST), "review", or "update" (REPLY, REQUEST). */
     const val OP = "op"
     const val OP_BUY = "buy"
     const val OP_REVIEW = "review"
+    const val OP_UPDATE = "update"
     /** The app's Messenger, for the answer. */
     const val REPLY = "reply"
     const val REQUEST = "request"
@@ -52,6 +61,8 @@ object StoreWire {
     const val HASH = "hash"
     const val TOKEN = "token"
     const val BOUGHT = "bought"
+    const val DOWNLOADED = "downloaded"
+    const val HOW = "how"
     /** A purchase: PRODUCTS (its product ids), PURCHASED (Play says purchased, not pending),
      *  TOKEN, TIME (when, ms). */
     const val PRODUCTS = "products"
@@ -64,4 +75,11 @@ object StoreWire {
     const val CANCELLED = 1
     const val PENDING = 2
     const val FAILED = 3
+
+    // MARK: How an update began (UPDATE)
+
+    const val STARTED = 0
+    const val ALREADY = 1     // downloaded already: restart to update
+    const val DECLINED = 2    // the player said no to Play's dialog
+    const val NONE = 3        // Play has none to give (not from Play, none newer, an error)
 }

@@ -1,0 +1,45 @@
+--- a/engines/tinsel/music.cpp
++++ b/engines/tinsel/music.cpp
+@@ -421,6 +421,7 @@
+ MidiMusicPlayer::MidiMusicPlayer(TinselEngine *vm) {
+ 	_driver = nullptr;
+ 	_milesAudioMode = false;
++	_volumeScale = 256;
+ 	bool milesAudioEnabled = false;
+ 
+ 	if (vm->getPlatform() == Common::kPlatformDOS) {
+@@ -479,7 +480,11 @@
+ 						// Version 1: sample.ad / sample.opl, have to be copied over by the user for this version
+ 						_driver = Audio::MidiDriver_Miles_AdLib_create("SAMPLE.AD", "SAMPLE.OPL");
+ 					} else {
+-						error("MILES-ADLIB: timbre file not found (may be called FAT.OPL, MIDPAK.AD, SAMPLE.AD or SAMPLE.OPL, may be in a subdirectory)");
++						// No timbre file (a copy without the CD's DRIVERS folder): rather than stop,
++						// play the music through the standard MIDI driver below, ScummVM's own
++						// AdLib/OPL instruments for the General MIDI programs, as the Mac version does.
++						warning("MILES-ADLIB: timbre file not found (may be called FAT.OPL, MIDPAK.AD, SAMPLE.AD or SAMPLE.OPL, may be in a subdirectory); using the standard AdLib instruments");
++						_volumeScale = 128;	// half: level with the Miles timbres at full volume (measured)
+ 					}
+ 				}
+ 			}
+@@ -522,7 +527,7 @@
+ void MidiMusicPlayer::setVolume(int volume) {
+ 	_vm->_mixer->setVolumeForSoundType(Audio::Mixer::kMusicSoundType, volume);
+ 
+-	Audio::MidiPlayer::setVolume(volume);
++	Audio::MidiPlayer::setVolume(volume * _volumeScale / 256);
+ }
+ 
+ void MidiMusicPlayer::send(uint32 b) {
+--- a/engines/tinsel/music.h
++++ b/engines/tinsel/music.h
+@@ -117,6 +117,10 @@
+ 
+ 	bool _milesAudioMode;
+ 
++	// Discworld 1 (DOS) without a timbre file plays through the standard AdLib driver, whose
++	// instruments are louder than the Miles timbres: the music volume is scaled by this, in 256ths
++	int _volumeScale;
++
+ private:
+ 	void playXMIDI(uint32 size, bool loop);
+ 	void playSEQ(uint32 size, bool loop);

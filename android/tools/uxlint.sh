@@ -84,6 +84,19 @@ while IFS= read -r f; do
   fi
 done < <(find "$src" -name '*.kt')
 
+# A row you tap wears tapRow() (STYLE.md, "Rows you tap"; iOS's uxlint: `.touchable()` after a Spacer):
+# the whole row and at least TAP_ROW_LEAST (48 dp) tall. A `clickable` with a row's PixelSpacer() in the
+# five lines after it, and no tapRow() in its chain (its line or the two after), is such a row. Only catches the row written in place,
+# not a label drawn by another composable, so a new row composable wears tapRow() from the start.
+while IFS= read -r f; do
+  hits=$(awk -v F="$f" '
+    /^[ \t]*(\/\/|\*)/ { next }
+    /\.clickable/ && !/tapRow.s one exception/ { c = NR }
+    /tapRow\(\)/ && c && NR - c <= 2 { c = 0 }
+    /PixelSpacer\(\)/ && c && NR - c <= 5 { print "e: " F ":" c ": UX lint: a row you tap wears .tapRow(): the whole row, at least 48 dp (STYLE.md: Rows you tap)"; c = 0 }' "$f")
+  if [ -n "$hits" ]; then echo "$hits"; fail=1; fi
+done < <(find "$src" -name '*.kt')
+
 # A setting iOS makes once for the app (its audio session) is made once on Android: the volume
 # buttons' stream in Sfx.volumeKeys, which every Activity calls (recce 12 Dec 2026, A4: the line
 # and its comment stood in two Activities).

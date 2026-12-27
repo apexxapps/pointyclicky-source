@@ -282,6 +282,11 @@ enum DiscImageTest {
             check("Discworld II from one disc is missing a disc; from both, none",
                   Installer.missingDisc(for: dw2, in: base.appendingPathComponent("one-disc")) == 1
                   && Installer.missingDisc(for: dw2, in: base.appendingPathComponent("two-discs")) == nil)
+            // A folder from an install holding disc 1's German file: the one it lacks is named (a player's, 26 Dec 2026).
+            _ = put("german-one/dw2.scn", scene); _ = put("german-one/german1.smp", smp1)
+            check("Discworld II with disc 1's German file lacks disc 2's GERMAN2.SMP; a copy of one disc names none",
+                  Installer.missingDiscFile(for: dw2, in: base.appendingPathComponent("german-one")) == Installer.DiscFile(disc: 2, file: "german2.smp")
+                  && Installer.missingDiscFile(for: dw2, in: base.appendingPathComponent("one-disc")) == nil)
         }
 
         // 9. Which games play the disc's audio tracks, and which files count as having them.
@@ -299,9 +304,9 @@ enum DiscImageTest {
               && !Installer.hasTracks(has.appendingPathComponent("b")) && Installer.hasTracks(has.appendingPathComponent("c")) && !Installer.hasTracks(has.appendingPathComponent("d")))
 
         // 10. A game kept in more than one of the disc's folders (Discworld's CD, as a player's ISO had
-        // it, 12 Dec 2026): the game in DISCWLD\, the timbres its music needs in DRIVERS\, the
+        // it, 12 Dec 2026): the game in DISCWLD\, the timbres its music plays with in DRIVERS\, the
         // installer beside them. Read from the image, the game's folder gathers what it plays from
-        // the others (Installer.gather), and the start's check (Installer.startNeed) passes only then.
+        // the others (Installer.gather). It starts without them too (tinsel_dw1_timbre_fallback.patch).
         if let dw = Catalog.game("dw") {
             var cd = Disc()
             cd.add("DISCWLD/DW.SCN", bytes(5000, 90)); cd.add("DISCWLD/INDEX", bytes(300, 91)); cd.add("DISCWLD/ENGLISH.SMP", bytes(900, 92))
@@ -313,14 +318,10 @@ enum DiscImageTest {
             do { try DiscImage(url: put("dw-cd.iso", cd.image(.joliet))).extract(to: staged, audio: base.appendingPathComponent("dw-audio")) }
             catch { check("Discworld's CD read without an error (\(error))", false) }
             let game = staged.appendingPathComponent("DISCWLD")
-            let pc = DetectedCopy(["game": "dw", "platform": "pc"]), psx = DetectedCopy(["game": "dw", "platform": "psx"])
-            check("as the disc keeps it, the DOS copy can't start: its timbres are in another folder",
-                  Installer.startNeed(for: dw, copies: [pc], in: game) == "SAMPLE.AD" && Installer.startNeed(for: dw, copies: [psx], in: game) == nil)
             Installer.gather(dw, into: game, from: staged)
             check("gathered: the timbres in beside the game (FAT.OPL in drivers/, as the engine looks), nothing else, nothing replaced",
                   tree(game) == ["DW.SCN": bytes(5000, 90), "INDEX": bytes(300, 91), "ENGLISH.SMP": bytes(900, 92), "MIDI.DAT": bytes(400, 93),
                                  "SAMPLE.AD": bytes(320, 94), "SAMPLE.OPL": bytes(320, 95), "DRIVERS/FAT.OPL": bytes(330, 96)])
-            check("gathered, it can start", Installer.startNeed(for: dw, copies: [pc], in: game) == nil)
             // The same disc copied into a folder of its own (a zip of the CD): where the folders part decides the place.
             _ = put("dw-zip/Discworld CD/DISCWLD/DW.SCN", bytes(5000, 90)); _ = put("dw-zip/Discworld CD/DRIVERS/FAT.OPL", bytes(330, 96))
             _ = put("dw-zip/Discworld CD/DRIVERS/SAMPLE.AD", bytes(320, 94))

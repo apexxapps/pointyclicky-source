@@ -175,7 +175,7 @@ struct SoftShade: View {
 
 /// Also in play on Home, every screen (the wireframe's slim card): the half-size box, the short
 /// title, where you are in cyan, the slim bar, "1h 2m · 13h ago", an amber chevron that
-/// carries on. The box opens the game's page. As tall as it is let be, its words centred.
+/// carries on (a small control: a 44-point TapArea). The box opens the game's page. As tall as it is let be, its words centred.
 struct PlayingTile: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
@@ -199,7 +199,7 @@ struct PlayingTile: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if Installs.shared.stage[game.id] == nil {
-                Button { play(game, library.newestSlot(for: game)) } label: { PixelIcon("chevron-right", color: theme.amber) }
+                Button { play(game, library.newestSlot(for: game)) } label: { PixelIcon("chevron-right", color: theme.amber).contentShape(TapArea()) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Play \(game.title)")
             }

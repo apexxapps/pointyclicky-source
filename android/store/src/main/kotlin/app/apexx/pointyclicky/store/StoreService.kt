@@ -1,5 +1,5 @@
 // No iOS twin: the store's process answering the app (StoreWire). Prices and purchases are
-// Billing's; the integrity token is asked here (the app's side: AppProof.kt, Twin: AppProof.swift).
+// Billing's; an in-app update's state and its install are Updates'; the integrity token is asked here (the app's side: AppProof.kt, Twin: AppProof.swift).
 package app.apexx.pointyclicky.store
 
 import android.app.Service
@@ -41,6 +41,8 @@ internal class StoreService : Service() {
             val out = when (msg.what) {
                 StoreWire.READ -> Billing.read()
                 StoreWire.PRODUCT -> Billing.product(data.getString(StoreWire.ID) ?: "", data.getBoolean(StoreWire.SUBS))
+                StoreWire.UPDATE_STATE -> Bundle().apply { putBoolean(StoreWire.DOWNLOADED, Updates.downloaded(this@StoreService)) }
+                StoreWire.UPDATE_COMPLETE -> { Updates.complete(this@StoreService); return@launch }
                 StoreWire.INTEGRITY -> Bundle().apply {
                     integrity(this@StoreService, data.getLong(StoreWire.CLOUD), data.getString(StoreWire.HASH) ?: "")?.let { putString(StoreWire.TOKEN, it) }
                 }

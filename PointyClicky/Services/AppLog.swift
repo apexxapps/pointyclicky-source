@@ -8,7 +8,8 @@ import UIKit
 /// in a ring on disk: the last `keep` lines of the last `window`, whichever is less, in
 /// Library/Caches (never backed up, never in iCloud). Nothing leaves the phone by itself: only
 /// Setup's "Something wrong? Tell us", its log ticked (ProblemReport), sends it, scrubbed again, after the player
-/// has seen exactly what goes. ScummVM's own warnings stay the engine's (not kept here).
+/// has seen exactly what goes. ScummVM's warnings come too, through the bridge's gate (pt_host.h,
+/// WarningGate: so many a session and no more); its debug lines never.
 final class AppLog: @unchecked Sendable {
     /// At most this many lines, and none older than `window`.
     static let keep = 500
@@ -53,6 +54,9 @@ final class AppLog: @unchecked Sendable {
     /// The lines kept, oldest first, scrubbed again with everything known now.
     static func lines() -> [String] { shared.current() }
 
+    /// Lines from elsewhere in a report (its head, Diagnostics) scrubbed as the kept lines are.
+    static func scrubbed(_ lines: [String]) -> [String] { shared.scrub(lines) }
+
     // MARK: The ring
 
     static let shared = AppLog(file: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -65,10 +69,15 @@ final class AppLog: @unchecked Sendable {
     private var written = 0
     private var typedTexts: [String] = []
     private var device: String?
+    /// The last kept line's text (no stamp), and how many times since it came again.
+    private var lastText = ""
+    private var repeats = 0
+    private var repeatedAt = Date()
 
     init(file: URL) { self.file = file }
 
-    private static let stamp: DateFormatter = {
+    /// Every stamp in a report (the lines', Diagnostics'): UTC, sorting as text.
+    static let stamp: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"
@@ -83,7 +92,29 @@ final class AppLog: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         loadIfNeeded(now: now)
         let clean = Scrub.text(String(line.prefix(Self.lineMax)), secrets: secrets()).replacingOccurrences(of: "\n", with: " ⏎ ")
-        let kept = "\(Self.stamp.string(from: now)) \(clean)"
+        // The same line again (the hint reader's every two seconds): counted, not kept, so the ring
+        // holds hours rather than minutes; said as one line when another comes, or every `repeatsSaid`.
+        if clean == lastText {
+            repeats += 1; repeatedAt = now
+            if repeats >= Self.repeatsSaid { keepRepeats() }
+            return
+        }
+        keepRepeats()
+        lastText = clean
+        keep("\(Self.stamp.string(from: now)) \(clean)")
+    }
+
+    /// A run of the same line is said once in this many.
+    static let repeatsSaid = 100
+    static func repeatsLine(_ n: Int) -> String { "(the line before, \(n) more time\(n == 1 ? "" : "s") to here)" }
+
+    private func keepRepeats() {
+        guard repeats > 0 else { return }
+        keep("\(Self.stamp.string(from: repeatedAt)) \(Self.repeatsLine(repeats))")
+        repeats = 0
+    }
+
+    private func keep(_ kept: String) {
         ring.append(kept)
         if ring.count > Self.keep { ring.removeFirst(ring.count - Self.keep) }
         append(kept)
@@ -94,7 +125,14 @@ final class AppLog: @unchecked Sendable {
         loadIfNeeded(now: now)
         let since = Self.stamp.string(from: now.addingTimeInterval(-Self.window))
         let s = secrets()
-        return ring.filter { $0 >= since }.map { Scrub.text($0, secrets: s) }
+        let pending = repeats > 0 ? ["\(Self.stamp.string(from: repeatedAt)) \(Self.repeatsLine(repeats))"] : []
+        return (ring + pending).filter { $0 >= since }.map { Scrub.text($0, secrets: s) }
+    }
+
+    func scrub(_ lines: [String]) -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        let s = secrets()
+        return lines.map { Scrub.text($0, secrets: s) }
     }
 
     /// Last time's lines, those still in the window (the stamp sorts as text).

@@ -49,6 +49,8 @@ DEPS_ROOT=${DEPS_ROOT:-$BUILD_ROOT/mi1wma/deps}
 # grim_actor_collision.patch (24 Dec 2026) stands alone on the pristine tree (it goes upstream as it is); listed after the
 # grim patches, whose actor.cpp changes it sits beside. tony_verbs_stay_open.patch (25 Dec 2026) stands alone: a still
 # right click leaves Tony's verbs open for the next click (Direct Touch's hold, the trackpad's two-finger tap).
+# tinsel_dw1_timbre_fallback.patch (26 Dec 2026) stands alone: Discworld on DOS without a timbre file plays its music
+# with the standard AdLib instruments instead of stopping.
 # A patch in patches/ that is not listed, or listed and missing, stops the build: add a new one where it belongs.
 PATCHES=(
   grim_mouse.patch
@@ -120,6 +122,7 @@ PATCHES=(
   soundse_wma.patch
   stark_fixes.patch
   string.cpp.patch
+  tinsel_dw1_timbre_fallback.patch
   tinsel_host_save.patch
   tinsel_live_subtitles.patch
   tony_verbs_stay_open.patch

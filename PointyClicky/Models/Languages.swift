@@ -131,17 +131,60 @@ struct GameLanguage: Hashable, Sendable {
 
     private static let preferredKey = "gameLanguage"
     /// Setup's "Game language": the language a game comes in from GOG, where GOG
-    /// has that game in it. English until the player sets another, and set nowhere but
+    /// has that game in it, and the one a copy that holds it plays in (Library.language).
+    /// The device's language until the player sets another (`device`), and set nowhere but
     /// there (GOGAccount.preferred, which the screens watch): a language chosen for one
     /// game is that game's alone.
     static var preferred: GameLanguage {
-        get { of(UserDefaults.standard.string(forKey: preferredKey)) ?? english }
+        get { of(UserDefaults.standard.string(forKey: preferredKey)) ?? device(Locale.preferredLanguages) }
         set { UserDefaults.standard.set(newValue.code, forKey: preferredKey) }
+    }
+
+    /// The preference before the player sets one: the device's first language where the table
+    /// has it, else English (26 Dec 2026; it started at English until then). Brazilian
+    /// Portuguese is the table's only Portuguese, so only a Brazilian device's Portuguese is it.
+    static func device(_ identifiers: [String]) -> GameLanguage {
+        guard let first = identifiers.first else { return english }
+        let locale = Locale(identifier: first)
+        guard let code = locale.language.languageCode?.identifier.lowercased() else { return english }
+        if code == "pt" { return locale.region?.identifier == "BR" ? of("br")! : english }
+        return code == "br" ? english : of(code) ?? english
     }
 
     /// Of the languages GOG has a game in, the one it comes in when none was chosen for it:
     /// the preferred one where the game has it, else English, else the first there is.
     static func first(among offered: [GameLanguage], preferred: GameLanguage) -> GameLanguage {
         offered.first { $0 == preferred } ?? offered.first { $0 == english } ?? offered.first ?? english
+    }
+}
+
+/// Why the copy here can't be played in the preferred language, said under Your version
+/// (docs/LANGUAGES.md, "A language the copy hasn't"). Read from GOG's own answers as the app
+/// has them (GOGAccount: its copies, `languages`; what its shop lists, `listed`), never from a
+/// table of ours. Nothing to say when English is preferred or the copy can be played in it.
+enum LanguageLack: Equatable {
+    /// GOG has the game in it as a copy of its own.
+    case gogHasCopy
+    /// GOG lists it, but has no copy in it that we play (Monkey Island 2: the Special Edition is what's listed).
+    case notTheVersionWePlay
+    /// GOG lists the game in English only.
+    case englishOnlyOnGOG
+    /// GOG lists other languages, and not this one.
+    case notOnGOGInIt
+    /// The game isn't on GOG.
+    case notOnGOG
+    /// GOG hasn't answered (offline, or not yet): the copy alone is said.
+    case copyOnly
+
+    /// `copies`: the languages GOG has the game in as copies of their own, nil until GOG has
+    /// said (an empty list: one copy); `listed`: what GOG's shop lists, nil until it has said.
+    static func of(preferred: GameLanguage, playable: Bool, onGOG: Bool, copies: [GameLanguage]?, listed: [GameLanguage]?) -> LanguageLack? {
+        guard preferred != .english, !playable else { return nil }
+        guard onGOG else { return .notOnGOG }
+        guard let copies else { return .copyOnly }
+        if copies.contains(preferred) { return .gogHasCopy }
+        guard let listed, !listed.isEmpty else { return .copyOnly }
+        if listed.contains(preferred) { return .notTheVersionWePlay }
+        return listed == [.english] ? .englishOnlyOnGOG : .notOnGOGInIt
     }
 }

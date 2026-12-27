@@ -25,6 +25,11 @@ final class ReviewAsk {
     enum Mode { case ask, rate, tell }
     /// The sheet on screen (RootView draws it over everything on the shelf).
     var mode: Mode?
+    /// "Something wrong?" opened from a game's page: the game the report is about. Nil from Setup and elsewhere.
+    var tellAbout: String?
+
+    /// Opens "Something wrong?", about `game` if it was opened from one.
+    func tell(about game: Game? = nil) { tellAbout = game?.id; mode = .tell }
 
     private let d = UserDefaults.standard
     private let kFirstSeen = "review.firstSeen", kSessions = "review.sessions", kLastSession = "review.lastSession"
@@ -47,7 +52,8 @@ final class ReviewAsk {
 
     private let minTenure: TimeInterval = 3 * 86_400
     private let minSessions = 5
-    private let sessionGap: TimeInterval = 30 * 60          // back within half an hour is the same session
+    /// Back within half an hour is the same session: the app's one session (the noticeboard's too, Noticeboard.sessionGap).
+    static let sessionGap: TimeInterval = 30 * 60
     private let valueFresh: TimeInterval = 86_400
     private let askGap: TimeInterval = 120 * 86_400
     private let maxAsks = 3
@@ -60,7 +66,7 @@ final class ReviewAsk {
     func noteSession() {
         let now = Date()
         if d.object(forKey: kFirstSeen) == nil { d.set(now, forKey: kFirstSeen) }
-        if let last = d.object(forKey: kLastSession) as? Date, now.timeIntervalSince(last) < sessionGap { return }
+        if let last = d.object(forKey: kLastSession) as? Date, now.timeIntervalSince(last) < Self.sessionGap { return }
         d.set(now, forKey: kLastSession)
         d.set(d.integer(forKey: kSessions) + 1, forKey: kSessions)
     }

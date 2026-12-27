@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import app.apexx.pointyclicky.components.whole
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +68,21 @@ import app.apexx.pointyclicky.services.Feed
 import app.apexx.pointyclicky.services.GOGAccount
 import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.services.Upgrades
+import android.app.Activity
+import androidx.compose.ui.platform.LocalContext
+import app.apexx.pointyclicky.components.LocalOpenRoute
+import app.apexx.pointyclicky.components.NoticeCardView
+import app.apexx.pointyclicky.components.NoticeSheet
+import app.apexx.pointyclicky.services.AppLinks
+import app.apexx.pointyclicky.services.AppLog
+import app.apexx.pointyclicky.services.BoardAction
+import app.apexx.pointyclicky.services.BoardButton
+import app.apexx.pointyclicky.services.BoardSheet
+import app.apexx.pointyclicky.services.BoardText
+import app.apexx.pointyclicky.services.NoticeCard
+import app.apexx.pointyclicky.services.NoticePhone
+import app.apexx.pointyclicky.services.Noticeboard
+import app.apexx.pointyclicky.services.ReviewAsk
 import kotlinx.coroutines.delay
 
 /** Open the app: the game you're in the middle of, one button to carry on, the others you've
@@ -130,6 +146,62 @@ fun HomeView(setTab: (AppTab) -> Unit, play: (Game, Int?) -> Unit, open: (Game) 
     /** Play again asked on the card (a playthrough that has reached its ending): its confirm. */
     var startAgain by rememberSaveable { mutableStateOf<String?>(null) }
 
+    /** A notice's `more` sheet, open over Home, and the card it came from (docs/NOTICES.md). */
+    var noticeSheet by remember { mutableStateOf<Pair<BoardSheet, NoticeCard>?>(null) }
+    val context = LocalContext.current
+    val openRoute = LocalOpenRoute.current
+    /** A notice's button: answered (or put off) on the board, then done (docs/NOTICES.md, "Actions"). */
+    fun press(button: BoardButton, card: NoticeCard) {
+        Noticeboard.press(button, card)
+        val action = button.action
+        if (action is BoardAction.More) { noticeSheet = action.sheet to card; return }
+        noticeSheet = null
+        when (action) {
+            is BoardAction.Update -> (context as? Activity)?.let(Noticeboard::update)
+            is BoardAction.Add -> setTab(AppTab.Add)
+            is BoardAction.Review -> ReviewAsk.mode = ReviewAsk.Mode.Rate
+            is BoardAction.Tell -> ReviewAsk.mode = ReviewAsk.Mode.Tell
+            is BoardAction.WhatsNew -> AppLinks.open(context, AppLinks.page("whatsnew"))
+            is BoardAction.Url -> AppLinks.open(context, action.url)
+            is BoardAction.Walkthrough -> AppLinks.open(context, AppLinks.page("walkthroughs/${action.id}"))
+            is BoardAction.Gog -> Catalog.game(action.id)?.let(Noticeboard::gogLink)?.let { AppLinks.open(context, it) }
+            is BoardAction.GamePage -> Catalog.game(action.id)?.let(open)
+            is BoardAction.Play -> Catalog.game(action.id)?.let { play(it, library.newestSlot(it)) }
+            is BoardAction.Setup -> if (action.section != null) openRoute("setup:${action.section}") else openSettings()
+            else -> {}
+        }
+    }
+    /** The steps of `-board-press` still to take, across the cards they reach (a press can bring the next). */
+    var devSteps by remember { mutableStateOf<List<String>?>(null) }
+    /** Dev `-board-press <steps>`: the card's buttons pressed, as if tapped, a couple of seconds apart:
+     *  `1` or `2` a card's button, `x` its ✕, `w` its words (the whole notice's sheet), `s1`/`s2` a
+     *  sheet's button, `sx` the sheet's ✕, and `n` (after an answer) a new session a few seconds later. */
+    /** `n` next in `-board-press`: a new session a few seconds on, outliving the answered card. */
+    fun devNewSession() {
+        if (devSteps?.firstOrNull() != "n") return
+        devSteps = devSteps?.drop(1)
+        AppWork.launch("dev new session") { delay(3000); AppLog.note("notices", "dev new session"); Noticeboard.newSession() }
+    }
+    suspend fun devPress(card: NoticeCard) {
+        if (devSteps == null) devSteps = DevArgs.value("-board-press")?.split(",") ?: emptyList()
+        while (true) {
+            val step = devSteps?.firstOrNull() ?: return
+            delay(2000)
+            devSteps = devSteps?.drop(1)
+            AppLog.note("notices", "dev press $step")
+            val sheet = step.startsWith("s"); val key = if (sheet) step.drop(1) else step
+            if (sheet && key == "x") { noticeSheet = null; continue }
+            if (!sheet && key == "x") { press(BoardButton(BoardText.of("✕"), BoardAction.Close), card); devNewSession(); return }
+            if (!sheet && key == "w") { press(BoardButton(BoardText.of(""), BoardAction.More(card.whole)), card); continue }
+            val buttons = if (sheet) noticeSheet?.first?.buttons ?: emptyList() else card.buttons
+            val b = key.toIntOrNull()?.let { buttons.getOrNull(it - 1) } ?: continue
+            press(b, noticeSheet?.second ?: card)
+            if (b.action is BoardAction.More) continue
+            devNewSession()
+            return
+        }
+    }
+
     val scroll = rememberScrollState()
     // `-home-end`: Home opened at the foot, as iOS's `.defaultScrollAnchor(.bottom, for: .initialOffset)`.
     // Once, at the first layout with something below the fold (the initial offset only).
@@ -143,7 +215,7 @@ fun HomeView(setTab: (AppTab) -> Unit, play: (Game, Int?) -> Unit, open: (Game) 
         // Setup tab poking out of the glass beside it.
         Box(Modifier.fillMaxWidth().pad(Edges.Horizontal, Space.screen)) {
             Box(Modifier.align(Alignment.Center)) { Logo() }
-            EdgeTab("gear", SetupWords.TITLE, Modifier.align(Alignment.CenterEnd)) { openSettings() }
+            EdgeTab("gear", SetupWords.TITLE, Modifier.align(Alignment.CenterEnd), pip = Noticeboard.behind != null) { openSettings() }
         }
         if (welcomeGames.isNotEmpty()) {
             Box(Modifier.pad(Edges.Horizontal, Space.screen)) {
@@ -153,11 +225,26 @@ fun HomeView(setTab: (AppTab) -> Unit, play: (Game, Int?) -> Unit, open: (Game) 
         } else {
             // Playing now, then what's coming in, Also in play and Your collection, each under its
             // heading; the shelf runs to the screen's edges.
+            // Home's one notice: the board's card (the update first, then the studio's word:
+            // Noticeboard), else a better copy of a game here. Never at a first launch before the
+            // free games are on the shelf (docs/NOTICES.md).
+            val card = if (games.isNotEmpty()) Noticeboard.card(NoticePhone(library)) else null
+            // Google Play's update downloaded (Android's alone): the step to finish it, whatever the card's state.
+            val restart = Noticeboard.downloaded && Noticeboard.behind != null
+            val shownCard = card ?: if (restart) Noticeboard.board?.latest?.let { l -> Noticeboard.behind?.let { NoticeCard.UpdateReady(it, l) } } else null
+            val restartAction = if (restart && shownCard is NoticeCard.UpdateReady) Noticeboard::restart else null
             PixelVStack(Modifier.fillMaxWidth().pad(Edges.Horizontal, Space.screen), alignment = Alignment.Start, spacing = Space.screen) {
                 // A better copy of a game here (Upgrades): said once on Home, and on its page until taken.
                 val up = upgrade?.let(Catalog::game)
                 val offer = up?.let { Upgrades.offer(it, library) }
-                if (up != null && offer != null && Installs.stage[up.id] == null) {
+                if (shownCard != null) {
+                    // Always above Playing now, the full card (docs/NOTICES.md, "Where the card goes").
+                    NoticeCardView(shownCard, restartAction) { press(it, shownCard) }
+                    LaunchedEffect(shownCard.logName) {
+                        AppLog.note("notices", "on Home: ${shownCard.logName}")
+                        devPress(shownCard)
+                    }
+                } else if (up != null && offer != null && Installs.stage[up.id] == null) {
                     UpgradeNotice(offer, up, "A better copy of ${up.shortTitle}", dismiss = { Upgrades.shownOnHome(up, library); upgrade = null }) {
                         Upgrades.shownOnHome(up, library)
                         upgrade = null
@@ -214,6 +301,7 @@ fun HomeView(setTab: (AppTab) -> Unit, play: (Game, Int?) -> Unit, open: (Game) 
     startAgain?.let(Catalog::game)?.let { game ->
         StartAgainDialog(game, close = { startAgain = null }, play = play)
     }
+    noticeSheet?.let { (sheet, card) -> NoticeSheet(sheet, press = { press(it, card) }, close = { noticeSheet = null }) }
     }
 }
 

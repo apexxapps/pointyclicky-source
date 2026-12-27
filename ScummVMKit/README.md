@@ -782,6 +782,17 @@ If you re-run the header dependency check after touching the bridge:
   effect at the next volume write. `MidiDriver_ADLIB_Lure` now does the same
   (`setSoundVolume`, set by `MidiMusic` as a sound starts and when its volume
   changes). For upstream (docs/upstream/prs/lure-adlib-sound-volume.md).
+- `tinsel_dw1_timbre_fallback.patch` (26 Dec 2026), Discworld on DOS: its music goes
+  through Miles AdLib with the timbre file from the CD's DRIVERS folder (SAMPLE.AD,
+  SAMPLE.OPL, FAT.OPL or MIDPAK.AD), and without one the engine stopped at start
+  ("MILES-ADLIB: timbre file not found"). Our build has no FluidSynth, so `auto` picks
+  AdLib and a copy without DRIVERS\ never started (a player's German copy). Now it warns
+  and plays the music through the standard MIDI driver instead, ScummVM's own AdLib
+  instruments for the General MIDI programs (as the Mac version always has), at half the
+  music volume (`_volumeScale`): those instruments are louder than the Miles timbres, and
+  half puts them level (a headless recording's RMS, music only: 1.12× the timbres' at full
+  volume, 0.82× at our default 192; the Miles driver ignores the music volume). With a
+  timbre file it plays as before. For upstream (docs/upstream/README.md, 21).
 - `lure_npc_blocked_exit.patch` (5 Dec 2026): ScummVM's own fix d7fbcab406 (11 Oct
   2026, a day after v2026.4.0), backported as it is: an NPC blocked at an exit no
   longer piles up dispatch actions until the engine stops with "NPC character got

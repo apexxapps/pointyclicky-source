@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.IntOffset
@@ -202,3 +204,13 @@ fun PixelGrid(content: @Composable () -> Unit) {
 
 /** A transparent view that still takes touches: Compose's boxes always do. */
 fun Modifier.touchable(): Modifier = this
+
+/** The least height of a row you tap: Android's minimum touch, 48 dp (iOS's `TapArea.least`, 44
+ *  points; android/DECISIONS.md). */
+val TAP_ROW_LEAST = 48.dp
+
+/** A row that's a button (Setup's About rows, a link line with a chevron): the whole row is the
+ *  touch, the room its spacer leaves too, and it stands at least `TAP_ROW_LEAST` tall, its contents
+ *  centred in that height. Every tappable row wears it, inside its `clickable` (so the touch is the
+ *  grown row) and outside its own padding (STYLE.md, "Rows you tap"; iOS's `.tapRow()`). */
+fun Modifier.tapRow(): Modifier = fillMaxWidth().heightIn(min = TAP_ROW_LEAST).wrapContentHeight(Alignment.CenterVertically)
