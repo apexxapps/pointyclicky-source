@@ -129,16 +129,65 @@ data class GameLanguage(
 
         private const val PREFERRED_KEY = "gameLanguage"
         /** Setup's "Game language": the language a game comes in from GOG, where GOG has
-         *  that game in it. English until the player sets another, and set nowhere but there
+         *  that game in it, and the one a copy that holds it plays in (Library.language). The
+         *  device's language until the player sets another (`device`), and set nowhere but there
          *  (GOGAccount.preferred, which the screens watch): a language chosen for one game is that
          *  game's alone. */
         var preferred: GameLanguage
-            get() = of(Prefs.string(PREFERRED_KEY)) ?: english
+            get() = of(Prefs.string(PREFERRED_KEY)) ?: device(deviceTags())
             set(value) = Prefs.set(PREFERRED_KEY, value.code)
+
+        /** The phone's languages, first first, as BCP 47 tags (none in a JVM test, which has no phone). */
+        internal fun deviceTags(): List<String> = android.os.LocaleList.getDefault()?.toLanguageTags()?.split(",") ?: emptyList()
+
+        /** The preference before the player sets one: the device's first language where the table
+         *  has it, else English (26 Dec 2026; it started at English until then). Brazilian
+         *  Portuguese is the table's only Portuguese, so only a Brazilian device's Portuguese is it.
+         *  `tags`: the phone's languages as BCP 47 tags, first first. Pure, for JUnit. */
+        fun device(tags: List<String>): GameLanguage {
+            val first = tags.firstOrNull()?.takeIf { it.isNotBlank() } ?: return english
+            val locale = java.util.Locale.forLanguageTag(first)
+            val code = locale.language.lowercase().takeIf { it.isNotEmpty() } ?: return english
+            if (code == "pt") return if (locale.country == "BR") of("br")!! else english
+            return if (code == "br") english else of(code) ?: english
+        }
 
         /** Of the languages GOG has a game in, the one it comes in when none was chosen for it:
          *  the preferred one where the game has it, else English, else the first there is. */
         fun first(offered: List<GameLanguage>, preferred: GameLanguage): GameLanguage =
             offered.firstOrNull { it == preferred } ?: offered.firstOrNull { it == english } ?: offered.firstOrNull() ?: english
+    }
+}
+
+/** Why the copy here can't be played in the preferred language, said under Your version
+ *  (docs/LANGUAGES.md, "A language the copy hasn't"). Read from GOG's own answers as the app
+ *  has them (GOGAccount: its copies, `languages`; what its shop lists, `listed`), never from a
+ *  table of ours. Nothing to say when English is preferred or the copy can be played in it. */
+enum class LanguageLack {
+    /** GOG has the game in it as a copy of its own. */
+    GogHasCopy,
+    /** GOG lists it, but has no copy in it that we play (Monkey Island 2: the Special Edition is what's listed). */
+    NotTheVersionWePlay,
+    /** GOG lists the game in English only. */
+    EnglishOnlyOnGOG,
+    /** GOG lists other languages, and not this one. */
+    NotOnGOGInIt,
+    /** The game isn't on GOG. */
+    NotOnGOG,
+    /** GOG hasn't answered (offline, or not yet): the copy alone is said. */
+    CopyOnly;
+
+    companion object {
+        /** `copies`: the languages GOG has the game in as copies of their own, null until GOG has
+         *  said (an empty list: one copy); `listed`: what GOG's shop lists, null until it has said. */
+        fun of(preferred: GameLanguage, playable: Boolean, onGOG: Boolean, copies: List<GameLanguage>?, listed: List<GameLanguage>?): LanguageLack? {
+            if (preferred == GameLanguage.english || playable) return null
+            if (!onGOG) return NotOnGOG
+            copies ?: return CopyOnly
+            if (preferred in copies) return GogHasCopy
+            if (listed.isNullOrEmpty()) return CopyOnly
+            if (preferred in listed) return NotTheVersionWePlay
+            return if (listed == listOf(GameLanguage.english)) EnglishOnlyOnGOG else NotOnGOGInIt
+        }
     }
 }

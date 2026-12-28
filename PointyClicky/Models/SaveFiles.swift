@@ -22,7 +22,8 @@ import Foundation
 /// Slots, the same in every game:
 ///     1…5    autosaves
 ///     6…10   quicksaves
-///     11…98  kept moments (up to the engine's own last slot, at most 98)
+///     11…98  kept moments (up to the engine's own last slot, at most 98; one lower when that
+///            slot is the engine's autosave's: 23 in Sanitarium and Groovie's games)
 ///     99     never written now (the old quicksave sat there: a save found there keeps its name's kind)
 ///     0      never written (some engines reserve it: Steel Sky refuses it)
 ///
@@ -52,7 +53,8 @@ enum SaveFiles {
     static let seamsKept = 5
 
     /// Kept moments: from 11 up to the engine's last slot (learned the first
-    /// time the game runs; 98 until then, and never above 98).
+    /// time the game runs; 98 until then, and never above 98). The bridge's
+    /// maximumSaveSlot already leaves out an engine's autosave slot at its end.
     nonisolated static func keptSlots(for gameID: String) -> ClosedRange<Int> {
         let max = UserDefaults.standard.object(forKey: "saveSlots.\(gameID)") as? Int ?? keptTo
         return keptFrom...Swift.max(keptFrom, Swift.min(max, keptTo))

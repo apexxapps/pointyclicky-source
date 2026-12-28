@@ -1,4 +1,4 @@
-// Android: SquashedAudio.kt
+// Android: services/SquashedAudio.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import Foundation
 
 /// A copy whose speech and music were compressed with the old ScummVM Tools (.BUN/.SOU),

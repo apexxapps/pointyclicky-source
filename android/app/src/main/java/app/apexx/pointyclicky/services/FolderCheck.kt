@@ -10,6 +10,8 @@ import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.Toast
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Check a folder (Add › Got the files?): whatever the player picked, as rows to tick. A folder
  *  is looked inside: its zips, installers and game folders, each a row. A folder that is itself
@@ -23,8 +25,11 @@ object FolderCheck {
     val pickable = arrayOf("*/*")
 
     /** The rows for what was picked. Directory listings and a shallow look for a game's
-     *  signature files. */
-    fun scan(picked: List<Uri>): List<DownloadCandidate> {
+     *  signature files: every one a call to the picked folder's provider, so on Dispatchers.IO,
+     *  never the main thread (Saf; a big folder on a card was an ANR, 1.5.0–1.9.1). */
+    suspend fun scan(picked: List<Uri>): List<DownloadCandidate> = withContext(Dispatchers.IO) { scanHere(picked) }
+
+    private fun scanHere(picked: List<Uri>): List<DownloadCandidate> {
         val rows = ArrayList<DownloadCandidate>(); val loose = ArrayList<DocumentFile>()
         val docs = picked.mapNotNull(Saf::doc)
         val claimed = withImages(docs)
@@ -124,7 +129,7 @@ object FolderCheck {
             Instant.ofEpochMilli(files.maxOf { it.lastModified() }), files = files.map { it.uri })
     }
 
-    private val known = HashMap<String, Game>()
+    private val known = java.util.concurrent.ConcurrentHashMap<String, Game>()
 
     /** The game whose signature file sits in this folder, or up to `depth` folders down. */
     private fun game(dir: DocumentFile, depth: Int): Game? {
@@ -166,7 +171,7 @@ object FolderCheck {
             Installer.takeAfterWord()?.let { words += it }
             if (found.isEmpty()) { out.failed += c.name; continue }
             out.games += found
-            if (tidy) Downloads.delete(c)
+            if (tidy) withContext(Dispatchers.IO) { Downloads.delete(c) }
         }
         Sfx.play(if (out.games.isNotEmpty()) Sfx.Download else Sfx.Error)
         val n = out.games.size

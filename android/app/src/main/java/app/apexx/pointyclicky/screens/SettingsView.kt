@@ -233,7 +233,7 @@ private fun About() {
         // Both through the review sheet (16 Nov 2026): the stars, then the store or a note;
         // "Something wrong?" can send the app's log too (24 Dec 2026).
         AboutRow("star", "Rate PointyClicky", "chevron-right") { ReviewAsk.mode = ReviewAsk.Mode.Rate }
-        AboutRow("mouth", "Something wrong? Tell us", "chevron-right") { ReviewAsk.mode = ReviewAsk.Mode.Tell }
+        AboutRow("mouth", ReviewWords.TELL_ROW, "chevron-right") { ReviewAsk.tell() }
         AboutRow("info", "What's New", "external") { AppLinks.open(context, AppLinks.page("whatsnew")) }
         AboutRow("bulb", "Support", "external") { AppLinks.open(context, AppLinks.page("support")) }
         AboutRow("lock", "Privacy Policy", "external") { AppLinks.open(context, AppLinks.page("privacy")) }

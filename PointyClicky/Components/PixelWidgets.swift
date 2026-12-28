@@ -322,7 +322,8 @@ struct DottedLeader: View {
 }
 
 /// A message that slides in then away: on the shelf from the bottom, in a
-/// game from the top. The icon says how it went.
+/// game from the top, always in the Overlay law's room (`OverlayRoom`'s `edge`: clear of the safe
+/// area and its margins on every side, as every box is). The icon says how it went.
 struct PixelToast: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
@@ -721,22 +722,11 @@ struct ScreenTitle: View {
 /// Upright over the Adventure Deck (`upstairs`) its foot is the band, a `screen` step from it.
 /// What's in the room left is one of the two kinds (`OverlayKind`, PixelDialog's `kind`).
 struct Overlay<Content: View>: View {
-    @Environment(\.px) private var px
     @Environment(\.theme) private var theme
-    @Environment(\.screen) private var screen
     @ViewBuilder var content: Content
 
     var body: some View {
-        // The overlay reaches into the safe area (the dim to the glass), but a page's own bar there (a
-        // pushed page's Back, the tab bar: a safe-area inset, drawn over it) is never under its box.
-        GeometryReader { page in
-            let within = page.frame(in: .global)
-            GeometryReader { g in
-                OverlayPlace(room: Self.clear(of: g.frame(in: .global), screen: screen, px: px, within: within)) { content }
-                    .frame(width: g.size.width, height: g.size.height)
-            }
-            .ignoresSafeArea(.container)
-        }
+        OverlayRoom { content }
         // The dim closes the box as its ✕ does: what the placed ✕ says (OverlayCloseKey), read here
         // and stopped here, so an Overlay further out never hears it.
         .backgroundPreferenceValue(OverlayCloseKey.self) { close in
@@ -745,6 +735,28 @@ struct Overlay<Content: View>: View {
         }
         .transformPreference(OverlayCloseKey.self) { $0 = nil }
         .transition(.opacity)
+    }
+}
+
+/// The Overlay law's room without the dim: the box in it centred (Overlay), or at its top or its foot
+/// (`edge`: a toast, PixelToast, which asks nothing and takes no tap). The one place a box is placed.
+struct OverlayRoom<Content: View>: View {
+    @Environment(\.px) private var px
+    @Environment(\.screen) private var screen
+    var edge: VerticalEdge? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        // The room reaches into the safe area (the dim to the glass), but a page's own bar there (a
+        // pushed page's Back, the tab bar: a safe-area inset, drawn over it) is never under its box.
+        GeometryReader { page in
+            let within = page.frame(in: .global)
+            GeometryReader { g in
+                OverlayPlace(room: Self.clear(of: g.frame(in: .global), screen: screen, px: px, within: within), edge: edge) { content }
+                    .frame(width: g.size.width, height: g.size.height)
+            }
+            .ignoresSafeArea(.container)
+        }
     }
 
     /// How far in from each side of `frame` (the overlay, in the window) a box must keep: the safe
@@ -777,6 +789,8 @@ struct Overlay<Content: View>: View {
 /// to the right"). A box that fills the room is where it always was.
 private struct OverlayPlace: SwiftUI.Layout {
     let room: EdgeInsets
+    /// At the room's top or foot (a toast) rather than centred.
+    var edge: VerticalEdge? = nil
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
     }
@@ -790,7 +804,8 @@ private struct OverlayPlace: SwiftUI.Layout {
                 min(max(mid - length / 2, lo), max(lo, hi - length))
             }
             let origin = CGPoint(x: at(bounds.midX, size.width, inside.minX, inside.maxX).rounded(),
-                                 y: at(bounds.midY, size.height, inside.minY, inside.maxY).rounded())
+                                 y: (edge == .top ? inside.minY : edge == .bottom ? max(inside.minY, inside.maxY - size.height)
+                                     : at(bounds.midY, size.height, inside.minY, inside.maxY)).rounded())
             view.place(at: origin, proposal: ProposedViewSize(size))
         }
     }

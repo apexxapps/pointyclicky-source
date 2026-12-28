@@ -56,6 +56,7 @@ object PlayHost {
     fun dismiss(activity: Activity, session: PlaySession) {
         if (session === this.session) {
             app.apexx.pointyclicky.services.LastSession.left()   // a clean leave: the next launch says nothing of it (Diagnostics)
+            app.apexx.pointyclicky.services.CrashCatch.left()    // and no load is under way (CrashCatch)
             session.engine.end()
             this.session = null
             screen = null

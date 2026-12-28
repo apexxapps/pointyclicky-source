@@ -1,7 +1,9 @@
 // Twin: PlaySession.swift
 package app.apexx.pointyclicky.play
 
+import app.apexx.pointyclicky.app.AppWork
 import app.apexx.pointyclicky.services.AppLog
+import app.apexx.pointyclicky.services.CrashCatch
 import android.graphics.Bitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -218,7 +220,7 @@ class PlaySession(
     suspend fun rewind(slot: Int, library: Library): RewindResult = running {
         if (!waitForLoad(10.0)) return@running RewindResult.SceneHolds
         when (val kept = keepPlace(library)) {
-            is SaveResult.Saved -> if (load(slot, library = library)) RewindResult.Rewound(kept.slot) else RewindResult.Failed
+            is SaveResult.Saved -> if (load(slot, how = CrashCatch.How.Rewind, library = library)) RewindResult.Rewound(kept.slot) else RewindResult.Failed
             SaveResult.NoRoom -> RewindResult.NoRoom
             SaveResult.NotCalm, SaveResult.Failed -> RewindResult.NotCalm
         }
@@ -267,8 +269,37 @@ class PlaySession(
 
     /** Every load goes this way (Continue, quickload, Rewind): the save's journal becomes the
      *  live one; a save without one starts the journal again. `verify` (Continue) also waits for
-     *  the scene to change, since a load can be accepted and still not take. */
-    suspend fun load(slot: Int, force: Boolean = false, verify: Boolean = false, library: Library): Boolean {
+     *  the scene to change, since a load can be accepted and still not take. Watched by the crash
+     *  catch (CrashCatch): its marker before, gone once the game has run `CrashCatch.SETTLE_MS` after
+     *  a load that took (or the player holds it first), at once after one refused. `how` is the
+     *  report's word for it (a Continue when verified, else a load). */
+    suspend fun load(slot: Int, force: Boolean = false, verify: Boolean = false, how: CrashCatch.How? = null, library: Library): Boolean {
+        val booted = engine.bootSlot == slot && force
+        // A game that booted into its save wrote its marker as it started (ScummVMEngine.start).
+        val watch = if (booted) CrashCatch.current(game, slot) else CrashCatch.loading(game, slot, how ?: if (verify) CrashCatch.How.Continue else CrashCatch.How.Load)
+        val ok = try { loadNow(slot, force, verify, library) } catch (e: CancellationException) { watch?.let(CrashCatch::clear); throw e }
+        if (watch != null) { if (ok) settle(watch) else CrashCatch.clear(watch) }
+        return ok
+    }
+
+    /** The honest "loaded and running": the game's own running time (`ran`: never while held under a
+     *  pause or the app away) past `CrashCatch.SETTLE_MS` since the load took, or the player holding the
+     *  game first (a pause, THE STORY SO FAR, leaving the app: the engine ran the load fine, and a marker
+     *  kept past that would ask falsely after Android ends the app in the background). The screen gone
+     *  first: done too (iOS's weak self; here, the session no longer the one in play). */
+    private fun settle(watch: CrashCatch.Marker) {
+        val from = System.nanoTime()
+        AppWork.launch("crash catch settle") {
+            var ranFree = false             // let go since the load: a hold from here is the player's
+            while (PlayHost.session === this@PlaySession && ran(from) * 1000 < CrashCatch.SETTLE_MS && !(ranFree && held)) {
+                ranFree = ranFree || !held
+                delay(250)
+            }
+            CrashCatch.clear(watch)
+        }
+    }
+
+    private suspend fun loadNow(slot: Int, force: Boolean, verify: Boolean, library: Library): Boolean {
         // An engine that booted straight into this save (Steel Sky) has loaded it already.
         if (engine.bootSlot == slot && force) {
             if (library.journalLoaded(game, slot)) recorder.reload() else recorder.reset(fromStart = false)

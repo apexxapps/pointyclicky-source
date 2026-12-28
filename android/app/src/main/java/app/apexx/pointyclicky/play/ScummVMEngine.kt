@@ -45,8 +45,8 @@ import java.time.Instant
  *  process's, never the play Activity's (Twin's mapping R2): this object only steers it. */
 class ScummVMEngine(
     val game: Game, continuing: Int? = null, val copy: DetectedCopy? = null,
-    /** The language to start in (ScummVM's code), for a copy that holds several and a player who
-     *  chose one (Library.startLanguage); null starts the copy as it comes, as ever. */
+    /** The language to start in (ScummVM's code), for a copy that holds several, played in one
+     *  chosen or preferred (Library.startLanguage); null starts the copy as it comes, as ever. */
     val language: String? = null,
 ) : GameEngine {
     override val nativeWidth = game.nativeWidth
@@ -118,6 +118,8 @@ class ScummVMEngine(
         // MT-32 sound from Setup, for a game whose music was arranged for it (MT32.status).
         vm.mt32Path = if (MT32.playsFromSetup(game, copy)) MT32.folder.path else null
         vm.bootSaveFile = bootSlot?.let { SaveFiles.files(game)[it]?.path }
+        // A game that boots into its save loads it as it starts: the crash catch's marker first (CrashCatch).
+        bootSlot?.let { app.apexx.pointyclicky.services.CrashCatch.loading(game, it, app.apexx.pointyclicky.services.CrashCatch.How.Continue) }
         vm.startGame(game.id, Paths.game(game).path, Paths.saves(game).path, bootSlot ?: -1) { code -> exitCode = code }
         app.apexx.pointyclicky.services.LastSession.began(game.id, continuing)   // cleared as the play screen goes; still there next launch, the run ended in play
         DevArgs.value("-mouse-steps")?.let { steps -> scope.launch { runMouseSteps(steps) } }

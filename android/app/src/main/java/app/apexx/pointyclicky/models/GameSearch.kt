@@ -115,6 +115,16 @@ object AskList {
     fun find(words: List<String>): List<Askable> =
         named.filter { GameSearch.matches(it.second, words) && Catalog.game(it.first.game) == null }.map { it.first }
 
+    /** Games a player can vote for whose engine the app doesn't carry (ScummVMKit/engines.sh), so
+     *  ScummVM's detection here can't name them: by the file names that tell each apart (every one
+     *  of them, anywhere in what was added, in lower case), from its engine's own detection and
+     *  start (ScummVM 2026.4). Adding one is its vote, as for any game we don't play
+     *  (Installer.identify, then `asking`). The one home for these; a game gains a line when a
+     *  player's files for it met "doesn't look like a game PointyClicky knows". */
+    val unbuilt: Map<String, List<String>> = mapOf(
+        "dragons" to listOf("bigfile.dat", "dtspeech.xa"),      // Blazing Dragons (PlayStation): its data, and the speech its start checks
+    )
+
     /** The vote for a game by its ScummVM id (what detection names), for a game we don't play. */
     fun asking(game: String): Askable? =
         if (Catalog.game(game) == null) file.games.firstOrNull { it.game == game } else null

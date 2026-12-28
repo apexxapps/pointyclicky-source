@@ -1,4 +1,4 @@
-// Android: TouchIntroCard.kt
+// Android: components/TouchIntroCard.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
 /// Direct Touch's one-time card (TouchIntro; 25 Dec 2026), on the shelf as the app opens,

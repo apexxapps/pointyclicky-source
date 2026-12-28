@@ -357,6 +357,10 @@ data class InstalledGame(
     /** The language chosen for this copy (a GameLanguage code): the player's choice among those
      *  it holds, or the one asked of GOG. null: as the copy comes (Library.language). */
     val language: String? = null,
+    /** `language` is the player's choice on the game's page (Library.setLanguage), so it stands
+     *  over the preferred language; null for one asked of GOG, and for a choice made before this
+     *  was kept, which counts as one unless the copy came from GOG (Library.chosen). */
+    val chose: Boolean? = null,
     /** The languages this copy can be played in, as ScummVM tells them and in its own codes
      *  ("gb", "de": GameLanguage.playable): null until asked (identifyCopies); two or more
      *  languages is a choice on its page. */
@@ -368,7 +372,7 @@ data class InstalledGame(
         put("totalPlayTime", totalPlayTime); put("onDevice", onDevice); hintProgress?.let { put("hintProgress", it) }
         copy?.let { put("copy", it.encode()) }; origin?.let { put("origin", it.encode()) }
         placedAt?.let { put("placedAt", Json.seconds(it)) }
-        language?.let { put("language", it) }; languages?.let { put("languages", org.json.JSONArray(it)) }
+        language?.let { put("language", it) }; chose?.let { put("chose", it) }; languages?.let { put("languages", org.json.JSONArray(it)) }
     }
 
     companion object {
@@ -376,7 +380,7 @@ data class InstalledGame(
             o.getString("gameID"), Json.date(o.getDouble("installedAt")), o.getString("folder"),
             o.dbl("lastPlayed")?.let(Json::date), o.getDouble("totalPlayTime"), o.getBoolean("onDevice"),
             o.dbl("hintProgress"), o.obj("copy")?.let(DetectedCopy::decode), o.obj("origin")?.let(InstallOrigin::decode),
-            o.dbl("placedAt")?.let(Json::date), o.str("language"), o.arr("languages")?.let(Json::strings),
+            o.dbl("placedAt")?.let(Json::date), o.str("language"), if (o.has("chose")) o.optBoolean("chose") else null, o.arr("languages")?.let(Json::strings),
         )
     }
 }

@@ -152,8 +152,8 @@ class NudgeAI(
     /** The request, proven by the Keystore key (AppProof); or, when this phone can't prove itself,
      *  by the subscription alone (`X-PC-Proof: subscription; <why>`), so a paying player is never
      *  stopped by a key. The game's Hint Pass, when held, goes with it either way (X-PC-Play-Pass).
-     *  A hint's, or a recap's (`path`). */
-    suspend fun send(payload: ByteArray, game: String, path: String = "v1/hint"): Sent {
+     *  A hint's, or a recap's, the case file's or a report with files (`path`; `timeoutSeconds` for a report's few MB). */
+    suspend fun send(payload: ByteArray, game: String, path: String = "v1/hint", timeoutSeconds: Int = 40): Sent {
         val headers = linkedMapOf("Content-Type" to "application/json", "X-PC-Platform" to "android")
         var fellBack: String? = if (AppProof.forcedFallback) "forced" else null     // dev: `-proof-fallback`
         if (fellBack == null) {
@@ -168,7 +168,7 @@ class NudgeAI(
         // The server may hand a busy model's question down to the next one (about 32 s at worst).
         return withContext(Dispatchers.IO) {
             val c = URL(AppLinks.server.trimEnd('/') + "/" + path).openConnection() as HttpURLConnection
-            c.requestMethod = "POST"; c.connectTimeout = 40_000; c.readTimeout = 40_000; c.doOutput = true
+            c.requestMethod = "POST"; c.connectTimeout = 40_000; c.readTimeout = timeoutSeconds * 1000; c.doOutput = true
             headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
             c.outputStream.use { it.write(payload) }
             val code = c.responseCode

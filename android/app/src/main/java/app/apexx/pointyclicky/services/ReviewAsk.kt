@@ -27,6 +27,11 @@ object ReviewAsk {
     enum class Mode { Ask, Rate, Tell }
     /** The sheet on screen (RootView draws it over everything on the shelf). */
     var mode by mutableStateOf<Mode?>(null)
+    /** "Something wrong?" opened from a game's page: the game the report is about. Null from Setup and elsewhere. */
+    var tellAbout: String? = null
+
+    /** Opens "Something wrong?", about `game` if it was opened from one. */
+    fun tell(about: app.apexx.pointyclicky.models.Game? = null) { tellAbout = about?.id; mode = Mode.Tell }
 
     private const val FIRST_SEEN = "review.firstSeen"; private const val SESSIONS = "review.sessions"
     private const val LAST_SESSION = "review.lastSession"; private const val VALUE_AT = "review.valueAt"
@@ -50,7 +55,8 @@ object ReviewAsk {
 
     private const val MIN_TENURE = 3 * 86_400_000L
     private const val MIN_SESSIONS = 5
-    private const val SESSION_GAP = 30 * 60_000L          // back within half an hour is the same session
+    /** Back within half an hour is the same session: the app's one session (the noticeboard's too, Noticeboard.sessionGap). */
+    const val SESSION_GAP = 30 * 60_000L
     private const val VALUE_FRESH = 86_400_000L
     private const val ASK_GAP = 120 * 86_400_000L
     private const val MAX_ASKS = 3

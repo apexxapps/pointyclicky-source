@@ -1,4 +1,4 @@
-// Android: ManualReader.kt
+// Android: components/ManualReader.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
 /// A game's manual: the PDF it came with, and the name it's shown under.

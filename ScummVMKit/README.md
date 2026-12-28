@@ -49,6 +49,7 @@ The table below is the original ten.
 | `queen` | `queen` |
 | `lure` | `lure` |
 | `toon` | `toon` (Toonstruck; since 13 Dec 2026) |
+| `asylum` | `asylum` (Sanitarium; since 27 Dec 2026: a tap on bare floor walks there, `asylum_tap_walk.patch`) |
 | `drascula` | `drascula` |
 | `dreamweb` | `dreamweb` |
 | `parallaction` | `nippon` |
@@ -430,6 +431,22 @@ stored values (`probe`: `"o24000": "rif"`), a hotspot's priority (word 7) by pla
 Drew is in, else as its place was left. The player's turn is the game's own save rule with no event script running,
 the credits counted as the player's so the last step ticks. Its layout check: the place is `pt_room_toon`'s and all
 2048 flags agree with `State::getGameFlag`. Android compiles the same file (the engine's CMakeLists.txt).
+
+**Sanitarium's hint reader** (`bridge/PTAsylumProbe.cpp`, 27 Dec 2026), the same way, from `include/asylum/` (the
+fifteen headers it compiles against, copies of the tree the library is built from, `asylum_tap_walk.patch`'s `scene.h` among
+them; `include/engines/asylum/shared.h` too, which `resources/data.h` names so). Everything it reads is public
+(AsylumEngine's accessors and `isGameFlagSet`, `Scene`, `WorldStats`, `Actor`, `Object`). The room is the chapter
+(1-13) as `pt_room_asylum` gives it; what the player character carries is the ring's items as `chapter * 100 + item`
+(a chapter numbers its items from 1, and only speaks their names); the player's turn is the game's own save rule with
+the pointer shown and the player not held by a script (`kActorStatusDisabled`); `ego` is who the player is playing
+(SharedData's player index, which chapter 9 switches between its three characters); the 4160 flags are `b<n>` and the
+chapter's objects' flags `v<index>`; the book's stored values (`probe`: `"o<id>": "obj"`) are an object's flags by its id
+in the chapter loaded. It reads once a chapter is loaded, with the menu or a film in front too (the room -1 then, never
+the player's turn), since THE END's flag 901 (`kGameFlagFinishGame`) is set just before the finale's film and the menu's credits: chapter 13's
+script 5, as Max breaks the last globe, is the only place that sets it, and a new game clears it (`resetFlags`). A book's
+`end` is `b901: 1`, which the matcher reads on every reading, cutscenes included. Its layout check: the chapter is the room adapter's, and the chapter's lists are no longer than
+the game allows (400 objects, 50 actors), made with the scene in front (the room adapter reads only then) and standing
+behind the menu or a film. Android compiles the same file.
 
 If you re-run the header dependency check after touching the bridge:
 `clang++ -MM PTScummVM.mm` with the flags from `project.yml` (plus `-I<build-dir>

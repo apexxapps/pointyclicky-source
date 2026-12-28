@@ -36,8 +36,9 @@ class NoticeboardTest {
             "notice":{"id":7,"text":{"en":"Hello","de":"Hallo"},"until":"2027-01-15","cover":"loom",
             "to":{"platform":"android","has":["kq7"]},
             "buttons":[{"label":"Not now","do":"close"},{"label":"Later","do":"snooze","days":2}]}}""")!!
-        assertEquals("1.9.2", b.latest!!.android)
-        assertNull(b.latest!!.buttons)                    // left out: the card's own Not now and Update
+        val latest = b.latest!!
+        assertEquals("1.9.2", latest.android)
+        assertNull(latest.buttons)                    // left out: the card's own Not now and Update
         val n = b.notice!!
         assertEquals(7, n.id)
         assertEquals("Hello", n.text.byLanguage["en"])

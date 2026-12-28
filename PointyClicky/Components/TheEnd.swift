@@ -1,4 +1,4 @@
-// Android: TheEnd.kt
+// Android: components/TheEnd.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
 /// THE END (10 Dec 2026; docs/ipad/wireframes frames 26 and 27): a completed game's

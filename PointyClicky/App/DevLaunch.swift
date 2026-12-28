@@ -27,6 +27,8 @@ enum DevLaunch {
         #if DEBUG
         // `-sync-test` runs the save sync's cases on scratch folders and writes sync-test.txt.
         if DevArgs.has("-sync-test") { SaveSyncTest.run() }
+        // `-exits`: how the last runs ended (the log's section, MetricKit's) written to Documents/exits.txt.
+        if DevArgs.has("-exits") { try? Diagnostics.Ends.shared.lines().joined(separator: "\n").write(to: Paths.documents.appendingPathComponent("exits.txt"), atomically: true, encoding: .utf8) }
         // `-matcher-test` (and `-sync-test`) runs the hint matcher's shared cases and writes matcher-test.txt.
         if DevArgs.has("-sync-test") || DevArgs.has("-matcher-test") { MatcherTest.run() }
         // `-disc-test` (and `-sync-test`) runs the disc image reader's cases on images made there and writes disc-test.txt.

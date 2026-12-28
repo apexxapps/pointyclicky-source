@@ -1,0 +1,20 @@
+{
+  "game": "asylum",
+  "mood": "Sanitarium: the box's old bandages and the dark around them, the open eye's grey-green and the bruised skin beneath.",
+  "background": "#110D0A",
+  "panel": "#241C17",
+  "raised": "#382C24",
+  "edgeLight": "#7C6656",
+  "edgeDark": "#040302",
+  "text": "#F2EDDF",
+  "textOnAccent": "#141A0C",
+  "muted": "#D6CCB6",
+  "dim": "#8C7E6C",
+  "accent": "#B4CC8A",
+  "accentDark": "#6E8650",
+  "info": "#D89C88",
+  "infoDark": "#8A5444",
+  "good": "#8EE070",
+  "bad": "#FF5C5C",
+  "extra": "#E8C27A"
+}

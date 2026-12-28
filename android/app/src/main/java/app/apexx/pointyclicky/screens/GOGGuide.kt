@@ -1,6 +1,8 @@
 // Twin: GOGGuide.swift, DownloadsFolderPanel.swift
 package app.apexx.pointyclicky.screens
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import app.apexx.pointyclicky.app.AppWork
 import android.content.Context
 import android.content.Intent
@@ -80,8 +82,9 @@ fun GOGGuide(game: Game, store: String, url: String, price: String?, playNow: ()
     val picker = rememberLauncherForActivityResult(OpenInDownloads()) { uri ->
         if (uri == null || grabbing) return@rememberLauncherForActivityResult
         grabbing = true; grabStage = null
-        grabFile = Saf.name(uri).takeIf { Downloads.guess(it) == null }
         AppWork.launch("GOG import") {
+            // The provider's name for it: a binder call, off the main thread (Saf).
+            grabFile = withContext(Dispatchers.IO) { Saf.name(uri) }.takeIf { Downloads.guess(it) == null }
             val found = Installer.importItem(uri, library) { grabStage = it }
             grabbing = false
             // Its own game: offer to play. Something else came in: just close.

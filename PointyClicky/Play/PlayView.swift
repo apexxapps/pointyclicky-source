@@ -198,10 +198,8 @@ struct PlayView: View {
                     PinchHint(stage: stage).transition(.opacity)
                 }
                 if let notice, m < 1 {
-                    PixelVStack {
+                    OverlayRoom(edge: .top) {
                         PixelToast(message: notice.text, icon: notice.icon, color: notice.good ? theme.amber : theme.red)
-                            .pad(.top, Space.panel)
-                        Spacer()
                     }
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .allowsHitTesting(false)

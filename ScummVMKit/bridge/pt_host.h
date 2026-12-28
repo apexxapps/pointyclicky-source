@@ -157,7 +157,7 @@ public:
     // sets them back; the probe asks until the engine is in play, however long the session lasts.
     bool featuresKnown = false;
     bool supportsSaves = false, supportsState = false;
-    int maximumSaveSlot = 0;                  // MetaEngine::getMaximumSaveSlot (0: no slots)
+    int maximumSaveSlot = 0;                  // MetaEngine::getMaximumSaveSlot, less its own last slot (features; 0: no slots)
     std::string lastEngineMessage;
     /// Debug builds' silent dev launches (the app's DevArgs.muted; set before a start): the
     /// mixer is muted the moment the engine is in play (the features probe's news, engine::muteAll),

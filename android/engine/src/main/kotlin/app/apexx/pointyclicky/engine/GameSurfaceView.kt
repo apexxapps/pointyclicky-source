@@ -15,6 +15,16 @@ import androidx.compose.ui.viewinterop.AndroidView
  */
 class GameSurfaceView(context: Context, private val onFirstLayout: () -> Unit = {}) : SurfaceView(context) {
     private var laidOut = false
+    private var bufferAsked: IntSize? = IntSize.Zero   // Zero: nothing asked yet (null is the view's own size)
+
+    /** The engine's buffer size (null: the view's), given to the holder only when it changes: each
+     *  call asks the system for a new layout of the surface, and play recomposes often. */
+    fun buffer(size: IntSize?) {
+        val asked = size?.takeIf { it.width > 0 && it.height > 0 }
+        if (asked == bufferAsked) return
+        bufferAsked = asked
+        if (asked != null) holder.setFixedSize(asked.width, asked.height) else holder.setSizeFromLayout()
+    }
 
     init {
         EngineHost.attach(holder)
@@ -33,11 +43,11 @@ class GameSurfaceView(context: Context, private val onFirstLayout: () -> Unit = 
  *  (iOS: EngineSurface, which calls `engine.start()` from makeUIView). `buffer`: the size the
  *  engine draws at, in device pixels, when it isn't the view's (`SurfaceHolder.setFixedSize`):
  *  the system scales it to the view linearly. Play's picture is drawn sharp this way (iOS's
- *  PixelScale.sharp): the engine at the whole-pixel zoom under the fit, the rest a smooth step. */
+ *  PixelScale.sharp): the engine at the whole-pixel zoom under the fit, the rest a smooth step.
+ *  Never inside a graphics layer (a shadow, alpha, clip or transform on it or any box round it):
+ *  the system moves the surface from the layer's drawing, on its render thread, and Android 17's
+ *  crashed there (Play, Dec 2026); a glow goes on a box of its own behind it (Twin's surface row). */
 @Composable
 fun EngineSurface(modifier: Modifier = Modifier, buffer: IntSize? = null, onFirstLayout: () -> Unit) {
-    AndroidView(factory = { GameSurfaceView(it, onFirstLayout) }, modifier = modifier, update = { v ->
-        if (buffer != null && buffer.width > 0 && buffer.height > 0) v.holder.setFixedSize(buffer.width, buffer.height)
-        else v.holder.setSizeFromLayout()
-    })
+    AndroidView(factory = { GameSurfaceView(it, onFirstLayout) }, modifier = modifier, update = { v -> v.buffer(buffer) })
 }

@@ -1,4 +1,4 @@
-// Android: screens/CrashAskCard.kt (to come through Twin: docs/revamp/held.md)
+// Android: screens/CrashAskCard.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
 /// The crash catch's ask (CrashCatch; 26 Dec 2026): the last run died loading a save, so Home

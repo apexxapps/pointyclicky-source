@@ -1,4 +1,4 @@
-// Android: ManualBook.kt
+// Android: components/ManualBook.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import PDFKit
 import SwiftUI
 import UIKit

@@ -444,7 +444,7 @@ class Library {
         val entry = owned[game.id]?.let { e ->
             var n = e.copy(onDevice = true, folder = folder)
             // New files: their language is the one asked of GOG, until ScummVM has looked (identifyCopies).
-            if (origin != null) n = n.copy(origin = origin, copy = null, placedAt = now, language = origin.language, languages = null)
+            if (origin != null) n = n.copy(origin = origin, copy = null, placedAt = now, language = origin.language, chose = null, languages = null)
             n
         } ?: InstalledGame(game.id, now, folder, null, 0.0, true, origin = origin, placedAt = if (origin == null) null else now, language = origin?.language)
         owned = owned + (game.id to entry)
@@ -510,11 +510,19 @@ class Library {
 
     // MARK: Languages (docs/LANGUAGES.md)
 
-    /** The language this game is played in here: the one chosen, else the copy's own as ScummVM
-     *  names it, else English. What its page says, and what NudgeAI answers in. */
+    /** The language this game is played in here, the one rule (docs/LANGUAGES.md): the one chosen
+     *  for it on its page; else Setup's preferred language where the copy holds it; else the one
+     *  asked of GOG, or the copy's own as ScummVM names it; else English. What its page says, what
+     *  a start is given (startLanguage) and what NudgeAI answers in. */
     fun language(game: Game): GameLanguage {
         val entry = owned[game.id] ?: return GameLanguage.english
-        return entry.language?.let(GameLanguage::of) ?: GameLanguage.of(entry.copy?.language) ?: GameLanguage.english
+        return language(chosen(entry), languages(game), GameLanguage.preferred, entry.language?.let(GameLanguage::of), GameLanguage.of(entry.copy?.language))
+    }
+    /** The player's own choice for this copy (setLanguage), if any. A language asked of GOG isn't
+     *  one: it was the preferred language, or English, when the copy came. */
+    private fun chosen(entry: InstalledGame): GameLanguage? {
+        val l = entry.language?.let(GameLanguage::of) ?: return null
+        return if (entry.chose ?: (entry.origin?.route != InstallOrigin.Route.Gog)) l else null
     }
     /** The languages the copy here can be played in, where there are two or more (English first when it has it). */
     fun languages(game: Game): List<GameLanguage> {
@@ -522,18 +530,18 @@ class Library {
         return if (all.size > 1) all else emptyList()
     }
     /** The start's word for the language (ScummVM's `--language`, in the copy's own code): the
-     *  one chosen among those a copy holds; or a copy's one language when that isn't English,
-     *  which is what ScummVM's launcher sets for it (without it Broken Sword, Simon and Kyrandia
-     *  put English text and letters over a German copy's speech). An English copy, and one
-     *  ScummVM names no language for, starts as it always has. */
+     *  one it's played in (language), among those a copy holds, when that was chosen or isn't
+     *  the copy's own; or a copy's one language when that isn't English, which is what ScummVM's
+     *  launcher sets for it (without it Broken Sword, Simon and Kyrandia put English text and
+     *  letters over a German copy's speech). An English copy played in English, and one ScummVM
+     *  names no language for, starts as it always has. */
     fun startLanguage(game: Game): String? {
         val entry = owned[game.id] ?: return null
-        val chosen = entry.language
-        if (chosen != null && languages(game).size > 1)
-            entry.languages?.firstOrNull { GameLanguage.of(it)?.code == chosen }?.let { return it }
-        val own = entry.copy?.language
-        val l = GameLanguage.of(own)
-        if (own != null && l != null && l != GameLanguage.english) return own
+        val l = language(game); val own = GameLanguage.of(entry.copy?.language)
+        if (l in languages(game) && (chosen(entry) != null || l != own))
+            entry.languages?.firstOrNull { GameLanguage.of(it) == l }?.let { return it }
+        val code = entry.copy?.language
+        if (code != null && own != null && own != GameLanguage.english) return code
         return null
     }
 
@@ -543,7 +551,7 @@ class Library {
     fun setLanguage(language: GameLanguage, game: Game) {
         val entry = owned[game.id] ?: return
         if (language !in languages(game)) return
-        owned = owned + (game.id to entry.copy(language = language.code))
+        owned = owned + (game.id to entry.copy(language = language.code, chose = true))
         persist()
         relook += game.id
         scope.launch { identifyCopies() }
@@ -826,6 +834,10 @@ class Library {
         private const val ENGINE_SAVES_KEY = "engineSaves."
         lateinit var shared: Library; private set
         fun start() { shared = Library() }
+        /** The language rule itself (GOGTest checks it): `holds`, the languages the copy can be played in where
+         *  there are several; `asked`, the language asked of GOG; `own`, the copy's as ScummVM names it. */
+        fun language(chosen: GameLanguage?, holds: List<GameLanguage>, preferred: GameLanguage, asked: GameLanguage?, own: GameLanguage?): GameLanguage =
+            chosen ?: (if (preferred in holds) preferred else null) ?: asked ?: own ?: GameLanguage.english
         /** The engine's own list of a game's saves, with the engine idle (ScummVMEngine.listSaves):
          *  set by the engine's part of the port; empty until then. */
         var listSaves: suspend (Game) -> List<EngineSave> = { emptyList() }

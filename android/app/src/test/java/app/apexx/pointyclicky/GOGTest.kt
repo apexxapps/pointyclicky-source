@@ -3,6 +3,7 @@
 // against GOG's product API, a public file reassembled, the plans) run on a phone, not here.
 package app.apexx.pointyclicky
 
+import app.apexx.pointyclicky.models.LanguageLack
 import android.content.SharedPreferences
 import app.apexx.pointyclicky.components.LanguageWords
 import app.apexx.pointyclicky.models.Catalog
@@ -199,21 +200,55 @@ class GOGTest {
         assertEquals("Deutsch", LanguageWords.coming(coming(listOf(en, de), null, de)))
     }
 
-    /** The preference itself: English until set, and set by nothing but itself. */
+    /** The preference itself: the device's language until set (English where the table hasn't it:     *  26 Dec 2026), and set by nothing but itself. */
     @Test fun preferredLanguage() {
         val en = GameLanguage.english; val de = GameLanguage.of("de")!!; val fr = GameLanguage.of("fr")!!
+        val device = GameLanguage::device
+        assertTrue(device(listOf("de-DE")) == de && device(listOf("fr-CA", "en-GB")) == fr && device(listOf("cs-CZ")).code == "cs" && device(listOf("pt-BR")).code == "br")   // a device in a language the table has starts the preference there
+        assertTrue(device(listOf("en-GB")) == en && device(listOf("ja-JP", "de-DE")) == en && device(listOf("pt-PT")) == en && device(listOf("br-FR")) == en && device(emptyList()) == en)   // any other device starts it at English (the first language only; Portugal's Portuguese and Breton aren't Brazil's)
         val prefs = FakePrefs()
         Prefs.start(prefs, FakePrefs())
         val gog = GOGAccount
-        assertTrue(GameLanguage.preferred == en && gog.preferred == en)                 // the preferred language starts at English (whatever the device's is)
+        val start = device(GameLanguage.deviceTags())
+        assertTrue(GameLanguage.preferred == start && gog.preferred == start)           // the preferred language starts at the device's
         val game = Game(id = "samnmax", title = "Sam & Max Hit the Road")
         gog.choose(de, game)
-        assertTrue(GameLanguage.preferred == en && prefs.getString("gameLanguage", null) == null)   // choosing German for one game leaves the preferred language alone
+        assertTrue(GameLanguage.preferred == start && prefs.getString("gameLanguage", null) == null)   // choosing German for one game leaves the preferred language alone
         gog.preferred = fr
         assertTrue(GameLanguage.preferred == fr && gog.preferred == fr && prefs.getString("gameLanguage", null) == "fr")   // Setup's choice sets it
         assertEquals(en, gog.language(game))                                            // a game GOG hasn't answered for is English, whatever is chosen or preferred
         assertNull(gog.coming(game))                                                    // and its line says nothing until GOG has answered
         gog.forgetChoice(game)
+    }
+
+    /** The language a copy here plays in (Library.language): the game's own choice, else the preferred one
+     *  where the copy holds it, else the copy's own, else English (Steel Sky, 26 Dec 2026). */
+    @Test fun theLanguageACopyPlaysIn() {
+        val en = GameLanguage.english; val de = GameLanguage.of("de")!!; val fr = GameLanguage.of("fr")!!
+        fun plays(chosen: GameLanguage? = null, holds: List<GameLanguage> = emptyList(), preferred: GameLanguage, asked: GameLanguage? = null, own: GameLanguage? = null) =
+            app.apexx.pointyclicky.models.Library.language(chosen, holds, preferred, asked, own)
+        assertEquals("Deutsch preferred, a copy that holds it plays in it (Steel Sky)", de, plays(holds = listOf(en, de, fr), preferred = de, own = en))
+        assertEquals("the game's own choice stands over the preferred language", fr, plays(chosen = fr, holds = listOf(en, de, fr), preferred = de, own = en))
+        assertTrue("a copy without it plays in its own language, else English",
+            plays(holds = listOf(en, fr), preferred = de, own = en) == en && plays(preferred = de, own = fr) == fr && plays(preferred = de) == en)
+        assertTrue("the English asked of GOG isn't a choice: a copy that holds the preferred one plays in it",
+            plays(holds = listOf(en, de), preferred = de, asked = en) == de && plays(preferred = de, asked = en, own = en) == en)
+    }
+
+    /** Why a copy here can't be played in the preferred language (LanguageLack), from GOG's answers alone. */
+    @Test fun whyACopyLacksThePreferredLanguage() {
+        val en = GameLanguage.english; val de = GameLanguage.of("de")!!; val fr = GameLanguage.of("fr")!!; val pl = GameLanguage.of("pl")!!
+        fun lack(preferred: GameLanguage, playable: Boolean = false, onGOG: Boolean = true, copies: List<GameLanguage>?, listed: List<GameLanguage>?) =
+            LanguageLack.of(preferred, playable, onGOG, copies, listed)
+        assertTrue("nothing said with English preferred, or a copy that plays the preferred language",
+            lack(en, copies = emptyList(), listed = listOf(en)) == null && lack(de, playable = true, copies = emptyList(), listed = listOf(en)) == null)
+        assertEquals("a game not on GOG says so (DreamWeb)", LanguageLack.NotOnGOG, lack(de, onGOG = false, copies = null, listed = null))
+        assertEquals("GOG has a German copy of its own (Sam & Max)", LanguageLack.GogHasCopy, lack(de, copies = listOf(en, de, fr), listed = listOf(en, de, fr)))
+        assertEquals("GOG lists German, but the one copy we play hasn't it (Monkey Island 2)", LanguageLack.NotTheVersionWePlay, lack(de, copies = emptyList(), listed = listOf(en, de, fr)))
+        assertTrue("GOG English only (Loom); GOG with others but not Polish",
+            lack(de, copies = emptyList(), listed = listOf(en)) == LanguageLack.EnglishOnlyOnGOG && lack(pl, copies = emptyList(), listed = listOf(en, de)) == LanguageLack.NotOnGOGInIt)
+        assertTrue("until GOG has said both, nothing is claimed of it",
+            lack(de, copies = null, listed = listOf(en, de)) == LanguageLack.CopyOnly && lack(de, copies = emptyList(), listed = null) == LanguageLack.CopyOnly)
     }
 
     /** The best edition, and so the star, never follows a copy's language (28 Nov 2026):

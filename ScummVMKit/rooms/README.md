@@ -72,6 +72,7 @@ Paths are under `engines/` in ScummVM 2026.4.0.
 | grim | Set file name | `GrimEngine::getCurrSet()->getName()` (grim/grim.h:134, grim/set.h:77) | hash of the lowercased name (e.g. `mo.set`) | Grim Fandango only is built (monkey4 off). |
 | stark | Retired 15 Nov 2026: the bridge's currentRoom reads `PTStarkProbe::room()` (level * 100 + location, as the walkthrough numbers rooms), and apply.sh now takes this adapter out of the tree (it was `level * 256 + location`) | `StarkServices::instance().global->getCurrent()` level and location `getIndex()` (stark/services/global.h:54, stark/resources/object.h:154) | numeric, combined | Location indices repeat between levels. |
 | groovie | Script room variables | `Script::_variables[0x8C]`, `[0x8D]` (and `[0x8E]` for 11th Hour); the same vars `canDirectSave()` checks, groovie/script.cpp:630 | numeric: `(v8C << 8) \| v8D`, 11H `(v8C << 16) \| (v8D << 8) \| v8E` | All zero (11H: 0,1,0) = not in a room yet -> -1. Puzzles run as sub-scripts; their save/restore of variables (0x107..0x286) doesn't touch these, so a puzzle should read as the room it's in (not verified in play). Needs header.diff. |
+| asylum | Chapter (1..13) | `Scene::worldstats()->chapter` of `AsylumEngine::scene()` (asylum/resources/worldstats.h:78) | numeric | Each chapter is one scrolling world (its SCN pack), so the room is the chapter. -1 unless the scene is the event handler (menu, films, title). |
 
 ## Not found / unsure
 

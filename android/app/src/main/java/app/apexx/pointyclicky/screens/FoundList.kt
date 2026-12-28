@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,7 +39,9 @@ import app.apexx.pointyclicky.services.DownloadCandidate
 import app.apexx.pointyclicky.services.Downloads
 import app.apexx.pointyclicky.services.FolderCheck
 import app.apexx.pointyclicky.services.Sfx
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 private enum class Status { Ready, Owned, Unknown, Arriving }
@@ -68,17 +71,26 @@ fun FoundList(picked: List<Uri>, folder: Boolean, close: () -> Unit) {
         c.game == null && c.kind !in setOf(DownloadCandidate.Kind.Pkg, DownloadCandidate.Kind.Windows, DownloadCandidate.Kind.Linux) -> Status.Unknown
         else -> Status.Ready
     }
-    fun load() { items = FolderCheck.scan(picked); ticked = items.filter { status(it) == Status.Ready }.map { it.id }.toSet() }
+    // Every look at what was picked asks its provider (a card, a cloud drive), so it is never made on
+    // the main thread: FolderCheck.scan runs on Dispatchers.IO and the list waits for it (Saf; Play's
+    // ANRs in FolderCheck and Saf.size, 1.5.0–1.9.1). `again` asks for a look now (after a delete, or
+    // an import that left rows), restarting the loop; what to delete goes with it, off the main thread too.
+    var again by remember { mutableIntStateOf(0) }
+    var toDelete by remember { mutableStateOf<DownloadCandidate?>(null) }
+    suspend fun load() { items = FolderCheck.scan(picked); ticked = items.filter { status(it) == Status.Ready }.map { it.id }.toSet() }
     /** Looks again without losing the player's choices; a file just become ready is ticked for them. */
-    fun refreshKeepingTicks() {
+    suspend fun refreshKeepingTicks() {
         val wasReady = items.filter { status(it) == Status.Ready }.map { it.id }.toSet()
         val before = ticked
-        items = FolderCheck.scan(picked)
+        val found = FolderCheck.scan(picked)
+        if (importing) return
+        items = found
         val ids = items.map { it.id }.toSet()
         val nowReady = items.filter { status(it) == Status.Ready }.map { it.id }.toSet()
         ticked = before.intersect(ids) + (nowReady - wasReady)
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(again) {
+        toDelete?.let { d -> toDelete = null; withContext(Dispatchers.IO) { Downloads.delete(d) } }
         load()
         // Opened on purpose, so it stays current while it's up.
         while (true) { delay(2000); if (!importing) refreshKeepingTicks() }
@@ -103,7 +115,7 @@ fun FoundList(picked: List<Uri>, folder: Boolean, close: () -> Unit) {
             AppWork.launch("Check a folder import") {
                 val out = FolderCheck.add(chosen, tidy, library) { stage = it }
                 importing = false; stage = null
-                if (out.failed.isEmpty()) close() else load()
+                if (out.failed.isEmpty()) close() else again++
             }
         }
     }
@@ -127,7 +139,7 @@ fun FoundList(picked: List<Uri>, folder: Boolean, close: () -> Unit) {
         }
         deleting?.let { d ->
             ConfirmDialog("Delete it?", "${d.name} goes from your phone. There is no undo.", keep = "Keep it", deed = "Delete", icon = "trash",
-                cancel = { deleting = null }) { Downloads.delete(d); Sfx.play(Sfx.Back); load(); deleting = null }
+                cancel = { deleting = null }) { toDelete = d; Sfx.play(Sfx.Back); again++; deleting = null }
         }
     }
 }

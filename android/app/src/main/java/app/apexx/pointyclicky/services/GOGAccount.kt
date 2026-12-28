@@ -265,9 +265,25 @@ object GOGAccount {
         return if (all.size > 1) all else emptyList()
     }
 
+    /** The languages GOG's shop lists this game in (its product's own list, which may name
+     *  languages the copy we play hasn't: Monkey Island 2's Special Edition), in the table's
+     *  order: null until asked (`list`), and for a game that isn't on GOG. */
+    fun listed(game: Game): List<GameLanguage>? = listings[game.id]
+    private val listings = mutableStateMapOf<String, List<GameLanguage>>()
+
+    /** Asks GOG's public product answer which languages it lists the game in, once a run
+     *  (asked again next time if GOG doesn't answer). No sign-in needed. */
+    suspend fun list(game: Game) {
+        if (listings[game.id] != null) return
+        val from = product(game) ?: return
+        val answer = product(from.id) ?: return
+        val names = answer.optJSONObject("languages")?.keys()?.asSequence()?.toList() ?: emptyList()
+        listings[game.id] = GameLanguage.ordered(names.mapNotNull { GameLanguage.gog(it)?.code })
+    }
+
     /** Setup's "Game language" (GameLanguage.preferred keeps it), as the screens watch
      *  it: the language a game comes in from GOG where GOG has that game in it, English where it
-     *  hasn't. Only the setting's own choice writes it. */
+     *  hasn't, and the one a copy that holds it plays in. Only the setting's own choice writes it. */
     var preferred: GameLanguage
         get() = preferredSeen.let { GameLanguage.preferred }
         set(value) {

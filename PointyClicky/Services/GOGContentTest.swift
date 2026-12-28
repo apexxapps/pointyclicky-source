@@ -27,6 +27,14 @@ enum GOGContentTest {
             check(Set(k) == ["Monkey1.pak", "audio/Speech.xwb", "audio/speech.info"], "Monkey Island SE keeps only what ScummVM opens")
             check(Trim.kept(["MONKEY.000", "MONKEY.001", "Track1.ogg", "setup.exe"], for: mi).keep == ["MONKEY.000", "MONKEY.001", "Track1.ogg"], "the CD Monkey Island isn't held to the SE's list")
         }
+        if let asylum = Catalog.game("asylum") {
+            // Sanitarium (Legacy)'s Windows build, 1.0 SVM, as GOG's public manifests list it (27 Dec 2026):
+            // the game under Data/, beside GOG's own ScummVM, which goes.
+            let legacy = ["Data/SNTRM.DAT", "Data/RES.000", "Data/res.002", "Data/SCN.006", "Data/vids.cap", "Data/Vids/mov000.smk", "Data/Music/MUS.005",
+                          "ScummVM/scummvm.exe", "ScummVM/SDL2.dll", "app/sanitarium.ini", "readme.txt", "manual.pdf"]
+            let (k, root) = Trim.kept(legacy, for: asylum)
+            check(root == "Data/" && Set(k) == Set(legacy.prefix(7)), "Sanitarium (Legacy) keeps the game under Data/, never GOG's ScummVM")
+        }
         if let dott = Catalog.game("tentacle") {
             // GOG's Mac installer: the app bundle, everything ScummVM reads packed in tenta.cle.
             let mac = ["Contents/MacOS/Dott", "Contents/MacOS/libfmod.dylib", "Contents/Info.plist", "Contents/Resources/tenta.cle",

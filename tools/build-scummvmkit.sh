@@ -68,6 +68,7 @@ PATCHES=(
   android_host_savefile.patch
   android_jni-android.cpp.patch
   android_screen_back.patch
+  asylum_tap_walk.patch
   base_main_engine_in_run.patch
   base_main_no_launcher.patch
   bladerunner_fixes.patch

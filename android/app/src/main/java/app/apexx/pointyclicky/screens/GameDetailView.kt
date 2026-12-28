@@ -43,6 +43,9 @@ import app.apexx.pointyclicky.components.PassTicketCorner
 import app.apexx.pointyclicky.components.Yours
 import app.apexx.pointyclicky.components.InstallBar
 import app.apexx.pointyclicky.components.LanguageButton
+import app.apexx.pointyclicky.components.LanguageLackNote
+import app.apexx.pointyclicky.models.LanguageLack
+import app.apexx.pointyclicky.services.ReviewAsk
 import app.apexx.pointyclicky.components.LanguageDialog
 import app.apexx.pointyclicky.components.Overlay
 import app.apexx.pointyclicky.components.Manual
@@ -138,6 +141,11 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
     // version): asked once the account is known to own it, which may be after the page opens.
     val askGOG = library.isOnDevice(game) && library.origin(game)?.route == InstallOrigin.Route.Gog && GOGAccount.canInstall(game)
     LaunchedEffect(game.id, askGOG) { if (askGOG) GOGAccount.measure(game) }
+    // The copy here can't be played in the preferred language: GOG's public answers say why (LanguageLack).
+    val lackAsks = lackAsks(game, library)
+    LaunchedEffect(game.id, lackAsks) {
+        if (lackAsks) kotlinx.coroutines.coroutineScope { launch { GOGAccount.measure(game) }; launch { GOGAccount.list(game) } }
+    }
     // An install landed while the page was open, by any route: the moment.
     LaunchedEffect(game.id) {
         var was = library.isOnDevice(game)
@@ -196,13 +204,16 @@ fun GameDetailView(game: Game, play: (Game, Int?) -> Unit) {
                 if (!onDevice) Version(game, false, null, { dialog = Dialog.WhyBest }, {}) {}
                 if (onDevice) {
                     // Two ways out, side by side, in the muted red of a door to something that can't be
-                    // undone (Setup's Start over's): back to the start, or off the device. Bringing the saves back is a ghost.
+                    // undone (Setup's Start over's): back to the start, or off the device. Bringing the saves back is a ghost, and
+                    // so is "Something wrong? Tell us", opened about this game.
                     PixelHStack(Modifier.fillMaxWidth(), spacing = Space.gap) {
                         if (phase == Phase.InPlay) PixelButton("Reset progress", Modifier.weight(1f), icon = "clock", style = PixelButtonStyle.Destructive, fullWidth = true) { dialog = Dialog.Reset }
                         PixelButton("Remove game", Modifier.weight(1f), icon = "trash", style = PixelButtonStyle.Destructive, fullWidth = true) { dialog = Dialog.Remove }
                     }
                     if (library.canUndoReset(game))
                         PixelButton("Bring back the saves you reset", icon = "clock", style = PixelButtonStyle.Ghost, fullWidth = true) { library.undoReset(game) }
+                    // Setup's "Something wrong? Tell us", about this game (ReviewAsk.tellAbout).
+                    PixelButton(ReviewWords.TELL_ROW, icon = "mouth", style = PixelButtonStyle.Ghost, fullWidth = true) { ReviewAsk.tell(game) }
                 }
                 PixelGap(Space.screen)
             }
@@ -379,18 +390,32 @@ private fun Version(game: Game, onDevice: Boolean, oldEdition: String?, why: () 
     val edition = if (onDevice) library.edition(game) else null
     val showBest = edition?.best != true
     val adds = game.adds(edition, onDevice)
-    if (copy == null && !(showBest && game.bestNote != null) && adds.isEmpty() && oldEdition == null && !languageChoice) return
+    val lack = if (onDevice) languageLack(game, library) else null
+    if (copy == null && !(showBest && game.bestNote != null) && adds.isEmpty() && oldEdition == null && !languageChoice && lack == null) return
     PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.header) {
         SectionHeader(if (onDevice) "Your version" else "Which version is best?")
         PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.row) {
             if (copy != null) YourVersionNote(game, copy, library.standing(game), onWhy = if (game.why == null) null else why)
             if (showBest) game.bestNote?.let { BestVersionNote(it, lead = onDevice) }
             if (adds.isNotEmpty()) WeAddNote(adds)
+            lack?.let { LanguageLackNote(it, game) }
             if (languageChoice) LanguageButton(library.language(game), language)
             if (onDevice && oldEdition != null)
                 PixelButton("Bring back your $oldEdition saves", icon = "clock", style = PixelButtonStyle.Ghost, fullWidth = true, action = bringBack)
         }
     }
+}
+
+/** Why the copy here can't be played in the preferred language, if it can't (LanguageLack): from
+ *  what GOG has said (`lackAsks` asks it). */
+private fun languageLack(game: Game, library: Library): LanguageLack? =
+    LanguageLack.of(GOGAccount.preferred, playable = !lackAsks(game, library), onGOG = GOGAccount.product(game) != null,
+        copies = GOGAccount.coming(game)?.let { GOGAccount.languages(game) }, listed = GOGAccount.listed(game))
+
+/** The copy here can't be played in the preferred language, which isn't English: GOG is asked why. */
+private fun lackAsks(game: Game, library: Library): Boolean {
+    val preferred = GOGAccount.preferred
+    return library.isOnDevice(game) && preferred != GameLanguage.english && library.language(game) != preferred && preferred !in library.languages(game)
 }
 
 /** The languages GOG has this game in as copies of their own, beyond what the copy here holds:

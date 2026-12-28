@@ -43,7 +43,8 @@ import java.util.TimeZone
  *  Android's trims of memory, heat and Battery Saver changes are said in the log as they happen, and a
  *  Kotlin crash says its stack before the process goes (Android only: DECISIONS.md, 26 Dec 2026). */
 object Diagnostics {
-    private lateinit var app: Context
+    /** The application itself, never an activity (a process-wide object outlives every screen). */
+    private lateinit var app: Application
     private lateinit var dir: File
 
     // MARK: Start
@@ -51,18 +52,19 @@ object Diagnostics {
     /** At launch, straight after AppLog.start (the app's process only): the last run's marker and
      *  Android's exit reasons read, the phone watched. */
     fun start(context: Application) {
-        app = context.applicationContext
+        app = context
         dir = File(context.cacheDir, "AppLog")
         Ends.shared = Ends(File(dir, "ends.json"), says = true)
         LastSession.file = File(dir, "session.json")
         AppLog.note("app: opened, ${AppLinks.version} (${AppLinks.build}), ${memorySaid()}")
         val exits = runCatching { newExits() }.getOrDefault(emptyList())
-        LastSession.atLaunch(exits)
+        val lastRun = LastSession.atLaunch(exits)
+        CrashCatch.atLaunch(lastRun)   // a load the last run died in: Home's ask (CrashCatch)
         for (e in exits) Ends.shared.add(e.lines, e.at)
         crashSaid()
         context.registerComponentCallbacks(object : ComponentCallbacks2 {
             override fun onTrimMemory(level: Int) {
-                if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) return
+                // Every level counts (the lowest, RUNNING_MODERATE, is no longer sent from Android 14).
                 memoryWarnings++
                 AppLog.note("memory: Android asked this app to give memory back (${trimName(level)}; $memoryWarnings since opening); ${memorySaid()}")
             }
@@ -109,7 +111,8 @@ object Diagnostics {
         return out
     }
 
-    /** How many of the games played last the report describes; and how many of each game's saves. */
+    /** How many of the games played last the report describes; and how many of each game's saves,
+     *  newest first (the case file offers as many: CaseFile.manifest). */
     const val RECENT_GAMES = 3
     const val SAVES_LISTED = 12
 
@@ -117,7 +120,7 @@ object Diagnostics {
 
     private fun gameLines(game: Game, library: Library): List<String> {
         val copy = library.copy(game)
-        val found = copy?.let { c -> listOf(c.game, c.extra, c.platform, c.language).filter { it.isNotEmpty() }.joinToString(", ") } ?: "not identified"
+        val found = copySaid(game, library)
         val played = library.lastPlayed(game)?.let { stamp(it.toEpochMilli()) } ?: "-"
         val engine = copy?.engine?.takeIf { it.isNotEmpty() } ?: game.engineID
         val out = mutableListOf("${game.id} · engine $engine · copy: $found · last played $played UTC")
@@ -131,6 +134,10 @@ object Diagnostics {
         }
         return out
     }
+
+    /** The copy ScummVM found, said shortly ("kq7, CD, DOS, English"), or "not identified" (the case file's copy details too). */
+    fun copySaid(game: Game, library: Library): String =
+        library.copy(game)?.let { c -> listOf(c.game, c.extra, c.platform, c.language).filter { it.isNotEmpty() }.joinToString(", ") } ?: "not identified"
 
     /** The phone's memory, what's free and whether Android calls it low, this app's memory classes,
      *  and what it holds now (its proportional share). */
@@ -248,6 +255,7 @@ object Diagnostics {
             when (e.reason) {
                 ApplicationExitInfo.REASON_SIGNALED, ApplicationExitInfo.REASON_CRASH_NATIVE -> append(", signal ${e.status}")
                 ApplicationExitInfo.REASON_EXIT_SELF -> append(", status ${e.status}")
+                else -> {}      // the other reasons carry no number worth saying
             }
             append("; it was ${importanceName(e.importance)}")
             if (e.pss > 0 || e.rss > 0) append("; memory ${bytes(e.pss * 1024)} (rss ${bytes(e.rss * 1024)})")
@@ -262,6 +270,13 @@ object Diagnostics {
         }.getOrNull() ?: emptyList()
         return Exit(e.timestamp, process, main, e.reason, listOf(head) + detail)
     }
+
+    /** The newest native crash's tombstone Android still keeps, as it gave it, said or not (`-exits`). */
+    fun newestTombstone(): ByteArray? = runCatching {
+        app.getSystemService(ActivityManager::class.java)?.getHistoricalProcessExitReasons(app.packageName, 0, 0)
+            ?.filter { it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE }?.maxByOrNull { it.timestamp }
+            ?.traceInputStream?.use { it.readBytes() }
+    }.getOrNull()
 
     fun reasonName(reason: Int): String = when (reason) {
         ApplicationExitInfo.REASON_EXIT_SELF -> "exited by itself"
@@ -413,12 +428,14 @@ object LastSession {
     fun left() { file?.takeIf { it.exists() }?.delete() }
 
     /** At launch: a marker still there is a run that ended in play, said and kept (Ends) with the app
-     *  process's exit that followed its start, if Android gave one, then cleared. */
-    fun atLaunch(exits: List<Diagnostics.Exit>) {
-        val m = read() ?: return
+     *  process's exit that followed its start, if Android gave one, then cleared; returned for the crash
+     *  catch (a run that ended away never died loading a save: CrashCatch.atLaunch). */
+    fun atLaunch(exits: List<Diagnostics.Exit>): Marker? {
+        val m = read() ?: return null
         file?.delete()
         val reason = exits.lastOrNull { it.main && it.at >= m.began }
         Diagnostics.Ends.shared.add(listOf(ended(m, reason?.let { Diagnostics.reasonName(it.reason) })))
+        return m
     }
 
     /** How the report says a marker found at launch, with the reason Android gave, if any. Pure, for JUnit. */

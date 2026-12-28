@@ -1,4 +1,4 @@
-// Android: Completion.kt
+// Android: models/Completion.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import Foundation
 
 /// When a game counts as completed (10 Dec 2026): the player's live position reached

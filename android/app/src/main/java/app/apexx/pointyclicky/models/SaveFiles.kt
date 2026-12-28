@@ -22,7 +22,8 @@ import java.nio.file.StandardCopyOption
  *  Rewind shows quicksaves and kept moments; autosaves never appear in a list.
  *
  *  Slots, the same in every game: 1…5 autosaves, 6…10 quicksaves, 11…98 kept moments (up to the
- *  engine's own last slot, at most 98), 99 never written now (the old quicksave sat there: a save
+ *  engine's own last slot, at most 98; one lower when that slot is the engine's autosave's: 23 in
+ *  Sanitarium and Groovie's games), 99 never written now (the old quicksave sat there: a save
  *  found there keeps its name's kind), 0 never written (some engines reserve it: Steel Sky refuses it).
  *
  *  What a save IS comes from its name, not its slot, so saves from before this layout keep their
@@ -45,7 +46,8 @@ object SaveFiles {
     const val SEAMS_KEPT = 5
 
     /** Kept moments: from 11 up to the engine's last slot (learned the first time the game runs;
-     *  98 until then, and never above 98). Moves to a new phone: no (it's relearned; DECISIONS.md). */
+     *  98 until then, and never above 98). The engine's maximumSaveSlot already leaves out its
+     *  autosave slot at its end. Moves to a new phone: no (it's relearned; DECISIONS.md). */
     fun keptSlots(gameID: String): IntRange {
         val max = Prefs.int("saveSlots.$gameID") ?: KEPT_TO
         return KEPT_FROM..maxOf(KEPT_FROM, minOf(max, KEPT_TO))

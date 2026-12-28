@@ -294,12 +294,13 @@ final class PlaySession {
     /// pause or the app away) past `CrashCatch.settle` since the load took, or the player holding the game
     /// first (a pause, THE STORY SO FAR, leaving the app: the engine ran the load fine, and a marker kept
     /// past that would ask falsely after iOS reaps the app). The screen gone first: done too.
+    /// Judged from the moment the load took (`CrashCatch.Settling`): THE STORY SO FAR, up straight after a
+    /// Continue, holds a game that never ran free, and that hold counts (27 Dec 2026: Steel Sky asked falsely).
     private func settle(_ watch: CrashCatch.Marker) {
-        let from = ContinuousClock.now
+        let from = ContinuousClock.now, heldAsItTook = held
         Task { [weak self] in
-            var ranFree = false             // let go since the load: a hold from here is the player's
-            while let s = self, s.ran(since: from) < CrashCatch.settle, !(ranFree && s.held) {
-                ranFree = ranFree || !s.held
+            var settling = CrashCatch.Settling(heldAsItTook: heldAsItTook)
+            while let s = self, !settling.done(held: s.held, ran: s.ran(since: from)) {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             CrashCatch.clear(watch)

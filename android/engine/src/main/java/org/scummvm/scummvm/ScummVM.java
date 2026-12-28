@@ -59,6 +59,12 @@ public abstract class ScummVM implements SurfaceHolder.Callback,
 
 	private SurfaceHolder _surface_holder;
 	private int _surface_width, _surface_height;	// the last one's size
+	// Hosted: the holder the engine's EGL surface draws into (null: off the screen),
+	// and whether a session is running, so polling (surfaceDestroyed waits on both).
+	private SurfaceHolder _window_holder;
+	private boolean _in_session;
+	// The longest surfaceDestroyed waits for the engine to let go (a long load polls late).
+	private static final long LET_GO_WAIT_MS = 1500;
 	private int bitsPerPixel;
 
 	private boolean _assetsUpdated;
@@ -219,10 +225,36 @@ public abstract class ScummVM implements SurfaceHolder.Callback,
 		synchronized(_sem_surface) {
 			// Hosted: a play screen that's gone may say so after the next one
 			// has handed its surface over; only the current surface is lost.
-			if (hosted() && _surface_holder != holder)
-				return;
-			_surface_holder = null;
+			boolean current = _surface_holder == holder;
+			if (current || !hosted())
+				_surface_holder = null;
+			// Hosted: never return while the engine still draws into this surface
+			// (Android's rule for surfaceDestroyed, as GLSurfaceView keeps it; a
+			// driver may crash on a window that's gone). The size said again makes
+			// the engine take a surface afresh at its next poll, or at once while
+			// paused (hostScreenBack): off the screen, as there's none now. Between
+			// sessions it has already let go (letGoOfTheScreen).
+			if (hosted() && _window_holder == holder) {
+				if (current)
+					setSurface(_surface_width, _surface_height, bitsPerPixel);
+				_sem_surface.notifyAll();
+				long until = System.currentTimeMillis() + LET_GO_WAIT_MS;
+				try {
+					while (_window_holder == holder && _in_session) {
+						long left = until - System.currentTimeMillis();
+						if (left <= 0) {
+							Log.w(LOG_TAG, "The engine still holds the surface that's going");
+							break;
+						}
+						_sem_surface.wait(left);
+					}
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			}
 			_sem_surface.notifyAll();
+			if (hosted() && !current)
+				return;
 		}
 
 		// Don't call when EGL is not init:
@@ -265,8 +297,14 @@ public abstract class ScummVM implements SurfaceHolder.Callback,
 		int res = 0;
 		if (hosted()) {
 			String[] args;
-			while ((args = waitForSession()) != null)
-				sessionEnded(res = main(args));
+			while ((args = waitForSession()) != null) {
+				synchronized(_sem_surface) {
+					_in_session = true;
+				}
+				res = main(args);
+				letGoOfTheScreen();
+				sessionEnded(res);
+			}
 		} else {
 			res = main(_args);
 		}
@@ -362,15 +400,51 @@ public abstract class ScummVM implements SurfaceHolder.Callback,
 						Log.w(LOG_TAG, "The surface has gone", e);
 					}
 				}
-				if (surface == null || surface == EGL10.EGL_NO_SURFACE) {
-					Log.i(LOG_TAG, "No surface: drawing off the screen until there is one");
-					surface = _egl.eglCreatePbufferSurface(_egl_display, _egl_config, new int[] {
-						EGL10.EGL_WIDTH, _surface_width, EGL10.EGL_HEIGHT, _surface_height, EGL10.EGL_NONE });
+				if (surface != null && surface != EGL10.EGL_NO_SURFACE) {
+					_window_holder = _surface_holder;
+					return surface;
 				}
-				if (surface != null && surface != EGL10.EGL_NO_SURFACE)
+				surface = offScreen();
+				if (surface != EGL10.EGL_NO_SURFACE)
 					return surface;
 				_sem_surface.wait();	// this device draws only to a screen
 			}
+		}
+	}
+
+	/** Hosted, under _sem_surface: a surface the size of the last screen, off the screen. */
+	private EGLSurface offScreen() {
+		Log.i(LOG_TAG, "No surface: drawing off the screen until there is one");
+		_window_holder = null;
+		EGLSurface surface = _egl.eglCreatePbufferSurface(_egl_display, _egl_config, new int[] {
+			EGL10.EGL_WIDTH, Math.max(1, _surface_width), EGL10.EGL_HEIGHT, Math.max(1, _surface_height), EGL10.EGL_NONE });
+		return surface == null ? EGL10.EGL_NO_SURFACE : surface;
+	}
+
+	/**
+	 * Hosted, engine thread, as a session ends: nothing polls until the next one,
+	 * so the play screen's surface is let go now, a surface off the screen made
+	 * current in its place (the backend takes the next play screen's at its first
+	 * poll). Its swaps meanwhile are refused (EGL_BAD_SURFACE), never drawn.
+	 */
+	private void letGoOfTheScreen() {
+		synchronized(_sem_surface) {
+			_in_session = false;
+			if (_window_holder != null && _egl != null && _egl_surface != EGL10.EGL_NO_SURFACE) {
+				EGLSurface off = offScreen();
+				if (off != EGL10.EGL_NO_SURFACE && _egl.eglMakeCurrent(_egl_display, off, off, _egl_context)) {
+					_egl.eglDestroySurface(_egl_display, _egl_surface);
+					_egl_surface = off;
+				} else {
+					if (off != EGL10.EGL_NO_SURFACE)
+						_egl.eglDestroySurface(_egl_display, off);
+					_egl.eglMakeCurrent(_egl_display, EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_SURFACE, _egl_context);
+					_egl.eglDestroySurface(_egl_display, _egl_surface);
+					_egl_surface = EGL10.EGL_NO_SURFACE;
+				}
+				_window_holder = null;
+			}
+			_sem_surface.notifyAll();
 		}
 	}
 
@@ -388,6 +462,11 @@ public abstract class ScummVM implements SurfaceHolder.Callback,
 		}
 
 		_egl_surface = EGL10.EGL_NO_SURFACE;
+		// Hosted: the surface is let go; a surfaceDestroyed() waiting for that goes on.
+		synchronized(_sem_surface) {
+			_window_holder = null;
+			_sem_surface.notifyAll();
+		}
 	}
 
 	/** @noinspection unused

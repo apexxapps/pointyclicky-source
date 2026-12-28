@@ -1,4 +1,4 @@
-// Android: services/CrashCatch.kt (to come through Twin: docs/revamp/held.md)
+// Android: services/CrashCatch.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import Foundation
 
 /// The crash catch (26 Dec 2026: "ask only when a save breaks"). A player's King's Quest VII
@@ -31,6 +31,22 @@ enum CrashCatch {
 
     /// The game runs this long after a load before the load counts as done.
     static let settle: Duration = .seconds(5)
+    /// When a load that took is over (PlaySession.settle, asked each quarter second): the game has run
+    /// `settle` since, or the player has held it (a pause, THE STORY SO FAR, leaving the app): the engine
+    /// ran the load, and a marker kept past that would ask falsely once iOS ends the app. A hold already
+    /// there as the load took (a game that booted into its save as the app was left) proves nothing yet:
+    /// that one waits until the game has run first. A crash in the load itself never gets here.
+    struct Settling {
+        /// Let go since the load took: a hold from here is the player's.
+        private var letGo: Bool
+        init(heldAsItTook held: Bool) { letGo = !held }
+        mutating func done(held: Bool, ran: Duration) -> Bool {
+            if ran >= CrashCatch.settle || (letGo && held) { return true }
+            letGo = letGo || !held
+            return false
+        }
+    }
+
     /// A marker older than this is never asked about.
     static let fresh: TimeInterval = 7 * 86_400
 

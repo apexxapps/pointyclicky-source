@@ -57,6 +57,8 @@ import app.apexx.pointyclicky.services.SquashedAudio
 import app.apexx.pointyclicky.components.LocalOpenRoute
 import app.apexx.pointyclicky.components.MT32OfferDialog
 import app.apexx.pointyclicky.screens.AddGamesView
+import app.apexx.pointyclicky.screens.CrashAskCard
+import app.apexx.pointyclicky.services.CrashCatch
 import app.apexx.pointyclicky.screens.GOGFlow
 import app.apexx.pointyclicky.screens.GOGSignIn
 import app.apexx.pointyclicky.screens.GameDetailView
@@ -99,6 +101,8 @@ private object Launch {
     var jump by mutableStateOf<DevLaunch.Jump?>(null)
     /** Direct Touch's one-time card still to show (TouchIntro), read once the launch has settled. */
     var touchIntro by mutableStateOf<String?>(null)
+    /** The crash catch's ask still to make (CrashCatch.pending), read once the launch has settled. */
+    var crashAsk by mutableStateOf<Pair<CrashCatch.Marker, Game>?>(null)
 }
 
 /** `-again`'s once (DEBUG; RootView.swift's againDone). */
@@ -227,6 +231,8 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                 consumed()
             }
             Launch.touchIntro = app.apexx.pointyclicky.models.TouchIntro.due
+            Launch.crashAsk = CrashCatch.pending()
+            AppWork.launch("crash catch outbox") { CrashCatch.flush(library) }   // a crash catch's saves still to send
             Shot.reach(Shot.Mark.Launched)
             // MT-32 files in games' folders: once after this update, and in games no install brought.
             app.apexx.pointyclicky.services.MT32Harvest.launch(found = arrived.isNotEmpty())
@@ -252,6 +258,7 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
         if (!Launch.fronted) return@LifecycleEventEffect
         cameToFront()
         if (!playing) AppWork.launch("saves on return") { library.refreshSaves() }   // and saves copied in meanwhile
+        AppWork.launch("crash catch outbox") { CrashCatch.flush(library) }               // a crash catch's saves still to send
     }
     // Every message gets its own clock, so it clears whichever pane is up.
     LaunchedEffect(Toast.message) {
@@ -322,6 +329,12 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                     Launch.touchIntro?.let { which ->
                         if (!playing && library.celebration == null && ReviewAsk.mode == null && MT32Harvest.offer == null)
                             app.apexx.pointyclicky.components.TouchIntroCard(which) { Launch.touchIntro = null }
+                    }
+                    // The crash catch's ask (CrashAskCard): on Home alone, never over a game, a page or another box.
+                    Launch.crashAsk?.let { (marker, game) ->
+                        if (AppTab.of(tab) == AppTab.Home && path.isEmpty() && !playing && Launch.touchIntro == null && library.celebration == null &&
+                            ReviewAsk.mode == null && MT32Harvest.offer == null)
+                            CrashAskCard(marker, game) { Launch.crashAsk = null }
                     }
                 }
             }

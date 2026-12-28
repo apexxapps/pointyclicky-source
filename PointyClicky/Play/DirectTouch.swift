@@ -1,4 +1,4 @@
-// Android: DirectTouch.kt
+// Android: play/DirectTouch.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
 /// Direct Touch (25 Dec 2026), the standard way to play for a new player, beside the trackpad

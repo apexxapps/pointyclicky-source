@@ -17,6 +17,8 @@ import app.apexx.pointyclicky.design.PixelVStack
 import app.apexx.pointyclicky.design.Space
 import app.apexx.pointyclicky.models.Game
 import app.apexx.pointyclicky.models.GameLanguage
+import app.apexx.pointyclicky.models.LanguageLack
+import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.services.GOGAccount
 
 // A game's language on its page (docs/LANGUAGES.md): one quiet button that says which it is, and
@@ -32,7 +34,7 @@ fun LanguageButton(language: GameLanguage, action: () -> Unit) {
     PixelButton(LanguageWords.button(language), trailing = "chevron-right", style = PixelButtonStyle.Ghost, fullWidth = true, action = action)
 }
 
-/** Every word the language choice says, in one place (through the copy editor, 28 Nov 2026, the preferred language's with them). */
+/** Every word the language choice says, in one place (through the copy editor, 28 Nov 2026, the preferred language's with them; the missing language's note and Setup's new line, 26 Dec 2026). */
 object LanguageWords {
     const val TITLE = "Language"
     fun button(l: GameLanguage) = "Language: ${l.name}"
@@ -51,7 +53,7 @@ object LanguageWords {
     // The preferred game language: Setup's card, its choice, and your GOG games' list.
     const val PREFERRED = "Game language"
     /** Under the setting in Setup, and in its choice when that opens from the list. */
-    const val PREFERRED_NOTE = "Games you install from GOG come in this language. Where GOG has no copy in it, the game comes in English. You can still pick another language for one game on its page. PointyClicky's own screens stay in English."
+    const val PREFERRED_NOTE = "A game starts in this language when your copy has it. Games you install from GOG come in it too. Where GOG has no copy in it, the game comes in English. You can still pick another language for one game on its page. PointyClicky's own screens stay in English."
     /** Over your GOG games: the preferred language, and the way to its choice. */
     fun installLanguage(l: GameLanguage) = "Preferred: ${l.name}"
     /** A game's line in your GOG games: the language it comes in, and when that is English only
@@ -61,9 +63,36 @@ object LanguageWords {
     fun ready(game: Game, l: GameLanguage) = "${game.title} is ready in ${l.name}"
     const val NOT_NOW = "Not now"
     const val DOWNLOAD = "Download"
+    /** Under Your version, when the copy here can't be played in the preferred language
+     *  (LanguageLack): the lead, then what the copy is and why there's no other. */
+    fun lackLead(preferred: GameLanguage) = "Not in ${preferred.name}"
+    fun lack(lack: LanguageLack, preferred: GameLanguage, copy: GameLanguage, several: Boolean): String {
+        val yours = if (several) "Your copy doesn't have ${preferred.name}." else "Your copy is in ${copy.name} only."
+        return when (lack) {
+            LanguageLack.GogHasCopy -> "$yours GOG has a ${preferred.name} copy of the game."
+            LanguageLack.NotTheVersionWePlay -> "$yours GOG lists ${preferred.name}, but the version of the game we play doesn't have it."
+            LanguageLack.EnglishOnlyOnGOG -> "$yours GOG has the game in English only."
+            LanguageLack.NotOnGOGInIt -> "$yours GOG doesn't have the game in ${preferred.name} either."
+            LanguageLack.NotOnGOG -> "$yours The game isn't on GOG."
+            LanguageLack.CopyOnly -> yours
+        }
+    }
     /** GOG's answer had no copy in the language asked for. */
     fun fellBack(game: Game, wanted: GameLanguage, got: GameLanguage) =
         "GOG has no ${wanted.name} copy of ${game.shortTitle} that PointyClicky can open, so this one is in ${got.name}."
+}
+
+/** Under Your version: the preferred language, and why the copy here can't be played in it
+ *  (LanguageLack), the lead in amber over the reason, as the best version's note is. */
+@Composable
+fun LanguageLackNote(lack: LanguageLack, game: Game) {
+    val theme = LocalTheme.current; val library = LocalLibrary.current
+    val preferred = GOGAccount.preferred
+    PixelVStack(alignment = Alignment.Start, spacing = Space.tight) {
+        PixelText(LanguageWords.lackLead(preferred).uppercase(), face = PixelFace.Small, color = theme.amber)
+        PixelText(LanguageWords.lack(lack, preferred, library.language(game), several = library.languages(game).isNotEmpty()),
+            face = PixelFace.Small, color = theme.cream)
+    }
 }
 
 /** The choice: the languages the copy here holds (a tap switches, nothing is downloaded, no save

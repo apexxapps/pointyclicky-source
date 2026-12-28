@@ -110,13 +110,16 @@ extension AppProof {
     /// transaction (X-PC-Transaction), a Hint Pass's (X-PC-Pass), and, when `why` is given (App Attest
     /// couldn't prove this phone), `X-PC-Proof: subscription; <why>`. `passFor`: that game's pass, if
     /// held; nil: the first pass held (the shelf names no game). Also says whose pass went.
-    @MainActor static func fallback(why: String?, passFor game: String?) async -> (headers: [String: String], passGame: String?) {
+    /// `askStore: false` sends only the purchases the phone already knows, never waiting on the store: for a
+    /// case file or a report, whose own proof is App Attest and whose answer can't wait (a store that never
+    /// answers, as an unsigned-in phone's, held the case file past its 6 s wait: 27 Dec 2026).
+    @MainActor static func fallback(why: String?, passFor game: String?, askStore: Bool = true) async -> (headers: [String: String], passGame: String?) {
         var h: [String: String] = [:]
         #if DEBUG
         if forcedFallback, let token = ProcessInfo.processInfo.environment["PC_DEV_TOKEN"] { h["X-PC-Dev"] = token }
         #endif
         let plus = Plus.shared
-        if plus.receipt == nil { await plus.refresh() }        // the store may not have answered yet
+        if askStore, plus.receipt == nil { await plus.refresh() }   // the store may not have answered yet
         var receipt = plus.receipt
         #if DEBUG
         if Plus.testingFree { receipt = nil }                   // the server sees a phone without PointyClicky+

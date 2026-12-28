@@ -191,9 +191,12 @@ final class GOGAccount {
 
     /// The one rule for "which GOG product does this account hold for this game": the first of
     /// the game's products (Game.gogProducts: the one the list sells, then `gog_also`) that it
-    /// owns. Everything that asks whether a game is owned, or what to install it from, asks here.
+    /// owns, a closed one (GOGProduct.closed: nothing of it installs) only when no other is owned
+    /// (Sanitarium Enhanced, which brings the Legacy original as its own product). Everything that
+    /// asks whether a game is owned, or what to install it from, asks here.
     nonisolated static func held(_ products: [GOGProduct], owned: Set<Int>) -> GOGProduct? {
-        products.first { owned.contains($0.id) }
+        let mine = products.filter { owned.contains($0.id) }
+        return mine.first { !$0.closed } ?? mine.first
     }
     func held(_ game: Game) -> GOGProduct? { Self.held(game.gogProducts, owned: owned) }
 

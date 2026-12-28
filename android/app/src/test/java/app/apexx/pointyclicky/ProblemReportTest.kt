@@ -2,6 +2,8 @@
 package app.apexx.pointyclicky
 
 import app.apexx.pointyclicky.services.AppLog
+import app.apexx.pointyclicky.services.CaseFile
+import app.apexx.pointyclicky.services.CrashCatch
 import app.apexx.pointyclicky.services.Diagnostics
 import app.apexx.pointyclicky.services.LastSession
 import app.apexx.pointyclicky.services.ProblemReport
@@ -104,6 +106,21 @@ class ProblemReportTest {
         assertEquals("a broken tombstone says what it can", "tombstone:", Diagnostics.tombstone(byteArrayOf(0x0a, 0x7f))[0])
     }
 
+    /** A real tombstone, recorded on the Android 17 emulator (`-exits` wrote it): the engine thread sent SIGSEGV
+     *  while Lure played. Its memory maps and open files are left out of the sample (fields 17 and 19, and the
+     *  other threads); every field the reader reads is as Android wrote it. */
+    @Test fun aRecordedAndroid17TombstoneSaysTheEngineThreadsFrames() {
+        val bytes = javaClass.classLoader!!.getResourceAsStream("tombstone-android17-engine-sigsegv.pb")!!.use { it.readBytes() }
+        val said = Diagnostics.tombstone(bytes)
+        assertEquals("tombstone: SIGSEGV (11) SI_USER", said[0])
+        assertEquals("  thread 7941 \"ScummVM\":", said[1])
+        assertEquals("  0 libc.so +0xe0408 (nanosleep+8)", said[2])
+        assertEquals("  2 base.apk!libscummvm.so +0x1158578 (Lure::Game::execute()+1176)", said[4])
+        assertTrue(said.any { it.contains("(scummvm_main+6068)") })
+        assertEquals("the top 20 frames, after the head and the thread", 22, said.size)
+        assertTrue("nothing of the phone's paths", said.none { it.contains("/data/") })
+    }
+
     @Test fun anAnrSaysTheMainThreadsTop() {
         val trace = "----- pid 1 -----\n\"Signal Catcher\" daemon\n  native: #00 pc 1 libc.so\n\n\"main\" prio=5 tid=1 Blocked\n  | group=\"main\"\n" +
             "  at app.apexx.pointyclicky.models.Library.save(Library.kt:12)\n  - waiting to lock <0x1> held by thread 22\n  at android.os.Handler.dispatch(Handler.java:1)\n\n\"other\"\n  at x\n"
@@ -120,6 +137,35 @@ class ProblemReportTest {
         assertTrue(LastSession.ended(m.copy(game = "monkey2", slot = null, controls = "Trackpad", away = began + 60_000), null)
             .contains("a new game, Trackpad); the app was away (in the background since 2026-12-26 09:31:00 UTC); the game began"))
         assertEquals("the marker comes back as written", m, LastSession.Marker.of(m.json()))
+    }
+
+    @Test fun aLoadStillMarkedAsksUnlessTheLastRunEndedAwayOrTheMarkerIsStale() {
+        val began = 1_798_277_400_000L     // 2026-12-26 09:30:00 UTC
+        val run = LastSession.Marker("kq7", 2, "Direct Touch", began)
+        val load = CrashCatch.Marker(game = "kq7", slot = 2, file = "kq7.002", how = CrashCatch.How.Continue, began = began)
+        assertTrue("a run that ended in front asks", CrashCatch.asks(load, run, began + 60_000))
+        assertTrue("and so does one with no session marker", CrashCatch.asks(load, null, began + 60_000))
+        assertFalse("a run that ended away never does (Android ended it in the background)", CrashCatch.asks(load, run.copy(away = began + 3_000), began + 60_000))
+        assertFalse("nor a marker older than a week", CrashCatch.asks(load, null, began + CrashCatch.FRESH_MS + 1))
+        assertEquals("the marker comes back as written", load, CrashCatch.Marker.of(load.json()))
+    }
+
+    @Test fun theCaseFileSaysItsPicksPlainlyAndSendsEachFileOnce() {
+        val game = app.apexx.pointyclicky.models.Game(id = "sky", title = "Beneath a Steel Sky")
+        fun file(name: String, size: Int) = ProblemReport.File(name, data = ByteArray(size), size = size)
+        val index = file("games/sky/Saves/SKY-VM.SAV", 100)
+        val at = java.time.Instant.ofEpochSecond(1_798_277_400)
+        fun save(id: String, rank: Int, slot: Int) = CaseFile.Entry(id, CaseFile.Kind.Save, game, "SKY-VM.00$slot", at,
+            listOf(file("games/sky/Saves/SKY-VM.00$slot", 1000), index), rank = rank, slot = slot)
+        val log = CaseFile.Entry("f9", CaseFile.Kind.AppLog, null, "the app's log", at, emptyList(), logSize = 2048)
+        val p = CaseFile.Picked("t", "Saves for the crash.", listOf(save("f1", 0, 1), save("f2", 1, 2), log))
+        assertEquals("Steel Sky's index of names goes once with every save", listOf("games/sky/Saves/SKY-VM.001", "games/sky/Saves/SKY-VM.SAV", "games/sky/Saves/SKY-VM.002"), p.files.map { it.name })
+        assertEquals("the newest saves said as such, and the app's log when it isn't going anyway",
+            listOf("Your 2 newest Beneath a Steel Sky saves", CaseFile.Words.APP_LOG), CaseFile.lines(p, withLog = false))
+        assertEquals("with the log ticked it isn't named again", listOf("Your 2 newest Beneath a Steel Sky saves"), CaseFile.lines(p, withLog = true))
+        assertEquals("one save not the newest is dated", true,
+            CaseFile.lines(CaseFile.Picked("t", "", listOf(save("f2", 1, 2))), withLog = true)[0].startsWith("A Beneath a Steel Sky save from "))
+        assertEquals("what it adds, the log only when it isn't going anyway", "4 KB in all", CaseFile.total(p, withLog = false))
     }
 
     @Test fun theEndsKeepTheNewestNoneTwiceNonePastTheWindow() {

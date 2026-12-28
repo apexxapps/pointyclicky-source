@@ -143,5 +143,41 @@ while IFS= read -r f; do
     }' "$f")
   if [ -n "$hits" ]; then echo "$hits"; fail=1; fi
 done < <(find "$src" ../android/engine/src/main -name '*.kt' 2>/dev/null)
+# The Storage Access Framework only through services/Saf.kt (Twin's rule, 27 Dec 2026): every read of
+# a picked file or folder is a binder call to its provider, and on the main thread a slow one (a card,
+# a cloud drive) is an ANR: Play's 1.47% in Saf.size and FolderCheck, 1.5.0–1.9.1. Saf's doors refuse
+# the main thread (Saf.offMain: a debug build stops), so nothing else may open a door of its own.
+while IFS= read -r f; do
+  [ "$f" = "$src/services/Saf.kt" ] && continue
+  check "$f" 'DocumentFile\.from|contentResolver\.(query|openInputStream|openOutputStream|openFileDescriptor|openAssetFileDescriptor)|DocumentsContract\.(buildChildDocumentsUri|deleteDocument|renameDocument)' "SAF goes through services/Saf.kt, whose doors refuse the main thread (Saf.offMain): a provider's answer on the main thread is an ANR" || fail=1
+done < <(find "$src" -name '*.kt')
+# The game's surface never inside a graphics layer (Twin's surface row, 28 Dec 2026): a shadow, alpha,
+# clip or transform on a box round EngineSurface puts the SurfaceView in that layer, and the system moves
+# the surface from the layer's drawing on its render thread, where Android 17 crashed (Play, Dec 2026:
+# libhwui RenderNode::prepareTreeImpl, DamageAccumulator). The glow is a box of its own behind it.
+while IFS= read -r f; do
+  hits=$(awk -v F="$f" '
+    { line = $0; sub(/\/\/.*/, "", line)
+      if (line ~ /EngineSurface\(/) for (i = 1; i <= depth; i++) if (open[i] ~ /pixelGlow|\.shadow\(|graphicsLayer|\.alpha\(|\.clip\(|\.clipToBounds|\.rotate\(|\.scale\(|\.blur\(/)
+        print "e: " F ":" NR ": UX lint: the game\x27s surface inside a layer (line " at[i] "): give the glow, alpha or clip a box of its own, never one round EngineSurface"
+      n = gsub(/\{/, "{", line); c = gsub(/\}/, "}", line)
+      for (k = 0; k < n - c; k++) { depth++; open[depth] = line; at[depth] = NR }
+      for (k = 0; k < c - n; k++) if (depth > 0) depth--
+    }' "$f")
+  if [ -n "$hits" ]; then echo "$hits"; fail=1; fi
+done < <(grep -rlE 'EngineSurface\(' "$src" --include='*.kt')
+# Its buffer is set only when it changes (GameSurfaceView.buffer): each setFixedSize asks for a new layout
+# of the surface, and play recomposes often.
+check ../android/engine/src/main/kotlin/app/apexx/pointyclicky/engine/GameSurfaceView.kt '^\s*(AndroidView|.*update = \{).*setFixedSize|setSizeFromLayout\(\).*update' "the surface's size only through GameSurfaceView.buffer, which skips an unchanged size" || fail=1
+if grep -rnE 'setFixedSize\(|setSizeFromLayout\(' "$src" ../android/engine/src/main --include='*.kt' | grep -v 'engine/GameSurfaceView.kt' | grep -q .; then
+  echo "e: setFixedSize outside GameSurfaceView.buffer: UX lint: the surface's size only through GameSurfaceView.buffer, which skips an unchanged size"; fail=1
+fi
+# A surface going waits for the engine to let go of it (android_ScummVM.java.patch, Twin's surface row):
+# ScummVM's Java glue is copied in by tools/build-scummvmkit-android.sh, so a kit built without the
+# patch would bring back a surfaceDestroyed that returns while the engine still draws into it.
+j=../android/engine/src/main/java/org/scummvm/scummvm/ScummVM.java
+for need in 'LET_GO_WAIT_MS' 'letGoOfTheScreen\(\);' '_window_holder == holder'; do
+  grep -qE "$need" "$j" || { echo "e: $j: UX lint: surfaceDestroyed must wait for the engine to let go of the surface (android_ScummVM.java.patch): no $need"; fail=1; }
+done
 [ $fail -eq 0 ] && echo "UX lint: clean"
 exit $fail

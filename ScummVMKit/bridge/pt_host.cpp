@@ -37,6 +37,7 @@
 #include "PTCruiseProbe.h"
 #include "PTGrimProbe.h"
 #include "PTToonProbe.h"
+#include "PTAsylumProbe.h"
 #include "PTSagaProbe.h"
 #include "PTDreamwebProbe.h"
 #include "PTGroovieProbe.h"
@@ -108,7 +109,7 @@ WarningGate &warnings() { static WarningGate gate; return gate; }
 #define PT_ROOM_ADAPTERS(X) \
     X(sci) X(gob) X(agos) X(kyra) X(tinsel) X(sky) X(sword1) X(sword2) X(queen) X(drascula) \
     X(dreamweb) X(mohawk) X(cruise) X(tucker) X(saga) X(tony) X(groovie) X(bladerunner) X(grim) \
-    X(lure) X(toon)
+    X(lure) X(toon) X(asylum)
 
 extern "C" {
 #define PT_ROOM_DECLARE(e) int pt_room_##e(void);
@@ -137,7 +138,7 @@ void rawVarsOnly(Raw &r, int) {
     if (read(v)) r.vars = v;
 }
 
-/// The readers whose raw read is variables and flags (Blade Runner, Myst, Kyrandia, Toonstruck, Inherit the Earth, DreamWeb; gob's flags are the variables' bytes).
+/// The readers whose raw read is variables and flags (Blade Runner, Myst, Kyrandia, Toonstruck, Sanitarium, Inherit the Earth, DreamWeb; gob's flags are the variables' bytes).
 template <bool (*read)(std::vector<int> &, std::vector<unsigned char> &)>
 void rawVarsAndBits(Raw &r, int) {
     std::vector<int> v; std::vector<unsigned char> b;
@@ -181,6 +182,7 @@ const Reader readers[] = {
     {PTLureProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTLureProbe::capture(st); }, rawVarsOnly<PTLureProbe::rawVars>},
     {PTCruiseProbe::available,      [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTCruiseProbe::capture(st, w); }, nullptr},
     {PTToonProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTToonProbe::capture(st, w); }, rawVarsAndBits<PTToonProbe::rawFlags>},
+    {PTAsylumProbe::available,      [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTAsylumProbe::capture(st, w); }, rawVarsAndBits<PTAsylumProbe::rawFlags>},
     {PTSagaProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTSagaProbe::capture(st, w); }, rawVarsAndBits<PTSagaProbe::rawFlags>},
     {PTDreamwebProbe::available,    [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTDreamwebProbe::capture(st, w); }, rawVarsAndBits<PTDreamwebProbe::rawFlags>},
     {PTGroovieProbe::available,     [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTGroovieProbe::capture(st); }, rawVarsOnly<PTGroovieProbe::rawVars>},
@@ -389,6 +391,9 @@ std::string iniText(const std::string &dataChroot, bool mt32, const std::map<std
                                         // and the log grew by megabytes a second. The list chooser returns once.
         + std::string(extra.count("subtitles") ? "" : "subtitles=true\n") +   // speech plays where the CD has it; the text stays
                                         // too, unless the player turned it off (`extra`, Setup's Subtitles)
+        // Sanitarium's `subtitles` is its films' alone; its spoken lines' text is its own key, read once at start:
+        // the same choice (docs/SUBTITLES.md).
+        "show_encounter_subtitles=" + std::string(extra.count("subtitles") && extra.at("subtitles") == "false" ? "false" : "true") + "\n"
         "talkspeed=60\n"
         // The player's mixer (the app's SoundSetting, in `extra`); these only before it sends one.
         + std::string(extra.count("music_volume") ? "" : "music_volume=192\n")
@@ -996,6 +1001,12 @@ bool features(bool &saves, int &maxSlot, bool &state) {
     MetaEngine *me = g_engine->getMetaEngine();
     saves = me && me->hasFeature(MetaEngine::kSupportsListSaves) && g_engine->hasFeature(Engine::kSupportsSavingDuringRuntime);
     maxSlot = me ? me->getMaximumSaveSlot() : 0;
+    // The engine's own autosave slot, when it is its last, is never one of ours: Sanitarium's 24
+    // is its quicksave key's (and autosave's), which would write over a kept moment there.
+    // Groovie's (The 7th Guest, The 11th Hour) is 24 of 24 too, so their kept moments end at 23:
+    // harmless. Queen's and Tucker's 99 become 98, already the app's last (SaveFiles.keptTo), and
+    // Kyra's 999 becomes 998, past it.
+    if (me && maxSlot > 0 && me->getAutosaveSlot() == maxSlot) maxSlot--;
     state = stateAvailable();
     return true;
 }

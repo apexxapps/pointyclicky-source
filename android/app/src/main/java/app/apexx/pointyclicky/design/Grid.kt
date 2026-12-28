@@ -160,7 +160,9 @@ fun PixelColumns(
  *  in the app, and the only place a shadow blurs (the platform's own, as iOS's). Never on anything
  *  drawn over the picture, so never darkening it: Compose's shadow is an elevation shadow, drawn
  *  behind its box and outside its shape, so the lines and vignette inside the box cast none (iOS
- *  puts it on the game's surface alone for the same end, 1.7.3). */
+ *  puts it on the game's surface alone for the same end, 1.7.3). Worn by an empty box of its own,
+ *  the picture's size, behind it: never by a box round the game's SurfaceView, which would put the
+ *  surface inside the shadow's layer (Android 17's render-thread crashes, Dec 2026; EngineSurface). */
 @Composable
 fun Modifier.pixelGlow(): Modifier =
     shadow(ui(6f), ambientColor = Palette.black.copy(alpha = 0.7f), spotColor = Palette.black.copy(alpha = 0.7f))

@@ -343,9 +343,9 @@ class DiscImageTest {
     }
 
     // 10. A game kept in more than one of the disc's folders (Discworld's CD, as a player's ISO had
-    // it, 12 Dec 2026): the game in DISCWLD\, the timbres its music needs in DRIVERS\, the
+    // it, 12 Dec 2026): the game in DISCWLD\, the timbres its music plays with in DRIVERS\, the
     // installer beside them. Read from the image, the game's folder gathers what it plays from
-    // the others (Installer.gather), and the start's check (Installer.startNeed) passes only then.
+    // the others (Installer.gather). It starts without them too (tinsel_dw1_timbre_fallback.patch).
     // The game list is the checkout's (content/details.json, given to Catalog as the feed it would have read).
     @Test fun gathered() {
         val before = runCatching { Paths.appSupport }.getOrNull()
@@ -365,14 +365,18 @@ class DiscImageTest {
             val staged = File(base, "dw-cd")
             DiscImage(src(put("dw-cd.iso", cd.image(Disc.Names.Joliet)))).use { it.extract(staged, File(base, "dw-audio")) }
             val game = File(staged, "DISCWLD")
-            val pc = DetectedCopy(game = "dw", platform = "pc"); val psx = DetectedCopy(game = "dw", platform = "psx")
-            check("as the disc keeps it, the DOS copy can't start: its timbres are in another folder",
-                Installer.startNeed(dw, listOf(pc), game) == "SAMPLE.AD" && Installer.startNeed(dw, listOf(psx), game) == null)
             Installer.gather(dw, game, staged)
             check("gathered: the timbres in beside the game (FAT.OPL in drivers/, as the engine looks), nothing else, nothing replaced",
                 same(tree(game), mapOf("DW.SCN" to bytes(5000, 90), "INDEX" to bytes(300, 91), "ENGLISH.SMP" to bytes(900, 92), "MIDI.DAT" to bytes(400, 93),
                     "SAMPLE.AD" to bytes(320, 94), "SAMPLE.OPL" to bytes(320, 95), "DRIVERS/FAT.OPL" to bytes(330, 96))))
-            check("gathered, it can start", Installer.startNeed(dw, listOf(pc), game) == null)
+            // Discworld II's discs told apart by a folder copy's files (Installer.missingDiscFile): one holding disc 1's
+            // German file lacks disc 2's (a player's, 26 Dec 2026); a copy of one disc keeps its file unnumbered and names none.
+            val dw2 = Catalog.game("dw2")!!
+            put("one-disc/dw2.scn", bytes(600, 70)); put("one-disc/english.smp", bytes(500, 71))
+            put("german-one/dw2.scn", bytes(600, 70)); put("german-one/german1.smp", bytes(500, 71))
+            check("Discworld II with disc 1's German file lacks disc 2's GERMAN2.SMP; a copy of one disc names none",
+                Installer.missingDiscFile(dw2, File(base, "german-one")) == Installer.DiscFile(2, "german2.smp")
+                    && Installer.missingDisc(dw2, File(base, "one-disc")) == 1 && Installer.missingDiscFile(dw2, File(base, "one-disc")) == null)
             // The same disc copied into a folder of its own (a zip of the CD): where the folders part decides the place.
             put("dw-zip/Discworld CD/DISCWLD/DW.SCN", bytes(5000, 90)); put("dw-zip/Discworld CD/DRIVERS/FAT.OPL", bytes(330, 96))
             put("dw-zip/Discworld CD/DRIVERS/SAMPLE.AD", bytes(320, 94))

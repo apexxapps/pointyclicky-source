@@ -170,8 +170,9 @@ final class NudgeAI {
     /// itself, by the subscription alone (`X-PC-Proof: subscription; <why>`),
     /// so a paying player is never stopped by a key. Also says whether it fell back.
     /// The game's Hint Pass, when held, goes with it either way (X-PC-Pass). A hint's, or a recap's, the case
-    /// file's or a report with files (`path`; `timeout` for a report's few MB).
-    func send(_ payload: Data, game: String, path: String = "v1/hint", timeout: TimeInterval = 40) async throws -> (Data, Int, HTTPURLResponse?, Bool) {
+    /// file's or a report with files (`path`; `timeout` for a report's few MB; `askStore: false` for those two:
+    /// the purchases already known, never a wait on the store, AppProof.fallback).
+    func send(_ payload: Data, game: String, path: String = "v1/hint", timeout: TimeInterval = 40, askStore: Bool = true) async throws -> (Data, Int, HTTPURLResponse?, Bool) {
         var req = URLRequest(url: AppLinks.server.appendingPathComponent(path))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -193,7 +194,7 @@ final class NudgeAI {
         if let name = DevArgs.value("-free-as") { req.setValue(name, forHTTPHeaderField: "X-PC-Test-Device") }
         #endif
         // The purchases go either way; X-PC-Proof only when App Attest couldn't (AppProof.fallback).
-        for (k, v) in await AppProof.fallback(why: fellBack, passFor: game).headers { req.setValue(v, forHTTPHeaderField: k) }
+        for (k, v) in await AppProof.fallback(why: fellBack, passFor: game, askStore: askStore).headers { req.setValue(v, forHTTPHeaderField: k) }
         req.httpBody = payload
         // The server may hand a busy model's question down to the next one
         // (about 32 s at the very worst); usually it answers in a few seconds.

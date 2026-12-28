@@ -159,6 +159,7 @@ enum GOGAccountTest {
         check(held([sold, old], [2]) == 2, "editions: owning only the second product is owning the game, held as that one")
         check(held([sold, old], [1]) == 1 && held([sold, old], [1, 2]) == 1 && held([old, sold], [1, 2]) == 2, "editions: owning both, the list's first is the one held")
         check(held([], [1]) == nil, "editions: a game with no GOG product is never owned there")
+        check(held([closed, old], [2, 3]) == 2 && held([closed, old], [3]) == 3, "editions: a closed product is held only when no other is owned")
         if let simon = Catalog.game("simon1") {
             check(!GOGContent.suits(simon, sold) && GOGContent.suits(simon, old) && !GOGContent.suits(simon, closed),
                   "editions: a product whose game is a goodie stays on the installer route, one with its own game is fetched by its files, a closed one neither")
@@ -181,6 +182,13 @@ enum GOGAccountTest {
         check(twice.isEmpty, "editions: no game names a GOG product twice\(twice.isEmpty ? "" : ": " + twice.joined(separator: ", "))")
         check(Catalog.game("t7g").map { $0.gogProducts.first?.closed == false && $0.gogProducts.last?.closed == false } == true
               && Catalog.game("sword1")?.gogProducts.count == 1, "editions: The 7th Guest's two products both install; a game with one product has one")
+
+        // Sanitarium: Enhanced's own installer is the remake (closed); the package brings the Legacy original.
+        if let asylum = Catalog.game("asylum") {
+            check(asylum.gogProducts.map(\.id) == [1904413710, 1207658811] && asylum.gogProducts.first?.closed == true && asylum.gogProducts.last?.closed == false
+                  && GOGAccount.held(asylum.gogProducts, owned: [1904413710, 1207658811])?.id == 1207658811,
+                  "editions: Sanitarium installs only the Legacy original, never Enhanced's remake")
+        }
 
         // As the screens see it, for an account that holds only the other edition.
         let gog = GOGAccount.shared

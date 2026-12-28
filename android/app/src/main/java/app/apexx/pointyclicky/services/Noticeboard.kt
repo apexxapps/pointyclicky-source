@@ -3,8 +3,9 @@ package app.apexx.pointyclicky.services
 
 import android.app.Activity
 import android.content.Context
-import android.os.Build
+import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.apexx.pointyclicky.BuildConfig
@@ -228,7 +229,7 @@ object Noticeboard {
     private var looking = false
 
     /** The highest notice number answered: ONE number, as the board holds one notice. */
-    var answered by mutableStateOf(0); private set
+    var answered by mutableIntStateOf(0); private set
     /** A notice put off by `snooze`, by its id ("update" for the update card), until when (epoch seconds). */
     private var snoozed by mutableStateOf(mapOf<String, Long>())
     /** The update card's Not now: hidden until a newer version than this one is live. */
@@ -242,16 +243,17 @@ object Noticeboard {
     var answeredThisSession by mutableStateOf(false); private set
     /** When the app last went to the background (epoch seconds). */
     private var wentAway: Long? = null
-    /** Back after at least this long away is a new session (as a cold open is): 30 minutes, shortened
-     *  with a debug build's quick day (`-board-day`) in proportion. */
-    val sessionGap: Double get() = 30 * 60 * day / 86400
+    /** Back after at least this long away is a new session (as a cold open is): the app's one session
+     *  (ReviewAsk.SESSION_GAP, 30 minutes), shortened with a debug build's quick day (`-board-day`) in proportion. */
+    val sessionGap: Double get() = ReviewAsk.SESSION_GAP / 1000.0 * day / 86400
 
     private const val ANSWERED = "notices.answered"; private const val SNOOZED = "notices.snoozed"; private const val UPDATE_CLOSED = "notices.updateClosed"
     private var installedAt: Long? = null
-    private lateinit var app: Context
+    /** The application itself, never an activity (a process-wide object outlives every screen). */
+    private lateinit var app: Application
 
     fun start(context: Context) {
-        app = context.applicationContext
+        app = context.applicationContext as Application
         load()
         installedAt = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime }.getOrNull()
     }
@@ -397,9 +399,7 @@ object Noticeboard {
      *  opens the Play listing instead. */
     fun fromPlay(context: Context): Boolean = runCatching {
         val pm = context.packageManager
-        val from = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) pm.getInstallSourceInfo(context.packageName).installingPackageName
-                   else @Suppress("DEPRECATION") pm.getInstallerPackageName(context.packageName)
-        from == "com.android.vending"
+        pm.getInstallSourceInfo(context.packageName).installingPackageName == "com.android.vending"
     }.getOrDefault(false)
 
     /** The update: Google Play's in-app update, flexible (it downloads while they play, then "Restart
@@ -410,7 +410,7 @@ object Noticeboard {
             AppLog.note("notices", "update: not installed by Play, the listing")
             AppLinks.open(activity, ReviewAsk.LISTING); return
         }
-        AppLog.note("notices", "update: Google Play's in-app update asked for")
+        AppLog.note("notices", "update: the store's in-app update asked for")
         AppWork.launch("in-app update") {
             when (Store.update(activity)) {
                 Store.UpdateOutcome.Started -> AppLog.note("notices", "update: downloading")

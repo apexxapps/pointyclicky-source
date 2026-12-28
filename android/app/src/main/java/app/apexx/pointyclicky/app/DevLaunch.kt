@@ -19,6 +19,8 @@ import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.Paths
 import app.apexx.pointyclicky.models.standing
 import app.apexx.pointyclicky.screens.GOGSignIn
+import app.apexx.pointyclicky.services.CrashCatch
+import app.apexx.pointyclicky.services.Diagnostics
 import app.apexx.pointyclicky.services.Extras
 import app.apexx.pointyclicky.services.FolderCheck
 import app.apexx.pointyclicky.services.GOGAccount
@@ -43,7 +45,7 @@ import java.io.File
  *  Read so far: -setup -mt32 -licences -sync-test -matcher-test -unlock -reset -undo-reset
  *  -fresh-install -completed -completed-still -uncompleted -new-game -download -dl-test -dl-game -stop-after -tab -game -play -resume -plus-preview
  *  -home-upgrades -bring-back -upgrade -mt32-keep -mt32-notnow -mt32-use -mt32-remove -review
- *  -review-tell -report -mt32-plant -set-language -gog-install -gog-signin -gog-stand-in -prefer -gog-choose, and in the screens -perfection -files -import's tab -gog -readme -whats-best
+ *  -report -report-game -crash-ask -mt32-plant -set-language -gog-install -gog-signin -gog-stand-in -prefer -gog-choose, and in the screens -perfection -files -import's tab -gog -readme -whats-best
  *  -ready -language -gog-ready -preferred-language -end-card
  *  -all-games -filter -find -typing -ask -foot -top-rated -rate, -buy-pass -buy-plus (the hint sheet's offer), and in play -typebox -type-steps -type-lower -type-hold -type-gap -type-log -vm-set -pointer-log -steps-live (and -mouse-steps' press). The rest of iOS's flags
  *  (-mt32-add/-fake/-download, -gog-test, -gog-token-file, -gog-own/-gog-owns, -hint-context, -detect, -import's work,
@@ -234,9 +236,18 @@ object DevLaunch {
                     MT32Harvest.forget()
                 }
             }
-            // The review sheet without its gates (RootView.swift's `-review`, `-review-tell`).
+            // The review sheet without its gates (RootView.swift's `-review`).
             if (DevArgs.has("-review")) ReviewAsk.mode = ReviewAsk.Mode.Ask
-            if (DevArgs.has("-report") || DevArgs.has("-review-tell")) ReviewAsk.mode = ReviewAsk.Mode.Tell     // Setup's "Something wrong?"
+            // `-exits`: how the last runs ended (the log's section, Android's exit reasons) written to Documents/exits.txt,
+            // and the newest native crash's tombstone as Android gave it to exits-tombstone.pb (JUnit's recorded sample).
+            if (DevArgs.has("-exits")) {
+                File(Paths.documents, "exits.txt").writeText(Diagnostics.Ends.shared.lines().joinToString("\n"))
+                Diagnostics.newestTombstone()?.let { File(Paths.documents, "exits-tombstone.pb").writeBytes(it) }
+            }
+            // `-crash-ask <game>`: the crash catch's ask for that game's newest save (`-crash-ask-send`: Send pressed).
+            DevArgs.value("-crash-ask")?.let(Catalog::game)?.let { CrashCatch.fake(it, library) }
+            // Setup's "Something wrong?" (`-report-game <id>`: as if opened from that game's page)
+            if (DevArgs.has("-report")) ReviewAsk.tell(DevArgs.value("-report-game")?.let(Catalog::game))
             // `-hint-context <game>` writes what the model would see at the very start of a new game.
             DevArgs.value("-hint-context")?.let(HintBook::load)?.let { book ->
                 val m = HintMatcher(book, Recorder.reading(book.game, Journal()))

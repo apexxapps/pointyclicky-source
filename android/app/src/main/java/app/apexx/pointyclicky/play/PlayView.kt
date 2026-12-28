@@ -715,7 +715,9 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             val gutter = (w - pw) / 2
 
             AmbientBackdrop(ambient)
-            Box(Modifier.align(Alignment.Center).devicePixels(pw, ph).pixelGlow()) {
+            // The glow on a box of its own behind the picture, never round the game's surface (EngineSurface).
+            Box(Modifier.align(Alignment.Center).devicePixels(pw, ph).pixelGlow())
+            Box(Modifier.align(Alignment.Center).devicePixels(pw, ph)) {
                 // Scaled to fit, drawn sharp (PixelScale.sharp; iOS's PlayView `drawn`): the engine at the
                 // whole-pixel zoom under the fit, the system scaling the rest of the way smoothly.
                 val drawn = PixelScale.sharp(scale, 1f)

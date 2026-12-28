@@ -3,10 +3,14 @@
 // copied into the app's own storage, because the unpackers and ScummVM need real paths. A disc
 // image is the exception: read where it lies, through its own descriptor (`Document`), since it
 // is as big as a disc and only its files are wanted (Twin's mapping: a big file read in place).
+// Every read here is a binder call to the provider and can take seconds (a card, a cloud drive):
+// never on the main thread (Play's ANRs in Saf.size and FolderCheck, 1.5.0–1.9.1). Twin's rule:
+// SAF only through this object (uxlint), and each door here refuses the main thread (`offMain`).
 package app.apexx.pointyclicky.services
 
 import android.content.Context
 import android.net.Uri
+import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
@@ -23,14 +27,39 @@ object Saf {
     lateinit var context: Context; private set
     fun start(context: Context) { this.context = context.applicationContext }
 
+    /** Every door below: a provider's answer is a binder call, and on the main thread a slow one is
+     *  an ANR. A debug build stops at once, so the caller is found the first time it runs; a player's
+     *  build says so in the log, once, and carries on. */
+    internal fun offMain(what: String) {
+        val main = Looper.getMainLooper()?.thread === Thread.currentThread()
+        refuse(main, what, app.apexx.pointyclicky.BuildConfig.DEBUG)
+    }
+
+    /** `offMain`'s answer, apart from the thread (JUnit has no main looper). */
+    internal fun refuse(onMain: Boolean, what: String, debug: Boolean) {
+        if (!onMain) return
+        val why = "SAF on the main thread: $what (move it to Dispatchers.IO)"
+        if (debug) throw IllegalStateException(why)
+        if (!warned) { warned = true; AppLog.warn("Saf", why) }
+    }
+    @Volatile private var warned = false
+
     /** A picked file or folder as a DocumentFile (a tree for a folder). */
-    fun doc(uri: Uri): DocumentFile? =
+    fun doc(uri: Uri): DocumentFile? = offMain("doc").let { _ ->
         if (DocumentsContract.isTreeUri(uri)) DocumentFile.fromTreeUri(context, uri)
         else if (uri.scheme == "file") DocumentFile.fromFile(File(uri.path!!))
         else DocumentFile.fromSingleUri(context, uri)
+    }
+
+    /** A small document's bytes (an MT-32 ROM): read whole. */
+    fun bytes(d: DocumentFile): ByteArray {
+        offMain("bytes")
+        return context.contentResolver.openInputStream(d.uri)!!.use { it.readBytes() }
+    }
 
     /** The name the player sees for it. */
     fun name(uri: Uri): String {
+        offMain("name")
         if (uri.scheme == "file") return File(uri.path!!).name
         runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -42,6 +71,7 @@ object Saf {
 
     /** Copies one document into `dest` (a file), 1 MB at a time; `wrote` hears each piece. */
     fun copy(doc: DocumentFile, dest: File, wrote: (Int) -> Unit = {}) {
+        offMain("copy")
         dest.parentFile?.mkdirs()
         context.contentResolver.openInputStream(doc.uri)!!.use { input ->
             FileOutputStream(dest).use { out ->
@@ -72,7 +102,8 @@ object Saf {
     }
 
     /** Its bytes, a folder's all added up. */
-    fun size(d: DocumentFile): Long = if (d.isDirectory) d.listFiles().sumOf { size(it) } else d.length()
+    fun size(d: DocumentFile): Long = offMain("size").let { _ -> sizeOf(d) }
+    private fun sizeOf(d: DocumentFile): Long = if (d.isDirectory) d.listFiles().sumOf { sizeOf(it) } else d.length()
 
     fun safeName(n: String) = n.replace('/', '_').ifEmpty { "file" }
 
@@ -84,7 +115,7 @@ object Saf {
 
     /** Whether a document can be read at any offset: a file on the phone or a card can; a
      *  provider that streams (a cloud drive's pipe) can't, and is copied in instead. */
-    fun seekable(uri: Uri): Boolean = uri.scheme == "file" || runCatching { DocumentBlob(uri).close() }.isSuccess
+    fun seekable(uri: Uri): Boolean = offMain("seekable").let { _ -> uri.scheme == "file" || runCatching { DocumentBlob(uri).close() }.isSuccess }
 
     data class Document(val uri: Uri, override val name: String) : DiscImage.Source() {
         override fun open(): Blob = DocumentBlob(uri)
@@ -93,7 +124,7 @@ object Saf {
     /** A document's bytes through the descriptor its provider hands over: positional reads on
      *  the one channel, nothing kept in memory but the piece asked for. */
     private class DocumentBlob(uri: Uri) : Blob() {
-        private val pfd: ParcelFileDescriptor = context.contentResolver.openFileDescriptor(uri, "r") ?: throw IOException("can't open $uri")
+        private val pfd: ParcelFileDescriptor = offMain("open").let { _ -> context.contentResolver.openFileDescriptor(uri, "r") ?: throw IOException("can't open $uri") }
         private val stream: FileInputStream
         override val size: Long
         init {

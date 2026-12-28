@@ -1,4 +1,4 @@
-// Android: Manuals.kt
+// Android: services/Manuals.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import Foundation
 import CoreGraphics
 import Observation

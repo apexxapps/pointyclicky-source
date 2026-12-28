@@ -71,7 +71,7 @@ import app.apexx.pointyclicky.services.Upgrades
 import android.app.Activity
 import androidx.compose.ui.platform.LocalContext
 import app.apexx.pointyclicky.components.LocalOpenRoute
-import app.apexx.pointyclicky.components.NoticeCardView
+import app.apexx.pointyclicky.components.NoticeSlot
 import app.apexx.pointyclicky.components.NoticeSheet
 import app.apexx.pointyclicky.services.AppLinks
 import app.apexx.pointyclicky.services.AppLog
@@ -160,7 +160,7 @@ fun HomeView(setTab: (AppTab) -> Unit, play: (Game, Int?) -> Unit, open: (Game) 
             is BoardAction.Update -> (context as? Activity)?.let(Noticeboard::update)
             is BoardAction.Add -> setTab(AppTab.Add)
             is BoardAction.Review -> ReviewAsk.mode = ReviewAsk.Mode.Rate
-            is BoardAction.Tell -> ReviewAsk.mode = ReviewAsk.Mode.Tell
+            is BoardAction.Tell -> ReviewAsk.tell()
             is BoardAction.WhatsNew -> AppLinks.open(context, AppLinks.page("whatsnew"))
             is BoardAction.Url -> AppLinks.open(context, action.url)
             is BoardAction.Walkthrough -> AppLinks.open(context, AppLinks.page("walkthroughs/${action.id}"))
@@ -239,11 +239,10 @@ fun HomeView(setTab: (AppTab) -> Unit, play: (Game, Int?) -> Unit, open: (Game) 
                 val offer = up?.let { Upgrades.offer(it, library) }
                 if (shownCard != null) {
                     // Always above Playing now, the full card (docs/NOTICES.md, "Where the card goes").
-                    NoticeCardView(shownCard, restartAction) { press(it, shownCard) }
-                    LaunchedEffect(shownCard.logName) {
+                    NoticeSlot(shownCard, restartAction, shown = {
                         AppLog.note("notices", "on Home: ${shownCard.logName}")
                         devPress(shownCard)
-                    }
+                    }) { press(it, shownCard) }
                 } else if (up != null && offer != null && Installs.stage[up.id] == null) {
                     UpgradeNotice(offer, up, "A better copy of ${up.shortTitle}", dismiss = { Upgrades.shownOnHome(up, library); upgrade = null }) {
                         Upgrades.shownOnHome(up, library)

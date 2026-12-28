@@ -1,0 +1,128 @@
+diff --git a/engines/asylum/views/scene.cpp b/engines/asylum/views/scene.cpp
+index 89b8776..8557853 100644
+--- a/engines/asylum/views/scene.cpp
++++ b/engines/asylum/views/scene.cpp
+@@ -71,6 +71,8 @@ Scene::Scene(AsylumEngine *engine): _vm(engine),
+ 
+ 	_keyState = 0;
+ 	_rightButtonDown = false;
++	_ptSteer = false;
++	_ptSteerStill = 0;
+ 
+ 	_savedScreen.create(640, 480, Graphics::PixelFormat::createFormatCLUT8());
+ 
+@@ -362,6 +364,52 @@ bool Scene::handleEvent(const AsylumEvent &evt) {
+ 	return false;
+ }
+ 
++// PointyClicky: a left click that finds nothing to act on walks the player to
++// that spot. The original walks only while the right button is held (the player
++// heads for the pointer until it is let go), which a phone can't do; a real mouse
++// still can, and a click on bare floor did nothing in the original, so nothing a
++// mouse player knew is lost. Where the game's own pathing plans the walk
++// (Actor::canReach, as its scripts walk people about) it is used; elsewhere the
++// walk is steered at the spot as a held right button would steer it, sliding
++// along walls the same way, until the player is there or can go no further.
++void Scene::tapWalk() {
++	Actor *player = getActor();
++
++	switch (player->getStatus()) {
++	default:
++		return;
++
++	case kActorStatusWalking:
++	case kActorStatusWalking2:
++		if (!_ptSteer)
++			return;
++		break;
++
++	case kActorStatusEnabled:
++	case kActorStatusEnabled2:
++	case kActorStatusFidget:
++	case kActorStatusWalkingTo:
++	case kActorStatusWalkingTo2:
++		break;
++	}
++
++	const Common::Point mouse = getCursor()->position();
++	const Common::Point target((int16)(_ws->xLeft + mouse.x), (int16)(_ws->yTop + mouse.y));
++	_ptSteer = false;
++
++	if (player->canReach(target)) {
++		player->forceTo(target.x, target.y, false);
++		return;
++	}
++
++	_ptSteer = true;
++	_ptSteerTarget = target;
++	_ptSteerLast = Common::Point(-1, -1);
++	_ptSteerStill = 0;
++	if (player->getStatus() != kActorStatusWalking && player->getStatus() != kActorStatusWalking2)
++		player->changeStatus(player->getStatus() <= kActorStatus11 ? kActorStatusWalking : kActorStatusWalking2);
++}
++
+ void Scene::activate() {
+ 	Actor *player = getActor();
+ 
+@@ -672,6 +720,8 @@ bool Scene::clickDown(const AsylumEvent &evt) {
+ 				int32 res = hitTest(type);
+ 				if (res != -1)
+ 					handleHit(res, type);
++				else
++					tapWalk(); // PointyClicky
+ 			}
+ 			return true;
+ 		}
+@@ -783,6 +833,26 @@ void Scene::updateMouse() {
+ 	if (_rightButtonDown != rightButtonDown)
+ 		_rightButtonDown = rightButtonDown;
+ 
++	// PointyClicky: a steered walk to a tapped spot heads for it as for the pointer (tapWalk)
++	if (_ptSteer) {
++		if (_rightButtonDown || _keyState
++		 || (player->getStatus() != kActorStatusWalking && player->getStatus() != kActorStatusWalking2)) {
++			_ptSteer = false;
++		} else {
++			const Common::Point feet = *player->getPoint1() + *player->getPoint2();
++			_ptSteerStill = (feet == _ptSteerLast) ? _ptSteerStill + 1 : 0;
++			_ptSteerLast = feet;
++
++			if ((ABS(feet.x - _ptSteerTarget.x) <= 12 && ABS(feet.y - _ptSteerTarget.y) <= 12) || _ptSteerStill >= 10) {
++				_ptSteer = false;
++				activate();
++				return;
++			}
++
++			mouse = Common::Point((int16)(_ptSteerTarget.x - _ws->xLeft), (int16)(_ptSteerTarget.y - _ws->yTop));
++		}
++	}
++
+ 	Common::Point pt;
+ 	player->adjustCoordinates(&pt);
+ 
+diff --git a/engines/asylum/views/scene.h b/engines/asylum/views/scene.h
+index e6112bf..5a7aea9 100644
+--- a/engines/asylum/views/scene.h
++++ b/engines/asylum/views/scene.h
+@@ -234,6 +234,13 @@ private:
+ 	byte _keyState;
+ 	bool _rightButtonDown;
+ 
++	// PointyClicky: a walk to a tapped spot the game's pathing can't plan, steered
++	// as a held right button steers one (tapWalk, updateMouse)
++	bool _ptSteer;
++	Common::Point _ptSteerTarget;
++	Common::Point _ptSteerLast;
++	uint32 _ptSteerStill;
++
+ 	//////////////////////////////////////////////////////////////////////////
+ 	// Message handling
+ 	void activate();
+@@ -243,6 +250,7 @@ private:
+ 	bool actionUp(AsylumAction a);
+ 	bool key(const AsylumEvent &evt);
+ 	bool clickDown(const AsylumEvent &evt);
++	void tapWalk(); // PointyClicky: a left click on bare floor walks there
+ 
+ 	//////////////////////////////////////////////////////////////////////////
+ 	// Scene update

@@ -146,7 +146,7 @@ enum ProblemReport {
 
     /// A report with files, proven; a refused key is forgotten for a fresh one next time (as CaseFile.send).
     private static func proven(_ payload: Data, game: String) async throws -> (Data, Int) {
-        let (data, code, response, _) = try await NudgeAI().send(payload, game: game, path: "v1/feedback", timeout: 120)
+        let (data, code, response, _) = try await NudgeAI().send(payload, game: game, path: "v1/feedback", timeout: 120, askStore: false)
         if response?.value(forHTTPHeaderField: "X-PC-Reattest") == "1" || code == 401 { await AppProof.shared.forget() }
         return (data, code)
     }

@@ -307,6 +307,18 @@ enum SaveSyncTest {
               && CrashCatch.asks(loadMark, lastRun: nil, now: marker.began.addingTimeInterval(60))
               && !CrashCatch.asks(loadMark, lastRun: .init(game: "kq7", slot: 2, controls: "", began: marker.began, away: marker.began.addingTimeInterval(3)), now: marker.began.addingTimeInterval(60))
               && !CrashCatch.asks(loadMark, lastRun: nil, now: marker.began.addingTimeInterval(CrashCatch.fresh + 1)))
+        // A load's settle, step by step (held, running time): what each run of quarter-second readings ends at.
+        func settles(heldAsItTook: Bool, _ steps: [(Bool, Duration)]) -> Int? {
+            var s = CrashCatch.Settling(heldAsItTook: heldAsItTook)
+            return steps.firstIndex { s.done(held: $0.0, ran: $0.1) }
+        }
+        check("crash catch: a load that took clears once held by the player (THE STORY SO FAR at once, a pause later) or run its settle",
+              settles(heldAsItTook: false, [(true, .zero), (true, .zero)]) == 0
+              && settles(heldAsItTook: false, [(false, .seconds(1)), (true, .zero)]) == 1
+              && settles(heldAsItTook: false, [(false, .seconds(2)), (false, CrashCatch.settle)]) == 1)
+        check("crash catch: a hold already there as the load took waits for the game to run first",
+              settles(heldAsItTook: true, [(true, .zero), (true, .zero), (true, .zero)]) == nil
+              && settles(heldAsItTook: true, [(true, .zero), (false, .seconds(1)), (true, .zero)]) == 2)
         let runEnds = Diagnostics.Ends(file: base.appendingPathComponent("applog/ends.json"))
         for i in 0..<(Diagnostics.Ends.keep + 3) { runEnds.add(["end \(i)"], at: t0.addingTimeInterval(Double(i))) }
         runEnds.add(["end 10"], at: t0.addingTimeInterval(20))

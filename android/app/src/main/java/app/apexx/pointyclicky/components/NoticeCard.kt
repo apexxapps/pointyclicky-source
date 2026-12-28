@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -44,7 +45,8 @@ import app.apexx.pointyclicky.services.Sfx
 object NoticeWords {
     const val STUDIO = "From the studio"
     /** Held together (no-break spaces): one line on a phone's card, never broken at the dot. */
-    fun updateReady(version: String) = "Update\u00A0ready\u00A0·\u00A0$version"
+    const val UPDATE_READY_ALONE = "Update ready"
+    fun updateReady(version: String) = UPDATE_READY_ALONE.replace(" ", "\u00A0") + "\u00A0·\u00A0$version"
     fun updateTo(version: String) = "Update to $version"
     /** Android's alone: Google Play's flexible update has downloaded. */
     const val RESTART = "Restart to update"
@@ -158,6 +160,15 @@ fun UpdateRow(version: String, restart: Boolean, action: () -> Unit) {
         PixelText(if (restart) NoticeWords.RESTART else NoticeWords.updateTo(version), Modifier.weight(1f), color = theme.cyan)
         PixelIcon("chevron-right", color = theme.cyan)
     }
+}
+
+/** Home's notice, above Playing now (docs/NOTICES.md, "Where the card goes"): a phone's column the
+ *  full form (the wide column's form is the big screen's, which Android hasn't: DECISIONS.md).
+ *  `shown`: once the card is drawn (the log, and a debug build's `-board-press`). */
+@Composable
+fun NoticeSlot(card: NoticeCard, restart: (() -> Unit)? = null, shown: suspend () -> Unit = {}, press: (BoardButton) -> Unit) {
+    NoticeCardView(card, restart, press)
+    LaunchedEffect(card.logName) { shown() }
 }
 
 /** The amber pip on Setup's gear while this phone is behind the store (docs/NOTICES.md): drawn over

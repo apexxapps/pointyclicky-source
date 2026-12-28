@@ -201,7 +201,7 @@ object MT32 {
         fun file(d: DocumentFile) {
             if ((d.name ?: "").lowercase().endsWith(".zip")) { zip(d); return }
             if (d.length().toInt() !in sizes || d.length() > Int.MAX_VALUE) return
-            runCatching { Saf.context.contentResolver.openInputStream(d.uri)!!.use { out += it.readBytes() } }
+            runCatching { out += Saf.bytes(d) }
         }
         fun walk(d: DocumentFile) { if (d.isDirectory) d.listFiles().forEach(::walk) else file(d) }
         for (u in uris) Saf.doc(u)?.let(::walk)

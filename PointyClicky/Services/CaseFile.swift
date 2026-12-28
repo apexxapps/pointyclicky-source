@@ -1,4 +1,4 @@
-// Android: services/CaseFile.kt (to come through Twin: docs/revamp/held.md)
+// Android: services/CaseFile.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import Foundation
 
 /// The case file (26 Dec 2026; his name for it, and never called AI in the app). After the player
@@ -169,7 +169,7 @@ enum CaseFile {
 
     private static func send(_ payload: Data, game: String?) async -> (String, [String], String)? {
         do {
-            let (data, code, response, _) = try await NudgeAI().send(payload, game: game ?? "", path: "v1/casefile")
+            let (data, code, response, _) = try await NudgeAI().send(payload, game: game ?? "", path: "v1/casefile", askStore: false)
             if response?.value(forHTTPHeaderField: "X-PC-Reattest") == "1" || code == 401 { await AppProof.shared.forget() }
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             guard code == 200, let token = json["token"] as? String, let picks = json["picks"] as? [String] else {

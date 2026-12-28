@@ -117,7 +117,7 @@ object Plus {
         if (game in passProducts) return
         try {
             val (found, price) = Store.product(passID(game), subs = false)
-            if (found) passProducts = passProducts + (game to price) else AppLog.note("plus", "Google Play has no pass for $game")
+            if (found) passProducts = passProducts + (game to price) else AppLog.note("plus", "the store has no pass for $game")
         } finally { passAsked = passAsked + game }
     }
 

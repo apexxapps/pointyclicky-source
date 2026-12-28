@@ -95,7 +95,7 @@ struct RootView: View {
                     .id(Feed.shared.revision)      // a new feed redraws every screen from it
                     // The stack paints the system's black over anything behind it; ours goes on top.
                     .background(theme.ink.ignoresSafeArea())
-                    .overlay(alignment: .bottom) { toast }
+                    .overlay { OverlayRoom(edge: .bottom) { toast }.allowsHitTesting(false) }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if !typing {
                             WideOr(wide: EmptyView()) {
@@ -457,7 +457,6 @@ struct RootView: View {
     private var toast: some View {
         if let message = Toast.shared.message {
             PixelToast(message: message, icon: Toast.shared.good ? "check" : "close", color: Toast.shared.good ? theme.amber : theme.red)
-                .pad(.bottom, Space.screen)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }

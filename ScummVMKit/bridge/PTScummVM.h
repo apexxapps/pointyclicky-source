@@ -209,9 +209,10 @@ static const int PTScummVMNoGame = -3;
 /// saves (MetaEngine kSupportsListSaves + Engine kSupportsSavingDuringRuntime).
 /// Known once the engine is in play or after the first listSaves:.
 @property (readonly, nonatomic) BOOL supportsSaves;
-/// The running game's highest save slot (MetaEngine::getMaximumSaveSlot: 99 for
-/// most, 24 for Groovie, 95 for SAGA, 0 for an engine without slots). Known with
-/// featuresKnown, as supportsSaves and supportsState.
+/// The running game's highest save slot for the app (MetaEngine::getMaximumSaveSlot: 99 for
+/// most, 95 for SAGA, 0 for an engine without slots), one lower when the engine's autosave
+/// slot is its last (pt::engine::features: 23 for Groovie and Sanitarium, whose 24 is theirs; 98 for
+/// Queen and Tucker). Known with featuresKnown, as supportsSaves and supportsState.
 @property (readonly, nonatomic) NSInteger maximumSaveSlot;
 /// What this session's engine can do (supportsSaves, maximumSaveSlot, supportsState) is
 /// known: NO from each start until its engine is in play, asked twice a second until then
