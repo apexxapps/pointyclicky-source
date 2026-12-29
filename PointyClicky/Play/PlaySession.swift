@@ -279,7 +279,13 @@ final class PlaySession {
     /// switches loading off (MI2's "Check one"). Watched by the crash catch (CrashCatch): its
     /// marker before, gone once the game has run `CrashCatch.settle` after a load that took (or the
     /// player holds it first), at once after one refused. `how` is the report's word for it (a Continue when verified, else a load).
+    /// A save cut short (SaveFiles.cutShort) is refused before any of it: the engine never sees it.
     func load(slot: Int, force: Bool = false, verify: Bool = false, how: CrashCatch.How? = nil, library: Library) async -> Bool {
+        // A save cut short is never handed to the engine (SaveFiles.cutShort): refused, as a load the game turned down.
+        if SaveFiles.cutShort(slot: slot, of: game) {
+            AppLog.note("saves: %@ slot %d is cut short (its file doesn't read to its end); not loaded", game.id, slot)
+            return false
+        }
         let booted = engine.bootSlot == slot && force
         // A game that booted into its save wrote its marker as it started (ScummVMEngine.start).
         let watch = booted ? CrashCatch.current(game, slot: slot) : CrashCatch.loading(game, slot: slot, how: how ?? (verify ? .continue : .load))

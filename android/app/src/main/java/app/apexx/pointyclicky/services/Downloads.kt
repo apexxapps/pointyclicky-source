@@ -53,13 +53,13 @@ object Downloads {
      *  with its .exe). */
     fun describe(d: DocumentFile, parts: List<DocumentFile> = emptyList()): DownloadCandidate? {
         val name = d.name ?: return null
-        val isDir = d.isDirectory
+        val isDir = Saf.isFolder(d)
         val ext = name.substringAfterLast('.', "").lowercase()
         // A disc image by its name. A .bin is one only if its bytes say so (two short reads),
         // since a Windows installer's .bin parts go with its .exe.
         val disc = !isDir && if (ext == "bin") DiscImage.sniff(Saf.source(d.uri)) != DiscImage.Kind.None else ext in DiscImage.read + DiscImage.unread
         // Written to in the last few seconds: it may still be landing.
-        val modified = Instant.ofEpochMilli((listOf(d) + parts).maxOf { it.lastModified() })
+        val modified = Instant.ofEpochMilli((listOf(d) + parts).maxOf { Saf.modified(it) })
         val growing = System.currentTimeMillis() - modified.toEpochMilli() < 4000
         var kind = kind(name, isDir, disc)
         // An .exe is an installer only if its bytes can be one (GOG's are Inno Setup's): a game's
@@ -67,7 +67,7 @@ object Downloads {
         // the folder they sit in is offered whole. One still landing is taken at its name.
         if (kind == DownloadCandidate.Kind.Windows && !growing && InnoSetup.ruledOut(Saf.source(d.uri))) kind = DownloadCandidate.Kind.Other
         if (kind == DownloadCandidate.Kind.Other) return null
-        val bytes = (if (isDir) Saf.size(d) else d.length()) + parts.sumOf { it.length() }
+        val bytes = (if (isDir) Saf.size(d) else Saf.length(d)) + parts.sumOf { Saf.length(it) }
         return DownloadCandidate(d.uri, name, bytes, kind, guess(name), growing, modified, parts = parts.map { it.uri })
     }
 
@@ -81,12 +81,12 @@ object Downloads {
 
     /** The .bin parts beside a Windows installer. */
     fun parts(exe: File): List<File> =
-        (exe.parentFile?.listFiles() ?: emptyArray()).filter { isPart(it.name, exe.name) }.sortedBy { it.name }
+        (exe.parentFile?.list() ?: emptyArray()).filter { isPart(it, exe.name) }.sorted().map { File(exe.parentFile, it) }
 
     /** The player deleted a file from a list (a picked file they let us write to), with an
      *  installer's parts or a cue sheet's files. */
     fun delete(c: DownloadCandidate) {
-        for (u in c.parts + (c.files.ifEmpty { listOf(c.uri) })) runCatching { Saf.doc(u)?.delete() }
+        for (u in c.parts + (c.files.ifEmpty { listOf(c.uri) })) Saf.delete(u)
     }
 
     /** Which game a file name is talking about: GOG names its downloads after the game. Sequels

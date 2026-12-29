@@ -48,9 +48,11 @@ DEPS_ROOT=${DEPS_ROOT:-$BUILD_ROOT/mi1wma/deps}
 # gob_saves_refused_screens.patch (23 Dec 2026) is written on top of gob_saves.patch (its pt_saves.cpp), so it follows it.
 # grim_actor_collision.patch (24 Dec 2026) stands alone on the pristine tree (it goes upstream as it is); listed after the
 # grim patches, whose actor.cpp changes it sits beside. tony_verbs_stay_open.patch (25 Dec 2026) stands alone: a still
-# right click leaves Tony's verbs open for the next click (Direct Touch's hold, the trackpad's two-finger tap).
+# right click leaves Tony's verbs open for the next click (a hold at Right-click, a tap then hold at Left hold: one grammar).
 # tinsel_dw1_timbre_fallback.patch (26 Dec 2026) stands alone: Discworld on DOS without a timbre file plays its music
 # with the standard AdLib instruments instead of stopping.
+# saves_atomic.patch (28 Dec 2026) stands alone: every save is written as <name>.tmp and renamed only once
+# whole and on the disk (DefaultSaveFileManager, StdioStream), so a save cut short never replaces the good one.
 # A patch in patches/ that is not listed, or listed and missing, stops the build: add a new one where it belongs.
 PATCHES=(
   grim_mouse.patch
@@ -100,6 +102,7 @@ PATCHES=(
   pt_state.patch
   release_lookups.patch
   saveload.cpp.patch
+  saves_atomic.patch
   sci_audio32_fade_same_volume.patch
   sci_kq7_pathing.patch
   sci_sq6_pathing.patch

@@ -27,7 +27,7 @@ final class ScummVMEngine: GameEngine {
     private var retired: Bool { started && !ownsSession }
 
     /// The save this engine booted into, when the game's `continue` is at-boot
-    /// (see ContinueMode); nil otherwise.
+    /// (see ContinueMode) and the save isn't cut short; nil otherwise.
     let bootSlot: Int?
     /// The save this start restores (at boot or once the game is up), nil for a new game.
     let continuing: Int?
@@ -44,7 +44,9 @@ final class ScummVMEngine: GameEngine {
         self.copy = copy
         self.language = language
         continuing = slot
-        bootSlot = game.continueMode == .atBoot ? slot : nil
+        // Never booted into a save cut short (SaveFiles.cutShort): the game starts as it comes, and the
+        // Continue that follows is refused (PlaySession.load), which offers the save before.
+        bootSlot = game.continueMode == .atBoot && !(slot.map { SaveFiles.cutShort(slot: $0, of: game) } ?? false) ? slot : nil
         nativeSize = game.nativeSize
         vm.nativeSize = nativeSize
     }

@@ -36,7 +36,7 @@ object FolderCheck {
         for (d in docs) {
             if (d.uri in claimed) continue
             val name = d.name ?: continue
-            if (d.isDirectory) { rows += inside(d); continue }
+            if (Saf.isFolder(d)) { rows += inside(d); continue }
             // Only what was picked can be read, so a Windows installer's parts come from the pick.
             val parts = if (name.lowercase().endsWith(".exe")) docs.filter { Downloads.isPart(it.name ?: "", name) } else emptyList()
             val c = Downloads.describe(d, parts)
@@ -53,7 +53,7 @@ object FolderCheck {
      *  row, read as one (DiscImage.discs). They are the image's row, not rows of their own. */
     private fun withImages(files: List<DocumentFile>): Map<Uri, Uri> {
         val out = HashMap<Uri, Uri>()
-        val sources = files.filter { !it.isDirectory }.map { Saf.source(it.uri) to it.uri }
+        val sources = files.filter { !Saf.isFolder(it) }.map { Saf.source(it.uri) to it.uri }
         val uris = sources.toMap()
         // A cue sheet's claim comes first: the .bin it names is its, whatever else shares the name. Disc 1 before disc 2.
         val images = sources.filter { it.first.ext in DiscImage.read }
@@ -77,16 +77,16 @@ object FolderCheck {
         if (row.kind != DownloadCandidate.Kind.Disc) return row
         val parts = files.filter { claimed[it.uri] == row.uri }.sortedBy { it.name ?: "" }
         if (parts.isEmpty()) return row
-        return row.copy(bytes = row.bytes + parts.sumOf { it.length() }, parts = parts.map { it.uri })
+        return row.copy(bytes = row.bytes + parts.sumOf { Saf.length(it) }, parts = parts.map { it.uri })
     }
 
     /** One picked folder's rows. */
     private fun inside(dir: DocumentFile): List<DownloadCandidate> {
-        val kids = dir.listFiles().filter { !(it.name ?: ".").startsWith(".") }
+        val kids = Saf.kids(dir).filter { !(it.name ?: ".").startsWith(".") }
         // The folder is a game: one row for the lot. So is a folder already laid out the way its
         // game expects, its signature in a folder the game's layout names (Toonstruck's MISC/LOCAL.PAK
         // beside ACT1 and ACT2), as Installer.locate reads it: not MISC alone.
-        val laidOut = kids.asSequence().filter { it.isDirectory }.mapNotNull { kid ->
+        val laidOut = kids.asSequence().filter { Saf.isFolder(it) }.mapNotNull { kid ->
             game(kid, 0)?.takeIf { g -> g.layout.any { it.into.lowercase() == (kid.name ?: "").lowercase() } }
         }.firstOrNull()
         (game(dir, 0) ?: laidOut)?.let { g -> Downloads.describe(dir)?.let { return listOf(it.copy(game = g)) } }
@@ -94,7 +94,7 @@ object FolderCheck {
         val claimed = withImages(kids)
         for (kid in kids) {
             if (kid.uri in claimed) continue
-            if (kid.isDirectory) {
+            if (Saf.isFolder(kid)) {
                 // A folder in a folder is only a row if a game is in it.
                 val g = game(kid, 3) ?: Downloads.guess(kid.name ?: "") ?: continue
                 Downloads.describe(kid)?.let { rows += it.copy(game = g) }
@@ -108,7 +108,7 @@ object FolderCheck {
         // SUBTITLES.PAK next to its folder): one row for the lot, so they go in together and the
         // files are gathered into the game (Installer.gather).
         val gameRows = rows.filter { it.game != null }
-        val loose = kids.filter { !it.isDirectory && !Trim.isJunk(it.name ?: "") }
+        val loose = kids.filter { !Saf.isFolder(it) && !Trim.isJunk(it.name ?: "") }
         val looseUris = loose.map { it.uri }.toSet()
         val g = gameRows.singleOrNull()?.game
         if (g != null && rows.size == gameRows.size + rows.count { it.uri in looseUris } && g.keep.isNotEmpty() && loose.isNotEmpty() &&
@@ -116,7 +116,7 @@ object FolderCheck {
             Downloads.describe(dir)?.let { return listOf(it.copy(game = g)) }
         }
         // Nothing we know by name, but there are files: the folder itself, to try.
-        if (rows.isEmpty() && kids.any { !it.isDirectory }) Downloads.describe(dir)?.let { return listOf(it) }
+        if (rows.isEmpty() && kids.any { !Saf.isFolder(it) }) Downloads.describe(dir)?.let { return listOf(it) }
         return rows
     }
 
@@ -125,8 +125,8 @@ object FolderCheck {
         val names = files.mapNotNull { it.name?.lowercase() }.toSet()
         val g = Catalog.all.firstOrNull { it.signed(names) }
         val name = if (files.size == 1) files[0].name ?: "1 file" else "${files.size} files"
-        return DownloadCandidate(files[0].uri, name, files.sumOf { it.length() }, DownloadCandidate.Kind.Folder, g, false,
-            Instant.ofEpochMilli(files.maxOf { it.lastModified() }), files = files.map { it.uri })
+        return DownloadCandidate(files[0].uri, name, files.sumOf { Saf.length(it) }, DownloadCandidate.Kind.Folder, g, false,
+            Instant.ofEpochMilli(files.maxOf { Saf.modified(it) }), files = files.map { it.uri })
     }
 
     private val known = java.util.concurrent.ConcurrentHashMap<String, Game>()
@@ -139,7 +139,7 @@ object FolderCheck {
             if (found != null) break
             val next = ArrayList<DocumentFile>()
             for (folder in level) {
-                val items = folder.listFiles()
+                val items = Saf.kids(folder)
                 val names = items.mapNotNull { it.name?.lowercase() }.toSet()
                 // Two games' signatures in one folder (Toonstruck's MISC holds ONETIME.PAK, Kyrandia 3's):
                 // the one whose layout puts its files in a folder of this name is the one laid out here.
@@ -147,7 +147,7 @@ object FolderCheck {
                 val here = (folder.name ?: "").lowercase()
                 (signed.firstOrNull { s -> s.layout.any { it.into.lowercase() == here } } ?: signed.firstOrNull())?.let { found = it }
                 if (found != null) break
-                if (d < depth) next += items.filter { it.isDirectory }
+                if (d < depth) next += items.filter { Saf.isFolder(it) }
             }
             level = next.take(60)
         }

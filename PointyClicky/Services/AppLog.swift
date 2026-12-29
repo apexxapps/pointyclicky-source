@@ -1,4 +1,4 @@
-// Android: AppLog.kt
+// Android: services/AppLog.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import Foundation
 import UIKit
 

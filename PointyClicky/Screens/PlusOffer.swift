@@ -4,8 +4,9 @@ import SwiftUI
 /// PointyClicky+ for someone who hasn't subscribed: what it is, the price and
 /// renewal terms beside the button, Terms and Privacy (all App Review asks
 /// for; Restore purchases is Setup's next card, beside what's been bought).
-/// Setup shows this; the hint sheet's offer is `HintOffer`, below. If the App Store doesn't answer, it says so with a retry: the
-/// subscription never vanishes.
+/// Setup shows this; the hint sheet's offer is `HintOffer`, below. If the App Store doesn't answer (or
+/// answers with nothing, as while the Paid Apps Agreement had lapsed, 22-28 Dec 2026), it says so with a
+/// retry: the subscription never vanishes, and no button is left that can't work.
 struct PlusOffer: View {
     @Environment(\.theme) private var theme
     @Environment(\.openURL) private var openURL
@@ -24,9 +25,9 @@ struct PlusOffer: View {
                 PixelText(PassWords.renewal + " Your games and saves are yours either way.",
                           face: .small, color: theme.muted).fixedSize(horizontal: false, vertical: true)
             } else {
-                PixelText(PassWords.plusNotLoaded, color: theme.muted)
+                PixelText(PassWords.storeDark, color: theme.cream)
                     .fixedSize(horizontal: false, vertical: true)
-                PixelButton("Try again", icon: "clock", style: .secondary, fullWidth: true) { Task { await p.refresh() } }
+                PixelButton(PassWords.tryAgain, icon: "clock", style: .secondary, fullWidth: true) { Task { await p.retry() } }
             }
             PixelHStack(spacing: Space.screen) {
                 PixelButton("Terms", style: .link) { openURL(AppLinks.page("terms")) }
@@ -122,7 +123,10 @@ struct HintOffer: View {
             OfferCard(label: PassWords.plusLabel(plusPrice), what: PassWords.plusWhat, how: PassWords.plusHow, button: PassWords.getPlus,
                       yours: moment(.plus)) { get(.plus) }
         } else {
-            OfferCard(label: PassWords.plusName, what: PassWords.plusNotLoaded, how: nil, button: "Try again", icon: "clock") { Task { await p.refresh() } }
+            // The App Store gave nothing for PointyClicky+: said, with a retry that asks again for both.
+            // Named for PointyClicky+ beside a pass that loaded; for the store when neither did.
+            OfferCard(label: p.passPrice(game.id) == nil ? PassWords.storeName : PassWords.plusName, what: PassWords.storeDark, how: nil,
+                      button: PassWords.tryAgain, icon: "clock") { Task { await p.retry(pass: game.id) } }
         }
     }
 
@@ -208,7 +212,11 @@ enum PassWords {
     static let plusWhat = "Unlimited hints in every game."
     static let plusHow = "Monthly subscription. Cancel anytime."
     static let getPlus = "Get PointyClicky+"
-    static let plusNotLoaded = "PointyClicky+ couldn't be loaded from the App Store just now."
+    /// The App Store gave nothing when asked (PointyClicky+, and a pass with it): the offer's card in its
+    /// place, and Setup's, with the button that asks again.
+    static let storeName = "APP STORE"
+    static let storeDark = "Nothing came back from the App Store."
+    static let tryAgain = "Try again"
     /// In the headline's place: a purchase that failed, or one that is waiting (Ask to Buy, a slow card).
     static let failed = "That purchase didn't go through. Try again."
     static let pending = "Waiting for approval. Your \(name) unlocks then."

@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.documentfile.provider.DocumentFile
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.models.DetectedCopy
 import app.apexx.pointyclicky.models.Game
@@ -185,26 +184,32 @@ object MT32 {
      *  zip (one level of zips inside a folder too). Only read. Picked through SAF. */
     fun gather(uris: List<Uri>): List<ByteArray> {
         val out = ArrayList<ByteArray>()
-        fun zip(d: DocumentFile) {
-            val tmp = File.createTempFile("mt32", ".zip", Paths.staging.also { it.mkdirs() })
-            try {
-                Saf.copy(d, tmp)
-                ZipArchive(tmp).use { a ->
-                    for (e in a.entries) if (!e.isDirectory && !e.isLink && e.uncompressedSize.toInt() in sizes) runCatching { out += a.contents(e) }
-                }
-            } catch (e: Exception) {
-                // Not a zip we can read (or it couldn't be copied in): it holds no ROMs for us, and the
-                // look goes on to the next file; said in the log so a missed ROM can be traced.
-                AppLog.warn("MT32", "couldn't look inside ${d.name}: $e")
-            } finally { tmp.delete() }
+        for (d in Saf.files(uris.mapNotNull(Saf::doc))) {
+            val name = d.name ?: ""
+            if (name.lowercase().endsWith(".zip")) { out += inZip(name) { Saf.copy(d, it) }; continue }
+            val n = Saf.length(d)
+            if (n > Int.MAX_VALUE || n.toInt() !in sizes) continue
+            Saf.bytesOrNull(d)?.let { out += it }
         }
-        fun file(d: DocumentFile) {
-            if ((d.name ?: "").lowercase().endsWith(".zip")) { zip(d); return }
-            if (d.length().toInt() !in sizes || d.length() > Int.MAX_VALUE) return
-            runCatching { out += Saf.bytes(d) }
-        }
-        fun walk(d: DocumentFile) { if (d.isDirectory) d.listFiles().forEach(::walk) else file(d) }
-        for (u in uris) Saf.doc(u)?.let(::walk)
+        return out
+    }
+
+    /** The files of a known size inside a zip, copied in by `copy` (a picked document, through Saf). */
+    private fun inZip(name: String, copy: (File) -> Unit): List<ByteArray> {
+        val out = ArrayList<ByteArray>()
+        val tmp = File.createTempFile("mt32", ".zip", Paths.staging.also { it.mkdirs() })
+        try {
+            copy(tmp)
+            ZipArchive(tmp).use { a ->
+                for (e in a.entries) if (!e.isDirectory && !e.isLink && e.uncompressedSize.toInt() in sizes) runCatching { out += a.contents(e) }
+            }
+        } catch (e: Saf.OnMainThread) {
+            throw e         // Saf's main-thread guard: never swallowed
+        } catch (e: Exception) {
+            // Not a zip we can read (or it couldn't be copied in): it holds no ROMs for us, and the
+            // look goes on to the next file; said in the log so a missed ROM can be traced.
+            AppLog.warn("MT32", "couldn't look inside $name: $e")
+        } finally { tmp.delete() }
         return out
     }
 

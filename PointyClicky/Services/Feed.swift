@@ -71,6 +71,7 @@ final class Feed {
         try? data.write(to: Self.catalogFile, options: .atomic)
         if let tag = http.value(forHTTPHeaderField: "ETag") { UserDefaults.standard.set(tag, forKey: Self.etagKey) }
         Catalog.reload()
+        HoldAction.settleWaiting()   // games started before a feed said which hold they start at
         Theme.clearCache()
         revision += 1
         AppLog.note("feed: applied version %@", (root["version"] as? String) ?? "?")

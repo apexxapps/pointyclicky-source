@@ -4,7 +4,10 @@ import os
 
 /// Saves between your devices, through iCloud (part of PointyClicky+). Only a
 /// game's Saves/ and its per-save journals (Journal/jNN.json) travel; game
-/// files never do, nor this device's live journal or edition stamp.
+/// files never do, nor this device's live journal or edition stamp, nor a save the
+/// engine is still writing (<name>.tmp, saves_atomic.patch; one left by a write cut short),
+/// nor a save cut short (SaveFiles.cutShort): its slot is left as it is on both sides, never
+/// copied over the other side's save and never taken for a removal, until a whole save is there.
 ///
 /// Each device keeps a manifest of how every file looked at the last sync, so
 /// it can tell who changed what:
@@ -52,13 +55,14 @@ enum SaveSync {
         let fm = FileManager.default
         var report = Report()
         try? fm.createDirectory(at: cloud, withIntermediateDirectories: true)
-        let here = files(in: local), there = files(in: cloud, cloud: coordinated)
+        let (here, cutHere) = listing(in: local), (there, cutThere) = listing(in: cloud, cloud: coordinated)
+        let held = cutHere.union(cutThere)
         var used = Set((Array(here.keys) + Array(there.keys)).compactMap { SaveFiles.slot(ofSavePath: $0) })
 
         // Saves before journals: a conflicting save takes its journal along before the journal pass touches it.
         let paths = Set(here.keys).union(there.keys).sorted { ($0.hasPrefix("Saves/") ? 0 : 1, $0) < ($1.hasPrefix("Saves/") ? 0 : 1, $1) }
         var settled: Set<String> = []        // pictures a conflict already put right this pass
-        for path in paths where !settled.contains(path) {
+        for path in paths where !settled.contains(path) && !held.contains(path) {
             let l = here[path], c = there[path], m = manifest[path]
             let lu = local.appendingPathComponent(path), cu = cloud.appendingPathComponent(path)
             switch (l, c) {
@@ -116,10 +120,13 @@ enum SaveSync {
     // MARK: Files
 
     /// What travels, by path under the game's folder, with a stamp (size and whole-second date).
-    nonisolated static func files(in root: URL, cloud: Bool = false) -> [String: String] {
+    nonisolated static func files(in root: URL, cloud: Bool = false) -> [String: String] { listing(in: root, cloud: cloud).files }
+
+    /// The same, and apart from it the saves cut short there (SaveFiles.cutShort), by path: they don't travel.
+    nonisolated private static func listing(in root: URL, cloud: Bool = false) -> (files: [String: String], cutShort: Set<String>) {
         let fm = FileManager.default
-        var out: [String: String] = [:]
-        for (folder, keep) in [(Paths.savesFolder, { (n: String) in n != Edition.file && !n.hasPrefix(".") }),
+        var out: [String: String] = [:], cut: Set<String> = []
+        for (folder, keep) in [(Paths.savesFolder, { (n: String) in n != Edition.file && !n.hasPrefix(".") && !n.hasSuffix(".tmp") }),
                                (Paths.journalFolder, SaveFiles.isSaveJournal)] {
             let dir = root.appendingPathComponent(folder)
             for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {
@@ -131,10 +138,12 @@ enum SaveSync {
                 let url = dir.appendingPathComponent(name)
                 guard let v = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey]),
                       v.isDirectory != true else { continue }
-                out["\(folder)/\(name)"] = "\(v.fileSize ?? 0):\(Int((v.contentModificationDate ?? .distantPast).timeIntervalSince1970))"
+                let path = "\(folder)/\(name)"
+                if SaveFiles.slot(ofSavePath: path) != nil, SaveFiles.cutShort(url) { cut.insert(path); continue }
+                out[path] = "\(v.fileSize ?? 0):\(Int((v.contentModificationDate ?? .distantPast).timeIntervalSince1970))"
             }
         }
-        return out
+        return (out, cut)
     }
 
     nonisolated private static func date(_ stamp: String) -> Int { Int(stamp.split(separator: ":").last ?? "") ?? 0 }

@@ -1,6 +1,7 @@
 // Android: FoldersTest.kt (android/app/src/test/java/app/apexx/pointyclicky/): part 6, "One folder is one game", case for case, and part 7, the list's savesNote; the sync's own parts have no twin (android/DECISIONS.md, Q2)
 #if DEBUG
 import Foundation
+import zlib
 
 /// `-sync-test`: two pretend devices and a pretend iCloud, in scratch folders,
 /// through the cases that matter. Writes Documents/sync-test.txt.
@@ -336,6 +337,7 @@ enum SaveSyncTest {
         // grammar, each way, and the guide's one mapping.
         DirectTouchTest.run(check)
         TrackpadTouchTest.run(check)
+        HoldActionTest.run(check)
         let words = ControlsGuide.DirectWords(icons: ["g-two": ["g-hold"], "g-hold": ["g-tap", "g-hold"]],
                                               words: [["Tap to act on what's under the pointer.", "Tap a thing to act on it."],
                                                       ["Tap a thing with two fingers", "Hold a thing"], ["Tap with two fingers", "Touch and hold"]],
@@ -356,7 +358,7 @@ enum SaveSyncTest {
               && ControlsSetting.mode(at: ControlsSetting.place(ControlsSetting.trackpad)) == ControlsSetting.trackpad)
 
         // 17. Manuals: a failed version left for the day (a 404 twice, or a wrong file at once), GOG's
-        // "none" believed for a week, and the one PDF check.
+        // "none" believed for a week, the one PDF check, and the reader's pages from a PDF's sheets.
         let mg = "zz-manual-test", day0 = Date(timeIntervalSince1970: 1_800_000_000)
         UserDefaults.standard.removeObject(forKey: Manuals.failedKey + mg)
         Manuals.fail(mg, "0123456789ab", certain: false, today: day0)
@@ -377,10 +379,88 @@ enum SaveSyncTest {
         let pdfFile = base.appendingPathComponent("is.pdf"), notPDF = base.appendingPathComponent("not.pdf")
         try? Data("%PDF-1.4 x".utf8).write(to: pdfFile); try? Data("%PDx".utf8).write(to: notPDF)
         check("manuals: one PDF check, by its first bytes", Manual.isPDF(pdfFile) && !Manual.isPDF(notPDF) && !Manual.isPDF(base.appendingPathComponent("none.pdf")))
+        // The reader's pages from any PDF's sheets (ManualPlan), and the place remembered.
+        ManualPlanTest.run(check, gameID: mg)
+
+        // 14. A save cut short (SaveFiles.cutShort): empty, or a gzip stream that stops before its end
+        //     or fails its check, is never opened; a whole one, or an uncompressed one, is. A King's
+        //     Quest VII autosave was cut at 64 KiB, four of the engine's 16 KiB blocks (28 Dec 2026).
+        var bytes = [UInt8](); var seed: UInt32 = 7
+        for _ in 0..<300_000 { seed = seed &* 1_103_515_245 &+ 12_345; bytes.append(UInt8(truncatingIfNeeded: seed >> 16) & 0x3f) }
+        let gz = gzipped(Data(bytes))
+        let cutDir = base.appendingPathComponent("cut"), cutSaves = cutDir.appendingPathComponent(Paths.savesFolder)
+        try? fm.createDirectory(at: cutSaves, withIntermediateDirectories: true)
+        func put(_ slot: Int, _ data: Data, age: TimeInterval) -> URL {
+            let u = cutSaves.appendingPathComponent(String(format: "kq7.%03d", slot))
+            try? data.write(to: u); try? fm.setAttributes([.modificationDate: Date.now.addingTimeInterval(-age)], ofItemAtPath: u.path)
+            return u
+        }
+        var badCRC = gz; badCRC[badCRC.count - 6] ^= 0xff
+        check("cut short: a whole save is whole", gz.count > 65_536 && !SaveFiles.cutShort(gz))
+        check("cut short: one cut at 64 KiB, or missing its last bytes, is cut short",
+              SaveFiles.cutShort(gz.prefix(65_536)) && SaveFiles.cutShort(gz.prefix(gz.count - 4)) && SaveFiles.cutShort(gz.prefix(12)))
+        check("cut short: a wrong check is cut short", SaveFiles.cutShort(badCRC))
+        check("cut short: an empty file is, an uncompressed save never is", SaveFiles.cutShort(Data()) && !SaveFiles.cutShort(Data("SCUMM save".utf8)))
+        let whole1 = put(1, gz, age: 300), cut2 = put(2, gz.prefix(65_536), age: 100)
+        let cutFiles = SaveFiles.files(gameID: "kq7", in: cutSaves)
+        func slot(_ n: Int, age: TimeInterval) -> SaveSlot {
+            SaveSlot(slot: n, gameID: "kq7", description: SaveFiles.autoName, date: .now.addingTimeInterval(-age), playTime: 0, progress: 0, thumbnail: nil)
+        }
+        let newestFirst = [slot(2, age: 100), slot(5, age: 200), slot(1, age: 300)]    // slot 5's file not there yet
+        check("cut short: Continue passes it over for the newest that opens, by when each was written",
+              SaveFiles.openable(newestFirst, files: cutFiles).map(\.slot) == [5, 1])
+        check("cut short: judged by the file", SaveFiles.cutShort(cut2) && !SaveFiles.cutShort(whole1))
+        _ = put(2, gz, age: 50)
+        check("cut short: a whole save written over it is judged again", !SaveFiles.cutShort(cut2))
+        check("cut short: an engine's unfinished file (.tmp) is no save and never travels",
+              { _ = put(3, gz, age: 10); try? fm.moveItem(at: cutSaves.appendingPathComponent("kq7.003"), to: cutSaves.appendingPathComponent("kq7.003.tmp"))
+                return SaveFiles.files(gameID: "kq7", in: cutSaves)[3] == nil && SaveSync.files(in: cutDir)["Saves/kq7.003.tmp"] == nil }())
+        let empty4 = put(4, Data(), age: 10), plain6 = put(6, Data(repeating: 0x41, count: 200_000), age: 10)
+        check("cut short: by the file, an empty one is, an uncompressed one never is (its first bytes decide)",
+              SaveFiles.cutShort(empty4) && !SaveFiles.cutShort(plain6))
+        check("cut short: the shelves' judgement, a game's slots cut short",
+              SaveFiles.cutShortSlots(SaveFiles.files(gameID: "kq7", in: cutSaves)) == [4])
+        // A save cut short never travels, and its slot is left alone on both sides: not taken for a
+        // removal here (which would take iCloud's whole copy away), never copied over either side.
+        let cloudCut = base.appendingPathComponent("cloud-cut"), cloudSaves = cloudCut.appendingPathComponent(Paths.savesFolder)
+        try? fm.createDirectory(at: cloudSaves, withIntermediateDirectories: true)
+        try? fm.copyItem(at: whole1, to: cloudSaves.appendingPathComponent("kq7.001"))
+        var cutManifest = SaveSync.files(in: cloudCut)                  // slot 1 synced whole, last time
+        let synced1 = cutManifest["Saves/kq7.001"]
+        _ = put(1, gz.prefix(65_536), age: 5)                           // then cut short here
+        let cutReport = SaveSync.sync(local: cutDir, cloud: cloudCut, manifest: &cutManifest,
+                                      trash: base.appendingPathComponent("trash-cut"), coordinated: false, gameID: "kq7")
+        let hereCut = SaveSync.files(in: cutDir)
+        check("cut short: never travels, and its slot is left alone on both sides",
+              hereCut["Saves/kq7.001"] == nil && hereCut["Saves/kq7.004"] == nil && cutReport.removed == 0
+              && (try? Data(contentsOf: cloudSaves.appendingPathComponent("kq7.001"))) == gz
+              && (try? Data(contentsOf: cutSaves.appendingPathComponent("kq7.001"))) == gz.prefix(65_536)
+              && cutManifest["Saves/kq7.001"] == synced1
+              && !fm.fileExists(atPath: cloudSaves.appendingPathComponent("kq7.004").path))
 
         log.append(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
         try? log.joined(separator: "\n").write(to: Paths.documents.appendingPathComponent("sync-test.txt"), atomically: true, encoding: .utf8)
         try? fm.removeItem(at: base)
+    }
+
+    /// `data` as one gzip member, as ScummVM writes a compressed save.
+    private static func gzipped(_ data: Data) -> Data {
+        var z = z_stream()
+        guard deflateInit2_(&z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY, zlibVersion(), Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return Data() }
+        defer { deflateEnd(&z) }
+        var input = [UInt8](data), out = Data(), chunk = [UInt8](repeating: 0, count: 1 << 16)
+        input.withUnsafeMutableBufferPointer { i in
+            z.next_in = i.baseAddress; z.avail_in = uInt(i.count)
+            var r = Z_OK
+            while r == Z_OK {
+                chunk.withUnsafeMutableBufferPointer { o in
+                    z.next_out = o.baseAddress; z.avail_out = uInt(o.count)
+                    r = deflate(&z, Z_FINISH)
+                    out.append(o.baseAddress!, count: o.count - Int(z.avail_out))
+                }
+            }
+        }
+        return out
     }
 }
 #endif

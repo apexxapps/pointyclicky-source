@@ -21,6 +21,11 @@ final class Plus {
     static let productID = "app.apexx.pointyclicky.plus.monthly"
 
     private(set) var product: Product?
+    /// What the App Store last answered when asked for PointyClicky+ (nil: not yet asked). `empty`: it
+    /// gave no product, as for the six days of 22-28 Dec 2026, when the Paid Apps Agreement had lapsed
+    /// and nothing could be bought. The open ping says it (Usage), so the server sees a dark store.
+    private(set) var store: StoreAnswer?
+    enum StoreAnswer: String { case ok, empty, error }
     #if DEBUG
     /// Dev: `-plus-preview £2.99` shows the offer as if the App Store had answered
     /// (for the App Review screenshot: a simulator outside Xcode has no store).
@@ -99,6 +104,9 @@ final class Plus {
     func loadPass(_ game: String) async {
         guard passProducts[game] == nil else { return }
         defer { passAsked.insert(game) }
+        #if DEBUG
+        if DevArgs.has("-store-empty") { return }   // dev: as if the App Store gave nothing (loadPlus)
+        #endif
         do {
             if let found = try await Product.products(for: [Self.passID(game)]).first { passProducts[game] = found }
             else { AppLog.note("plus: the App Store has no pass for %@", game) }
@@ -240,7 +248,7 @@ final class Plus {
 
     func refresh() async {
         if !Self.checkedEnvironment { Self.checkedEnvironment = true; await Self.checkEnvironment() }
-        if product == nil { product = try? await Product.products(for: [Self.productID]).first }
+        if product == nil { await loadPlus() }
         var latest: (Transaction, String)?
         var held: [String: String] = [:]
         for await result in Transaction.currentEntitlements {
@@ -275,6 +283,62 @@ final class Plus {
         }
         #endif
         if let t = trouble, holds(t.what) { trouble = nil }   // it arrived after all
+    }
+
+    /// Ask the App Store for PointyClicky+, and keep what it answered (`store`). One ask at a time:
+    /// a second caller (launch's refresh and the open ping both ask) waits for the one in flight.
+    private func loadPlus() async {
+        if let plusAsk { return await plusAsk.value }
+        let ask = Task { await askPlus() }
+        plusAsk = ask
+        await ask.value
+        plusAsk = nil
+    }
+    private var plusAsk: Task<Void, Never>?
+
+    private func askPlus() async {
+        #if DEBUG
+        // Dev: `-store-empty`, as if the App Store gave no products at all (PointyClicky+ and every
+        // pass), as it did while the Paid Apps Agreement had lapsed: the offers' "Nothing came back" card.
+        if DevArgs.has("-store-empty") { store = .empty; return }
+        #endif
+        do {
+            product = try await Product.products(for: [Self.productID]).first
+            store = product == nil ? .empty : .ok
+            if product == nil { AppLog.note("plus: the App Store gave no PointyClicky+") }
+        } catch {
+            store = .error
+            AppLog.note("plus: PointyClicky+ didn't load: %@", "\(error)")
+        }
+    }
+
+    /// For the open ping: what the App Store answers for PointyClicky+ now (asked again if it gave
+    /// nothing before, so a store that comes back says so; the ask already in flight at launch is
+    /// shared, never a second). Nil if it hasn't answered within `limit`: the ping goes without it.
+    func storeAnswer(within limit: Duration = .seconds(3)) async -> StoreAnswer? {
+        #if DEBUG
+        if let store { return store }   // dev: no second ask (a simulator without a store asks for a sign-in)
+        #endif
+        guard product == nil else { return store }
+        let answered = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            let first = First(done)
+            Task { await loadPlus(); first.say(true) }
+            Task { try? await Task.sleep(for: limit); first.say(false) }
+        }
+        return answered ? store : nil
+    }
+
+    /// Whichever says first is heard; the other is ignored.
+    private final class First {
+        private var done: CheckedContinuation<Bool, Never>?
+        init(_ done: CheckedContinuation<Bool, Never>) { self.done = done }
+        func say(_ answer: Bool) { done?.resume(returning: answer); done = nil }
+    }
+
+    /// An offer's Try again: PointyClicky+ asked for again, and this game's pass with it.
+    func retry(pass game: String? = nil) async {
+        await refresh()
+        if let game { await loadPass(game) }
     }
 
     /// Restore purchases: asks the App Store to resend this Apple Account's purchases

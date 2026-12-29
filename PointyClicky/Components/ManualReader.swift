@@ -9,17 +9,38 @@ struct Manual: Identifiable {
     var gameID: String? = nil
     var id: URL { url }
 
-    /// The page last read (from 0): per game, with the app's other small per-game settings, never in saves.
-    var lastPage: Int {
-        get { gameID.map { UserDefaults.standard.integer(forKey: Self.pageKey + $0) } ?? 0 }
-        nonmutating set { if let gameID { UserDefaults.standard.set(newValue, forKey: Self.pageKey + gameID) } }
-    }
-    static let pageKey = "manual.page."
+    /// The booklet page last read (from 0; a spread's halves are two, ManualPlan): per game, with
+    /// the app's other small per-game settings, never in saves.
+    static let pageKey = "manual.at."
+    /// Until the reader read spreads (28 Dec 2026) the place was a PDF page: read once, as that
+    /// sheet's first page, then forgotten.
+    static let legacyPageKey = "manual.page."
 
-    /// Its pages, counted once (the game page's row says how many); nil if the PDF can't be read.
+    /// Where to open in `plan`: the place last read, kept inside the booklet (`-manual-page <n>`,
+    /// DEBUG: booklet page n, from 1).
+    func start(in plan: ManualPlan) -> Int {
+        #if DEBUG
+        if let n = DevArgs.value("-manual-page").flatMap(Int.init) { return plan.clamped(n - 1) }
+        #endif
+        guard let gameID else { return 0 }
+        let d = UserDefaults.standard
+        if let legacy = d.object(forKey: Self.legacyPageKey + gameID) as? Int {
+            d.removeObject(forKey: Self.legacyPageKey + gameID)
+            if d.object(forKey: Self.pageKey + gameID) == nil { d.set(plan.page(ofSheet: legacy), forKey: Self.pageKey + gameID) }
+        }
+        return plan.clamped(d.integer(forKey: Self.pageKey + gameID))
+    }
+
+    /// The booklet page now showing first, remembered.
+    func read(_ page: Int) {
+        if let gameID { UserDefaults.standard.set(page, forKey: Self.pageKey + gameID) }
+    }
+
+    /// Its booklet pages, counted once (the game page's row says how many, as the reader counts
+    /// them: a spread is two); nil if the PDF can't be read.
     var pageCount: Int? {
         if let n = Self.counts[url] { return n }
-        let n = CGPDFDocument(url as CFURL).map(\.numberOfPages).flatMap { $0 > 0 ? $0 : nil }
+        let n = CGPDFDocument(url as CFURL).flatMap(ManualPlan.of)?.pages.count
         Self.counts[url] = n
         return n
     }
@@ -115,8 +136,8 @@ struct ManualReader: View {
             PixelVStack(spacing: 0) {
                 bar
                 if let pages {
-                    ManualBook(pages: pages, link: link, onPage: { showing = $0; manual.lastPage = $0.lowerBound },
-                               onZoom: { zoomed = $0 }, start: manual.lastPage)
+                    ManualBook(pages: pages, link: link, onPage: { showing = $0; manual.read($0.lowerBound) },
+                               onZoom: { zoomed = $0 }, start: manual.start(in: pages.plan))
                         .ownScanlines()
                         .ignoresSafeArea(edges: [.bottom, .horizontal])
                 } else {
@@ -179,6 +200,7 @@ extension ManualReader {
     /// `-manual-tour` (with `-manual`): the booklet shown off for a recording, no hands (agents never
     /// drive the screen): four turns on, a page opened in the zoom and put back, one turn back.
     /// `-manual-contents`: the pages sheet open. `-manual-sideways`: ManualSidewaysRig.
+    /// `-manual-page <n>`: opened at booklet page n (Manual.start).
     func tour() async {
         if DevArgs.has("-manual-contents") { try? await Task.sleep(for: .seconds(1)); contents = true }
         guard DevArgs.has("-manual-tour") else { return }

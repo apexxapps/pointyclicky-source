@@ -5,7 +5,7 @@ import SwiftUI
 /// the running game on a phone (the game plays on under it, its input held, so a change is heard
 /// and seen at once), beside it on a big screen on its side (as NudgeAI is), and as a mode of the
 /// Adventure Deck upright, at the deck's own size. Two tabs: Options (the mixer, Behind the game,
-/// Scanlines, Subtitles) and Controls (Direct Touch | Trackpad over the controls guide, worded for
+/// Scanlines, Subtitles) and Controls (Direct Touch | Trackpad and the game's Hold action over the controls guide, worded for
 /// the one chosen). It always opens on Options (Simon's look, 13 Dec).
 struct InGameSettings: View {
     enum Style { case dialog, beside, deck }
@@ -22,8 +22,8 @@ struct InGameSettings: View {
     /// (Simon 1's English talkie) the row is dimmed at Off.
     var subtitles = SubtitlesSetting.Reach.live
     var style = Style.dialog
-    /// Every name over its control (SettingColumn), whatever fits: a phone's sheet, and beside the game
-    /// where the panel is too narrow for names beside (PlayRules.namesBeside, G7).
+    /// Beside the game, the panel is too narrow for names beside their controls (PlayRules.namesBeside,
+    /// G7): every name over its control (`namesOver`).
     var stacked = false
     /// The mixer changed: the running game hears it (GameEngine.applySound).
     let applySound: () -> Void
@@ -64,8 +64,8 @@ struct InGameSettings: View {
 
     /// The side panel beside the framed game (PlayRules G7), under its bar's tabs: Sound and Screen (its
     /// line on voices under it) stacked from the top at the app's spacing, a section's gap between them, never
-    /// spread to fill the panel; each section one SettingColumn (the column rule: every name over its
-    /// control where the panel is narrow, `stacked`, or where any row doesn't fit beside its name).
+    /// spread to fill the panel; each section one SettingColumn, every name over its control or every
+    /// name beside it as the screen says (`namesOver`).
     private var panel: some View {
         VStack(alignment: .leading, spacing: px * Space.screen) { soundSection; screenSection }
     }
@@ -88,7 +88,7 @@ struct InGameSettings: View {
     private var soundSection: some View {
         VStack(alignment: .leading, spacing: px * Space.header) {
             Section(title: Self.soundWord)
-            SettingColumn(size: size, stacked: stacked ? true : nil) { s in
+            SettingColumn(size: size, stacked: namesOver) { s in
                 SoundRows(voice: voice, size: size, stacked: s, apply: applySound)
             }
         }
@@ -99,10 +99,10 @@ struct InGameSettings: View {
     private func screenSection(note: Bool) -> some View {
         VStack(alignment: .leading, spacing: px * Space.header) {
             Section(title: Self.screenWord)
-            SettingColumn(size: size, stacked: stacked ? true : nil) { s in
-                SettingLine(name: SettingName(BackdropSteps.title, size: size, stacked: s), stacked: s) { BackdropSteps() }
-                SettingLine(name: SettingName(ScanlinesSteps.title, size: size, stacked: s), stacked: s) { ScanlinesSteps() }
-                SettingLine(name: SettingName(SubtitlesSteps.title, size: size, enabled: subtitlesEnabled, stacked: s), stacked: s) {
+            SettingColumn(size: size, stacked: namesOver) { s in
+                SettingLine(BackdropSteps.title, size: size, stacked: s) { BackdropSteps() }
+                SettingLine(ScanlinesSteps.title, size: size, stacked: s) { ScanlinesSteps() }
+                SettingLine(SubtitlesSteps.title, size: size, enabled: subtitlesEnabled, stacked: s) {
                     SubtitlesSteps(enabled: subtitlesEnabled, dimmedOff: voice, apply: applySubtitles)
                 }
             }
@@ -122,18 +122,11 @@ struct InGameSettings: View {
             } else {
                 Section(title: Self.screenWord)
             }
-            GridRow {
-                SettingName(BackdropSteps.title, size: .big)
-                BackdropSteps(big: true)
-            }
+            SettingLine(BackdropSteps.title, size: .big, stacked: false) { BackdropSteps(big: true) }
             // Each its own row, its name in the names' column (the column rule; the deck's two switches
             // once shared a row, which Scanlines' three words made wider than an iPad mini's deck).
-            GridRow {
-                SettingName(ScanlinesSteps.title, size: .big)
-                ScanlinesSteps(big: true).fixedSize(horizontal: true, vertical: false)
-            }
-            GridRow {
-                SettingName(SubtitlesSteps.title, size: .big, enabled: subtitlesEnabled)
+            SettingLine(ScanlinesSteps.title, size: .big, stacked: false) { ScanlinesSteps(big: true).fixedSize(horizontal: true, vertical: false) }
+            SettingLine(SubtitlesSteps.title, size: .big, enabled: subtitlesEnabled, stacked: false) {
                 SubtitlesSteps(enabled: subtitlesEnabled, dimmedOff: voice, big: true, apply: applySubtitles).fixedSize(horizontal: true, vertical: false)
             }
         }
@@ -141,21 +134,33 @@ struct InGameSettings: View {
 
     // MARK: Controls
 
-    /// Direct Touch | Trackpad and what the chosen one does, over the guide, which follows it. Not
-    /// on the Adventure Deck, whose pad is a trackpad either way: there the guide is the trackpad's.
-    @ViewBuilder private var controlsPage: some View {
-        if style == .deck {
-            ControlsGuideColumns(game: game, trackpadOnly: true)
-        } else {
-            VStack(alignment: .leading, spacing: px * Space.panel) {
-                VStack(alignment: .leading, spacing: px * Space.tight) {
-                    ControlsSteps()
-                    ControlsSteps.Line()
+    /// Control style (Direct Touch | Trackpad) and the game's Hold action, each a setting as every
+    /// other (SettingLine: its name, its steps, its line), laid out as the Options tab's on the same
+    /// screen (`namesOver`), over the guide, which follows both live. The Adventure Deck shows Hold
+    /// action alone: its pad is a trackpad either way, so its guide is the trackpad's (and follows the
+    /// Hold action too). Hold action is this game's alone: only ever here, never in Setup.
+    private var controlsPage: some View {
+        let deck = style == .deck
+        return VStack(alignment: .leading, spacing: px * Space.panel) {
+            SettingColumn(size: deck ? .big : size, stacked: namesOver, stackedGap: Space.screen) { s in
+                if !deck {
+                    SettingLine(ControlsSteps.title, size: size, stacked: s) { ControlsSteps() } line: { ControlsSteps.Line() }
                 }
-                ControlsGuideColumns(game: game)
+                SettingLine(HoldActionSteps.title, size: deck ? .big : size, stacked: s) {
+                    HoldActionSteps(game: game.id, big: deck)
+                } line: {
+                    HoldActionSteps.Line(game: game.id)
+                }
             }
+            ControlsGuideColumns(game: game, trackpadOnly: deck)
         }
     }
+
+    /// Every name on this screen over its control, or every name beside it (docs/STYLE.md, "Settings":
+    /// one arrangement for every setting on a screen): over on a phone's sheet and in a side panel too
+    /// narrow for names beside (`stacked`, PlayRules.namesBeside); beside on the deck and a side panel
+    /// that has the room. Both tabs, every section: the screen decides, never a section on its own.
+    private var namesOver: Bool { style == .dialog || (style == .beside && stacked) }
 
     /// Subtitles' Off | On can be changed: a copy with speech and subtitles to switch.
     private var subtitlesEnabled: Bool { voice && subtitles != .none }
@@ -237,8 +242,8 @@ struct SettingRows<Content: View>: View {
 enum SettingSize { case small, large, big }
 
 /// A setting's name in the rows' first column: wrapped to `Space.settingLabel` (a long name, Behind
-/// the game, on two lines), dimmed with its control.
-struct SettingName: View {
+/// the game, on two lines), dimmed with its control. Drawn only by SettingLine, which places it.
+private struct SettingName: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     let word: String
@@ -259,12 +264,12 @@ struct SettingName: View {
     }
 }
 
-/// The column rule (14 Dec 2026; docs/STYLE.md, "Settings"): within one column of settings
-/// (a section), every row has the same arrangement. Every name beside its control (SettingRows), or,
-/// if any row's control doesn't fit beside its name, every name over its control; names and controls
-/// share one left edge either way. The one place that decides: `stacked` forces names over (a phone's
-/// sheet, a narrow side panel); nil, whichever fits the column's width. `rows` builds the column's
-/// lines (SettingLine) for the arrangement it's given; anything else in it (a note) runs across.
+/// One arrangement for a column of settings (Simon, 14 and 29 Dec 2026; docs/STYLE.md, "Settings"):
+/// every name beside its control (SettingRows), or every name over its control; names and controls
+/// share one left edge either way. `stacked` says which (the in-game Settings: the screen's, the same
+/// for every section, InGameSettings.namesOver); nil, whichever fits the column's width (Setup's one
+/// column). `rows` builds the column's lines (SettingLine) for the arrangement it's given; anything
+/// else in it (a note) runs across.
 struct SettingColumn<Content: View>: View {
     @Environment(\.px) private var px
     let size: SettingSize
@@ -291,19 +296,38 @@ struct SettingColumn<Content: View>: View {
     }
 }
 
-/// One setting's line: a row of SettingRows' grid, its name in the first column; or, `stacked`,
-/// the name over its control (SettingColumn decides which, for the whole column).
-struct SettingLine<Control: View>: View {
+/// One setting, the one component that draws a setting (docs/STYLE.md, "Settings"): its name, its
+/// control, then what it does (`line`, where it has one), in that order. `stacked` (SettingColumn decides,
+/// for the whole column): the name over its control and the line under it. Beside: a row of
+/// SettingRows' grid, the name in the first column, the line under the control in the second.
+struct SettingLine<Control: View, Line: View>: View {
     @Environment(\.px) private var px
-    let name: SettingName
+    let word: String
+    let size: SettingSize
+    var enabled = true
     var stacked = false
-    @ViewBuilder let control: Control
+    let control: Control
+    let line: Line
+
+    init(_ word: String, size: SettingSize, enabled: Bool = true, stacked: Bool,
+         @ViewBuilder control: () -> Control, @ViewBuilder line: () -> Line) {
+        self.word = word; self.size = size; self.enabled = enabled; self.stacked = stacked
+        self.control = control(); self.line = line()
+    }
+    init(_ word: String, size: SettingSize, enabled: Bool = true, stacked: Bool, @ViewBuilder control: () -> Control) where Line == EmptyView {
+        self.init(word, size: size, enabled: enabled, stacked: stacked, control: control) { EmptyView() }
+    }
+
+    private var name: SettingName { SettingName(word, size: size, enabled: enabled, stacked: stacked) }
 
     var body: some View {
         if stacked {
-            VStack(alignment: .leading, spacing: px * Space.tight) { name; control }
+            VStack(alignment: .leading, spacing: px * Space.tight) { name; control; line }
         } else {
             GridRow { name; control }
+            if Line.self != EmptyView.self {
+                GridRow { Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]); line }
+            }
         }
     }
 }
@@ -327,7 +351,7 @@ struct SoundRows: View {
     }
 
     private func row(_ word: String, _ level: Binding<Int>, enabled: Bool = true) -> some View {
-        SettingLine(name: SettingName(word, size: size, enabled: enabled, stacked: stacked), stacked: stacked) {
+        SettingLine(word, size: size, enabled: enabled, stacked: stacked) {
             PixelSteps(low: Self.offWord, high: Self.fullWord,
                        level: Binding(get: { level.wrappedValue }, set: { level.wrappedValue = $0; apply() }),
                        enabled: enabled, big: size == .big)
@@ -385,6 +409,49 @@ struct ScanlinesSteps: View {
     static let everywhereWord = "Everywhere"
 }
 
+/// Hold action's control (HoldAction): Right-click | Left hold for this game alone, Subtitles' kind of
+/// pair. TouchLayer reads the same setting as the next touch lands, and the guide under it follows.
+struct HoldActionSteps: View {
+    @AppStorage private var left: Bool
+    var big = false
+    init(game: String, big: Bool = false) { _left = Self.stored(game); self.big = big }
+    /// This game's Hold action as a view watches it (the switch, its line, the guide's rows): true for Left hold.
+    static func stored(_ game: String) -> AppStorage<Bool> {
+        AppStorage(wrappedValue: HoldAction.setting.standard(game), HoldAction.setting.key(game))
+    }
+
+    var body: some View {
+        PixelSteps.pair(low: Self.rightWord, high: Self.leftWord, on: Binding(get: { left ? 1 : 0 }, set: { left = $0 == 1 }), big: big)
+            .accessibilityLabel(Self.title)
+    }
+
+    /// What hold and tap then hold do now, in a line (under the switch).
+    struct Line: View {
+        @Environment(\.theme) private var theme
+        @AppStorage private var left: Bool
+        init(game: String) { _left = HoldActionSteps.stored(game) }
+        var body: some View {
+            PixelText(left ? HoldActionSteps.leftLine : HoldActionSteps.rightLine, face: .small, color: theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// What a hold does, in a few words: the Adventure Deck's first-use line (DeckSurface).
+    static func holdShort(left: Bool) -> String { left ? leftHoldShort : rightHold }
+
+    // The words: every word on what a hold does lives here (Simon's own, 29 Dec 2026; the deck's
+    // Left hold and Setup's note through the copy editor, 29 Dec 2026).
+    static let title = "Hold action"
+    static let rightWord = "Right-click"
+    static let leftWord = "Left hold"
+    static let rightHold = "Hold to right-click"
+    static let rightLine = "\(rightHold). Tap, then hold to keep the left button down."
+    static let leftLine = "Hold to keep the left button down. Tap, then hold to right-click."
+    static let leftHoldShort = "Hold to keep the button down"
+    /// Setup's (While you play), under both ways to play: true for every game, whichever it starts at.
+    static let setupNote = "In most games, a hold right-clicks and tap, then hold keeps the left button down. Each game's Hold action, in that game's own Settings, can swap the two."
+}
+
 /// Controls' control (ControlsSetting): Direct Touch | Trackpad, Subtitles' kind of pair. TouchLayer
 /// reads the same setting, so the next touch plays the new way.
 struct ControlsSteps: View {
@@ -397,20 +464,24 @@ struct ControlsSteps: View {
             .accessibilityLabel(Self.title)
     }
 
-    /// What the chosen way does, in a line (the in-game Settings' Controls tab, under the switch).
+    /// What the chosen way does, in a line (the in-game Settings' Controls tab, under the switch),
+    /// without its hold: the game's Hold action, the next setting, says what hold does there.
     struct Line: View {
         @Environment(\.theme) private var theme
         @AppStorage(ControlsSetting.key) private var mode = ControlsSetting.trackpad
         var body: some View {
-            PixelText(mode == ControlsSetting.direct ? ControlsSteps.directLine : ControlsSteps.trackpadLine, face: .small, color: theme.muted)
+            PixelText(ControlsSteps.ways(mode), face: .small, color: theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    // The words (through the copy editor, 25 Dec 2026; the trackpad's hold, 1.9.1).
-    static let title = "Controls"
+    /// A way's line, without its hold (HoldActionSteps says what a hold does).
+    static func ways(_ mode: Int) -> String { mode == ControlsSetting.direct ? directWays : trackpadWays }
+
+    // The words (through the copy editor, 25 Dec 2026; the name, Simon's, 29 Dec 2026: "Controls" is the tab's).
+    static let title = "Control style"
     static let trackpadWord = "Trackpad"
     static let directWord = "Direct Touch"
-    static let trackpadLine = "Slide anywhere to move the pointer. Tap to click where it is. Hold for a right-click."
-    static let directLine = "Tap to interact. Slide to explore. Hold for a right-click."
+    static let trackpadWays = "Slide anywhere to move the pointer. Tap to click where it is."
+    static let directWays = "Tap to interact. Slide to explore."
 }

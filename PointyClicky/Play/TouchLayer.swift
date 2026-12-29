@@ -11,6 +11,9 @@ import SwiftUI
 ///   hold (still, 0.4 s)       right click, at the cursor
 ///   tap, then touch and hold  left button held; slide on to drag, lift to let go
 ///
+/// One choice per game, the Hold action (HoldAction): at Left hold the hold and the tap then hold
+/// swap; the feed's default where the held button is the game's main verb (the coin, a lever).
+///
 /// Nothing else: no gestures of ours inside the picture; the rest is the
 /// corner buttons (pause, the actions tray with Skip, Settings,
 /// hints). Two exceptions: Grim's coat, while open, goes by where the finger
@@ -51,6 +54,8 @@ struct TouchLayer: View {
     /// Direct Touch's hands (PlaySession.direct) and the picture in this layer's space; nil on the
     /// Adventure Deck, whose pad is only ever a trackpad.
     var direct: (pad: DirectPad, picture: CGRect)? = nil
+    /// The game's Hold action is Left hold (HoldAction), read as each touch lands: a change waits for the next.
+    var flipped: () -> Bool = { false }
     @AppStorage(ControlsSetting.key) private var controls = ControlsSetting.trackpad
     /// This touch is Direct Touch's (decided as it lands: a change mid-touch waits for the next).
     @State private var directTouch = false
@@ -199,6 +204,7 @@ struct TouchLayer: View {
         if directTouch { startDirect(); directIDs = []; holdTask = nil; return }
         // No touch is the second of a pair while Grim's coat is open: each tap there is a coat tap.
         buttons.pairs = !coatOpen
+        buttons.flipped = flipped() && !coatOpen   // the coat's hold always looks
         apply(buttons.down(at: p))
         holdTask = Task {
             try? await Task.sleep(for: .seconds(TouchFeel.hold))
@@ -293,7 +299,7 @@ struct TouchLayer: View {
     /// A Direct Touch begins: its hands told the picture, the speed, and what the screen does for it.
     private func startDirect() {
         guard let (pad, picture) = direct else { return }
-        pad.picture = picture; pad.scale = scale; pad.still = coatOpen
+        pad.picture = picture; pad.scale = scale; pad.still = coatOpen; pad.flipped = flipped()
         pad.felt = { felt($0) }
         pad.pointing = { watchHover() }
         pad.coatTap = { at in coatTap(Lift(moved: false, fingers: 1, start: at, end: at)) }
@@ -471,6 +477,11 @@ extension TouchLayer {
 ///   hold (still)              a right click, felt; the rest of the touch only points
 ///   tap, then touch and hold  the left button held (held still, or sliding at once: a drag), let go on the lift
 ///
+/// Flipped (the game's Hold action at Left hold: the feed's default where the held button is the game's
+/// main verb, the coin's games and Myst's levers, or the player's choice), the hold and the tap then hold swap: a hold is the
+/// left button held (slide on to drag, lift to let go), a tap then hold the right click, and a tap
+/// then a slide only points. The rest is the same, and Grim's coat, while open, is never flipped (its hold looks).
+///
 /// Two fingers are no button: the two-finger tap that was the right click to 1.9.0 does nothing (and
 /// where play has two layouts, two fingers moving are the pinch). The slide is TouchLayer's own.
 /// Pure, in the touch's own points: `-sync-test` runs TrackpadTouchTest.
@@ -480,6 +491,9 @@ struct TrackpadTouch {
     /// A touch soon after a tap may be the second of a pair (off while Grim's coat is open: each tap
     /// there is a coat tap of its own); set between touches.
     var pairs = true
+    /// The game's Hold action is Left hold (HoldAction): a hold is the left button held, a tap then hold the
+    /// right click; set between touches.
+    var flipped = false
     /// When the hold falls due (nil: none can now): TouchLayer calls `holdDue` then.
     private(set) var holdAt: Date?
     private var lastTap: (at: CGPoint, when: Date)?
@@ -509,16 +523,17 @@ struct TrackpadTouch {
         guard !moved else { return [] }
         moved = true
         if !holding { holdAt = nil }
-        guard pair, !two, !holding, !spent else { return [] }
+        guard pair, !flipped, !two, !holding, !spent else { return [] }   // flipped, a tap then a slide only points
         return grab()
     }
 
-    /// The hold's moment (`holdAt`): a still finger right-clicks, or after a tap takes the left button.
+    /// The hold's moment (`holdAt`): a still finger right-clicks, or after a tap takes the left button
+    /// (flipped, the other way round).
     mutating func holdDue(now: Date = .now) -> [Act] {
         guard let due = holdAt, now >= due.addingTimeInterval(-0.01) else { return [] }
         holdAt = nil
         guard !moved, !two, !holding, !spent else { return [] }
-        if pair { return grab() }
+        if pair != flipped { return grab() }
         spent = true
         return [.rightClick, .feel(.rightClick)]
     }
@@ -627,6 +642,36 @@ enum TrackpadTouchTest {
         r = T(); r.pairs = false
         _ = r.down(at: a, now: at(0)); _ = r.up(now: at(0.1)); _ = r.down(at: a, now: at(0.2))
         check("trackpad: coat open, a tap then hold is a hold (no pair)", buttons(r.holdDue(now: at(0.6))) == [.rightClick])
+
+        // Flipped (Hold action at Left hold): the hold and the tap then hold swap; nothing else changes.
+        func flipped() -> T { var f = T(); f.flipped = true; return f }
+        r = flipped()
+        _ = r.down(at: a, now: at(0))
+        acts = r.holdDue(now: at(0.4))
+        let flipSlid = r.slid(), flipLift = r.up(now: at(1))
+        check("trackpad flipped: a hold holds the left button, a thunk as it grabs", acts == [.press, .feel(.grab)])
+        check("trackpad flipped: slide on to drag, lift lets go with a tick", flipSlid.isEmpty && flipLift == [.release, .feel(.letGo)])
+        r = flipped()
+        _ = r.down(at: a, now: at(0)); _ = r.up(now: at(0.1)); _ = r.down(at: a, now: at(0.2))
+        acts = r.holdDue(now: at(0.6))
+        let flipAfter = r.slid() + r.up(now: at(0.9))
+        check("trackpad flipped: tap then hold right-clicks, felt firmer", acts == [.rightClick, .feel(.rightClick)] && flipAfter.isEmpty)
+        r = flipped()
+        acts = r.down(at: a, now: at(0)) + r.up(now: at(0.1))
+        let flipTap = buttons(acts)
+        acts = r.down(at: CGPoint(x: 104, y: 98), now: at(0.25)) + r.up(now: at(0.3))
+        check("trackpad flipped: tap and tap tap unchanged", flipTap == [.tap] && buttons(acts) == [.tap])
+        r = flipped()
+        _ = r.down(at: a, now: at(0)); _ = r.up(now: at(0.1)); _ = r.down(at: a, now: at(0.2))
+        acts = r.slid() + r.holdDue(now: at(0.6)) + r.up(now: at(0.8))
+        check("trackpad flipped: a tap then a slide only points", acts.isEmpty)
+        r = flipped()
+        _ = r.down(at: a, now: at(0))
+        acts = r.slid() + r.holdDue(now: at(1)) + r.up(now: at(1.1))
+        check("trackpad flipped: a slide clicks nothing and never holds", acts.isEmpty)
+        r = flipped()
+        _ = r.down(at: a, now: at(0)); _ = r.holdDue(now: at(0.4))
+        check("trackpad flipped: a cancel lets a held button go", r.cancel() == [.release] && r.up(now: at(1)).isEmpty)
     }
 }
 #endif

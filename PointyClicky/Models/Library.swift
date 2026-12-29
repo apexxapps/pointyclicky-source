@@ -157,11 +157,34 @@ final class Library {
     }
 
     func latestSave(for game: Game) -> SaveSlot? { saves(for: game).first }
-    /// The save Continue loads: whichever is newest, quick, kept or auto.
+    /// The saves its engine can be given, newest first: none cut short (SaveFiles.cutShort), as judged
+    /// where the saves were last synced (`cutShort`); a game not judged yet this launch is judged here.
+    func openable(for game: Game) -> [SaveSlot] {
+        let all = saves(for: game)
+        guard let cut = cutShort[game.id] else { return SaveFiles.openable(all, files: SaveFiles.files(for: game)) }
+        return all.filter { !cut.contains($0.slot) }
+    }
+    /// A save of this game is cut short, by the same judgement as `openable`.
+    func isCutShort(_ slot: Int, of game: Game) -> Bool {
+        cutShort[game.id]?.contains(slot) ?? SaveFiles.cutShort(slot: slot, of: game)
+    }
+
+    /// Each game's slots whose files are cut short (SaveFiles.cutShort), judged where its saves are
+    /// synced from the files (`refreshSaves`, `syncSaves`), so the views' bodies never read a save file.
+    /// A game whose files changed otherwise (a save moved or removed) is dropped, to be judged afresh.
+    private var cutShort: [String: Set<Int>] = [:]
+    private func judge(_ game: Game, files: [Int: URL]) {
+        let cut = SaveFiles.cutShortSlots(files)
+        if cutShort[game.id] != cut { cutShort[game.id] = cut }
+    }
+    /// The save Continue loads: the newest that can be opened, quick, kept or auto. Newest by
+    /// when it was written, not by its journal's run time: after a rewind the newest save is
+    /// the honest place to go on from, even with less played in it. A newer save cut short is
+    /// passed over (PlayView says so as the game comes up).
     /// nil where Continue can't open a save (canContinue) or there is none
     /// yet: PLAY instead. The one answer for the button (ContinueButton), the
     /// lines under it on Home and the game page's "Continue from here" card.
-    func continueSave(for game: Game) -> SaveSlot? { canContinue(game) ? latestSave(for: game) : nil }
+    func continueSave(for game: Game) -> SaveSlot? { canContinue(game) ? openable(for: game).first : nil }
     /// The slot of `continueSave`, for loading it.
     func newestSlot(for game: Game) -> Int? { continueSave(for: game)?.slot }
 
@@ -200,10 +223,11 @@ final class Library {
 
     /// What Rewind and the game page show: quicksaves and kept moments, newest
     /// first. Autosaves stay behind the scenes (Continue only).
-    func moments(for game: Game) -> [SaveSlot] { saves(for: game).filter { $0.kind != .auto } }
+    /// A save cut short (SaveFiles.cutShort) is never offered.
+    func moments(for game: Game) -> [SaveSlot] { openable(for: game).filter { $0.kind != .auto } }
 
-    /// What Quickload loads: the newest quicksave, by time (never by slot number).
-    func newestQuicksave(for game: Game) -> SaveSlot? { saves(for: game).first { $0.kind == .quick } }
+    /// What Quickload loads: the newest quicksave that can be opened, by time (never by slot number).
+    func newestQuicksave(for game: Game) -> SaveSlot? { openable(for: game).first { $0.kind == .quick } }
 
     /// What the app named each save it made, by game and slot, for engines
     /// that don't report the name back (see syncSaves).
@@ -284,6 +308,7 @@ final class Library {
             saves[i] = SaveSlot(slot: to, gameID: s.gameID, description: s.description, date: s.date, playTime: s.playTime,
                                 progress: s.progress, thumbnail: pictureName(to, of: game), story: s.story, runTime: s.runTime)
         }
+        cutShort[game.id] = nil
         persist()
         AppLog.note("saves: %@ slot %d moved to kept slot %d", game.id, save.slot, to)
         return true
@@ -294,6 +319,7 @@ final class Library {
         SaveFiles.remove(save.slot, of: game)
         givenNames[game.id]?[save.slot] = nil           // a name given to what was here isn't the next save's
         saves.removeAll { $0.gameID == game.id && $0.slot == save.slot }
+        cutShort[game.id] = nil
         persist()
     }
 
@@ -674,7 +700,7 @@ final class Library {
             try? JSONSerialization.data(withJSONObject: record).write(to: bin.appendingPathComponent("record.json"))
         }
         sizeCache[game.id] = nil; featureCache[game.id] = nil
-        saves.removeAll { $0.gameID == game.id }
+        saves.removeAll { $0.gameID == game.id }; cutShort[game.id] = nil
         finished[game.id] = nil                 // the player's completion (Completion) stays
         if var entry = owned[game.id] {
             entry.lastPlayed = nil; entry.totalPlayTime = 0; entry.hintProgress = 0
@@ -786,6 +812,7 @@ final class Library {
         var changed = false
         for game in only.map({ g in games.filter { $0.id == g.id } }) ?? games {
             let files = SaveFiles.files(for: game)
+            judge(game, files: files)
             // A save whose file has gone (deleted, or written by another device
             // and withdrawn) must not linger as the "newest" one.
             let before = saves.count
@@ -868,6 +895,8 @@ final class Library {
         var known = Dictionary(saves.filter { $0.gameID == game.id }.map { ($0.slot, $0.description) }, uniquingKeysWith: { a, _ in a })
         for (slot, name) in givenNames[game.id] ?? [:] { known[slot] = name }
         saves.removeAll { $0.gameID == game.id }
+        let files = SaveFiles.files(for: game)
+        judge(game, files: files)
         for var s in engineSaves {
             let usable = !s.name.isEmpty && s.name.range(of: #"^[\w-]+\.[0-9]{2,3}$"#, options: .regularExpression) == nil
             if !usable, let name = known[s.slot], !name.isEmpty { s = s.named(name) }
@@ -880,7 +909,7 @@ final class Library {
                 try? FileManager.default.createDirectory(at: Paths.saves(for: game), withIntermediateDirectories: true)
                 try? data.write(to: SaveFiles.picture(slot: s.slot, game: game))
             }
-            let written = SaveFiles.files(for: game)[s.slot].flatMap { (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
+            let written = files[s.slot].flatMap { (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
             let kind = SaveFiles.kind(slot: s.slot, name: s.name)
             // Play time: the engine's own, kept in the save (it follows loads); else
             // the save journal's run clock; else none, never the game's total.
@@ -911,7 +940,7 @@ final class Library {
 
     @MainActor private func wipeEverything() {
         owned = [:]
-        saves = []
+        saves = []; cutShort = [:]
         completions = [:]; finished = [:]     // completions.json goes with the rest of appSupport
         sizeCache = [:]; featureCache = [:]
         let fm = FileManager.default

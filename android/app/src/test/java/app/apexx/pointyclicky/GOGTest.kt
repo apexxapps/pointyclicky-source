@@ -288,6 +288,7 @@ class GOGTest {
         assertEquals(2, held(listOf(sold, old), setOf(2)))                              // owning only the second product is owning the game, held as that one
         assertTrue(held(listOf(sold, old), setOf(1)) == 1 && held(listOf(sold, old), setOf(1, 2)) == 1 && held(listOf(old, sold), setOf(1, 2)) == 2)   // owning both, the list's first is the one held
         assertNull(held(emptyList(), setOf(1)))                                         // a game with no GOG product is never owned there
+        assertTrue(held(listOf(closed, old), setOf(2, 3)) == 2 && held(listOf(closed, old), setOf(3)) == 3)   // a closed product is held only when no other is owned
 
         val base = java.nio.file.Files.createTempDirectory("editions").toFile()
         val before = runCatching { Paths.appSupport }.getOrNull()
@@ -315,6 +316,21 @@ class GOGTest {
             assertTrue("editions: no game names a GOG product twice: $twice", twice.isEmpty())
             // The 7th Guest's two products both install; a game with one product has one.
             assertTrue(Catalog.game("t7g")!!.gogProducts.let { !it.first().closed && !it.last().closed && it.size == 2 } && Catalog.game("sword1")?.gogProducts?.size == 1)
+            // Sanitarium (coming: its listing in details-coming.json): Enhanced's own installer is the remake
+            // (closed); the package brings the Legacy original, the one product installed.
+            val coming = JSONObject(File("../../content/details-coming.json").readText()).getJSONArray("games")
+            val asylum = (0 until coming.length()).map { coming.getJSONObject(it) }.firstOrNull { it.optString("id") == "asylum" }?.let { Game.decode(it) }
+            if (asylum != null) {
+                assertTrue("editions: Sanitarium installs only the Legacy original, never Enhanced's remake",
+                    asylum.gogProducts.map { it.id } == listOf(1904413710, 1207658811) && asylum.gogProducts.first().closed && !asylum.gogProducts.last().closed
+                        && GOGAccount.held(asylum.gogProducts, setOf(1904413710, 1207658811))?.id == 1207658811)
+                // Sanitarium (Legacy)'s Windows build, 1.0 SVM, as GOG's public manifests list it (27 Dec 2026):
+                // the game under Data/, beside GOG's own ScummVM, which goes (GOGContentTest's case).
+                val legacy = listOf("Data/SNTRM.DAT", "Data/RES.000", "Data/res.002", "Data/SCN.006", "Data/vids.cap", "Data/Vids/mov000.smk", "Data/Music/MUS.005",
+                    "ScummVM/scummvm.exe", "ScummVM/SDL2.dll", "app/sanitarium.ini", "readme.txt", "manual.pdf")
+                val (k, root) = Trim.kept(legacy, asylum)
+                assertTrue("Sanitarium (Legacy) keeps the game under Data/, never GOG's ScummVM: $root $k", root == "Data/" && k.toSet() == legacy.take(7).toSet())
+            }
             // The product on sale is still the shop's (its link and price): gogID.
             assertEquals(simon.gogProducts.first().id, simon.gogID)
         } finally {

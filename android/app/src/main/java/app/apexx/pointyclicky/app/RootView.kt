@@ -39,6 +39,8 @@ import app.apexx.pointyclicky.components.AppTab
 import app.apexx.pointyclicky.components.PixelNavigation
 import app.apexx.pointyclicky.components.PixelTabBar
 import app.apexx.pointyclicky.components.PixelToast
+import app.apexx.pointyclicky.components.OverlayRoom
+import app.apexx.pointyclicky.components.VerticalEdge
 import app.apexx.pointyclicky.components.ScreenTitle
 import app.apexx.pointyclicky.design.Edges
 import app.apexx.pointyclicky.design.LocalTheme
@@ -299,8 +301,9 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
                                 key(place) { pages.SaveableStateProvider(place) { Page(top, ::start) { pop() } } }
                             }
                             Toast.message?.let { m ->
-                                PixelToast(m, Modifier.align(Alignment.BottomCenter).pad(Edges.Bottom, Space.screen),
-                                    icon = if (Toast.good) "check" else "close", color = if (Toast.good) theme.amber else theme.red)
+                                OverlayRoom(VerticalEdge.Bottom) {
+                                    PixelToast(m, icon = if (Toast.good) "check" else "close", color = if (Toast.good) theme.amber else theme.red)
+                                }
                             }
                         }
                         // The shelf's own (iOS: a safe-area inset on the root): a page pushed over it

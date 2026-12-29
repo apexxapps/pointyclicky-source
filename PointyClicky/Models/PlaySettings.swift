@@ -153,6 +153,162 @@ enum ControlsSetting {
     }
 }
 
+/// Where a setting lives says whose it is (28 Dec 2026): one that Setup shows is GLOBAL, one
+/// setting for every game, even where the in-game Settings show it too (Sound, Subtitles, Scanlines,
+/// Behind the game, Controls: keys `play.*`); one shown ONLY in a game's own Settings is PER GAME,
+/// kept here, its key `play.game.<setting>.<game id>`. A per-game setting the player hasn't set reads
+/// its game's default, so a default can change later in one place.
+struct PerGameSetting<Value> {
+    /// The setting's name in its keys.
+    let name: String
+    /// This game's value until the player sets one.
+    let standard: (_ game: String) -> Value
+
+    func key(_ game: String) -> String { "play.game.\(name).\(game)" }
+    func value(_ game: String) -> Value { UserDefaults.standard.object(forKey: key(game)) as? Value ?? standard(game) }
+    func set(_ value: Value, for game: String) { UserDefaults.standard.set(value, forKey: key(game)) }
+    /// The player's own value, or one stored for them; nil while the game's default stands.
+    func stored(_ game: String) -> Value? { UserDefaults.standard.object(forKey: key(game)) as? Value }
+}
+
+/// Hold action (Simon, 28-29 Dec 2026), the one per-game choice in the one grammar (TrackpadTouch,
+/// DirectTouch): Right-click (a hold right-clicks, a tap then hold keeps the left button down) or Left
+/// hold (flipped: a hold keeps the left button down, a tap then hold right-clicks). Every game shows
+/// it (in-game Settings, Controls tab: never Setup) and keeps the player's choice; until they choose,
+/// a game plays its feed's default: Left hold where the held button is the game's main verb (the
+/// coin in The Curse of Monkey Island and Full Throttle, Myst's levers: the feed's controls `flipped`,
+/// by family, ControlsGuide.Book), Right-click elsewhere. The touch layers read it as each touch lands.
+///
+/// Nobody's hold changes from what they last had (Simon's consent rule, 29 Dec 2026): a game whose
+/// default is Left hold starts at Right-click only where its player has had the one grammar's hold in
+/// it: this phone ran 1.9.1 or later before (`hadOneGrammar`) and last played the game since 1.9.1's
+/// release (`oneGrammar`). Anyone else (a phone coming from 1.8.x, a game not played since) starts at
+/// Left hold, what they last had. Settled once, as the game starts (`settle`, before that start counts
+/// as played), and stored as the player's value, so a later play can't move it. A start before any
+/// feed has said which games start at Left hold (every updating phone's first, on a feed from before
+/// `flipped`) keeps its verdict (`waitingKey`) until a feed does (`settleWaiting`).
+enum HoldAction {
+    /// True for Left hold.
+    static let setting = PerGameSetting<Bool>(name: "hold") { ControlsGuide.flippedByDefault($0) }
+    /// This game's hold keeps the left button down now (`chosen`: the choice as a view already watches it).
+    static func leftButton(_ game: String, chosen: Bool? = nil) -> Bool { chosen ?? setting.value(game) }
+
+    /// 1.9.1's release, 25 Dec 2026 00:00 UTC: from then a hold right-clicked in every game.
+    static let oneGrammar = Date(timeIntervalSince1970: 1_798_156_800)
+
+    /// This phone had run 1.9.1 or later before it first ran this version: Controls (written by
+    /// every version since the one grammar's, ControlsSetting.settle) was there already. Judged once,
+    /// at launch before Controls is written (`noteLaunch`), and kept, so a later launch can't change it.
+    static let hadOneGrammarKey = "play.hold.hadOneGrammar"
+    static var hadOneGrammar: Bool { UserDefaults.standard.bool(forKey: hadOneGrammarKey) }
+
+    /// At launch, before ControlsSetting.settle writes Controls: `hadOneGrammar` judged, the first time.
+    static func noteLaunch() {
+        let d = UserDefaults.standard
+        guard d.object(forKey: hadOneGrammarKey) == nil else { return }
+        d.set(d.object(forKey: ControlsSetting.key) != nil, forKey: hadOneGrammarKey)
+    }
+
+    /// Its player has had the one grammar's hold in this game: what the first value turns on.
+    static func playedOneGrammar(lastPlayed: Date?, hadOneGrammar: Bool) -> Bool {
+        hadOneGrammar && (lastPlayed.map { $0 >= oneGrammar } ?? false)
+    }
+
+    /// What a game starts at for a player who hasn't chosen: its default, except Right-click where
+    /// the default is Left hold but its player has had the one grammar's hold in it.
+    static func first(standard: Bool, playedOneGrammar: Bool) -> Bool { standard && !playedOneGrammar }
+
+    /// Games started before a feed said their default: game → `playedOneGrammar` as judged at the
+    /// first such start, before it counted as played.
+    static let waitingKey = "play.hold.waiting"
+    private static var waiting: [String: Bool] {
+        get { UserDefaults.standard.dictionary(forKey: waitingKey) as? [String: Bool] ?? [:] }
+        set { newValue.isEmpty ? UserDefaults.standard.removeObject(forKey: waitingKey) : UserDefaults.standard.set(newValue, forKey: waitingKey) }
+    }
+
+    /// As a game starts, before it is marked played (`lastPlayed`: when it last was): its Hold action
+    /// settled and stored, once (`standard`: the feed's default, nil while no feed has said; then the
+    /// verdict waits for one). `hadOneGrammar` is for -sync-test.
+    static func settle(_ game: String, lastPlayed: Date?, standard: Bool?, hadOneGrammar: Bool = hadOneGrammar) {
+        guard setting.stored(game) == nil else { return }
+        let verdict = waiting[game] ?? playedOneGrammar(lastPlayed: lastPlayed, hadOneGrammar: hadOneGrammar)
+        if let standard {
+            setting.set(first(standard: standard, playedOneGrammar: verdict), for: game)
+            waiting[game] = nil
+        } else if waiting[game] == nil {
+            waiting[game] = verdict
+        }
+    }
+
+    /// A feed has arrived: every game waiting for it settled from the verdict kept at its first start
+    /// (`standard`: the feed's default, ControlsGuide.flippedByDefaultKnown; nil leaves it waiting).
+    static func settleWaiting(standard: (String) -> Bool? = ControlsGuide.flippedByDefaultKnown) {
+        var left = waiting
+        guard !left.isEmpty else { return }
+        for (game, verdict) in left {
+            guard let standard = standard(game) else { continue }
+            if setting.stored(game) == nil { setting.set(first(standard: standard, playedOneGrammar: verdict), for: game) }
+            left[game] = nil
+        }
+        waiting = left
+    }
+}
+
+#if DEBUG
+/// Hold action's first value, case by case (`-sync-test`, in sync-test.txt): Simon's consent rule.
+enum HoldActionTest {
+    static func run(_ check: (String, Bool) -> Void) {
+        let day: TimeInterval = 86_400
+        let dec24 = HoldAction.oneGrammar.addingTimeInterval(-day / 2), dec26 = HoldAction.oneGrammar.addingTimeInterval(day * 1.5)
+        func first(_ standard: Bool, _ last: Date?, had: Bool = true) -> Bool {
+            HoldAction.first(standard: standard, playedOneGrammar: HoldAction.playedOneGrammar(lastPlayed: last, hadOneGrammar: had))
+        }
+        check("hold action: never played, a Left hold game starts at Left hold", first(true, nil))
+        check("hold action: last played 24 Dec, Left hold", first(true, dec24))
+        check("hold action: last played 26 Dec on 1.9.1 or later, Right-click", !first(true, dec26))
+        check("hold action: last played 26 Dec on 1.8.4, updating, Left hold", first(true, dec26, had: false))
+        check("hold action: a Right-click game starts at Right-click, played or not",
+              [nil, dec24, dec26].allSatisfy { last in [true, false].allSatisfy { !first(false, last, had: $0) } })
+
+        let s = HoldAction.setting, g = "sync-test-hold", d = UserDefaults.standard
+        func clear() { d.removeObject(forKey: s.key(g)); HoldAction.settleWaiting { $0 == g ? false : nil }; d.removeObject(forKey: s.key(g)) }
+        clear()
+        s.set(true, for: g); HoldAction.settle(g, lastPlayed: dec26, standard: true)
+        check("hold action: a stored choice wins", s.stored(g) == true)
+        clear()
+        HoldAction.settle(g, lastPlayed: dec24, standard: true)
+        let settled = s.stored(g)
+        HoldAction.settle(g, lastPlayed: .now, standard: true)      // played today, settled again on a later start
+        check("hold action: settled once and stored, stable after a new play", settled == true && s.stored(g) == true)
+        clear()
+        HoldAction.settle(g, lastPlayed: dec26, standard: true, hadOneGrammar: false)
+        check("hold action: on 1.8.4, played 26 Dec, updates: stored at Left hold", s.stored(g) == true)
+
+        // The feed doesn't say yet (an updating phone's cached feed): the first start's verdict kept.
+        clear()
+        HoldAction.settle(g, lastPlayed: nil, standard: nil)
+        let unsettled = s.stored(g) == nil
+        HoldAction.settle(g, lastPlayed: .now, standard: nil)       // a second start, still no feed: the first verdict stays
+        HoldAction.settleWaiting { $0 == g ? true : nil }
+        check("hold action: never played, started before the feed said: Left hold once it does", unsettled && s.stored(g) == true)
+        clear()
+        HoldAction.settle(g, lastPlayed: dec24, standard: nil)
+        HoldAction.settle(g, lastPlayed: .now, standard: true)      // the next start has the feed: the first verdict, not today's
+        check("hold action: a later start settles from the first start's verdict", s.stored(g) == true)
+        clear()
+        HoldAction.settle(g, lastPlayed: dec26, standard: nil, hadOneGrammar: true)
+        HoldAction.settleWaiting { $0 == g ? true : nil }
+        check("hold action: played 26 Dec on 1.9.1 or later, feed late: Right-click", s.stored(g) == false)
+        clear()
+        HoldAction.settle(g, lastPlayed: nil, standard: nil)
+        s.set(false, for: g)                                        // chosen while waiting
+        HoldAction.settleWaiting { $0 == g ? true : nil }
+        check("hold action: a choice made while waiting wins", s.stored(g) == false)
+        clear()
+    }
+}
+#endif
+
 /// The one-time card on the shelf that tells a player about Direct Touch (25 Dec 2026;
 /// never over a game): "How to play" for a new player, an invitation for one who knows the
 /// trackpad. Which is written once with Controls (ControlsSetting.settle); shown, it's done.

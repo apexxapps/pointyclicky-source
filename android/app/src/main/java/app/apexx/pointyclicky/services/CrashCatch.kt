@@ -55,6 +55,22 @@ object CrashCatch {
 
     /** The game runs this long after a load before the load counts as done. */
     const val SETTLE_MS = 5_000L
+    /** When a load that took is over (PlaySession.settle, asked each quarter second): the game has run
+     *  `SETTLE_MS` since, or the player has held it (a pause, THE STORY SO FAR, leaving the app): the engine
+     *  ran the load, and a marker kept past that would ask falsely once Android ends the app. A hold already
+     *  there as the load took (a game that booted into its save as the app was left) proves nothing yet:
+     *  that one waits until the game has run first. A crash in the load itself never gets here. */
+    class Settling(heldAsItTook: Boolean) {
+        /** Let go since the load took: a hold from here is the player's. */
+        private var letGo = !heldAsItTook
+        /** `ranMs`: the game's own running time since the load took. */
+        fun done(held: Boolean, ranMs: Long): Boolean {
+            if (ranMs >= SETTLE_MS || (letGo && held)) return true
+            letGo = letGo || !held
+            return false
+        }
+    }
+
     /** A marker older than this is never asked about. */
     const val FRESH_MS = 7 * 86_400_000L
 

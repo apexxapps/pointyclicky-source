@@ -152,8 +152,9 @@ class NudgeAI(
     /** The request, proven by the Keystore key (AppProof); or, when this phone can't prove itself,
      *  by the subscription alone (`X-PC-Proof: subscription; <why>`), so a paying player is never
      *  stopped by a key. The game's Hint Pass, when held, goes with it either way (X-PC-Play-Pass).
-     *  A hint's, or a recap's, the case file's or a report with files (`path`; `timeoutSeconds` for a report's few MB). */
-    suspend fun send(payload: ByteArray, game: String, path: String = "v1/hint", timeoutSeconds: Int = 40): Sent {
+     *  A hint's, or a recap's, the case file's or a report with files (`path`; `timeoutSeconds` for a report's few MB;
+     *  `askStore = false` for those two: the purchases already known, never a wait on the store, AppProof.fallback). */
+    suspend fun send(payload: ByteArray, game: String, path: String = "v1/hint", timeoutSeconds: Int = 40, askStore: Boolean = true): Sent {
         val headers = linkedMapOf("Content-Type" to "application/json", "X-PC-Platform" to "android")
         var fellBack: String? = if (AppProof.forcedFallback) "forced" else null     // dev: `-proof-fallback`
         if (fellBack == null) {
@@ -164,7 +165,7 @@ class NudgeAI(
         }
         if (BuildConfig.DEBUG) DevArgs.value("-free-as")?.let { headers["X-PC-Test-Device"] = it }
         // The purchases go either way; X-PC-Proof only when the key couldn't (AppProof.fallback).
-        headers += AppProof.fallback(fellBack, passFor = game).first
+        headers += AppProof.fallback(fellBack, passFor = game, askStore = askStore).first
         // The server may hand a busy model's question down to the next one (about 32 s at worst).
         return withContext(Dispatchers.IO) {
             val c = URL(AppLinks.server.trimEnd('/') + "/" + path).openConnection() as HttpURLConnection

@@ -1,5 +1,7 @@
 // Android: models/SaveFiles.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import Foundation
+import os
+import zlib
 
 /// The rules for a game's saves and journals, in one place: which slot is
 /// which, what each is called, how engines name their files, and where each
@@ -159,6 +161,80 @@ enum SaveFiles {
         let digits = name.distance(from: r.lowerBound, to: r.upperBound)
         return "Saves/" + name.replacingCharacters(in: r, with: String(format: "%0\(digits)d", slot))
     }
+
+    // MARK: Whole or cut short
+
+    /// A save file no engine can read: empty, or a compressed save (ScummVM gzips most engines'
+    /// saves) whose stream stops before its end or fails its own check (CRC and length). An
+    /// uncompressed save can't be judged here and counts as whole. A save cut short is never
+    /// handed to its engine (PlaySession.load, ScummVMEngine's boot) and never chosen (`openable`):
+    /// a King's Quest VII autosave cut off at 64 KiB as the game stopped mid-save ate the phone's
+    /// memory each time Continue loaded it (a player's report, 28 Dec 2026). Since saves_atomic.patch
+    /// the engine writes a save whole or not at all; this check holds for saves from before it and
+    /// from anywhere else. Remembered by the file's size and date, so asking again is free; only a
+    /// compressed save is read whole (its first two bytes say so), and the shelves ask Library, which
+    /// judges each game's saves where it syncs them (Library.openable), never in a view's body.
+    nonisolated static func cutShort(_ url: URL) -> Bool {
+        // The file's attributes as they are now (a URL's resource values are cached with it).
+        guard let a = try? FileManager.default.attributesOfItem(atPath: url.path) else { return false }
+        let stamp = Judged(size: (a[.size] as? Int) ?? 0, date: (a[.modificationDate] as? Date) ?? .distantPast, cutShort: false)
+        if let known = judged.withLock({ $0[url.path] }), known.size == stamp.size, known.date == stamp.date { return known.cutShort }
+        guard let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        let head: Data
+        do { head = try file.read(upToCount: 2) ?? Data() } catch { return false }   // nil at once: an empty file
+        let verdict: Bool
+        if head.count == 2, isGzip(head) {
+            guard let rest = try? file.readToEnd() else { return false }
+            verdict = cutShort(head + rest)
+        } else {
+            verdict = cutShort(head)        // empty, or not compressed: the first bytes decide
+        }
+        judged.withLock { $0[url.path] = Judged(size: stamp.size, date: stamp.date, cutShort: verdict) }
+        return verdict
+    }
+
+    /// The same for a game's save in `slot`: false with no file there.
+    static func cutShort(slot: Int, of game: Game) -> Bool { files(for: game)[slot].map(cutShort) ?? false }
+
+    /// The rule itself, on a save's bytes: nothing at all, or a gzip stream that doesn't inflate to its end.
+    nonisolated static func cutShort(_ data: Data) -> Bool {
+        if data.isEmpty { return true }
+        guard isGzip(data) else { return false }
+        var z = z_stream()
+        guard inflateInit2_(&z, 16 + MAX_WBITS, zlibVersion(), Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return false }
+        defer { inflateEnd(&z) }
+        var out = [UInt8](repeating: 0, count: 1 << 16)
+        return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
+            z.next_in = UnsafeMutablePointer(mutating: raw.bindMemory(to: Bytef.self).baseAddress)
+            z.avail_in = uInt(raw.count)
+            while true {
+                let r = out.withUnsafeMutableBufferPointer { o -> Int32 in
+                    z.next_out = o.baseAddress; z.avail_out = uInt(o.count)
+                    return inflate(&z, Z_NO_FLUSH)
+                }
+                if r == Z_STREAM_END { return false }    // the end reached, its CRC and length right
+                if r != Z_OK { return true }             // input gone before the end (Z_BUF_ERROR), or bad data
+            }
+        }
+    }
+
+    /// A game's slots whose files are cut short (Library judges each game's saves with it as it syncs them).
+    nonisolated static func cutShortSlots(_ files: [Int: URL]) -> Set<Int> { Set(files.filter { cutShort($0.value) }.keys) }
+
+    /// A gzip stream's first two bytes.
+    nonisolated private static func isGzip(_ data: Data) -> Bool {
+        data.count >= 2 && data[data.startIndex] == 0x1f && data[data.startIndex + 1] == 0x8b
+    }
+
+    /// The saves an engine can be given, in the order given: none whose file is cut short. A save
+    /// whose file isn't there (the list not yet caught up) is left in, as it always was.
+    nonisolated static func openable(_ saves: [SaveSlot], files: [Int: URL]) -> [SaveSlot] {
+        saves.filter { files[$0.slot].map { !cutShort($0) } ?? true }
+    }
+
+    private struct Judged: Sendable { var size: Int; var date: Date; var cutShort: Bool }
+    nonisolated private static let judged = OSAllocatedUnfairLock<[String: Judged]>(initialState: [:])
 
     // MARK: Journals
 

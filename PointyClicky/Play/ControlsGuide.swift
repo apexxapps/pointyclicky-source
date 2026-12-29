@@ -49,6 +49,9 @@ enum ControlsGuide {
         /// The one grammar's words (1.9.1), and Direct Touch's own: one mapping for every game's rows,
         /// never a second copy of them. The feed's rows stay worded for the trackpad to 1.9.0, for older apps.
         var direct: DirectWords? = nil
+        /// The families whose Hold action is Left hold by default (HoldAction, after 1.9.3): the coin's games and
+        /// Myst. Older apps ignore it, and keep the one grammar's words.
+        var flipped: [String]? = nil
     }
 
     /// How a row as the feed words it (the trackpad to 1.9.0: two fingers for the right button, a hold
@@ -62,15 +65,26 @@ enum ControlsGuide {
     /// ignores `only`. A row with neither icon nor words to change is true both ways (a tap on a
     /// thing, a double tap, a slide to the top). tools/feed/build.py stops on a row with a changed
     /// icon and no words for it.
+    ///
+    /// `flip` (HoldAction, after 1.9.3) is how a row reads in a game played flipped (Left hold), both ways to play:
+    /// its `icons` and `words` are taken before the rest (the hold is the feed's hold again, the right
+    /// button a tap then hold; a phrase written to itself stays as it is). Older apps ignore it.
     struct DirectWords: Decodable, Sendable {
         var icons: [String: [String]] = [:]
         var words: [[String]] = []
         var only: [String]? = nil      // an older feed has none (decoding needs it optional)
         var rows: [Row] = []
+        var flip: Flip? = nil
 
-        func row(_ r: Row, direct: Bool) -> Row {
-            let icons = r.icons.map { $0.flatMap { self.icons[$0] ?? [$0] } }
-            let words = direct ? words : words.filter { !(only ?? []).contains($0.first ?? "") }
+        struct Flip: Decodable, Sendable {
+            var icons: [String: [String]] = [:]
+            var words: [[String]] = []
+        }
+
+        func row(_ r: Row, direct: Bool, flipped: Bool = false) -> Row {
+            let flip = flipped ? flip : nil
+            let icons = r.icons.map { $0.flatMap { flip?.icons[$0] ?? self.icons[$0] ?? [$0] } }
+            let words = (flip?.words ?? []) + (direct ? words : words.filter { !(only ?? []).contains($0.first ?? "") })
             guard let pair = words.first(where: { $0.count == 2 && r.detail.contains($0[0]) }) else {
                 return Row(icons: icons, image: r.image, action: r.action, detail: r.detail)
             }
@@ -88,9 +102,10 @@ enum ControlsGuide {
 
     /// This game's groups as the player plays: its family's, from the feed (content/controls.json),
     /// through the book's one mapping (DirectWords) for the one grammar, and with `direct` Direct Touch's own words and rows.
-    static func groups(for game: Game, direct: Bool) -> [Group] {
+    /// With `flipped` (Hold action at Left hold), the book's flip words first.
+    static func groups(for game: Game, direct: Bool, flipped: Bool = false) -> [Group] {
         guard let book = Catalog.controls else { return fallback }
-        let family = book.patched?[game.id] ?? book.games[game.id] ?? "default"
+        let family = family(of: game.id, in: book)
         let groups = (book.families[family] ?? book.families["default"] ?? fallback)
             + (book.extras?[game.id] ?? []).flatMap { book.families[$0] ?? [] }
         let words = book.direct
@@ -98,13 +113,26 @@ enum ControlsGuide {
         func name(_ r: Row) -> Row { Row(icons: r.icons, image: r.image, action: named(r.action, hero), detail: named(r.detail, hero)) }
         var out = groups.map { g in
             Group(title: named(g.title, hero), intro: g.intro.map { named($0, hero) },
-                  rows: g.rows.map { words?.row(name($0), direct: direct) ?? name($0) })
+                  rows: g.rows.map { words?.row(name($0), direct: direct, flipped: flipped) ?? name($0) })
         }
         // Direct Touch's own rows (the second finger), under the first part's, headed as on the intro card.
         if direct, let words, !out.isEmpty, !words.rows.isEmpty {
             out[0] = Group(title: out[0].title, intro: out[0].intro, rows: out[0].rows, advanced: words.rows.map(name))
         }
         return out
+    }
+
+    /// The family a game plays as: its patched one (this app carries the patch), else the feed's, else "default".
+    private static func family(of game: String, in book: Book) -> String {
+        book.patched?[game] ?? book.games[game] ?? "default"
+    }
+
+    /// The game's family plays flipped by default (the feed's `flipped`; HoldAction).
+    static func flippedByDefault(_ game: String) -> Bool { flippedByDefaultKnown(game) ?? false }
+    /// The same, or nil while no feed has said (one from before `flipped`, or none yet).
+    static func flippedByDefaultKnown(_ game: String) -> Bool? {
+        guard let book = Catalog.controls, let flipped = book.flipped else { return nil }
+        return flipped.contains(family(of: game, in: book))
     }
 
     /// `{hero|fallback}` as the hero's name, or the fallback for a game without one ("walk  there" closes up).
@@ -128,8 +156,15 @@ struct ControlsGuideColumns: View {
     @AppStorage(ControlsSetting.key) private var controls = ControlsSetting.trackpad
     /// Where the fingers are only ever a trackpad (the Adventure Deck's pad), whatever Controls says.
     var trackpadOnly = false
+    /// This game's Hold action (HoldAction), watched so the rows follow its switch.
+    @AppStorage private var flip: Bool
+    init(game: Game, trackpadOnly: Bool = false) {
+        self.game = game; self.trackpadOnly = trackpadOnly
+        _flip = HoldActionSteps.stored(game.id)
+    }
     private var groups: [ControlsGuide.Group] {
-        ControlsGuide.groups(for: game, direct: !trackpadOnly && controls == ControlsSetting.direct)
+        ControlsGuide.groups(for: game, direct: !trackpadOnly && controls == ControlsSetting.direct,
+                             flipped: HoldAction.leftButton(game.id, chosen: flip))
     }
     /// The column a row's pictures sit in, so every row's words start at one line.
     static let pictureColumn: CGFloat = 30

@@ -286,15 +286,14 @@ class PlaySession(
      *  pause or the app away) past `CrashCatch.SETTLE_MS` since the load took, or the player holding the
      *  game first (a pause, THE STORY SO FAR, leaving the app: the engine ran the load fine, and a marker
      *  kept past that would ask falsely after Android ends the app in the background). The screen gone
-     *  first: done too (iOS's weak self; here, the session no longer the one in play). */
+     *  first: done too (iOS's weak self; here, the session no longer the one in play). Judged from the
+     *  moment the load took (`CrashCatch.Settling`): THE STORY SO FAR, up straight after a Continue, holds a
+     *  game that never ran free, and that hold counts (27 Dec 2026: Steel Sky asked falsely). */
     private fun settle(watch: CrashCatch.Marker) {
-        val from = System.nanoTime()
+        val from = System.nanoTime(); val heldAsItTook = held
         AppWork.launch("crash catch settle") {
-            var ranFree = false             // let go since the load: a hold from here is the player's
-            while (PlayHost.session === this@PlaySession && ran(from) * 1000 < CrashCatch.SETTLE_MS && !(ranFree && held)) {
-                ranFree = ranFree || !held
-                delay(250)
-            }
+            val settling = CrashCatch.Settling(heldAsItTook)
+            while (PlayHost.session === this@PlaySession && !settling.done(held, (ran(from) * 1000).toLong())) delay(250)
             CrashCatch.clear(watch)
         }
     }

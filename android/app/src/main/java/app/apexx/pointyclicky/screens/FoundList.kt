@@ -78,16 +78,18 @@ fun FoundList(picked: List<Uri>, folder: Boolean, close: () -> Unit) {
     var again by remember { mutableIntStateOf(0) }
     var toDelete by remember { mutableStateOf<DownloadCandidate?>(null) }
     suspend fun load() { items = FolderCheck.scan(picked); ticked = items.filter { status(it) == Status.Ready }.map { it.id }.toSet() }
-    /** Looks again without losing the player's choices; a file just become ready is ticked for them. */
+    /** Looks again without losing the player's choices; a file just become ready is ticked for them.
+     *  The ticks are read after the look, never before it: the scan suspends (Dispatchers.IO), and a tick
+     *  made while it ran was lost to a copy taken first (iOS's scan runs where it's called, so it can't be;
+     *  Twin's discs flow, 28 Dec 2026: Select all, then Install, installed nothing). */
     suspend fun refreshKeepingTicks() {
         val wasReady = items.filter { status(it) == Status.Ready }.map { it.id }.toSet()
-        val before = ticked
         val found = FolderCheck.scan(picked)
         if (importing) return
         items = found
         val ids = items.map { it.id }.toSet()
         val nowReady = items.filter { status(it) == Status.Ready }.map { it.id }.toSet()
-        ticked = before.intersect(ids) + (nowReady - wasReady)
+        ticked = ticked.intersect(ids) + (nowReady - wasReady)
     }
     LaunchedEffect(again) {
         toDelete?.let { d -> toDelete = null; withContext(Dispatchers.IO) { Downloads.delete(d) } }

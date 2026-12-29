@@ -173,7 +173,7 @@ object CaseFile {
     private class Answer(val token: String, val picks: List<String>, val reason: String)
 
     private suspend fun send(payload: ByteArray, game: String?): Answer? = try {
-        val sent = NudgeAI().send(payload, game ?: "", path = "v1/casefile")
+        val sent = NudgeAI().send(payload, game ?: "", path = "v1/casefile", askStore = false)
         if (sent.headers["X-PC-Reattest"] == "1" || sent.code == 401) AppProof.forget()
         val json = runCatching { JSONObject(String(sent.body)) }.getOrElse { JSONObject() }
         val token = json.optString("token")

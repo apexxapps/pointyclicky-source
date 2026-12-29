@@ -77,8 +77,8 @@ enum PlayRules {
     }
 
     // G7 Steps: three middle steps (PixelSteps.middle). Names sit beside their controls only if every
-    // middle step still reaches STEP_MIN there; otherwise every name in the column sits over its
-    // control (SettingColumn, the column rule, decides for all its rows). What's in the panel stacks
+    // middle step still reaches STEP_MIN there; otherwise every name on the panel sits over its
+    // control (InGameSettings.namesOver, for both tabs and every section). What's in the panel stacks
     // from the top at the app's spacing (Space), never spread to fill it (G5).
     static func namesBeside(panelWidth: CGFloat) -> Bool {
         let left = panelWidth - 2 * pad - Space.settingLabel - Space.gap - stepEnds - CGFloat(PixelSteps.top) * Space.gap

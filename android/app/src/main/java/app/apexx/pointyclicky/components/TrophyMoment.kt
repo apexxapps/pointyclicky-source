@@ -38,8 +38,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -75,7 +77,6 @@ import kotlin.math.sin
 fun TrophyMoment(tier: Trophy.Tier, done: () -> Unit) {
     val theme = LocalTheme.current; val px = LocalPx.current
     val still = reduceMotion()
-    val view = LocalView.current
     var step by remember { mutableStateOf(TrophyMoment.Step.Waiting) }
     // The shake's place (-1…1), the flash (0…1), the new trophy's size, and the fades of what comes in.
     val sway = remember { Animatable(0f) }
@@ -89,7 +90,10 @@ fun TrophyMoment(tier: Trophy.Tier, done: () -> Unit) {
     val i = Trophy.tiers.indexOf(tier).coerceAtLeast(0)
     val before = if (i > 0) Trophy.tiers[i - 1] else tier
     val beforeGrey = i == 0
-    fun announce() { view.announceForAccessibility(EndWords.newTrophy(tier)) }
+    // Said once the trophy is won (iOS's announcement): a polite live region, whose words appearing
+    // TalkBack reads (View.announceForAccessibility is deprecated from Android 16).
+    var said by remember { mutableStateOf<String?>(null) }
+    fun announce() { said = EndWords.newTrophy(tier) }
     LaunchedEffect(Unit) {
         // In development builds `-trophy-still <step>` holds it at that step (1 shaking … 6 ready), for
         // screenshots of the moment mid-way.
@@ -138,6 +142,7 @@ fun TrophyMoment(tier: Trophy.Tier, done: () -> Unit) {
     BackHandler { if (on) done() }
     Box(Modifier.fillMaxSize().background(Palette.edgeDark).clickable(remember { MutableInteractionSource() }, null) {}
         .semantics { isTraversalGroup = true }, contentAlignment = Alignment.Center) {
+        said?.let { words -> Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite; contentDescription = words }) }
         PixelVStack(Modifier.safeDrawingPadding().pad(Space.dialogMargin), spacing = Space.screen) {
             Box(contentAlignment = Alignment.Center) {
                 // Behind the trophy and past it, taking no room (iOS's `.background`).

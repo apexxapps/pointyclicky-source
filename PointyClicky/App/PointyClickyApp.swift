@@ -131,6 +131,7 @@ struct PointyClickyApp: App {
         AppLog.start()             // the bridge's lines kept from the first moment (a problem report reads them)
         Diagnostics.start()        // how the last run ended (its marker, MetricKit), and memory, heat and power watched from here
         Paths.prepare()            // before anything reads Documents (the log and Diagnostics above touch only Caches and Application Support): older versions' Documents moved in
+        HoldAction.noteLaunch()    // had this phone run 1.9.1 or later: judged before Controls is written, the line below
         ControlsSetting.settle()   // 1.9.0's first launch: Direct Touch for a new player, the Trackpad for one who knew it (before anything else leaves its mark)
         Installer.sweepStaging()   // half-finished imports from last time
         Paths.emptyOldTrash()      // resets more than a week old

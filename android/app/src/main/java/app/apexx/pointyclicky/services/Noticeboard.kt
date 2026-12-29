@@ -120,10 +120,10 @@ class BoardTarget(val rules: JSONObject) {
         val known = setOf("platform", "device", "versions", "has", "hasnt", "played", "finished", "plus", "pass", "gog", "language", "region", "newer")
     }
     /** One string or a list of them. */
-    fun many(key: String): List<String>? = when (val v = rules.opt(key)) {
-        is String -> listOf(v)
-        is JSONArray -> (0 until v.length()).map { v.optString(it) }
-        else -> null
+    fun many(key: String): List<String>? {
+        // Not a `when` on the platform-typed `opt`: Kotlin 2 warned it wasn't exhaustive, with an `else` there.
+        val v: Any? = rules.opt(key)
+        return if (v is String) listOf(v) else if (v is JSONArray) (0 until v.length()).map { v.optString(it) } else null
     }
 }
 

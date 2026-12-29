@@ -95,7 +95,8 @@ final class Manuals {
             try? fm.removeItem(at: got.deletingLastPathComponent())       // Arrived/<id>
             try? fm.removeItem(at: Downloader.folder(id))                  // its meta in Partial
         }
-        // Checked as the list says it: a PDF, its size, its pages as the reader counts them.
+        // Checked as the list says it: a PDF, its size, its sheets as Core Graphics counts them (which
+        // tools/manuals.py holds to the reader's booklet pages: no spread left in a published manual).
         let pages = CGPDFDocument(got as CFURL)?.numberOfPages
         guard Manual.isPDF(got), Downloader.size(got) == listing.size, pages == listing.pages else {
             AppLog.note("manual: \(game.id) from the collection isn't the one listed (\(Downloader.size(got)) bytes, \(pages ?? 0) pages); left for today")

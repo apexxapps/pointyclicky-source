@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Direct Touch (25 Dec 2026), the standard way to play for a new player, beside the trackpad
 /// (ControlsSetting): the game's pointer goes where a finger taps, and a slide still moves it the
-/// trackpad's way. One set for every game, the trackpad's grammar (TrackpadTouch) at the finger:
+/// trackpad's way. One set for every game (flipped in a few: below), the trackpad's grammar (TrackpadTouch) at the finger:
 ///
 ///   tap                       a left click AT the finger (the pointer goes there)
 ///   tap tap                   a double-click there
@@ -14,6 +14,12 @@ import SwiftUI
 ///                             slide); once a slide, no hold for the rest of that touch; lifting does nothing
 ///   a second finger, while the first stays down: the same at the POINTER: tap a left click, tap tap a
 ///   double-click, tap then hold the left held, hold a right click
+///
+/// Flipped (the game's Hold action at Left hold: the feed's default where the held button is the game's
+/// main verb, or the player's choice), the first finger's hold and tap then hold swap: a hold is the left button held at
+/// the finger (slide on to drag, lift to let go), a tap then hold a right click where the tap was, a tap
+/// tap still the double-click (its second click sent as it lifts), and a tap then a slide only points.
+/// The second finger's set is the same either way, and so is Grim's coat while it's open.
 ///
 /// No two-finger gestures of their own (the play layouts' pinch is TouchLayer's, before these, and
 /// only while `mayPinch`: never once a second finger is the button). A tap's click, a pair's press
@@ -50,6 +56,8 @@ struct DirectTouch<ID: Hashable> {
     /// A touch soon after a tap may be the second of a pair (off while Grim's coat is open: each
     /// tap there is a coat tap of its own); set between touches.
     var pairs = true
+    /// The game's Hold action is Left hold (HoldAction); set between touches.
+    var flipped = false
 
     private enum Phase: Equatable {
         case idle
@@ -80,6 +88,9 @@ struct DirectTouch<ID: Hashable> {
     private var pinchable = false
     /// The held left button has been felt grabbing (held still, or dragged), so its let go is felt too.
     private var grabbed = false
+    /// Flipped: this touch landed as the second of a pair (`pending`, where the tap was), so its hold
+    /// is a right click there and a quick lift the double-click's second click.
+    private var paired: CGPoint?
 
     /// When the hold falls due (nil: none can now): TouchLayer calls `holdDue` then.
     private(set) var holdAt: Date?
@@ -118,8 +129,13 @@ struct DirectTouch<ID: Hashable> {
     private mutating func first(_ id: ID, _ p: CGPoint, _ now: Date) -> [Act] {
         fingers = [id: Finger(start: p, last: p)]; primary = id
         most = 1; dragged = false
-        button = nil; buttonHeld = false; lastButtonTap = nil; pinchable = false; grabbed = false
+        button = nil; buttonHeld = false; lastButtonTap = nil; pinchable = false; grabbed = false; paired = nil
         if pairs, let t = lastTap, now.timeIntervalSince(t.when) < TouchFeel.again, distance(p, t.at) < TouchFeel.againReach {
+            if flipped {
+                // Flipped: nothing pressed yet; the hold (a right click) or the lift (the double-click) says which.
+                phase = .pending; holdAt = now.addingTimeInterval(TouchFeel.hold); lastTap = nil; paired = t.at
+                return []
+            }
             // Tap, then at once touch and hold: the left button held, where the tap was. A quick lift
             // lets go at once: the game's double-click, its second click never kept back.
             phase = .held; holdAt = now.addingTimeInterval(TouchFeel.hold); lastTap = nil   // the grab's feel, if it stays
@@ -161,9 +177,14 @@ struct DirectTouch<ID: Hashable> {
         var acts: [Act] = []
         switch phase {
         case .pending:
-            // A tap: a click where it landed.
-            acts = [.point(f.start), .tap, .feel(.click)]
-            lastTap = (f.start, now)
+            if let at = paired {
+                // Flipped, a pair's quick lift: the double-click's second click, where the first was.
+                acts = [.point(at), .press(.left), .release(.left), .feel(.click)]
+            } else {
+                // A tap: a click where it landed.
+                acts = [.point(f.start), .tap, .feel(.click)]
+                lastTap = (f.start, now)
+            }
             phase = .idle
         case .pointer:
             if id == button {
@@ -189,9 +210,15 @@ struct DirectTouch<ID: Hashable> {
         holdAt = nil
         switch phase {
         case .pending:
-            // Held still: a right click where it is, and nothing more from this touch.
-            let at = primary.flatMap { fingers[$0]?.start } ?? .zero
-            phase = .spent; lastTap = nil
+            let at = paired ?? primary.flatMap { fingers[$0]?.start } ?? .zero
+            lastTap = nil
+            if flipped, paired == nil {
+                // Flipped, held still: the left button held where it is, following the finger.
+                phase = .held; grabbed = true
+                return [.point(at), .press(.left), .feel(.grab)]
+            }
+            // Held still (flipped: a tap then hold): a right click there, and nothing more from this touch.
+            phase = .spent
             return [.point(at), .click(.right), .feel(.rightClick)]
         case .pointer:
             if buttonHeld { return grab() }
@@ -210,7 +237,7 @@ struct DirectTouch<ID: Hashable> {
         var acts: [Act] = []
         if phase == .held || buttonHeld { acts.append(.release(.left)) }
         phase = .idle; fingers = [:]; primary = nil; button = nil; buttonHeld = false; pinchable = false; grabbed = false
-        holdAt = nil; lastTap = nil; lastButtonTap = nil
+        holdAt = nil; lastTap = nil; lastButtonTap = nil; paired = nil
         return acts
     }
 
@@ -227,7 +254,7 @@ struct DirectTouch<ID: Hashable> {
         var acts: [Act] = []
         if buttonHeld { acts += letGo(); buttonHeld = false }
         let alone = dragged && most == 1
-        phase = .idle; primary = nil; button = nil; holdAt = nil
+        phase = .idle; primary = nil; button = nil; holdAt = nil; paired = nil
         acts.append(.lifted(dragged: alone))
         return acts
     }
@@ -292,6 +319,8 @@ final class DirectPad {
     var coatTap: (CGPoint) -> Void = { _ in }
     /// The pointer stays still (Grim's coat is open).
     var still = false
+    /// The game's Hold action is Left hold (HoldAction), as TouchLayer read it when this touch landed.
+    var flipped = false
     /// Every finger is up: how the touch went (Grim's flick reads it).
     var lifted: (Touch) -> Void = { _ in }
     struct Touch {
@@ -323,8 +352,8 @@ final class DirectPad {
         rules = DirectTouch(slop: TouchFeel.slop(1))
     }
 
-    /// A new touch's slop is the trackpad's at this speed; no pairs while the coat is open.
-    private func fresh() { if rules.isIdle { rules.slop = TouchFeel.slop(scale); rules.pairs = !still } }
+    /// A new touch's slop is the trackpad's at this speed; no pairs, and no flip, while the coat is open.
+    private func fresh() { if rules.isIdle { rules.slop = TouchFeel.slop(scale); rules.pairs = !still; rules.flipped = flipped && !still } }
 
     /// The two fingers may still be the play layouts' pinch (DirectTouch.mayPinch).
     var mayPinch: Bool { rules.mayPinch }
@@ -595,6 +624,38 @@ enum DirectTouchTest {
         r = T(slop: 4); r.pairs = false
         acts = r.down("1", at: a, now: at(0)) + r.up("1", now: at(0.1)) + r.down("2", at: a, now: at(0.2)) + r.up("2", now: at(0.25))
         check("direct: coat open, tap tap is two coat taps", presses(acts) == [.tap, .tap] && sent(acts, &look, talking: false, coat: true) == [.coat, .coat])
+
+        // Flipped (Hold action at Left hold): the first finger's hold and tap then hold swap; nothing else changes.
+        func flip() -> T { var f = T(slop: 4); f.flipped = true; return f }
+        r = flip()
+        _ = r.down("1", at: a, now: at(0))
+        acts = r.holdDue(now: at(0.4))
+        let flipDrag = r.move("1", to: b, now: at(0.6)), flipLet = r.up("1", now: at(0.8))
+        check("direct flipped: a hold holds the left button at the finger, a thunk", acts == [.point(a), .press(.left), .feel(.grab)])
+        check("direct flipped: slide on to drag, lift lets go with a tick", flipDrag == [.point(b)]
+              && presses(flipLet) == [.release(.left)] && flipLet.contains(.feel(.letGo)))
+        r = flip()
+        _ = r.down("1", at: a, now: at(0)); _ = r.up("1", now: at(0.1))
+        acts = r.down("2", at: CGPoint(x: 104, y: 102), now: at(0.2))
+        let flipRight = r.holdDue(now: at(0.6)), flipAfter = r.move("2", to: b, now: at(0.7)) + r.up("2", now: at(0.8))
+        check("direct flipped: tap then hold right-clicks where the tap was", presses(acts).isEmpty
+              && flipRight == [.point(a), .click(.right), .feel(.rightClick)] && presses(flipAfter).isEmpty)
+        r = flip()
+        acts = r.down("1", at: a, now: at(0)) + r.up("1", now: at(0.1))
+        let flipSecond = r.down("2", at: CGPoint(x: 104, y: 102), now: at(0.25)) + r.up("2", now: at(0.3))
+        check("direct flipped: tap and tap tap unchanged", presses(acts) == [.tap] && acts.first == .point(a)
+              && flipSecond.first == .point(a) && presses(flipSecond) == [.press(.left), .release(.left)])
+        r = flip()
+        _ = r.down("1", at: a, now: at(0)); _ = r.up("1", now: at(0.1)); _ = r.down("2", at: a, now: at(0.2))
+        acts = r.move("2", to: far, now: at(0.3)) + r.holdDue(now: at(0.7)) + r.up("2", now: at(0.8))
+        check("direct flipped: a tap then a slide only points", presses(acts).isEmpty && acts.contains(.pointing))
+        r = flip()
+        _ = r.down("1", at: a, now: at(0)); _ = r.holdDue(now: at(0.4))
+        check("direct flipped: a cancel lets a held button go", r.cancel() == [.release(.left)] && r.isIdle)
+        r = flip()
+        _ = r.down("1", at: a, now: at(0)); _ = r.move("1", to: far, now: at(0.1))
+        acts = r.down("2", at: b, now: at(0.5)) + r.holdDue(now: at(0.9)) + r.up("2", now: at(1.0))
+        check("direct flipped: the second finger's hold is still a right click", presses(acts) == [.click(.right)])
 
         // The pinch never takes Precision: a second finger resting while the first slides is the button.
         r = sliding()

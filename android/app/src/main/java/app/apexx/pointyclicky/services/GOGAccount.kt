@@ -205,8 +205,13 @@ object GOGAccount {
 
     /** The one rule for "which GOG product does this account hold for this game": the first of
      *  the game's products (Game.gogProducts: the one the list sells, then `gog_also`) that it
-     *  owns. Everything that asks whether a game is owned, or what to install it from, asks here. */
-    fun held(products: List<GOGProduct>, owned: Set<Int>): GOGProduct? = products.firstOrNull { it.id in owned }
+     *  owns, a closed one (GOGProduct.closed: nothing of it installs) only when no other is owned
+     *  (Sanitarium Enhanced, which brings the Legacy original as its own product). Everything that
+     *  asks whether a game is owned, or what to install it from, asks here. */
+    fun held(products: List<GOGProduct>, owned: Set<Int>): GOGProduct? {
+        val mine = products.filter { it.id in owned }
+        return mine.firstOrNull { !it.closed } ?: mine.firstOrNull()
+    }
     fun held(game: Game): GOGProduct? = held(game.gogProducts, owned)
 
     /** The product a question about this game is asked of: the one held, or, for a game not

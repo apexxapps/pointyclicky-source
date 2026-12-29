@@ -108,6 +108,11 @@ struct DeckSurface: View {
     /// The keyboard or the actions are in the trackpad's place: the surface's rim stays, its dots
     /// and its first-use line don't.
     var busy = false
+    /// The game's Hold action (HoldAction), watched: the first-use line says what a hold does in it.
+    @AppStorage private var holdLeft: Bool
+    init(feel: DeckFeel, busy: Bool = false, game: String) {
+        self.feel = feel; self.busy = busy; _holdLeft = HoldActionSteps.stored(game)
+    }
     /// The first-use line has gone for good.
     @AppStorage(DeckSurface.learntKey) private var learnt = false
     static let learntKey = "deckLearnt"
@@ -128,7 +133,7 @@ struct DeckSurface: View {
         .clipShape(PixelRoundRect(radius: Int(Wide.deckCorner), px: px))
         .overlay(alignment: .bottom) {
             if !learnt, !busy {
-                PixelText("Slide to move · Tap to click · Hold to right-click", face: .small, color: theme.muted)
+                PixelText("Slide to move · Tap to click · " + HoldActionSteps.holdShort(left: holdLeft), face: .small, color: theme.muted)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                     .padding(px * Space.screen)
@@ -210,6 +215,8 @@ struct DeckChrome<Mode: View>: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     let stage: PlayStage
+    /// The game in play: the trackpad's first-use line follows its Hold action.
+    let game: String
     /// The toolbar: Menu, whose dialog opens upstairs (lit while it's up), then the mode toggles.
     let push: [PlayButton]
     let modes: [PlayButton]
@@ -244,7 +251,7 @@ struct DeckChrome<Mode: View>: View {
             .frame(width: stage.strip.width, height: stage.strip.height, alignment: .top)
             .allowsHitTesting(!toolbarHeld)
             .offset(x: stage.strip.minX, y: stage.strip.minY)
-            DeckSurface(feel: feel, busy: job != .pad)
+            DeckSurface(feel: feel, busy: job != .pad, game: game)
                 .frame(width: surface.width, height: surface.height)
                 .offset(x: surface.minX, y: surface.minY)
             if job != .pad {

@@ -166,7 +166,7 @@ struct PlayView: View {
                 TouchLayer(engine: engine, mouse: session.mouse, scale: TouchLayer.speed(picture: scale, native: engine.nativeSize, bigScreen: stage.bigScreen, pad: stage.deck ? pad.height : nil),
                            onTouch: touched, contact: stage.deck ? { deckFeel.take($0) } : { _ in }, playing: { fingerDown = $0 },
                            pinch: stage.zooms.map { z in { pinched($0, z) } },
-                           direct: stage.deck ? nil : (session.direct, stage.picture))
+                           direct: stage.deck ? nil : (session.direct, stage.picture), flipped: { HoldAction.leftButton(game.id) })
                     .frame(width: pad.width, height: pad.height)
                     .position(x: pad.midX, y: pad.midY)
                     // Where the pinch exists, VoiceOver's way between the layouts (no pinch needed).
@@ -340,6 +340,7 @@ struct PlayView: View {
                         case "rewind": rewinding = true
                         case "pause": session.pause()
                         case "recap": showRecap()                 // as the pause menu's The story so far
+                        case "recap:close": endRecap()            // as its Resume
                         case "manual": if let m = Manual.of(game) { ManualReader.open(m, overPlay: true) }   // as the pause menu's The manual
                         case "manual:close": ManualReader.closeOverPlay()                                   // as its ✕
                         case "resume": session.resume()
@@ -367,7 +368,9 @@ struct PlayView: View {
                         case "scanlines:everywhere": UserDefaults.standard.set(ScanlinesSetting.everywhere, forKey: ScanlinesSetting.key)
                         case "controls:trackpad": ControlsSetting.set(ControlsSetting.trackpad)
                         case "controls:direct": ControlsSetting.set(ControlsSetting.direct)
-                        case _ where line.hasPrefix("touch:"): await session.direct.step(line)
+                        case "hold:left": HoldAction.setting.set(true, for: game.id)       // as Hold action's switch
+                        case "hold:right": HoldAction.setting.set(false, for: game.id)
+                        case _ where line.hasPrefix("touch:"): session.direct.flipped = HoldAction.leftButton(game.id); await session.direct.step(line)
                         // The trackpad's finger (TouchLayer.step); `pad:wait:<ms>` pauses between its steps.
                         case _ where line.hasPrefix("pad:wait:"): try? await Task.sleep(for: .milliseconds(Int(line.dropFirst(9)) ?? 100))
                         case _ where line.hasPrefix("pad:"): NotificationCenter.default.post(name: TouchLayer.stepNote, object: line)
@@ -483,6 +486,7 @@ struct PlayView: View {
                 let found = away ? Journal.load(game: game.id, slot: slot).flatMap { Recap.find(game, journal: $0, nudgeAI: session.nudgeAI) } : nil
                 if await continueFrom(slot) {
                     loadedSave()
+                    sayIfPassedOver(slot)
                     if let found { greetWithRecap(found) }
                 } else {
                     failedSlot = slot
@@ -731,7 +735,7 @@ struct PlayView: View {
         let b = playButtons(job: job), tray = b.tray
         // Menu opens a dialog; Settings, Type, Actions (only when there are any) and Hint are modes.
         let modes = [b.settings, b.type] + [b.fight].compactMap { $0 } + (tray.isEmpty ? [] : [b.actions]) + [b.hint].compactMap { $0 }
-        return DeckChrome(stage: stage, push: [b.menu], modes: modes, job: job, held: dialogUp, toolbarHeld: toolbarHeld, feel: deckFeel) {
+        return DeckChrome(stage: stage, game: game.id, push: [b.menu], modes: modes, job: job, held: dialogUp, toolbarHeld: toolbarHeld, feel: deckFeel) {
             switch job {
             case .settings: PixelDialog(title: InGameSettings.title, width: .infinity, chromeless: true) { settingsPanel(.deck) }
             case .hint: if let hints { HintSheet(matcher: hints, nudgeAI: session.nudgeAI, game: game, beside: true, chromeless: true) { show(nil) } }
@@ -1093,13 +1097,28 @@ struct PlayView: View {
         }
     }
 
-    /// Saves older than the one that failed, newest first.
+    /// Saves older than the one that failed, newest first; none cut short (SaveFiles.cutShort).
     private var olderSaves: [Int] {
         guard let failed = failedSlot else { return [] }
         let all = library.saves(for: game)
-        guard let at = all.firstIndex(where: { $0.slot == failed }) else { return all.map(\.slot) }
-        return all[(at + 1)...].map(\.slot)
+        let older = all.firstIndex(where: { $0.slot == failed }).map { Array(all[($0 + 1)...]) } ?? all
+        return older.filter { !library.isCutShort($0.slot, of: game) }.map(\.slot)
     }
+
+    /// Continue opened `slot` though a newer save is there: one cut short (Library.continueSave passes
+    /// it over). Said, so the player knows why play is a little further back: once the game is in
+    /// sight (the boot card gone, and THE STORY SO FAR if it came up), never under either.
+    private func sayIfPassedOver(_ slot: Int) {
+        guard let newest = library.latestSave(for: game), newest.slot != slot, library.isCutShort(newest.slot, of: game) else { return }
+        Task {
+            while !cardDone || recap != nil {
+                guard (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+            }
+            say(Self.passedOver, good: true)
+        }
+    }
+    /// Its words (through the copy editor, 28 Dec 2026).
+    static let passedOver = "Your newest save was cut short. You're back at the one before."
 
     private var failedLoadDialog: some View {
         Overlay {

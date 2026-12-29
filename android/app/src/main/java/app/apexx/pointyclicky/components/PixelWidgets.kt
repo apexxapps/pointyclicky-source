@@ -296,8 +296,9 @@ fun DottedLeader(modifier: Modifier = Modifier) {
     })
 }
 
-/** A message that slides in then away: on the shelf from the bottom, in a game from the top. The
- *  icon says how it went. */
+/** A message that slides in then away: on the shelf from the bottom, in a game from the top, always
+ *  in the Overlay law's room (`OverlayRoom`'s `edge`: clear of the safe area and its margins on every
+ *  side, as every box is). The icon says how it went. */
 @Composable
 fun PixelToast(message: String, modifier: Modifier = Modifier, icon: String = "check", color: Color? = null) {
     val theme = LocalTheme.current
@@ -528,18 +529,29 @@ fun ScreenTitle(title: String) {
  *  window wherever the Overlay starts (OverlayPlace; iOS's upstairs, over the Adventure Deck, is a big screen's). */
 @Composable
 fun Overlay(content: @Composable () -> Unit) {
-    val theme = LocalTheme.current; val px = LocalPx.current
-    val density = LocalDensity.current; val dir = LocalLayoutDirection.current
-    val safe = WindowInsets.safeDrawing
-    val clear = overlayClear(
-        Edges4(safe.getTop(density) / px, safe.getLeft(density, dir) / px, safe.getBottom(density) / px, safe.getRight(density, dir) / px))
+    val theme = LocalTheme.current
     // What the box's ✕ does, as its CloseButton says it.
     val close = remember { OverlayClose() }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().background(theme.scrim).clickable(remember { MutableInteractionSource() }, null) { close.run?.invoke() })
-        OverlayPlace(clear) { CompositionLocalProvider(LocalOverlayClose provides close, content = content) }
+        OverlayRoom { CompositionLocalProvider(LocalOverlayClose provides close, content = content) }
     }
 }
+
+/** The Overlay law's room without the dim: the box in it centred (Overlay), or at its top or its foot
+ *  (`edge`: a toast, PixelToast, which asks nothing and takes no tap). The one place a box is placed. */
+@Composable
+fun OverlayRoom(edge: VerticalEdge? = null, content: @Composable () -> Unit) {
+    val px = LocalPx.current
+    val density = LocalDensity.current; val dir = LocalLayoutDirection.current
+    val safe = WindowInsets.safeDrawing
+    val clear = overlayClear(
+        Edges4(safe.getTop(density) / px, safe.getLeft(density, dir) / px, safe.getBottom(density) / px, safe.getRight(density, dir) / px))
+    OverlayPlace(clear, edge, content)
+}
+
+/** A room's top or foot (SwiftUI's `VerticalEdge`): where OverlayRoom puts a toast. */
+enum class VerticalEdge { Top, Bottom }
 
 /** Where an Overlay's box sits (iOS's OverlayPlace): sized in the law's room, then centred on the
  *  window, moved only as far as it must to stay in the room. Centring in the room put the box
@@ -548,7 +560,7 @@ fun Overlay(content: @Composable () -> Unit) {
  *  (`overlayClear`); an Overlay that starts inside the window (a pushed page's, under its Back) takes
  *  off what it doesn't reach, never nearer its own edge than a screen step (iOS's `clear(of:)`). */
 @Composable
-private fun OverlayPlace(room: Edges4, content: @Composable () -> Unit) {
+private fun OverlayPlace(room: Edges4, edge: VerticalEdge?, content: @Composable () -> Unit) {
     val px = LocalPx.current
     // Where this Overlay is in the window and the window's size, read at placement (layout reads them).
     val at = remember { mutableStateOf(Rect.Zero) }
@@ -569,7 +581,10 @@ private fun OverlayPlace(room: Edges4, content: @Composable () -> Unit) {
         layout(w, h) {
             fun at(mid: Int, length: Int, lo: Int, hi: Int) = minOf(maxOf(mid - length / 2, lo), maxOf(lo, hi - length))
             val midX = (win.width / 2 - f.left).roundToInt(); val midY = (win.height / 2 - f.top).roundToInt()
-            placeables.forEach { p -> p.place(at(midX, p.width, l, w - r), at(midY, p.height, t, h - b)) }
+            placeables.forEach { p ->
+                val y = when (edge) { VerticalEdge.Top -> t; VerticalEdge.Bottom -> maxOf(t, h - b - p.height); null -> at(midY, p.height, t, h - b) }
+                p.place(at(midX, p.width, l, w - r), y)
+            }
         }
     }
 }

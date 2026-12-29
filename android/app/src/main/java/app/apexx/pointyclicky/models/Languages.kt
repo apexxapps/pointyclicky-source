@@ -138,7 +138,12 @@ data class GameLanguage(
             set(value) = Prefs.set(PREFERRED_KEY, value.code)
 
         /** The phone's languages, first first, as BCP 47 tags (none in a JVM test, which has no phone). */
-        internal fun deviceTags(): List<String> = android.os.LocaleList.getDefault()?.toLanguageTags()?.split(",") ?: emptyList()
+        internal fun deviceTags(): List<String> {
+            // Typed nullable on purpose: the platform promises a list, but a JVM test's stub answers null
+            // (isReturnDefaultValues), and a bare `?.` on the promise is a compiler warning.
+            val list: android.os.LocaleList? = android.os.LocaleList.getDefault()
+            return list?.toLanguageTags()?.split(",") ?: emptyList()
+        }
 
         /** The preference before the player sets one: the device's first language where the table
          *  has it, else English (26 Dec 2026; it started at English until then). Brazilian

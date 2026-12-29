@@ -141,11 +141,14 @@ object AppProof {
     /** The purchases that go with a request, and the fallback's own word: PointyClicky+'s Play token
      *  (X-PC-Play-Token), a Hint Pass's (X-PC-Play-Pass), and, when `why` is given (the key couldn't
      *  prove this phone), `X-PC-Proof: subscription; <why>`. `passFor`: that game's pass, if held;
-     *  null: the first pass held (the shelf names no game). Also says whose pass went. */
-    suspend fun fallback(why: String?, passFor: String?): Pair<Map<String, String>, String?> {
+     *  null: the first pass held (the shelf names no game). Also says whose pass went. `askStore = false`
+     *  sends only the purchases the phone already knows, never waiting on the store: for a case file or a
+     *  report, whose own proof is the Keystore key and whose answer can't wait (a store that never answers,
+     *  as an emulator's with no account, held the case file past its 6 s wait: 27 Dec 2026). */
+    suspend fun fallback(why: String?, passFor: String?, askStore: Boolean = true): Pair<Map<String, String>, String?> {
         val h = linkedMapOf<String, String>()
         if (forcedFallback) DevArgs.value("-dev-token")?.let { h["X-PC-Dev"] = it }
-        if (Plus.token == null) Plus.refresh()       // the store may not have answered yet
+        if (askStore && Plus.token == null) Plus.refresh()       // the store may not have answered yet
         var token = Plus.token
         if (BuildConfig.DEBUG && Plus.testingFree) token = null     // the server sees a phone without PointyClicky+
         token?.let { h["X-PC-Play-Token"] = it }

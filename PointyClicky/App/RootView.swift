@@ -297,6 +297,7 @@ struct RootView: View {
             Toast.say("\(game.shortTitle) is still \(stage.isDownloading ? "downloading" : "being set up").", good: false)
             return
         }
+        HoldAction.settle(game.id, lastPlayed: library.lastPlayed(game), standard: ControlsGuide.flippedByDefaultKnown(game.id))   // before this start counts as played
         library.touch(game)
         Usage.played(game)
         // A copy whose sound the old ScummVM Tools squashed plays silent: said, never silent (SquashedAudio).

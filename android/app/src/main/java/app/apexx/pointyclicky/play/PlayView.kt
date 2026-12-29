@@ -56,6 +56,8 @@ import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.components.PixelButtonStyle
 import app.apexx.pointyclicky.components.PixelDialog
 import app.apexx.pointyclicky.components.PixelToast
+import app.apexx.pointyclicky.components.OverlayRoom
+import app.apexx.pointyclicky.components.VerticalEdge
 import app.apexx.pointyclicky.components.ProgressLine
 import app.apexx.pointyclicky.components.ProgressStyle
 import app.apexx.pointyclicky.components.devicePixels
@@ -817,10 +819,10 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             }
             }
 
-            AnimatedVisibility(notice != null, Modifier.align(Alignment.TopCenter).pad(Edges.Top, Space.panel),
+            AnimatedVisibility(notice != null, Modifier.fillMaxSize(),
                 enter = slideInVertically() + fadeIn(), exit = slideOutVertically() + fadeOut()) {
                 val n = notice ?: return@AnimatedVisibility
-                PixelToast(n.text, icon = n.icon, color = if (n.good) theme.amber else theme.red)
+                OverlayRoom(VerticalEdge.Top) { PixelToast(n.text, icon = n.icon, color = if (n.good) theme.amber else theme.red) }
             }
             typist?.let { t -> Overlay { TypeBox("Type into the game", t.field, busy = t.sending, close = t::close, press = t::press) } }
             if (!booted) BootScreen(game, portraitHeld) { cardDone = true; booted = cardDone && engineUp && !continuing }

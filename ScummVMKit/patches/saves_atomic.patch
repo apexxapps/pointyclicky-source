@@ -1,0 +1,61 @@
+--- a/backends/fs/stdiostream.cpp
++++ b/backends/fs/stdiostream.cpp
+@@ -35,6 +35,10 @@
+ #include "backends/fs/stdiostream.h"
+ #include "common/textconsole.h"
+ 
++#if defined(POSIX)
++#include <unistd.h>	// fsync
++#endif
++
+ #if defined(__DC__)
+ // libronin doesn't support rename
+ #define STDIOSTREAM_NO_ATOMIC_SUPPORT
+@@ -53,18 +57,28 @@
+ }
+ 
+ StdioStream::~StdioStream() {
+-	fclose((FILE *)_handle);
+-
+ 	if (!_path) {
++		fclose((FILE *)_handle);
+ 		return;
+ 	}
+ 
+-	// _path is set: recreate the temporary file name and rename the file to
+-	// its real name
++	// _path is set: the file was written atomically, as <path>.tmp. Only a temporary file that
++	// was written whole and is on the disk takes the real name: a failed write (a full disk)
++	// is removed instead, so the file at _path, if any, stays as it was.
++	FILE *handle = (FILE *)_handle;
++	bool whole = fflush(handle) == 0 && ferror(handle) == 0;
++#if defined(POSIX)
++	whole = whole && fsync(fileno(handle)) == 0;
++#endif
++	whole = fclose(handle) == 0 && whole;
++
+ 	Common::String tmpPath(*_path);
+ 	tmpPath += ".tmp";
+ 
+-	if (!moveFile(tmpPath, *_path)) {
++	if (!whole) {
++		(void)remove(tmpPath.c_str());
++		warning("Couldn't save file %s: the write failed, the old file is kept", _path->c_str());
++	} else if (!moveFile(tmpPath, *_path)) {
+ 		warning("Couldn't save file %s", _path->c_str());
+ 	}
+ 
+--- a/backends/saves/default/default-saves.cpp
++++ b/backends/saves/default/default-saves.cpp
+@@ -163,8 +163,9 @@
+ 		fileNode = file->_value;
+ 	}
+ 
+-	// Open the file for saving.
+-	Common::SeekableWriteStream *const sf = fileNode.createWriteStream(false);
++	// Open the file for saving: atomically, so the slot keeps its old save until the new one is
++	// whole. A write cut short (the process killed or stopped mid-save) leaves only <name>.tmp.
++	Common::SeekableWriteStream *const sf = fileNode.createWriteStream(true);
+ 	if (!sf)
+ 		return nullptr;
+ 	Common::OutSaveFile *const result = new Common::OutSaveFile(compress ? Common::wrapCompressedWriteStream(sf) : sf);

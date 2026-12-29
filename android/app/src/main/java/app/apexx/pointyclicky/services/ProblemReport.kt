@@ -149,7 +149,7 @@ object ProblemReport {
 
     /** A report with files, proven; a refused key is forgotten for a fresh one next time (as CaseFile.send). */
     private suspend fun proven(payload: ByteArray, game: String): Pair<ByteArray, Int> {
-        val sent = NudgeAI().send(payload, game, path = "v1/feedback", timeoutSeconds = 120)
+        val sent = NudgeAI().send(payload, game, path = "v1/feedback", timeoutSeconds = 120, askStore = false)
         if (sent.headers["X-PC-Reattest"] == "1" || sent.code == 401) AppProof.forget()
         return sent.body to sent.code
     }

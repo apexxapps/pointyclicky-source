@@ -150,6 +150,23 @@ class ProblemReportTest {
         assertEquals("the marker comes back as written", load, CrashCatch.Marker.of(load.json()))
     }
 
+    /** SaveSyncTest's two settle cases, step by step (held, running time): which quarter-second reading ends it. */
+    private fun settles(heldAsItTook: Boolean, vararg steps: Pair<Boolean, Long>): Int? {
+        val s = CrashCatch.Settling(heldAsItTook)
+        return steps.indexOfFirst { s.done(it.first, it.second) }.takeIf { it >= 0 }
+    }
+
+    @Test fun aLoadThatTookClearsOnceHeldByThePlayerOrRunItsSettle() {
+        assertEquals("THE STORY SO FAR at once", 0, settles(false, true to 0L, true to 0L))
+        assertEquals("a pause later", 1, settles(false, false to 1_000L, true to 0L))
+        assertEquals("run its settle", 1, settles(false, false to 2_000L, false to CrashCatch.SETTLE_MS))
+    }
+
+    @Test fun aHoldAlreadyThereAsTheLoadTookWaitsForTheGameToRunFirst() {
+        assertEquals(null, settles(true, true to 0L, true to 0L, true to 0L))
+        assertEquals(2, settles(true, true to 0L, false to 1_000L, true to 0L))
+    }
+
     @Test fun theCaseFileSaysItsPicksPlainlyAndSendsEachFileOnce() {
         val game = app.apexx.pointyclicky.models.Game(id = "sky", title = "Beneath a Steel Sky")
         fun file(name: String, size: Int) = ProblemReport.File(name, data = ByteArray(size), size = size)

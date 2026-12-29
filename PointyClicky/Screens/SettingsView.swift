@@ -414,7 +414,15 @@ private struct ApexxMark: View {
 /// receipt), and Amya's 2.3 rejection was a subscription the reviewer couldn't find.
 private struct PlusIfOffered: View {
     var body: some View {
-        if Plus.shared.product != nil || Plus.shared.active || !Plus.isDebug || previewPrice != nil { PlusCard() }
+        if Plus.shared.product != nil || Plus.shared.active || !Plus.isDebug || previewPrice != nil || devStoreEmpty { PlusCard() }
+    }
+    /// Dev: `-store-empty` shows the card as an App Store build would, with the store giving nothing.
+    private var devStoreEmpty: Bool {
+        #if DEBUG
+        return DevArgs.has("-store-empty")
+        #else
+        return false
+        #endif
     }
 }
 

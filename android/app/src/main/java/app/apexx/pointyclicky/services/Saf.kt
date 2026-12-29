@@ -39,10 +39,13 @@ object Saf {
     internal fun refuse(onMain: Boolean, what: String, debug: Boolean) {
         if (!onMain) return
         val why = "SAF on the main thread: $what (move it to Dispatchers.IO)"
-        if (debug) throw IllegalStateException(why)
+        if (debug) throw OnMainThread(why)
         if (!warned) { warned = true; AppLog.warn("Saf", why) }
     }
     @Volatile private var warned = false
+
+    /** What `offMain` throws in a debug build: its own type, so a catch round a Saf call can let it by. */
+    class OnMainThread(why: String) : IllegalStateException(why)
 
     /** A picked file or folder as a DocumentFile (a tree for a folder). */
     fun doc(uri: Uri): DocumentFile? = offMain("doc").let { _ ->
@@ -55,6 +58,38 @@ object Saf {
     fun bytes(d: DocumentFile): ByteArray {
         offMain("bytes")
         return context.contentResolver.openInputStream(d.uri)!!.use { it.readBytes() }
+    }
+
+    /** `bytes`, or null when the provider can't give them. Only the provider's failure is caught:
+     *  the main-thread guard (`offMain`) is outside the catch, so a debug build still stops (a
+     *  caller's own `runCatching { Saf.… }` swallowed it: uxlint refuses one). */
+    fun bytesOrNull(d: DocumentFile): ByteArray? {
+        offMain("bytes")
+        return runCatching { context.contentResolver.openInputStream(d.uri)!!.use { it.readBytes() } }.getOrNull()
+    }
+
+    // A DocumentFile's members are provider queries too (a tree's listing, a document's size, date,
+    // kind): outside this object they go through these doors, never the members (uxlint).
+
+    /** A folder's documents (one listing from its provider). */
+    fun kids(d: DocumentFile): List<DocumentFile> = offMain("kids").let { _ -> d.listFiles().toList() }
+    /** A document's own length in bytes (a folder's 0: `size` adds a folder up). */
+    fun length(d: DocumentFile): Long = offMain("length").let { _ -> d.length() }
+    /** When it was last written (epoch ms; 0 when the provider doesn't say). */
+    fun modified(d: DocumentFile): Long = offMain("modified").let { _ -> d.lastModified() }
+    /** A folder (a tree), not a file. */
+    fun isFolder(d: DocumentFile): Boolean = offMain("isFolder").let { _ -> d.isDirectory }
+    /** Every file in these documents, a folder's all the way down. */
+    fun files(docs: List<DocumentFile>): List<DocumentFile> = offMain("files").let { _ ->
+        val out = ArrayList<DocumentFile>()
+        fun walk(d: DocumentFile) { if (d.isDirectory) d.listFiles().forEach(::walk) else out += d }
+        docs.forEach(::walk); out
+    }
+    /** Deletes a picked document the player let us write to: false when the provider refuses or it's
+     *  gone. The main-thread guard stays outside the catch. */
+    fun delete(uri: Uri): Boolean {
+        offMain("delete")
+        return runCatching { doc(uri)?.delete() == true }.getOrDefault(false)
     }
 
     /** The name the player sees for it. */

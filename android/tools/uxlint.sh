@@ -150,6 +150,15 @@ done < <(find "$src" ../android/engine/src/main -name '*.kt' 2>/dev/null)
 while IFS= read -r f; do
   [ "$f" = "$src/services/Saf.kt" ] && continue
   check "$f" 'DocumentFile\.from|contentResolver\.(query|openInputStream|openOutputStream|openFileDescriptor|openAssetFileDescriptor)|DocumentsContract\.(buildChildDocumentsUri|deleteDocument|renameDocument)' "SAF goes through services/Saf.kt, whose doors refuse the main thread (Saf.offMain): a provider's answer on the main thread is an ANR" || fail=1
+  # A DocumentFile's members are provider queries too (the recce, 28 Dec 2026): in a file that holds
+  # DocumentFiles, a listing, a size, a date, a kind or a delete goes through Saf's doors (kids, length,
+  # modified, isFolder, files, delete). Such a file keeps java.io.File's same-named calls out of it.
+  if grep -q '^import androidx.documentfile.provider.DocumentFile' "$f"; then
+    check "$f" '\.(listFiles|length|lastModified|delete)\(\)|\.isDirectory\b' "a DocumentFile's member is a provider query: Saf.kids / length / modified / delete / isFolder, which refuse the main thread" || fail=1
+  fi
+  # A catch round a Saf call swallows its main-thread guard (a debug build no longer stops): Saf's own
+  # doors that may fail say so themselves (bytesOrNull, delete).
+  check "$f" 'runCatching[^}]*Saf\.' "runCatching round a Saf call swallows Saf.offMain's guard: use the door that answers null or false (Saf.bytesOrNull, Saf.delete)" || fail=1
 done < <(find "$src" -name '*.kt')
 # The game's surface never inside a graphics layer (Twin's surface row, 28 Dec 2026): a shadow, alpha,
 # clip or transform on a box round EngineSurface puts the SurfaceView in that layer, and the system moves
