@@ -1,3 +1,4 @@
+// Android: play/TVCast.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 // TVCast.swift — Apple TV casting, the phone's side (docs/tv/POC.md; from 1.10.0).
 //
 // The phone touches the local network only once a TV is connected (paired) or the player has just

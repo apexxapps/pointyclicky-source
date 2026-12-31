@@ -6,6 +6,8 @@ package app.apexx.pointyclicky.design
 object PlayRules {
     /** PAD: inside every box; the Actions bubble's padding. */
     const val pad = Space.panel
+    /** The casting deck's four corner keys a step in at top and foot, where thumbs rest (30 Dec 2026). */
+    const val cornerIn = Space.screen
 
     // G8 Actions row: Quicksave, Quickload, Skip, Type (and Fight) as play buttons (the corners' own
     // key and pixel), on a phone a column down from the Actions key, each name at its key's left, PAD

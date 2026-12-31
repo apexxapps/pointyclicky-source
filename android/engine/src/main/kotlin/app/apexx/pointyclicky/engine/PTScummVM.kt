@@ -78,6 +78,7 @@ object PTScummVM {
         if (!isRunning || Native.isPaused()) return
         val (wx, wy) = window(x, y) ?: return
         EngineHost.pointer(wx, wy)
+        if (casting) Native.castNoteInput(x, y)     // the cast (castStart): the pointer to the TV at once
     }
 
     fun button(button: Button, down: Boolean, x: Int, y: Int) {
@@ -117,6 +118,48 @@ object PTScummVM {
     /** The game's cursor kept off the screen (PlayMouse), or as the game itself has it (pt_cursor.h). */
     fun setCursorHidden(hidden: Boolean) = Native.setCursorHidden(hidden)
     fun quit() = Native.quit()
+
+    // MARK: The cast (PointyClicky Television; iOS: PTCast.h, the logic shared in pt_cast.cpp)
+
+    /** Casting: the game's pixels, palette, cursor, pointer and mixed sound go out as the cast's
+     *  messages, which `castNext` hands one at a time to the caller's writer thread. The phone draws
+     *  none of the game meanwhile (iOS's drawsPicture off, round 12), and with `mutePhone` its own
+     *  sound is silent: the TV is the speaker. The first frame is the whole screen. Main thread. */
+    fun castStart(mutePhone: Boolean) {
+        castStop()
+        Native.castStart(mutePhone)
+        casting = true
+        main.post(castTick)
+    }
+
+    /** The game's picture and sound are the phone's again; anything still queued is dropped. Main thread. */
+    fun castStop() {
+        if (!casting) return
+        casting = false
+        main.removeCallbacks(castTick)
+        Native.castStop()
+    }
+
+    /** The writer thread: the next message, waiting up to `ms`; null if none came or casting stopped. */
+    fun castNext(ms: Int): ByteArray? = Native.castNext(ms)
+
+    /** What the cast has sent (iOS: PTCastCounters), and the phone's own frames drawn since the app
+     *  opened (iOS: PTCastPhonePresents): none should be drawn while casting. */
+    data class CastCounters(val frames: Long, val frameBytesRaw: Long, val frameBytesSent: Long, val audioChunks: Long,
+                            val audioBytes: Long, val phoneDrew: Long)
+    fun castCounters(): CastCounters = Native.castCounters().let { CastCounters(it[0], it[1], it[2], it[3], it[4], it[5]) }
+
+    @Volatile var casting = false
+        private set
+    /** The capture's cadence, one 60 Hz frame (PTCast.mm's kCaptureMs). */
+    private const val CAST_TICK_MS = 16L
+    private val castTick = object : Runnable {
+        override fun run() {
+            if (!casting) return
+            Native.castTick()
+            main.postDelayed(this, CAST_TICK_MS)
+        }
+    }
     /** The session's state in one line, for the log (a start that waits, a boot that never came up),
      *  with where the engine thread is (Android's own: its stack, which iOS has no twin of). */
     val sessionDescription: String get() = Native.sessionDescription() + "; " + EngineHost.describe()

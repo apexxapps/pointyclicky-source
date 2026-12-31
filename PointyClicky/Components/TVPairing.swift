@@ -1,4 +1,5 @@
-// TVPairing.swift — Apple TV casting (docs/tv/POC.md): Setup's Apple TV card, the one
+// Android: components/TVPairing.kt (android/app/src/main/java/app/apexx/pointyclicky/)
+// TVPairing.swift — TV casting (docs/tv/POC.md): Setup's TV card, the one
 // place a TV is connected (30 Dec 2026). Not connected: Connect, which opens PLAY ON TV (the code
 // the TV shows). Connected: the TV's name and Disconnect, which forgets the pairing. A phone casts only
 // to a TV connected here, and the pause menu's TV button is there only while one is. The card touches
@@ -12,7 +13,7 @@ struct TVPairingPanel: View {
     var body: some View {
         let cast = TVCast.shared
         PixelVStack(alignment: .leading, spacing: Space.header) {
-            SectionHeader(title: "Apple TV")
+            SectionHeader(title: TVWords.card)
             PixelText(TVWords.setup, color: theme.muted).fixedSize(horizontal: false, vertical: true)
             if cast.paired.isEmpty {
                 PixelButton(TVWords.connect, icon: "tv", style: .secondary, fullWidth: true) { connect() }

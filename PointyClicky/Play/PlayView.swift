@@ -603,7 +603,7 @@ struct PlayView: View {
     }
 
     /// The TV proof of concept (docs/tv/POC.md): the TV button beside RESUME, the whole of the cast
-    /// control (30 Dec 2026), there only while a TV is connected (Setup › Apple TV; 30 Dec    /// 2026: no TV, no button, RESUME has the row). Its lamp and colour say the state; a tap casts, brings
+    /// control (30 Dec 2026), there only while a TV is connected (Setup › TV; 30 Dec    /// 2026: no TV, no button, RESUME has the row). Its lamp and colour say the state; a tap casts, brings
     /// the game back, or, its TV not in reach, waits for it (`tvWaiting`). On every iPhone and iPad (TVCast.onThisDevice).
     private var castButton: AnyView? {
         let cast = TVCast.shared

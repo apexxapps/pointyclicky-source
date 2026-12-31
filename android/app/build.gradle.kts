@@ -105,6 +105,7 @@ dependencies {
     // Play Integrity live in :store, a process of their own reached only by IPC (Store.kt): never a
     // Google Play library here, so the app's code can't import one (DECISIONS.md, 30 Nov 2026).
     implementation(project(":engine"))
+    implementation(project(":cast"))      // PointyClicky Television's wire (TVCast)
     implementation(project(":store"))
     testImplementation(libs.junit)
     testImplementation(libs.json)

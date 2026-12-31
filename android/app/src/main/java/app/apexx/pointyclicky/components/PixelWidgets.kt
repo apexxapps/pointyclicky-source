@@ -207,16 +207,23 @@ sealed class SizeWords {
     data class From(val lead: String) : SizeWords()
 }
 
+/** Shown and hidden in steady beats while `active` (iOS's `.blinking`): the caret, the TV button's lamp. Steady
+ *  with motion off and in a store shot; restarted whenever stillness changes, and lit first, so motion going off
+ *  mid-blink never leaves it dark. */
+@Composable
+fun Blinking(active: Boolean, content: @Composable () -> Unit) {
+    val still = Shot.name != null || reduceMotion() || !active
+    var on by remember { mutableStateOf(true) }
+    LaunchedEffect(still) { on = true; while (!still) { delay(530); on = !on } }
+    Box(Modifier.alpha(if (on) 1f else 0f)) { content() }
+}
+
 /** A blinking block cursor, like a prompt waiting for you. Steady with motion off ("Remove
  *  animations", Twin's mapping for Reduce Motion) and in a store shot, so every take shows it lit. */
 @Composable
 fun BlinkCursor(modifier: Modifier = Modifier, color: Color? = null) {
     val theme = LocalTheme.current
-    val still = Shot.name != null || reduceMotion()
-    var on by remember { mutableStateOf(true) }
-    // Restarted whenever stillness changes, and lit first: motion going off mid-blink never leaves the caret dark.
-    LaunchedEffect(still) { on = true; while (!still) { delay(530); on = !on } }
-    Box(modifier.pixels(CARET_W, CARET_H).alpha(if (on) 1f else 0f).background(color ?: theme.amber).clearAndSetSemantics {})
+    Blinking(true) { Box(modifier.pixels(CARET_W, CARET_H).background(color ?: theme.amber).clearAndSetSemantics {}) }
 }
 /** The caret: four wide, a line of text tall. */
 private const val CARET_W = 4f

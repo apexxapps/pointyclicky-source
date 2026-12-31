@@ -56,7 +56,7 @@ enum class PixelButtonStyle {
 
 /** Room round a button's label, in pixels: a word, a big call to action, and an icon alone
  *  (square, so it reads as a key). */
-private object ButtonPad { const val H = 6f; const val V = 4f; const val BIG_H = 8f; const val BIG_V = 7f; const val ICON = 4f }
+internal object ButtonPad { const val H = 6f; const val V = 4f; const val BIG_H = 8f; const val BIG_V = 7f; const val ICON = 4f }
 
 /** A chunky bevelled button. It physically presses down one pixel. */
 @Composable

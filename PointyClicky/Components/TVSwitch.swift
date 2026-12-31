@@ -1,4 +1,5 @@
-// TVSwitch.swift — Apple TV casting (docs/tv/POC.md): the pause menu's TV button, and
+// Android: components/TVSwitch.kt (android/app/src/main/java/app/apexx/pointyclicky/)
+// TVSwitch.swift — TV casting (docs/tv/POC.md): the pause menu's TV button, and
 // PLAY ON TV, the pairing Setup's Connect opens (docs/tv/wireframes, E).
 //
 // The TV button sits beside RESUME (30 Dec 2026; it was a switch in the PAUSED bar on 29 Dec),
@@ -7,17 +8,20 @@
 import SwiftUI
 
 /// The words of the TV's controls on the phone (through the copy editor, 29 and 30 Dec 2026; Disconnect is
-/// the studio's word, kept over the editor's "Forget TV").
+/// the studio's word, kept over the editor's "Forget TV"). 1.10.1: "TV" for every TV, an Apple TV or an
+/// Android TV (31 Dec 2026; copy editor, 31 Dec 2026).
 enum TVWords {
     static let switchLabel = "TV"
     static let title = "Play on TV"
-    static let howTo = "Open PointyClicky on your Apple TV, then type the code it shows."
+    static let howTo = "Open PointyClicky on your TV, then type the code it shows."
     static let go = "Let's play"
-    static let openOnTV = "Open PointyClicky on your Apple TV"
-    static let noTV = "No Apple TV with PointyClicky open on this network."
+    static let openOnTV = "Open PointyClicky on your TV"
+    static let noTV = "No TV with PointyClicky open on this network."
     static func wrongCode(_ tv: String) -> String { "That isn't the code on \(tv). Try again. After three wrong tries, it shows a new one." }
     static func unreachable(_ tv: String) -> String { "Couldn't reach \(tv). Check PointyClicky is open on it." }
-    static var setup: String { "Play on the big screen. The game shows on the TV, and this \(UIDevice.current.model) is its trackpad. Open PointyClicky on the Apple TV and tap Connect. Enter the code the TV shows. You only do this once for each TV." }
+    static var setup: String { "Play on the big screen. The game shows on the TV, and this \(UIDevice.current.model) is its trackpad. Open PointyClicky on the TV and tap Connect. Enter the code the TV shows. You only do this once for each TV." }
+    /// Setup's card's title: the TV's own steps say "Setup › TV › Connect".
+    static let card = "TV"
     static let connect = "Connect"
     static let disconnect = "Disconnect"
 }

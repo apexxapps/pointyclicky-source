@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import android.graphics.RectF
 import android.view.MotionEvent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -482,6 +483,8 @@ fun TouchLayer(engine: GameEngine, scale: Float, mouse: PlayMouse, modifier: Mod
                playing: (Boolean) -> Unit = {}, direct: DirectPad? = null, picture: RectF? = null,
                /** The game's Hold action is Left hold (HoldAction), read as each touch lands: a change waits for the next. */
                flipped: () -> Boolean = { false },
+               /** What the fingers did, told to a surface that draws them (the casting deck's DeckSurface). */
+               contact: (TouchContact) -> Unit = {},
                surface: @Composable BoxScope.() -> Unit) {
     val pad = remember(engine) { Trackpad(engine.nativeWidth, engine.nativeHeight).also { mouse.pad = it } }
     pad.scale = scale
@@ -512,11 +515,11 @@ fun TouchLayer(engine: GameEngine, scale: Float, mouse: PlayMouse, modifier: Mod
     /** What the buttons answered, sent to the game at the pointer (a tap waits for the lift's look: `finish`). */
     fun apply(acts: List<TrackpadTouch.Act>) {
         for (a in acts) when (a) {
-            TrackpadTouch.Act.Press -> engine.press(PointerButton.Left, true, pad.cursor.f)
-            TrackpadTouch.Act.Release -> engine.press(PointerButton.Left, false, pad.cursor.f)
-            TrackpadTouch.Act.RightPress -> engine.press(PointerButton.Right, true, pad.cursor.f)
-            TrackpadTouch.Act.RightRelease -> engine.press(PointerButton.Right, false, pad.cursor.f)
-            TrackpadTouch.Act.RightClick -> engine.click(PointerButton.Right, pad.cursor.f)
+            TrackpadTouch.Act.Press -> { engine.press(PointerButton.Left, true, pad.cursor.f); contact(TouchContact.Down) }
+            TrackpadTouch.Act.Release -> { engine.press(PointerButton.Left, false, pad.cursor.f); contact(TouchContact.Up) }
+            TrackpadTouch.Act.RightPress -> { engine.press(PointerButton.Right, true, pad.cursor.f); contact(TouchContact.Down) }
+            TrackpadTouch.Act.RightRelease -> { engine.press(PointerButton.Right, false, pad.cursor.f); contact(TouchContact.Up) }
+            TrackpadTouch.Act.RightClick -> { engine.click(PointerButton.Right, pad.cursor.f); contact(TouchContact.Click(hands.fingers)) }
             TrackpadTouch.Act.Tap -> {}
             is TrackpadTouch.Act.Feel -> felt(a.haptic)
         }
@@ -555,6 +558,9 @@ fun TouchLayer(engine: GameEngine, scale: Float, mouse: PlayMouse, modifier: Mod
             return
         }
         if (!cancelled) twoWatch(emptyList())    // both lifted at once: the two-finger tap's lift
+        val places = hands.fingers
+        hands.fingers = emptyList()
+        contact(TouchContact.Lifted)
         val lift = pad.end(System.currentTimeMillis(), cancelled)
         apply(lift.acts)                         // the end of a hold or a drag, let go
         if (cancelled || !lift.goesOn) return
@@ -562,8 +568,8 @@ fun TouchLayer(engine: GameEngine, scale: Float, mouse: PlayMouse, modifier: Mod
             // Asked as the finger lifts, so the answer is about now (the coat may just have shut).
             val look = engine.touchState()
             when (val a = pad.decide(lift, look, width)) {
-                is Trackpad.Action.Click -> engine.click(a.button, a.at.f)
-                is Trackpad.Action.Tap -> engine.tap(a.at.f, look)       // a second tap soon after is the game's double-click
+                is Trackpad.Action.Click -> { engine.click(a.button, a.at.f); contact(TouchContact.Click(places)) }
+                is Trackpad.Action.Tap -> { engine.tap(a.at.f, look); contact(TouchContact.Click(places)) }      // a second tap soon after is the game's double-click
                 is Trackpad.Action.PutAway -> { pad.restore(a.back); engine.hover(a.back.f); engine.grimPutAway() }
                 Trackpad.Action.CloseCoat -> engine.skip()
                 Trackpad.Action.Nothing -> {}
@@ -694,6 +700,8 @@ fun TouchLayer(engine: GameEngine, scale: Float, mouse: PlayMouse, modifier: Mod
                     land(Trackpad.Pt(first.position.x, first.position.y), width)
                 }
                 apply(pad.count(downs.size))
+                hands.fingers = downs.map { Offset(it.position.x, it.position.y) }
+                contact(TouchContact.Fingers(hands.fingers))
                 if (!hands.direct) twoWatch(downs.map { it.id to Trackpad.Pt(it.position.x, it.position.y) })
                 if (hands.direct) {
                     // The fingers to DirectPad, as each lands, moves and lifts.
@@ -745,6 +753,18 @@ private class Hands {
     var stepAt: Trackpad.Pt? = null
     /** The loop's own end of a touch, for the screen's pause to call. */
     var finish: ((Boolean) -> Unit)? = null
+    /** The fingers down now, in the layer's space (what `contact` tells). */
+    var fingers: List<Offset> = emptyList()
+}
+
+/** What the fingers did, told to a surface that draws them (TouchLayer's `contact`; iOS's TouchContact):
+ *  where they are, their lift, a click with where it was (either button), and a button held or let go. */
+sealed class TouchContact {
+    class Fingers(val all: List<Offset>) : TouchContact()
+    object Lifted : TouchContact()
+    class Click(val places: List<Offset>) : TouchContact()
+    object Down : TouchContact()
+    object Up : TouchContact()
 }
 
 /** Calls `paused` as the screen's lifecycle pauses (iOS's willResignActive). */

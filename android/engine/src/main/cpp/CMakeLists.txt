@@ -11,6 +11,7 @@ add_library(scummvm SHARED
     pt_jni.cpp
     ${KIT}/bridge/pt_host.cpp
     ${KIT}/bridge/pt_cursor.cpp
+    ${KIT}/bridge/pt_cast.cpp
     ${KIT}/bridge/PTAgosProbe.cpp
     ${KIT}/bridge/PTAsylumProbe.cpp
     ${KIT}/bridge/PTBladeRunnerProbe.cpp
@@ -46,7 +47,11 @@ target_link_libraries(scummvm PRIVATE
     ${KIT}/lib/android/libscummvm-android-arm64.a
     log android EGL GLESv2 jnigraphics OpenSLES z m)
 # JNI_OnLoad (ScummVM's, jni-android.o) is called by the VM, never by code: keep it.
+# The cast (pt_jni.cpp, "The cast"): the backend's calls to the mixer and to the GL screen go through
+# the shell's wrappers, so the sound is copied and the phone's picture skipped with no backend patch.
 target_link_options(scummvm PRIVATE
+    -Wl,--wrap=_ZN5Audio9MixerImpl11mixCallbackEPhj
+    -Wl,--wrap=_ZN6OpenGL21OpenGLGraphicsManager12updateScreenEv
     -Wl,-u,JNI_OnLoad -Wl,--gc-sections -Wl,-Bsymbolic -Wl,--no-undefined
     -Wl,-z,max-page-size=16384 -Wl,-z,noexecstack -Wl,--build-id=sha1)
 

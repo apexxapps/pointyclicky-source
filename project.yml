@@ -15,7 +15,7 @@ settings:
     # Info.plist reads $(MARKETING_VERSION) / $(CURRENT_PROJECT_VERSION).
     # /release bumps MARKETING_VERSION here; Xcode Cloud's ci_scripts/ci_post_clone.sh
     # stamps CURRENT_PROJECT_VERSION. Never by hand.
-    MARKETING_VERSION: "1.10.0"
+    MARKETING_VERSION: "1.10.1"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: V7RQ5D655L
@@ -87,7 +87,7 @@ targets:
         UIAppFonts: [PressStart2P-Regular.ttf, Tiny5-Variable.ttf]
         # Apple TV casting (docs/tv/POC.md): the phone browses for a paired TV only once one is
         # connected in Setup, or Connect was just tapped.
-        NSLocalNetworkUsageDescription: PointyClicky shows your game on an Apple TV on this network.
+        NSLocalNetworkUsageDescription: PointyClicky shows your game on a TV on this network.
         NSBonjourServices: [_pointyclicky._tcp]
         CFBundleDocumentTypes:
           - CFBundleTypeName: Zip archive
@@ -163,7 +163,7 @@ targets:
         UILaunchScreen: {}
         UIAppFonts: [PressStart2P-Regular.ttf, Tiny5-Variable.ttf]
         UIUserInterfaceStyle: Dark
-        NSLocalNetworkUsageDescription: PointyClicky lets your iPhone find this Apple TV on the network, to show the game you're playing.
+        NSLocalNetworkUsageDescription: PointyClicky lets your phone find this Apple TV on the network, to show the game you're playing.
         NSBonjourServices: [_pointyclicky._tcp]
         ITSAppUsesNonExemptEncryption: false
     settings:

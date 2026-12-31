@@ -162,6 +162,27 @@ object Wide {
     /// The first launch on a phone (frame 20): a shallow scene, the box a little over it.
     const val welcomeScenePhone = 44f
     const val welcomeBoxBelowPhone = 40f
+
+    // The deck (iOS's Wide.deck*): a phone casting to a TV is the deck alone (Deck.kt, docs/tv/POC.md).
+    /** The one step of the deck: the housing a step from the screen's edge, the keys a step in, the
+     *  surface a step from them. Nothing in the deck chooses its own margins. */
+    const val deckRhythm = Space.screen
+    /** How far the dots swell round a finger, in pixels; a tap's ring of bigger dots spreads from
+     *  inside it to past it in `deckRippleSteps` steps of `deckRippleStep` seconds, then is gone. */
+    const val deckDimple = 28f
+    const val deckRippleSteps = 5
+    const val deckRippleStep = 0.07
+    /** The ring's thickness, in pixels. */
+    const val deckRingBand = 4f
+    /** A button held: the glow under the finger, this strong (the dimple is 1) and this many dimples wide. */
+    const val deckGlow = 0.7
+    const val deckGlowWide = 1.6f
+    /** The housing's round corners, in pixels (a laptop's: 9 Dec 2026), and the surface's
+     *  inside it, a rhythm's step in, so the two curves run together. */
+    const val deckHousingCorner = 14f
+    const val deckCorner = deckHousingCorner - deckRhythm
+    /** The dot field: a dot every this many pixels. */
+    const val deckDots = 7f
 }
 
 // MARK: - Palette

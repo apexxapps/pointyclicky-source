@@ -188,5 +188,22 @@ j=../android/engine/src/main/java/org/scummvm/scummvm/ScummVM.java
 for need in 'LET_GO_WAIT_MS' 'letGoOfTheScreen\(\);' '_window_holder == holder'; do
   grep -qE "$need" "$j" || { echo "e: $j: UX lint: surfaceDestroyed must wait for the engine to let go of the surface (android_ScummVM.java.patch): no $need"; fail=1; }
 done
+# The TV receiver (android/tv, PointyClickyTV's twin) under the same law: only its design/ touches the
+# pixel, draws shapes, picks colours or sizes type; its screens lay out through TVStyle's grid words
+# (u, at, grid, PixelLine, TVRow, TVColumn, tvPanel). No curves, blur or system icons anywhere.
+tvsrc=tv/src/main/kotlin/app/apexx/pointyclicky/tv
+while IFS= read -r f; do
+  check "$f" 'LocalPx|\bpx \*|\* px\b|\bpx\)|\bpx,' "the pixel belongs to design/; use the grid words (u, at, grid)" || fail=1
+  check "$f" '[0-9]\.(dp|sp)\b|\.toDp\(|\.toPx\(' "a length in dp or sp; use the grid words (u, at, grid)" || fail=1
+  check "$f" '(^|[^A-Za-z.])(Row|Column)\s*\(' "a plain Row/Column has no grid spacing; use TVRow / TVColumn" || fail=1
+  check "$f" '(^|[^A-Za-z])Spacer\(' "a gap is the stack's, in UI pixels (TVRow, TVColumn)" || fail=1
+  check "$f" 'RectangleShape|RoundedCornerShape|CircleShape|drawRect|drawCircle|Canvas\(|\.blur\(|\.shadow\(|\.border\(|\.background\(' "shapes and fills are drawn in design/ (tvPanel, tvTag, inkFill)" || fail=1
+  check "$f" '(^|[^A-Za-z])Text\(|BasicText\(|fontSize|FontFamily|MaterialTheme|Icons\.' "type goes through PixelLine" || fail=1
+  check "$f" 'Color\(0x|Color\.(Black|White|Gray|Red|Blue|Green|Yellow)|\.copy\(alpha|\.alpha\(' "colour comes from TVStyle; showing and hiding is Modifier.shown" || fail=1
+done < <(find "$tvsrc" -name '*.kt' -not -path '*/design/*')
+while IFS= read -r f; do
+  check "$f" 'RoundedCornerShape|CircleShape|drawCircle|\.blur\(|drawPath\(' "no curves, no blur: every corner is square, every pixel hard (STYLE.md: Shapes)" || fail=1
+  check "$f" 'Icons\.|material\.icons|painterResource\(android\.R' "no system icons: draw it as a PixelGlyph" || fail=1
+done < <(find "$tvsrc" -name '*.kt')
 [ $fail -eq 0 ] && echo "UX lint: clean"
 exit $fail

@@ -1,4 +1,4 @@
-// Android: components/HoldAskCard.kt (not yet: docs/revamp/held.md, the next /twin)
+// Android: components/HoldAskCard.kt
 import SwiftUI
 
 /// The Left hold card (HoldAsk): once, as a game that plays best at Left hold opens at Right-click,

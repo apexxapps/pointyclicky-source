@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- The phone finds the TV on the home network (DNS-SD) and streams to its listener. Android asks
+         no question for either (tvOS's Local Network prompt has no twin). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- A TV, and only a TV (DECISIONS.md, 31 Dec 2026): the leanback feature is required, so Play
+         offers this build to Android TV and Google TV alone (the phone's build requires telephony);
+         no touchscreen needed. -->
+    <uses-feature android:name="android.software.leanback" android:required="true" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <!-- No backup: the TV's id and its pairings are this device's alone (iOS: the Keychain's
+         ThisDeviceOnly), and nothing else is kept. -->
+    <application
+        android:label="PointyClicky"
+        android:icon="@mipmap/ic_launcher"
+        android:banner="@drawable/banner"
+        android:allowBackup="false"
+        android:theme="@style/PointyClickyTV"
+        android:supportsRtl="false"
+        tools:ignore="DataExtractionRules,MissingApplicationIcon">
+        <!-- One screen, landscape as every TV; it never restarts for a change of setup, so a cast
+             under way is never dropped. -->
+        <activity
+            android:name=".app.ReceiverActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <!-- Fire TV's launcher, and a TV without Google's, list LAUNCHER apps. -->
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

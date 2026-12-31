@@ -297,6 +297,11 @@ object HoldActionWords {
     const val TWO_FINGER = "Two fingers at once are always the right button, at the pointer."
     const val RIGHT_LINE = "$RIGHT_HOLD. Tap, then hold to keep the left button down. $TWO_FINGER"
     const val LEFT_LINE = "Hold to keep the left button down. Tap, then hold to right-click. $TWO_FINGER"
+    /** What a hold does, in a few words: the casting deck's first-use line (DeckSurface). At Left hold two
+     *  fingers stay unsaid there (no room on one line); the Settings line says them. */
+    const val RIGHT_HOLD_SHORT = "Hold or two-finger tap to right-click"
+    const val LEFT_HOLD_SHORT = "Hold to keep the button down"
+    fun holdShort(left: Boolean) = if (left) LEFT_HOLD_SHORT else RIGHT_HOLD_SHORT
     /** Setup's (While you play), under both ways to play: true for every game, whichever it starts at. */
     const val SETUP_NOTE = "In most games, a hold right-clicks and tap, then hold keeps the left button down. Each game's Hold action, in that game's own Settings, can swap the two. $TWO_FINGER The Hold action never changes them."
 }

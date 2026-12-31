@@ -127,6 +127,9 @@ class ScummVMEngine(
         app.apexx.pointyclicky.services.LastSession.began(game.id, continuing)   // cleared as the play screen goes; still there next launch, the run ended in play
         DevArgs.value("-mouse-steps")?.let { steps -> scope.launch { runMouseSteps(steps) } }
         if (DevArgs.has("-steps-live")) scope.launch { LiveSteps.follow("live-mouse.txt") { runMouseSteps(it) } }
+        // Look for the connected TV while a game is up (the pause menu's TV button); with none
+        // connected it touches no network (TVCast.start; docs/tv/POC.md).
+        TVCast.start()
     }
 
     /** `-mouse-steps "wait:30 key:27 press:286 move:320/300 click:320/300 tap:320/300 skiptest:20 dbl:320/300 right:320/300 save:20 load:20 subs:0"`:
@@ -270,6 +273,7 @@ class ScummVMEngine(
         started = false
         vm.quit()
         GameAudio.playing(false)
+        TVCast.gameEnded()          // a cast ends with the game (docs/tv/POC.md)
     }
 
     companion object {

@@ -327,7 +327,7 @@ static const int PTScummVMNoGame = -3;
 /// and owner, and string resource `stringNumber` (-1: none). Same game check
 /// as captureState.
 - (void)captureFullState:(int)stringNumber completion:(void (^)(PTGameState *_Nullable state))completion;
-/// Just the verb line ("Use monkey with pump"), for the -vmsentence check (and Android's hover tick until its Twin):
+/// Just the verb line ("Use monkey with pump"), for the -vmsentence check:
 /// one trip, and only the verb line is read (PTScummProbe::sentence). nil when no game runs or it has no support.
 - (void)captureSentence:(void (^)(NSString *_Nullable sentence))completion;
 /// The room (scene, location) the running game is in, for every engine: one

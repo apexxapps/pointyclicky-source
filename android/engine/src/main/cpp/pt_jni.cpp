@@ -21,6 +21,13 @@
 
 #include "pt_host.h"
 #include "pt_cursor.h"
+#include "pt_cast.h"
+#include "audio/mixer.h"
+
+#include <condition_variable>
+#include <cstring>
+#include <deque>
+#include <mutex>
 
 // The hosted Android backend (android_android.h.patch): declared here as the
 // iOS bridge declares pt_engineInRun, so the shell needs no backend header.
@@ -276,6 +283,47 @@ void errorHeard(LogMessageType::Type type, int, uint32, const char *message) {
     for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
 }
 
+
+// MARK: - The cast (PointyClicky Television's phone side; the logic is pt_cast.cpp's, shared with iOS)
+//
+// What is Android's own, as PTCast.mm is iOS's: the messages wait in a queue here and Native.kt's
+// writer thread takes them (castNext), so neither the engine thread nor Oboe's mixing thread ever
+// calls into Java; the sound is copied as the backend mixes it, and the phone's picture is switched
+// off while casting, both by the link's --wrap (CMakeLists.txt) in front of two calls the backend
+// makes into ScummVM's own code, with no patch to the backend (as iOS's AudioQueue stand-in):
+//  - Audio::MixerImpl::mixCallback, called by android-mixer.cpp's mixing thread for every chunk;
+//  - OpenGL::OpenGLGraphicsManager::updateScreen, called by AndroidGraphicsManager::updateScreen:
+//    skipped while casting, nothing is uploaded, drawn or swapped (iOS: ios7_host_draws.patch). What
+//    changes meanwhile stays dirty in the textures, so the first frame after is drawn whole.
+namespace cast {
+
+std::mutex lock;
+std::condition_variable ready;
+std::deque<std::vector<uint8_t>> queue;      // under lock
+size_t queued = 0;                           // bytes in it
+bool open = false;                           // under lock: castStart to castStop
+/// A link that can't keep up is never let fill the phone: past this, sound is dropped first, then frames
+/// (the TV draws the next whole frame when it comes: the bands are diffs, so a dropped frame is redrawn).
+constexpr size_t kMost = 32u << 20;
+std::atomic<bool> draws{true};
+std::atomic<bool> muted{false};              // the phone's own sound silent while casting (castStart's mutePhone)
+std::atomic<uint64_t> drawn{0};              // the phone's own frames drawn (round 12's proof), since the app opened
+
+void push(const uint8_t *m, size_t n) {
+    std::lock_guard<std::mutex> g(lock);
+    if (!open || queued + n > kMost) return;
+    queue.emplace_back(m, m + n);
+    queued += n;
+    ready.notify_one();
+}
+
+// The mixing thread's: Oboe's chunks are a few milliseconds each, so they go to the TV in about
+// 1024-frame messages (iOS's AudioQueue buffers are 2048), each stamped as its first frame was mixed.
+std::vector<int16_t> pcm;
+uint32_t rate = 0;
+
+} // namespace cast
+
 } // namespace
 
 #define FN(name) JNIEXPORT void JNICALL Java_app_apexx_pointyclicky_engine_Native_##name
@@ -524,5 +572,84 @@ FN(setBit)(JNIEnv *, jclass, jint b, jint value) { g_host->setBit(b, value); }
 FN(setObjectState)(JNIEnv *, jclass, jint o, jint s) { g_host->setObjectState(o, s); }
 FN(setObjectOwner)(JNIEnv *, jclass, jint o, jint w) { g_host->setObjectOwner(o, w); }
 FN(giveObject)(JNIEnv *, jclass, jint o, jint r) { g_host->giveObject(o, r); }
+
+// MARK: The cast (pt_cast.h; Native.kt's PTScummVM.cast*)
+
+/// Main thread. Casting starts: the queue opens, the engine's capture state is reset (its first frame
+/// whole), HELLO goes first, and the phone stops drawing the game. Native.kt's tick runs every 16 ms.
+FN(castStart)(JNIEnv *, jclass, jboolean mutePhone) {
+    { std::lock_guard<std::mutex> g(cast::lock); cast::queue.clear(); cast::queued = 0; cast::open = true; }
+    if (g_host && g_host->isRunning()) g_host->runOnEngine([](bool) { pt::cast::resetOnEngine(); });
+    pt::cast::start(cast::push, mutePhone);
+    cast::muted = mutePhone;
+    cast::draws = false;
+}
+/// Main thread. Casting stops: the phone draws and sounds again; whatever is still queued is dropped,
+/// and the writer's wait ends (castNext gives null).
+FN(castStop)(JNIEnv *, jclass) {
+    pt::cast::stop();
+    cast::muted = false;
+    cast::draws = true;
+    std::lock_guard<std::mutex> g(cast::lock);
+    cast::open = false;
+    cast::queue.clear();
+    cast::queued = 0;
+    cast::ready.notify_all();
+}
+/// Main thread, every 16 ms while casting: a capture queued on the engine, unless one is already.
+FN(castTick)(JNIEnv *, jclass) {
+    if (!pt::cast::tickWanted()) return;
+    if (!g_host || !g_host->isRunning()) { pt::cast::captureOnEngine(false); return; }
+    g_host->runOnEngine([](bool alive) { pt::cast::captureOnEngine(alive); });
+}
+/// Main thread: a pointer move or button, in game pixels (the latency stamp, and the pointer at once).
+FN(castNoteInput)(JNIEnv *, jclass, jint x, jint y) {
+    if (pt::cast::noteInput(x, y) && g_host) g_host->runOnEngine([](bool alive) { pt::cast::armOnEngine(alive); });
+}
+/// The writer thread: the next message, waiting up to `ms`; null when there's none yet or the cast is over.
+FNR(jbyteArray, castNext)(JNIEnv *e, jclass, jint ms) {
+    std::vector<uint8_t> m;
+    {
+        std::unique_lock<std::mutex> g(cast::lock);
+        if (cast::queue.empty() && cast::open) cast::ready.wait_for(g, std::chrono::milliseconds(ms));
+        if (cast::queue.empty()) return nullptr;
+        m.swap(cast::queue.front());
+        cast::queue.pop_front();
+        cast::queued -= m.size();
+    }
+    return bytes(e, m);
+}
+/// frames, frame bytes before LZ4, frame bytes sent, audio chunks, audio bytes, the phone's own frames drawn.
+FNR(jlongArray, castCounters)(JNIEnv *e, jclass) {
+    const pt::cast::Counters c = pt::cast::counters();
+    const jlong v[] = { (jlong)c.frames, (jlong)c.frameBytesRaw, (jlong)c.frameBytesSent, (jlong)c.audioChunks, (jlong)c.audioBytes, (jlong)cast::drawn.load() };
+    jlongArray a = e->NewLongArray(6);
+    e->SetLongArrayRegion(a, 0, 6, v);
+    return a;
+}
+
+// The link's --wrap (CMakeLists.txt): the backend's two calls, through here.
+int __real__ZN5Audio9MixerImpl11mixCallbackEPhj(void *mixer, uint8_t *samples, unsigned len);
+int __wrap__ZN5Audio9MixerImpl11mixCallbackEPhj(void *mixer, uint8_t *samples, unsigned len) {
+    const int frames = __real__ZN5Audio9MixerImpl11mixCallbackEPhj(mixer, samples, len);
+    if (!pt::cast::on()) { cast::pcm.clear(); return frames; }
+    if (frames <= 0) return frames;
+    if (!cast::rate && g_system && g_system->getMixer()) cast::rate = g_system->getMixer()->getOutputRate();
+    const int16_t *in = (const int16_t *)samples;
+    cast::pcm.insert(cast::pcm.end(), in, in + (size_t)frames * 2);       // 16-bit stereo, the backend's only form
+    if (cast::pcm.size() >= 1024 * 2) {
+        pt::cast::audio(cast::pcm.data(), cast::pcm.size() * sizeof(int16_t), cast::rate ? cast::rate : 48000, 2);
+        cast::pcm.clear();
+    }
+    if (cast::muted) std::memset(samples, 0, (size_t)frames * 4);      // the TV is the speaker
+    return frames;
+}
+
+void __real__ZN6OpenGL21OpenGLGraphicsManager12updateScreenEv(void *graphics);
+void __wrap__ZN6OpenGL21OpenGLGraphicsManager12updateScreenEv(void *graphics) {
+    if (!cast::draws) return;
+    cast::drawn += 1;
+    __real__ZN6OpenGL21OpenGLGraphicsManager12updateScreenEv(graphics);
+}
 
 } // extern "C"

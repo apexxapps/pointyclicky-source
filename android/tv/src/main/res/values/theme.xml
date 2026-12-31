@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The window behind Compose: black, as the tvOS app's screen, so the first frame never flashes. -->
+<resources>
+    <color name="ink">#FF16161B</color>
+    <style name="PointyClickyTV" parent="android:Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

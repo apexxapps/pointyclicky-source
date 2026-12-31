@@ -1,3 +1,4 @@
+// Android: components/CodeBoxes.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 // CodeBoxes.swift — Apple TV casting (docs/tv/POC.md): the pairing code, four
 // boxes like the TV's, one capital letter in each (CastPair.letters). `CodeCells` draws them; `CodeBoxes`
 // types into them. Outside a game, so the system

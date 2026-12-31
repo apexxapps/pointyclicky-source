@@ -1,4 +1,4 @@
-// Android: none yet (the wide layouts reach Android through Twin, later: docs/ipad/PLAN.md, step 13)
+// Android: components/Deck.kt, the casting deck only (DeckFeel, DeckSurface, DeckActions; android/DECISIONS.md, 31 Dec 2026); the wide layouts reach Android through Twin later (docs/ipad/PLAN.md, step 13)
 import SwiftUI
 
 // Play on a big screen upright: the Adventure Deck (docs/ipad/PLAN.md, step 8; docs/ipad/wireframes,

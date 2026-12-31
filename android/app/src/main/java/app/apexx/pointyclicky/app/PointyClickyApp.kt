@@ -49,6 +49,7 @@ class PointyClickyApp : Application() {
         GameAudio.start(this)
         app.apexx.pointyclicky.hints.Ledger.start(this)   // this phone's name for its free count (FreePuzzles)
         Plus.start(this)                // listen for Play purchases from the first moment
+        app.apexx.pointyclicky.play.TVCast.setUp(this)   // PointyClicky Television: the pairings, no network
         Noticeboard.start(this)         // what this phone has answered (docs/NOTICES.md)
         Usage.entitled = { Plus.entitled }
         DownloadKeeper.start(this)

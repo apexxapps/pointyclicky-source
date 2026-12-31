@@ -60,6 +60,9 @@ import app.apexx.pointyclicky.design.PixelVStack
 import app.apexx.pointyclicky.design.Space
 import app.apexx.pointyclicky.design.pad
 import app.apexx.pointyclicky.design.pixelCard
+import app.apexx.pointyclicky.play.TVCast
+import app.apexx.pointyclicky.components.TVPairing
+import app.apexx.pointyclicky.components.TVPairingPanel
 import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.LocalLibrary
 import app.apexx.pointyclicky.services.AppLinks
@@ -88,6 +91,7 @@ fun SettingsView(focus: String? = null, back: () -> Unit) {
     var confirmWipe by rememberSaveable { mutableStateOf(false) }
     var removingROM by remember { mutableStateOf<MT32Slot?>(null) }
     var choosingLanguage by remember { mutableStateOf(false) }
+    var pairingTV by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
     /** Where each card a focus can name starts on the page, once laid out. */
     val tops = remember { mutableStateMapOf<String, Int>() }
@@ -109,13 +113,15 @@ fun SettingsView(focus: String? = null, back: () -> Unit) {
         if (DevArgs.has("-preferred-language")) choosingLanguage = true
     }
     val previewPrice = if (BuildConfig.DEBUG) Plus.previewPrice else null
-    val covered = askingCode || removingROM != null || confirmWipe || choosingLanguage
+    val covered = askingCode || removingROM != null || confirmWipe || choosingLanguage || pairingTV
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
             PixelVStack(Modifier.fillMaxWidth().verticalScroll(scroll).pad(Edges.Horizontal, Space.screen).pad(Edges.Top, Space.header),
                 alignment = Alignment.Start, spacing = Space.screen) {
                 ScreenTitle(SetupWords.TITLE)
+                // PointyClicky Television (docs/tv/POC.md): first, as on the iPhone.
+                if (TVCast.ON_THIS_DEVICE) TVPairingPanel { pairingTV = true }
                 Box(Modifier.fillMaxWidth().then(at("gog")).pixelCard()) { GOGPanel() }
                 Box(Modifier.fillMaxWidth().then(at("language"))) { Language { choosingLanguage = true } }
                 // While you play: Behind the game (the glow around a game, in steps to black) and Subtitles.
@@ -153,6 +159,7 @@ fun SettingsView(focus: String? = null, back: () -> Unit) {
             Sfx.play(Sfx.Confirm); confirmWipe = false; back()
         }
         if (choosingLanguage) PreferredLanguageDialog { choosingLanguage = false }
+        TVPairing(pairingTV) { pairingTV = false }
     }
 }
 

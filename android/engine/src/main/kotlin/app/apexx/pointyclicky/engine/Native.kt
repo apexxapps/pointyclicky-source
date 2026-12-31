@@ -91,6 +91,13 @@ internal object Native {
     @JvmStatic external fun setObjectState(obj: Int, state: Int)
     @JvmStatic external fun setObjectOwner(obj: Int, owner: Int)
     @JvmStatic external fun giveObject(obj: Int, room: Int)
+    // The cast (pt_cast.h; PTScummVM's cast*)
+    @JvmStatic external fun castStart(mutePhone: Boolean)
+    @JvmStatic external fun castStop()
+    @JvmStatic external fun castTick()
+    @JvmStatic external fun castNoteInput(x: Int, y: Int)
+    @JvmStatic external fun castNext(ms: Int): ByteArray?
+    @JvmStatic external fun castCounters(): LongArray
 
     // MARK: Out of the core (any thread unless said)
     @JvmStatic fun postMain(ptr: Long, delayMs: Int) {

@@ -67,6 +67,9 @@ import app.apexx.pointyclicky.components.reduceMotion
 import app.apexx.pointyclicky.design.CRTOverlay
 import app.apexx.pointyclicky.design.ownScanlines
 import app.apexx.pointyclicky.models.ScanlinesSetting
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.DisposableEffect
 import app.apexx.pointyclicky.models.ControlsSetting
 import app.apexx.pointyclicky.models.HoldAction
 import app.apexx.pointyclicky.design.appToDevice
@@ -115,6 +118,14 @@ import app.apexx.pointyclicky.components.ActionsRow
 import app.apexx.pointyclicky.components.Fight
 import app.apexx.pointyclicky.components.FightKeysLevel
 import app.apexx.pointyclicky.components.FightPad
+import app.apexx.pointyclicky.components.CastDeck
+import app.apexx.pointyclicky.components.DeckActions
+import app.apexx.pointyclicky.components.DeckFeel
+import app.apexx.pointyclicky.components.DeckJob
+import app.apexx.pointyclicky.components.TVButton
+import app.apexx.pointyclicky.components.TVButtonLook
+import app.apexx.pointyclicky.components.TVLamp
+import app.apexx.pointyclicky.components.TVWords
 import app.apexx.pointyclicky.components.PlayKey
 import app.apexx.pointyclicky.components.hangFromTopEnd
 import app.apexx.pointyclicky.design.PlayRules
@@ -157,6 +168,10 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
     val direct = remember(mouse) { DirectPad(session.engine, mouse) }
     /** Fight mode (Fight): the keypad's nine keys over the game. */
     var fighting by remember { mutableStateOf(false) }
+    /** The TV button pressed with its TV not in reach: casting the moment it is (docs/tv/POC.md). */
+    var tvWaiting by remember { mutableStateOf(false) }
+    /** The fingers on the casting deck's trackpad, as it draws them (DeckSurface). */
+    val deckFeel = remember { DeckFeel() }
     // The type box is open (the tray's Type): our keyboard and field over the game, which runs on
     // underneath and hears only what Send and Clear send.
     var typist by remember { mutableStateOf<Typist?>(null) }
@@ -394,6 +409,15 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
         mouse.fighting = fighting          // no pointer in a fight: every touch is the keypad's
     }
 
+    /** The TV button pressed: back to the phone, to the TV, or, its TV not in reach, a wait for it (the
+     *  pause menu says to open PointyClicky on it); pressed again while waiting, the wait ends. A phone
+     *  can't wake a TV or open our app on it, so it never tries. */
+    fun pressTV() {
+        if (TVCast.tv != null) { TVCast.bringBack(); session.resume() }
+        else if (TVCast.reachable != null) { tvWaiting = false; TVCast.throwToTV(); session.resume() }
+        else tvWaiting = !tvWaiting
+    }
+
     /** A keypad key down or up, straight to the game (FightPad). */
     fun fightKey(k: Int, down: Boolean) = engine.key(Fight.keycode(k), Fight.ascii(k), down)
 
@@ -401,12 +425,14 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
     fun leave() {
         if (left) return
         left = true
+        TVCast.gameEnded()                   // a cast ends with the game, however it's left (docs/tv/POC.md)
         dismiss()
     }
 
     fun quit() {
         if (quitting) return
         quitting = true
+        TVCast.gameEnded()                   // Leave game: the TV back to its loop at once
         shutTypeBox()
         engine.onGameAsked = null
         // The bar runs down as the game shuts; the last notch waits for the save to be done.
@@ -553,6 +579,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                     "resume" -> session.resume()
                     "tray" -> showActions = !showActions
                     "fight" -> if (game.id in Fight.GAMES) toggleFight()
+                    "tv" -> pressTV()                      // the pause menu's TV button
                     "hints" -> if (panel != SidePanel.Hint) show(SidePanel.Hint)   // as the bulb opens them
                     "hints:close" -> if (panel == SidePanel.Hint) show(null)
                     "settings" -> if (panel != SidePanel.Settings) show(SidePanel.Settings)   // as the cog opens them
@@ -681,7 +708,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             // Away a while (Recap.AWAY_MS), the story so far, from that save's own journal: up by itself
             // when its words are here already, else offered (not with no way to reach NudgeAI).
             val saved = library.saves(game).firstOrNull { it.slot == slot }
-            val away = DevArgs.has("-recap-away") || (saved != null && System.currentTimeMillis() - saved.date.toEpochMilli() >= Recap.AWAY_MS)
+            // dev: `-tv-cast`, the TV proof measures play, not the recap.
+            val away = !DevArgs.has("-tv-cast") && (DevArgs.has("-recap-away") || (saved != null && System.currentTimeMillis() - saved.date.toEpochMilli() >= Recap.AWAY_MS))
             val found = if (away) Journal.load(game.id, slot)?.let { Recap.find(game, it, session.nudgeAI) } else null
             if (continueFrom(slot)) {
                 loadedSave()
@@ -703,6 +731,12 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
         stuckAtBoot = true
         booted = true
     }
+
+    // Scanlines are drawn by the TV while casting: a change here is told to it (TVCast.sendLook).
+    LaunchedEffect(ScanlinesSetting.where) { TVCast.scanlinesChanged() }
+    // Casting, nobody touches the phone for a while: the screen stays awake (iOS's isIdleTimerDisabled).
+    val casting = TVCast.tv != null
+    DisposableEffect(casting) { view.keepScreenOn = casting; onDispose { view.keepScreenOn = false } }
 
     // The game in play: whether its cursor is kept off the screen, said once (PlayMouse.boot).
     LaunchedEffect(booted) { if (booted) mouse.boot() }
@@ -742,6 +776,9 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             val scale = PixelScale.fill(PixelScale.Size2(engine.nativeWidth.toFloat(), engine.nativeHeight.toFloat()), PixelScale.Size2(w, h))
             val pw = engine.nativeWidth * scale; val ph = engine.nativeHeight * scale
             val gutter = (w - pw) / 2
+            /** The TV the game is playing on (docs/tv/POC.md): the phone is the deck alone, the controls
+             *  the Trackpad whatever Controls says (never written to it), the Hold action as the game has it. */
+            val castTV = TVCast.tv
 
             AmbientBackdrop(ambient)
             // The glow on a box of its own behind the picture, never round the game's surface (EngineSurface).
@@ -758,7 +795,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             // The trackpad is the whole screen, glow and all, not only the picture (14 Nov            // 2026). The HUD sits above it. The sides are kept from Android's back gesture. (No
             // pointer, no click while the type box is open: its Overlay's dim takes every touch. Nor
             // in fight mode: every touch is the keypad's then, FightPad, never the pointer.)
-            if (!fighting) TouchLayer(engine, scale, mouse, onTouch = { if (showActions) showActions = false }, playing = { fingerDown = it },
+            if (!fighting && castTV == null) TouchLayer(engine, scale, mouse, onTouch = { if (showActions) showActions = false }, playing = { fingerDown = it },
                 direct = direct, picture = android.graphics.RectF(gutter, (h - ph) / 2, gutter + pw, (h + ph) / 2),
                 flipped = { HoldAction.leftButton(game.id) }) {
                 // A mouse or trackpad of the player's own: over the picture, while nothing is over the game
@@ -777,7 +814,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             val least = appToDevice(EDGE_STRIP)
             Box(Modifier.align(Alignment.CenterStart).devicePixels(maxOf(least, gestures.getLeft(density, LayoutDirection.Ltr).toFloat()), h).systemGestureExclusion())
             Box(Modifier.align(Alignment.CenterEnd).devicePixels(maxOf(least, gestures.getRight(density, LayoutDirection.Ltr).toFloat()), h).systemGestureExclusion())
-            if (fighting) {
+            if (fighting && castTV == null) {
                 // Fight mode over the game: the keypad's nine keys on the picture alone (FightPad).
                 FightPad(Modifier.align(Alignment.Center).devicePixels(pw, ph), faint = Fight.faint, press = ::fightKey)
                 // Their level, standing in the right-hand column between Actions and Hint (centred in
@@ -822,7 +859,27 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             // The corner keys sit centred in the dead space either side of the game, not hugging the
             // screen's edges, a `Space.hud` from the top and the foot (the picture fills the height).
             // While a finger plays the game, the keys take no other: a second finger is the game's (TouchLayer's `playing`).
-            CompositionLocalProvider(LocalHudHeld provides fingerDown) {
+            if (castTV != null) {
+                // Casting (docs/tv/POC.md): no game picture here (the engine draws none, PTScummVM.castStart);
+                // its place kept, unseen, so bringing it back shows it at once. Over it, the deck alone: the
+                // four keys in its corners (Actions wearing Fight while fighting) and its surface, the
+                // trackpad, the actions or the fight keys. Settings, Hint and Type open as the phone's own.
+                // Round the housing, the backdrop as it was, as on the iPhone: drawn again over the picture's
+                // place, where the surface keeps the last frame it was given.
+                AmbientBackdrop(ambient)
+                val job = if (fighting) DeckJob.Fight else if (showActions) DeckJob.Actions else DeckJob.Pad
+                CastDeck(game.id, listOfNotNull(b.menu, b.actions, b.settings, b.hint), job, toolbarHeld = fingerDown, feel = deckFeel,
+                    trackpad = { m, _ ->
+                        if (job == DeckJob.Pad) TouchLayer(engine, scale, mouse, m, playing = { fingerDown = it },
+                            flipped = { HoldAction.leftButton(game.id) }, contact = deckFeel::take) {}
+                    }) {
+                    when (job) {
+                        DeckJob.Actions -> DeckActions(b.row)
+                        DeckJob.Fight -> FightPad(Modifier.fillMaxSize(), solid = true, press = ::fightKey)
+                        DeckJob.Pad -> {}
+                    }
+                }
+            } else CompositionLocalProvider(LocalHudHeld provides fingerDown) {
             PixelVStack(Modifier.fillMaxSize().pad(Edges.Vertical, Space.hud), spacing = 0f) {
                 PixelHStack(Modifier.fillMaxWidth(), alignment = Alignment.Top, spacing = 0f) {
                     PlayKey(b.menu, Modifier.gutterInset(Edges.Leading, gutter), named = false)
@@ -861,8 +918,14 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                 Overlay {
                     PixelDialog("Paused", width = Space.wideDialog, footer = {
                         PixelVStack(Modifier.fillMaxWidth(), spacing = Space.row) {
-                            // Resume the big button (the review, 9 Dec 2026; the iPhone's take-back).
-                            PixelButton("Resume", icon = "play", style = PixelButtonStyle.Primary, fullWidth = true, big = true) { session.resume() }
+                            // Resume the big button (the review, 9 Dec 2026; the iPhone's take-back); beside it, while a TV
+                            // is connected (Setup › TV), the TV button, as tall as Resume (30 Dec 2026).
+                            PixelHStack(Modifier.fillMaxWidth().height(IntrinsicSize.Min), spacing = Space.row) {
+                                PixelButton("Resume", Modifier.weight(1f), icon = "play", style = PixelButtonStyle.Primary, fullWidth = true, big = true) { session.resume() }
+                                if (TVCast.ON_THIS_DEVICE && TVCast.paired.isNotEmpty()) {
+                                    TVButton(if (TVCast.tv != null) TVLamp.Lit else if (TVCast.reachable != null) TVLamp.Ready else if (tvWaiting) TVLamp.Waiting else TVLamp.Away) { pressTV() }
+                                }
+                            }
                             if (library.savesInOwnMenu(game)) {
                                 PixelText("This game saves from its own menu. When it asks for a name or a code, tap Type.", face = PixelFace.Small, color = theme.muted, align = TextAlign.Center)
                             } else if (engine.supportsSaves) {
@@ -893,7 +956,14 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                             PixelText(game.title.uppercase(), face = PixelFace.Display, color = theme.cream, align = TextAlign.Center)
                             // The pause card's line: what the latest save is and when.
                             val s = if (library.savesInOwnMenu(game)) null else library.latestSave(game)
-                            PixelText(s?.let { "${SaveFiles.label(it.kind)} · ${Format.date(it.date)}" } ?: "In progress", face = PixelFace.Small, color = theme.muted)
+                            // While the TV button waits for its TV, what to do instead (in the caption's place, so the card
+                            // never grows): the TV coming into reach casts by itself, the pause menu going ends the wait.
+                            if (tvWaiting) {
+                                PixelText(TVWords.OPEN_ON_TV, face = PixelFace.Small, color = TVButtonLook.waiting)
+                                val near = TVCast.reachable != null
+                                LaunchedEffect(near) { if (near) pressTV() }
+                                DisposableEffect(Unit) { onDispose { tvWaiting = false } }
+                            } else PixelText(s?.let { "${SaveFiles.label(it.kind)} · ${Format.date(it.date)}" } ?: "In progress", face = PixelFace.Small, color = theme.muted)
                             if (library.percent(game) > 0) ProgressLine(game, ProgressStyle.Bar)
                         }
                     }

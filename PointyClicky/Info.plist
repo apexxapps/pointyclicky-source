@@ -52,7 +52,7 @@
 		<string>_pointyclicky._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>PointyClicky shows your game on an Apple TV on this network.</string>
+	<string>PointyClicky shows your game on a TV on this network.</string>
 	<key>NSUbiquitousContainers</key>
 	<dict>
 		<key>iCloud.app.apexx.pointyclicky</key>
