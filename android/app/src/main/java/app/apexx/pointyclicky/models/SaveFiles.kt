@@ -130,6 +130,67 @@ object SaveFiles {
         return "Saves/" + name.replaceRange(m.range, "%0${m.value.length}d".format(slot))
     }
 
+    // MARK: Whole or cut short
+
+    /** A save file no engine can read: empty, or a compressed save (ScummVM gzips most engines'
+     *  saves) whose stream stops before its end or fails its own check (CRC and length). An
+     *  uncompressed save can't be judged here and counts as whole. A save cut short is never
+     *  handed to its engine (PlaySession.load, ScummVMEngine's boot) and never chosen (`openable`):
+     *  a King's Quest VII autosave cut off at 64 KiB as the game stopped mid-save ate the phone's
+     *  memory each time Continue loaded it (a player's report, 28 Dec 2026). Since saves_atomic.patch
+     *  the engine writes a save whole or not at all; this check holds for saves from before it and
+     *  from anywhere else. Remembered by the file's size and date, so asking again is free; only a
+     *  compressed save is read whole (its first two bytes say so), and the shelves ask Library, which
+     *  judges each game's saves where it syncs them (Library.openable), never in composition. */
+    fun cutShort(file: File): Boolean {
+        if (!file.isFile) return false
+        val size = file.length(); val date = file.lastModified()
+        judged[file.path]?.let { if (it.size == size && it.date == date) return it.cutShort }
+        val verdict = try {
+            file.inputStream().use { input ->
+                val head = ByteArray(2).let { b -> var n = 0; while (n < 2) { val r = input.read(b, n, 2 - n); if (r < 0) break; n += r }; b.copyOf(n) }   // readNBytes is API 33
+                // Empty, or not compressed: the first bytes decide; a gzip stream is read to its end.
+                if (head.size == 2 && isGzip(head)) cutShort(head + input.readBytes()) else cutShort(head)
+            }
+        } catch (e: java.io.IOException) { return false }
+        judged[file.path] = Judged(size, date, verdict)
+        return verdict
+    }
+
+    /** The same for a game's save in `slot`: false with no file there. */
+    fun cutShort(slot: Int, game: Game): Boolean = files(game)[slot]?.let(::cutShort) ?: false
+
+    /** The rule itself, on a save's bytes: nothing at all, or a gzip stream that doesn't inflate to its
+     *  end (its first member: ScummVM writes one). zlib's inflate with the gzip wrapper, as iOS's: the
+     *  stream's end reached, its CRC and length right, is whole; input gone before the end, or bad data,
+     *  is cut short. */
+    fun cutShort(data: ByteArray): Boolean {
+        if (data.isEmpty()) return true
+        if (!isGzip(data)) return false
+        return try {
+            val stream = java.util.zip.GZIPInputStream(data.inputStream(), 1 shl 16)
+            val out = ByteArray(1 shl 16)
+            while (stream.read(out) >= 0) { /* inflated to the end, nothing kept */ }
+            false
+        } catch (e: java.io.IOException) {
+            true    // EOFException: the input ran out before the end; ZipException: bad data, or a wrong check
+        }
+    }
+
+    /** A game's slots whose files are cut short (Library judges each game's saves with it as it syncs them). */
+    fun cutShortSlots(files: Map<Int, File>): Set<Int> = files.filterValues { cutShort(it) }.keys
+
+    /** A gzip stream's first two bytes. */
+    private fun isGzip(data: ByteArray) = data.size >= 2 && data[0] == 0x1f.toByte() && data[1] == 0x8b.toByte()
+
+    /** The saves an engine can be given, in the order given: none whose file is cut short. A save
+     *  whose file isn't there (the list not yet caught up) is left in, as it always was. */
+    fun openable(saves: List<SaveSlot>, files: Map<Int, File>): List<SaveSlot> =
+        saves.filter { s -> files[s.slot]?.let { !cutShort(it) } ?: true }
+
+    private class Judged(val size: Long, val date: Long, val cutShort: Boolean)
+    private val judged = java.util.concurrent.ConcurrentHashMap<String, Judged>()
+
     // MARK: Journals
 
     const val LIVE_JOURNAL = "live.json"

@@ -38,6 +38,7 @@
 #include "PTGrimProbe.h"
 #include "PTToonProbe.h"
 #include "PTAsylumProbe.h"
+#include "PTLastExpressProbe.h"
 #include "PTSagaProbe.h"
 #include "PTDreamwebProbe.h"
 #include "PTGroovieProbe.h"
@@ -109,7 +110,7 @@ WarningGate &warnings() { static WarningGate gate; return gate; }
 #define PT_ROOM_ADAPTERS(X) \
     X(sci) X(gob) X(agos) X(kyra) X(tinsel) X(sky) X(sword1) X(sword2) X(queen) X(drascula) \
     X(dreamweb) X(mohawk) X(cruise) X(tucker) X(saga) X(tony) X(groovie) X(bladerunner) X(grim) \
-    X(lure) X(toon) X(asylum)
+    X(lure) X(toon) X(asylum) X(lastexpress)
 
 extern "C" {
 #define PT_ROOM_DECLARE(e) int pt_room_##e(void);
@@ -183,6 +184,11 @@ const Reader readers[] = {
     {PTCruiseProbe::available,      [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTCruiseProbe::capture(st, w); }, nullptr},
     {PTToonProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTToonProbe::capture(st, w); }, rawVarsAndBits<PTToonProbe::rawFlags>},
     {PTAsylumProbe::available,      [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTAsylumProbe::capture(st, w); }, rawVarsAndBits<PTAsylumProbe::rawFlags>},
+    {PTLastExpressProbe::available, [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTLastExpressProbe::capture(st, w); },
+        [](Raw &r, int) {
+            std::vector<int> v; std::vector<unsigned char> b, s, o;
+            if (PTLastExpressProbe::raw(v, b, s, o)) { r.vars = v; r.bits = b; r.states = s; r.owners = o; }
+        }},
     {PTSagaProbe::available,        [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTSagaProbe::capture(st, w); }, rawVarsAndBits<PTSagaProbe::rawFlags>},
     {PTDreamwebProbe::available,    [](PTScummProbe::State &st, const PTStarkProbe::Wanted &w) { return PTDreamwebProbe::capture(st, w); }, rawVarsAndBits<PTDreamwebProbe::rawFlags>},
     {PTGroovieProbe::available,     [](PTScummProbe::State &st, const PTStarkProbe::Wanted &) { return PTGroovieProbe::capture(st); }, rawVarsOnly<PTGroovieProbe::rawVars>},
@@ -733,11 +739,12 @@ void Host::canSaveNow(std::function<void(bool)> done) {
     });
 }
 
-void Host::noteEngineMessage() {
+bool Host::noteEngineMessage() {
     std::string msg = engine::takeEngineMessage();
-    if (msg.empty()) return;
+    if (msg.empty()) return false;
     _p.log("PTScummVM: engine message: " + msg);
     _p.toMain([this, msg]() { lastEngineMessage = msg; });
+    return true;
 }
 
 void Host::completeWhenSettled(std::function<void(bool)> done, int slot) {
@@ -748,7 +755,12 @@ void Host::completeWhenSettled(std::function<void(bool)> done, int slot) {
             ok = engine::saveWritten(slot, name);
             _p.log("PTScummVM: save to slot " + std::to_string(slot) + (ok ? " written (" : " NOT written (") + name + ")");
         }
-        noteEngineMessage();
+        // A load (slot -1): the game saying something as it settles is the load refused (SCUMM loads on
+        // its next frame and says "Failed to load saved game" there: PTScummVM.mm's completeWhenSettled).
+        if (noteEngineMessage() && slot < 0 && ok) {
+            _p.log("PTScummVM: the load didn't take (the game said so as it settled)");
+            ok = false;
+        }
         _p.toMain([=]() { done(ok); });
     });
 }
@@ -800,6 +812,8 @@ void Host::loadSlot(int slot, bool force, std::function<void(bool)> done) {
             _p.log("PTScummVM: load of slot " + std::to_string(slot) + " refused: a Broken Sword II save made inside a conversation");
             allowed = false;
         }
+        // Only this load's words count as its refusal (completeWhenSettled): any said before it go.
+        if (allowed) PTScummProbe::takeLastMessage();
         if (allowed) {
             // Should the game take over inside the load, its first poll reports the load as done.
             bool reported = false;

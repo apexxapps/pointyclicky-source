@@ -10,6 +10,7 @@ import app.apexx.pointyclicky.play.Trackpad.Action
 import app.apexx.pointyclicky.play.Trackpad.Pt
 import app.apexx.pointyclicky.play.TrackpadTouch
 import app.apexx.pointyclicky.play.TrackpadTouch.Act
+import app.apexx.pointyclicky.play.TwoTap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,7 +25,7 @@ class TrackpadTest {
 
     @Test fun aTapIsATapAtTheCursor() {
         val p = pad(); p.begin(Pt(1000f, 500f), 0)
-        p.move(Pt(1004f, 500f))                         // under two game pixels (10 device): still a tap
+        p.move(Pt(1004f, 500f))                         // inside the slop (TouchFeel.SLOP): still a tap
         val lift = p.end(120)
         assertEquals(listOf(Act.Tap, Act.Feel(TouchHaptic.Click)), lift.acts)
         assertEquals(Action.Tap(Pt(160f, 100f)), p.decide(lift, 0, wide))     // GameEngine.tap: the left button, as no line is up
@@ -47,8 +48,9 @@ class TrackpadTest {
         val p = pad(); p.begin(Pt(1000f, 500f), 0)
         assertEquals(Trackpad.Step(Trackpad.Moved.No), p.move(Pt(1008f, 500f)))
         assertEquals(Trackpad.Step(Trackpad.Moved.StartedPointing), p.move(Pt(1012f, 500f)))   // 12 > 10: pointing
+        assertEquals(162.4f, p.cursor.x, 0.01f)      // the slop caught up: the whole 12 from the landing, / 5
         assertEquals(Trackpad.Step(Trackpad.Moved.Pointer), p.move(Pt(1062f, 500f)))
-        assertEquals(170.8f, p.cursor.x, 0.01f)      // by how far it slid once pointing: (4 + 50) / 5, as iOS
+        assertEquals(172.4f, p.cursor.x, 0.01f)      // (12 + 50) / 5, as iOS
         val lift = p.end(500)
         assertTrue(lift.acts.isEmpty())
         assertEquals(Action.Nothing, p.decide(lift, 0, wide))
@@ -136,7 +138,8 @@ class TrackpadTest {
         assertEquals(Pt(160f, 100f), p.cursor)                                 // the pointer stays still
     }
 
-    /** From 1.9.1 two fingers no longer look in the coat (a hold does, as a right click); a swipe up closes it. */
+    /** Two fingers are no tap of the Trackpad's own in the coat (a hold looks, as a right click; their right click is
+     *  TwoTap's, TouchLayer's); a swipe up closes it. */
     @Test fun grimsCoatTwoFingersDoNothingAHoldLooksAndASwipeUpClosesIt() {
         val p = pad(); p.begin(Pt(100f, 500f), 0); p.count(2)
         assertEquals(Action.Nothing, p.decide(p.end(100), TouchState.COAT, wide))
@@ -218,10 +221,74 @@ class TrackpadTest {
         assertTrue((r.slid() + r.holdDue(at(1.0)) + r.up(at(1.1))).isEmpty())
     }
 
-    @Test fun noTwoFingerRightClick() {
+    @Test fun aSecondFingerIsNoTapAndNoHoldOfItsOwn() {
         val r = TrackpadTouch()
         r.down(a, at(0.0))
-        assertTrue((r.second() + r.holdDue(at(0.5)) + r.up(at(0.6))).isEmpty())
+        assertTrue("trackpad: a second finger is no tap and no hold of its own (its tap is TwoTap's)", (r.second() + r.holdDue(at(0.5)) + r.up(at(0.6))).isEmpty())
+    }
+
+    // The two-finger tap (TwoTap, 1.10.0): a right click at the pointer, at either Hold action, and nothing more.
+
+    @Test fun aTwoFingerTapRightClicks() {
+        var r = TrackpadTouch()
+        r.down(a, at(0.0))
+        var acts = r.second() + r.twoTap() + r.up(at(0.2))
+        assertEquals("trackpad: a two-finger tap right-clicks, felt as a hold's, no tap after", listOf(Act.RightClick, Act.Feel(TouchHaptic.RightClick)), acts)
+        r = flipped()
+        r.down(a, at(0.0))
+        acts = r.second() + r.twoTap() + r.up(at(0.2))
+        assertEquals("trackpad flipped: a two-finger tap is still the right click", listOf(Act.RightClick), buttons(acts))
+        r = TrackpadTouch()
+        r.down(a, at(0.0)); r.up(at(0.1)); r.down(a, at(0.2)); r.holdDue(at(0.6))
+        assertTrue("trackpad: no two-finger right click while the left is held", r.second().isEmpty() && r.twoTap().isEmpty())
+        r = TrackpadTouch()
+        r.down(a, at(0.0)); r.holdDue(at(0.4))
+        assertTrue("trackpad: after a hold's right click, no second from two fingers", r.twoTap().isEmpty())
+    }
+
+    @Test fun twoFingersHeldAreTheRightButtonHeld() {
+        var r = TrackpadTouch()
+        r.down(a, at(0.0))
+        var acts = r.second() + r.twoHold()
+        val rightLift = r.up(at(0.9))
+        assertTrue("trackpad: two fingers held are the right button held, let go on the lift",
+            acts == listOf(Act.RightPress, Act.Feel(TouchHaptic.Grab)) && rightLift == listOf(Act.RightRelease, Act.Feel(TouchHaptic.LetGo)))
+        r = flipped()
+        r.down(a, at(0.0))
+        acts = r.second() + r.twoHold()
+        assertTrue("trackpad flipped: two fingers held are still the right button", buttons(acts) == listOf(Act.RightPress) && r.cancel() == listOf(Act.RightRelease))
+    }
+
+    // What a two-finger tap is (TwoTap): together, soon, still, not spread, two and no more.
+
+    private val b2 = Pt(160f, 110f)
+    private fun two(second: Double = 0.05, lift: Double = 0.2, moves: List<Pair<Int, Pt>> = emptyList(), third: Boolean = false): Boolean {
+        val w = TwoTap<Int>()
+        w.land(1, a, at(0.0)); w.land(2, b2, at(second))
+        if (third) w.land(3, Pt(200f, 100f), at(second))
+        for ((id, p) in moves) w.move(id, p)
+        val first = w.lift(1, at(lift)); val then = w.lift(2, at(lift + 0.02))
+        return first == TwoTap.Said.Tap && then == TwoTap.Said.None
+    }
+
+    @Test fun whatATwoFingerTapIs() {
+        assertTrue("two-finger tap: two together, lifted soon, is one", two())
+        assertTrue("two-finger tap: a little wander is still one", two(moves = listOf(1 to Pt(110f, 104f), 2 to Pt(152f, 112f))))
+        assertFalse("two-finger tap: a second finger later than together is none", two(TouchFeel.TOGETHER_MS / 1000.0 + 0.01))
+        assertFalse("two-finger tap: lifted after the hold's time is none", two(lift = 0.05 + TouchFeel.HOLD_MS / 1000.0 + 0.01))
+        assertFalse("two-finger tap: a spread past the pinch's threshold is none", two(moves = listOf(1 to Pt(80f, 100f), 2 to Pt(190f, 110f))))
+        assertFalse("two-finger tap: both sliding together is none", two(moves = listOf(1 to Pt(100f, 150f), 2 to Pt(160f, 160f))))
+        assertFalse("two-finger tap: three fingers are none", two(third = true))
+        var w = TwoTap<Int>()
+        w.land(1, a, at(0.0)); w.lift(1, at(0.03)); w.land(2, b2, at(0.05))
+        assertEquals("two-finger tap: a finger landing after the first lifted is none", TwoTap.Said.None, w.lift(2, at(0.1)))
+        w = TwoTap()
+        w.land(1, a, at(0.0)); w.land(2, b2, at(0.05))
+        val due2 = w.holdAt; val early = w.holdDue(at(0.3)); val heldNow = w.holdDue(at(0.05) + TouchFeel.HOLD_MS)
+        w.move(1, Pt(200f, 200f))
+        val l1 = w.lift(1, at(0.8)); val l2 = w.lift(2, at(0.9))
+        assertTrue("two-finger hold: due a hold after the second landed; a slide then is a drag; let go at the last lift",
+            due2 == at(0.05) + TouchFeel.HOLD_MS && !early && heldNow && l1 == TwoTap.Said.None && l2 == TwoTap.Said.LetGo)
     }
 
     @Test fun aCancelLetsAHeldButtonGo() {
@@ -234,5 +301,57 @@ class TrackpadTest {
         val r = TrackpadTouch(); r.pairs = false
         r.down(a, at(0.0)); r.up(at(0.1)); r.down(a, at(0.2))
         assertEquals(listOf(Act.RightClick), buttons(r.holdDue(at(0.6))))
+    }
+
+    // Flipped (Hold action at Left hold): the hold and the tap then hold swap; nothing else changes.
+
+    private fun flipped() = TrackpadTouch().apply { flipped = true }
+
+    @Test fun flippedAHoldHoldsTheLeftButtonAThunkAsItGrabs() {
+        val r = flipped()
+        r.down(a, at(0.0))
+        val acts = r.holdDue(at(0.4))
+        val slid = r.slid(); val lift = r.up(at(1.0))
+        assertEquals("trackpad flipped: a hold holds the left button, a thunk as it grabs", listOf(Act.Press, Act.Feel(TouchHaptic.Grab)), acts)
+        assertTrue("trackpad flipped: slide on to drag, lift lets go with a tick", slid.isEmpty() && lift == listOf(Act.Release, Act.Feel(TouchHaptic.LetGo)))
+    }
+
+    @Test fun flippedTapThenHoldRightClicksFeltFirmer() {
+        val r = flipped()
+        r.down(a, at(0.0)); r.up(at(0.1)); r.down(a, at(0.2))
+        val acts = r.holdDue(at(0.6))
+        val after = r.slid() + r.up(at(0.9))
+        assertTrue("trackpad flipped: tap then hold right-clicks, felt firmer", acts == listOf(Act.RightClick, Act.Feel(TouchHaptic.RightClick)) && after.isEmpty())
+    }
+
+    @Test fun flippedTapAndTapTapUnchanged() {
+        val r = flipped()
+        val tap = buttons(r.down(a, at(0.0)) + r.up(at(0.1)))
+        val second = buttons(r.down(Pt(104f, 98f), at(0.25)) + r.up(at(0.3)))
+        assertTrue("trackpad flipped: tap and tap tap unchanged", tap == listOf(Act.Tap) && second == listOf(Act.Tap))
+    }
+
+    @Test fun flippedATapThenASlideOnlyPoints() {
+        val r = flipped()
+        r.down(a, at(0.0)); r.up(at(0.1)); r.down(a, at(0.2))
+        assertTrue("trackpad flipped: a tap then a slide only points", (r.slid() + r.holdDue(at(0.6)) + r.up(at(0.8))).isEmpty())
+    }
+
+    @Test fun flippedASlideClicksNothingAndNeverHolds() {
+        val r = flipped()
+        r.down(a, at(0.0))
+        assertTrue("trackpad flipped: a slide clicks nothing and never holds", (r.slid() + r.holdDue(at(1.0)) + r.up(at(1.1))).isEmpty())
+    }
+
+    @Test fun flippedACancelLetsAHeldButtonGo() {
+        val r = flipped()
+        r.down(a, at(0.0)); r.holdDue(at(0.4))
+        assertTrue("trackpad flipped: a cancel lets a held button go", r.cancel() == listOf(Act.Release) && r.up(at(1.0)).isEmpty())
+    }
+
+    @Test fun grimsCoatIsNeverFlipped() {
+        val p = pad(); p.begin(Pt(1000f, 500f), 0); p.coatOpen = true; p.end(100)
+        p.begin(Pt(1000f, 500f), 2000, flipped = true)                          // the last touch found the coat open: its hold looks
+        assertEquals(listOf(Act.RightClick, Act.Feel(TouchHaptic.RightClick)), p.holdDue(2400))
     }
 }

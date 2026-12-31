@@ -1,0 +1,75 @@
+diff --git a/backends/graphics/ios/ios-graphics.cpp b/backends/graphics/ios/ios-graphics.cpp
+index f776dd7..3ebd30c 100644
+--- a/backends/graphics/ios/ios-graphics.cpp
++++ b/backends/graphics/ios/ios-graphics.cpp
+@@ -116,6 +116,21 @@ float iOSGraphicsManager::getHiDPIScreenFactor() const {
+ 	return dynamic_cast<OSystem_iOS7 *>(g_system)->getSystemHiDPIScreenFactor();
+ }
+ 
++// Hosted with no picture wanted (iOS7_hostDraws false): no texture upload, no draw, no present.
++// What changed meanwhile stays marked dirty in the textures; drawing again, the whole screen is
++// redrawn at once, so the view never shows the frame from before.
++void iOSGraphicsManager::updateScreen() {
++	if (!iOS7_hostDraws) {
++		_undrawn = true;
++		return;
++	}
++	if (_undrawn) {
++		_undrawn = false;
++		_forceRedraw = true;
++	}
++	OpenGL::OpenGLGraphicsManager::updateScreen();
++}
++
+ void iOSGraphicsManager::refreshScreen() {
+ 	dynamic_cast<OSystem_iOS7 *>(g_system)->refreshScreen();
+ }
+diff --git a/backends/graphics/ios/ios-graphics.h b/backends/graphics/ios/ios-graphics.h
+index a4cd6cc..af79b9d 100644
+--- a/backends/graphics/ios/ios-graphics.h
++++ b/backends/graphics/ios/ios-graphics.h
+@@ -43,6 +43,8 @@ public:
+ 
+ 	float getHiDPIScreenFactor() const override;
+ 
++	void updateScreen() override;
++
+ 	void setSafeAreaInsets(int l, int r, int t, int b) { _insets.left = l; _insets.top = t; _insets.right = r; _insets.bottom = b; }
+ 	WindowedGraphicsManager::Insets getSafeAreaInsets() const override { return _insets; }
+ 
+@@ -58,6 +60,7 @@ protected:
+ 
+ 	int _old_touch_mode;
+ 	bool _rendering3d;
++	bool _undrawn = false;   // frames skipped while the host drew no picture (iOS7_hostDraws)
+ 	WindowedGraphicsManager::Insets _insets;
+ };
+ 
+diff --git a/backends/platform/ios7/ios7_common.h b/backends/platform/ios7/ios7_common.h
+index 8dc1c71..41d2627 100644
+--- a/backends/platform/ios7/ios7_common.h
++++ b/backends/platform/ios7/ios7_common.h
+@@ -128,6 +128,11 @@ typedef void (*iOS7HostRunHandler)();
+ extern iOS7HostErrorHandler iOS7_hostErrorHandler;
+ extern iOS7HostScreenshotHandler iOS7_hostScreenshotHandler;
+ extern iOS7HostRunHandler iOS7_hostRunHandler;
++// Host: whether the game's picture is drawn (true, stock). False while the host shows no
++// picture (PointyClicky casting to a TV: the phone is only the trackpad): the engine runs and
++// its game surface takes every frame (lockScreen reads it), but nothing is drawn or presented.
++// Set on the engine thread; the first frame after it is true again redraws the whole screen.
++extern bool iOS7_hostDraws;
+ // Makes g_system->getSavefileManager() usable before the first game session
+ // (initBackend() has not run yet), so the host can list saves from its library.
+ void iOS7_hostEnsureSavefileManager();
+diff --git a/backends/platform/ios7/ios7_osys_main.cpp b/backends/platform/ios7/ios7_osys_main.cpp
+index 1e1fb6c..373e7b3 100644
+--- a/backends/platform/ios7/ios7_osys_main.cpp
++++ b/backends/platform/ios7/ios7_osys_main.cpp
+@@ -66,6 +66,7 @@ bool iOS7_hosted = false;
+ iOS7HostErrorHandler iOS7_hostErrorHandler = nullptr;
+ iOS7HostScreenshotHandler iOS7_hostScreenshotHandler = nullptr;
+ iOS7HostRunHandler iOS7_hostRunHandler = nullptr;
++bool iOS7_hostDraws = true;
+ 
+ AQCallbackStruct OSystem_iOS7::s_AudioQueue;
+ SoundProc OSystem_iOS7::s_soundCallback = NULL;

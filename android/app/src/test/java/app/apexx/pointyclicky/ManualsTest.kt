@@ -1,7 +1,9 @@
-// Twin: GOGContentTest.swift (the manual's cases) and SaveSyncTest.swift (part 17, Manuals)
+// Twin: GOGContentTest.swift (the manual's cases), SaveSyncTest.swift (part 17, Manuals) and ManualBook.swift's ManualPlanTest
 package app.apexx.pointyclicky
 
+import app.apexx.pointyclicky.components.BookletSlots
 import app.apexx.pointyclicky.components.Manual
+import app.apexx.pointyclicky.components.ManualPlan
 import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.GameLanguage
 import app.apexx.pointyclicky.models.Paths
@@ -129,16 +131,91 @@ class ManualsTest {
         assertFalse(Manual.isPDF(not))
     }
 
-    /** The booklet's slots (BookletController's on iOS): the cover alone on the right, then pairs. */
+    // The reader's pages from any PDF's sheets (ManualBook.swift's ManualPlanTest, case for case), with
+    // shapes measured from real manuals, and the place remembered.
+
+    private fun plan(shapes: List<Float>) = ManualPlan.of(shapes)!!
+    /** Every spread's halves face each other: its left half on a left side, its right beside it. */
+    private fun facing(p: ManualPlan) = p.pages.indices.all { i ->
+        p.pages[i].half != ManualPlan.Half.Left || (p.side(i) % 2 == 0 && p.sides[p.side(i) + 1] == ManualPlan.Side.Of(i + 1))
+    }
+    private val none = ManualPlan.Side.None
+    private fun of(i: Int) = ManualPlan.Side.Of(i)
+    private val comi = plan(listOf(0.64f) + List(25) { 1.30f } + listOf(0.64f))
+
+    @Test fun anOrdinaryManual() {
+        val o = plan(List(8) { 0.70f })
+        assertTrue("manual: an ordinary manual's sheets are its pages, the cover alone on the right",
+            o.pages.size == 8 && o.pages.all { it.half == ManualPlan.Half.Whole } && o.paper == 0.70f
+                && o.sides.size == 10 && o.sides[0] == none && o.sides[1] == of(0) && o.sides[9] == none)
+    }
+
+    @Test fun aScanOfTheOpenBooklet() {
+        assertTrue("manual: a scan of the open booklet (Monkey 3) is two pages a sheet, left then right",
+            comi.pages.size == 52 && comi.paper == 0.64f && comi.pages[1] == ManualPlan.Page(1, ManualPlan.Half.Left)
+                && comi.pages[2] == ManualPlan.Page(1, ManualPlan.Half.Right) && comi.pages[51] == ManualPlan.Page(26, ManualPlan.Half.Whole))
+        assertTrue("manual: a spread's halves always face each other, the cover still alone first",
+            facing(comi) && comi.sides[1] == of(0) && comi.sides[2] == of(1) && comi.sides.size % 2 == 0)
+    }
+
+    @Test fun scannedOpenThroughout() {
+        val gk1 = plan(List(24) { 1.26f }); val kyra = plan(List(16) { 2.03f })
+        assertTrue("manual: a manual scanned open throughout (every sheet landscape) is spreads of half that shape",
+            gk1.pages.size == 48 && kotlin.math.abs(gk1.paper - 0.63f) < 0.001f && kotlin.math.abs(kyra.paper - 1.015f) < 0.001f && kyra.pages.size == 32)
+        assertTrue("manual: scanned open throughout, it opens on its first sheet's halves (no empty opening)",
+            gk1.sides[0] == of(0) && gk1.sides[1] == of(1) && facing(gk1))
+    }
+
+    @Test fun indyThreesDiaryFoldOutsAndSquares() {
+        val indy3 = plan(List(12) { 0.70f } + listOf(0.79f, 1.61f, 1.53f, 1.60f, 0.78f))
+        assertTrue("manual: Indy 3's diary (2.2-2.3 covers wide) is spreads; its odd single pages stay whole",
+            indy3.pages.size == 12 + 1 + 6 + 1 && indy3.pages[12].half == ManualPlan.Half.Whole && indy3.pages[13].half == ManualPlan.Half.Left && facing(indy3))
+        val squares = plan(List(27) { 1.00f }); val foldOut = plan(listOf(0.70f, 0.70f, 1.00f, 0.70f))
+        assertTrue("manual: square pages (Torin, Broken Sword 2) and a fold-out stay whole",
+            squares.pages.size == 27 && squares.paper == 1.00f && foldOut.pages.size == 4)
+    }
+
+    @Test fun aSpreadAcrossATurnMovesOn() {
+        val gap = plan(listOf(0.70f, 0.70f, 1.40f, 0.70f))
+        assertEquals("manual: a spread that would fall across a turn moves on, blank paper before it",
+            listOf(none, of(0), of(1), ManualPlan.Side.Blank, of(2), of(3), of(4), none), gap.sides)
+    }
+
+    @Test fun sizelessSheets() {
+        assertTrue("manual: a PDF with no sheet of any size has no plan; a sizeless sheet is a page of its own",
+            ManualPlan.of(emptyList()) == null && ManualPlan.of(listOf(0f, Float.NaN)) == null && plan(listOf(0.70f, 0f)).pages.size == 2)
+    }
+
+    @Test fun aPlaceRememberedAsAPDFPage() {
+        assertTrue("manual: a place remembered as a PDF page is that sheet's first page, kept inside",
+            comi.page(ofSheet = 0) == 0 && comi.page(ofSheet = 2) == 3 && comi.page(ofSheet = 26) == 51
+                && comi.page(ofSheet = 99) == 51 && comi.page(ofSheet = -3) == 0)
+    }
+
+    @Test fun anOldPlaceMovesOnce() {
+        val g = "zz-manual-test"
+        val manual = Manual(File("/dev/null"), "", g)
+        Prefs.set(Manual.LEGACY_PAGE_KEY + g, 10)
+        val moved = manual.start(comi); val forgotten = !Prefs.has(Manual.LEGACY_PAGE_KEY + g)
+        manual.read(60)
+        val clamped = manual.start(comi)
+        Prefs.remove(Manual.PAGE_KEY + g)
+        assertTrue("manual: an old place moves to its booklet page once; a place past the end opens at the last",
+            moved == 19 && forgotten && clamped == 51 && manual.start(comi) == 0)
+    }
+
+    /** The booklet's slots (BookletController's on iOS): open, the plan's sides two to a turn; upright, a page each. */
     @Test fun bookletSlots() {
-        val s = app.apexx.pointyclicky.components.BookletSlots(5, spread = true)
+        val s = BookletSlots(plan(List(5) { 0.70f }), spread = true)
         assertEquals(6, s.slots)
         assertEquals(0..0, s.showing(0))          // the nothing, then the cover
         assertEquals(1..2, s.showing(2))
         assertEquals(3..4, s.showing(4))
         assertEquals(4, s.slot(3)); assertEquals(0, s.slot(0))
         assertEquals(3, s.turns)
-        val up = app.apexx.pointyclicky.components.BookletSlots(5, spread = false)
+        val up = BookletSlots(plan(List(5) { 0.70f }), spread = false)
         assertEquals(5, up.turns); assertEquals(3..3, up.showing(3))
+        val open = BookletSlots(comi, spread = true)
+        assertEquals("a spread's halves on one turn", 1..2, open.showing(open.slot(2)))
     }
 }

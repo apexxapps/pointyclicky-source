@@ -272,8 +272,14 @@ class PlaySession(
      *  the scene to change, since a load can be accepted and still not take. Watched by the crash
      *  catch (CrashCatch): its marker before, gone once the game has run `CrashCatch.SETTLE_MS` after
      *  a load that took (or the player holds it first), at once after one refused. `how` is the
-     *  report's word for it (a Continue when verified, else a load). */
+     *  report's word for it (a Continue when verified, else a load). A save cut short (SaveFiles.cutShort)
+     *  is refused before any of it: the engine never sees it. */
     suspend fun load(slot: Int, force: Boolean = false, verify: Boolean = false, how: CrashCatch.How? = null, library: Library): Boolean {
+        // A save cut short is never handed to the engine (SaveFiles.cutShort): refused, as a load the game turned down.
+        if (withContext(Dispatchers.IO) { SaveFiles.cutShort(slot, game) }) {
+            AppLog.note("saves", "${game.id} slot $slot is cut short (its file doesn't read to its end); not loaded")
+            return false
+        }
         val booted = engine.bootSlot == slot && force
         // A game that booted into its save wrote its marker as it started (ScummVMEngine.start).
         val watch = if (booted) CrashCatch.current(game, slot) else CrashCatch.loading(game, slot, how ?: if (verify) CrashCatch.How.Continue else CrashCatch.How.Load)
@@ -346,6 +352,33 @@ class PlaySession(
         return true
     }
 
+    /** Waits, with the game running, until its picture has settled (PictureSettle): before a hold that
+     *  would freeze it, as THE STORY SO FAR's after a Continue. A reading every tenth of a second. */
+    suspend fun pictureSettles() {
+        val from = System.nanoTime()
+        val settle = PictureSettle()
+        val seen = ArrayList<String>()
+        while (ran(from) * 1000 < PictureSettle.LIMIT_MS) {
+            if (!letGoes()) break                       // held (a sheet, the app away): no readings till it runs
+            val b = engine.screenshot()?.let(::brightness)
+            seen += b?.let { String.format(java.util.Locale.ROOT, "%.2f", it) } ?: "none"
+            if (settle.settled(b)) break
+            delay(100)
+        }
+        AppLog.note("play", "the picture settled after ${seen.size} readings (${seen.joinToString(" ")})")
+    }
+
+    /** A frame's mean brightness (0...1), read from a small copy of it. */
+    private fun brightness(image: Bitmap): Double? = runCatching {
+        val w = 32; val h = 20
+        val small = Bitmap.createScaledBitmap(image, w, h, true)
+        val rgb = IntArray(w * h)
+        small.getPixels(rgb, 0, w, 0, 0, w, h)
+        var sum = 0L
+        for (c in rgb) sum += 299L * ((c shr 16) and 0xff) + 587L * ((c shr 8) and 0xff) + 114L * (c and 0xff)
+        sum.toDouble() / (w * h * 255 * 1000).toDouble()
+    }.getOrNull()
+
     companion object {
         /** iOS names a quicksave with UIDevice's model ("iPhone"); the Android twin says "Phone". */
         const val DEVICE = "Phone"
@@ -358,5 +391,34 @@ class PlaySession(
         /** The longest one state read is waited on (BoundedRead), ms: the boot card's (its fallback timer
          *  then counts on), a Continue's (a miss is a reading), the hint panel's (it shows what it has). */
         const val READ_LIMIT = 2_000L
+    }
+}
+
+/** A picture coming in after a load. Many engines fade a room in from black by its palette once the
+ *  room is set (Queen's palFadeIn, about a third of a second), so `load` sees the scene change while
+ *  the screen is still black, and a hold at that moment froze the fade there: THE STORY SO FAR over a
+ *  black Flight of the Amazon Queen (29 Dec 2026). Settled once the picture is lit and has stopped
+ *  brightening; judged from the frame itself (palette applied), so it holds for every engine. Pure:
+ *  JUnit PictureSettleTest runs iOS's -sync-test cases. */
+class PictureSettle {
+    private var last: Double? = null
+
+    /** One reading (null: the engine gave no picture, so nothing to wait for); true once settled. */
+    fun settled(brightness: Double?): Boolean {
+        val b = brightness ?: return true
+        val before = last
+        last = b
+        if (b < LIT || before == null) return false
+        return b <= before * (1 + RISING) + 0.002
+    }
+
+    companion object {
+        /** Mean brightness (0...1) under which the picture is still black. */
+        const val LIT = 0.02
+        /** Brighter than the reading before by more than this: still coming in (a share of it, and a
+         *  little over for a nearly black room), not a sprite moving. */
+        const val RISING = 0.02
+        /** The longest it's waited on, in the game's running time, ms: a scene truly black (a cutscene's) is held anyway. */
+        const val LIMIT_MS = 3_000L
     }
 }

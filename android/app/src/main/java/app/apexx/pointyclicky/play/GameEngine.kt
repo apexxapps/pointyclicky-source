@@ -101,7 +101,7 @@ interface GameEngine {
     /** Where the player is and what they carry, for hints. null when the engine can't say. */
     val supportsState: Boolean
     suspend fun captureState(): GameState?
-    /** Just the verb line ("Use monkey with pump"), cheaply, for the hover tick. */
+    /** Just the verb line ("Use monkey with pump"), cheaply (iOS's -vmsentence dev check; kept with GameEngine.swift, no caller here since the hover tick went). */
     suspend fun currentSentence(): String?
     /** The room the game is in, for every engine (-1: can't say yet). */
     suspend fun currentRoom(): Int

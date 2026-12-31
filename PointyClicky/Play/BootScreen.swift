@@ -41,15 +41,16 @@ struct BootScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var stage = 0
     @State private var progress = 0.0
-    @Environment(\.bigScreen) private var bigScreen
     /// The logo starts upright for a phone still held portrait, then swings
-    /// clockwise into landscape: the cue to turn the phone the same way. A phone's only
-    /// (the closed Duo's cover included): a big screen plays either
-    /// way up, so there's nothing to turn (11 Dec 2026). Nil until the swing runs.
+    /// clockwise into landscape: the cue to turn the phone the same way. An iPhone's only, as it
+    /// always was (Simon, 11 and 30 Dec 2026): it runs whenever opening play turned the screen
+    /// (`Orientation.playTurned`: a phone's portrait shelf into landscape play) and the phone isn't
+    /// already known to be on its side (unknown and flat count as upright: a phone often can't say).
+    /// A big screen (an iPad, the opened Duo) never turns, so never swings. Decided once, as the
+    /// card opens. Nil until the swing runs.
     @State private var swing: Double?
-    private var turnCue: Bool {
-        !bigScreen && !reduceMotion && (!UIDevice.current.orientation.isLandscape || DevArgs.has("-swing"))
-    }
+    @State private var turnWanted = DevArgs.has("-swing") || (Orientation.playTurned && !UIDevice.current.orientation.isLandscape)
+    private var turnCue: Bool { turnWanted && !reduceMotion }
 
     var body: some View {
         ZStack {

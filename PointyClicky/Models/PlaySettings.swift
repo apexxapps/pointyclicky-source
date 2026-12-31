@@ -254,6 +254,29 @@ enum HoldAction {
     }
 }
 
+/// The Left hold card (29 Dec 2026, 1.10.0): a game whose default is Left hold (the feed's
+/// `flipped`) that opens at Right-click (kept by the consent rule: played on 1.9.1-1.9.3, or chosen)
+/// asks once whether to switch, since at Right-click its coin can't open on a thing carried (The Curse
+/// of Monkey Island's bottle). Answered either way, never again in that game (HoldAskCard).
+enum HoldAsk {
+    static let key = "play.hold.asked"
+    private static var asked: [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+
+    /// As the game opens: ask now? (`-hold-ask`, DEBUG: always, for the card's look.)
+    static func due(_ game: String) -> Bool {
+        #if DEBUG
+        if DevArgs.has("-hold-ask") { return true }
+        #endif
+        return ControlsGuide.flippedByDefaultKnown(game) == true && !HoldAction.leftButton(game) && !asked.contains(game)
+    }
+
+    /// The player's answer: Left hold (`left`) or Right-click kept; either way it's asked no more.
+    static func answer(_ game: String, left: Bool) {
+        if left { HoldAction.setting.set(true, for: game) }
+        if !asked.contains(game) { UserDefaults.standard.set(asked + [game], forKey: key) }
+    }
+}
+
 #if DEBUG
 /// Hold action's first value, case by case (`-sync-test`, in sync-test.txt): Simon's consent rule.
 enum HoldActionTest {

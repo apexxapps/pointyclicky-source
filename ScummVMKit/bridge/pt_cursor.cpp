@@ -40,9 +40,10 @@ struct WindowAccess : WindowedGraphicsManager {
     static bool toWindow(const WindowedGraphicsManager &g, int x, int y, int nativeW, int nativeH, Common::Point &out) {
         const DisplayArea &a = g.*(&WindowAccess::_activeArea);
         if (a.width <= 0 || a.height <= 0 || a.drawRect.isEmpty() || nativeW <= 0 || nativeH <= 0) return false;
-        // Our pixels are the game's (the catalogue's size); should the backend's differ, in proportion.
-        const int vx = a.width == nativeW ? x : x * a.width / nativeW;
-        const int vy = a.height == nativeH ? y : y * a.height / nativeH;
+        // Our pixels are the game's (the catalogue's size); should the backend's differ, in proportion
+        // (pt::backendPixel: the first of the backend's pixels that are ours).
+        const int vx = pt::backendPixel(x, nativeW, a.width);
+        const int vy = pt::backendPixel(y, nativeH, a.height);
         out = (g.*(&WindowAccess::convertVirtualToWindow))(vx, vy);
         return true;
     }
@@ -60,6 +61,11 @@ void pt::engine::setCursorHidden(bool hidden) {
 void pt::cursorSessionEnded() {
     if (!g_system || !g_system->getEventManager()) return;
     g_system->getEventManager()->getEventDispatcher()->unregisterSource(&g_cursorOff);
+}
+
+int pt::backendPixel(int v, int native, int backend) {
+    if (native <= 0 || backend == native) return v;
+    return (v * backend + native - 1) / native;
 }
 
 bool pt::windowPoint(int x, int y, int nativeW, int nativeH, int &wx, int &wy) {

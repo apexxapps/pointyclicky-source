@@ -189,12 +189,12 @@ struct PixelGrid: ViewModifier {
 /// them (stepped down beside its buttons: PixelScale.besideButtons, the closed Duo's cover, whose
 /// camera sat close to Menu when they stood level: 22 Dec 2026); on an iPhone, whose game
 /// fills the height, nothing. `inset` is the picture's distance from the window's top, in points.
-/// There it pads them by the picture's inset less their own `Space.hud`, plus a screen step.
+/// There it pads them by the picture's inset less their own `Space.hud`, plus a step in (PlayRules.cornerIn).
 struct BesidePicture: ViewModifier {
     @Environment(\.px) private var px
     let inset: CGFloat
     func body(content: Content) -> some View {
-        content.padding(.vertical, inset > px * Space.hud ? inset - px * Space.hud + px * Space.screen : 0)
+        content.padding(.vertical, inset > px * Space.hud ? inset - px * Space.hud + px * PlayRules.cornerIn : 0)
     }
 }
 

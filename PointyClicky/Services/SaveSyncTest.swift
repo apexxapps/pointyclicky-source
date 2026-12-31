@@ -320,6 +320,17 @@ enum SaveSyncTest {
         check("crash catch: a hold already there as the load took waits for the game to run first",
               settles(heldAsItTook: true, [(true, .zero), (true, .zero), (true, .zero)]) == nil
               && settles(heldAsItTook: true, [(true, .zero), (false, .seconds(1)), (true, .zero)]) == 2)
+        // A picture coming in after a load, reading by reading: the reading it settles at (PlaySession.PictureSettle).
+        func pictureSettles(_ readings: [Double?]) -> Int? {
+            var s = PlaySession.PictureSettle()
+            return readings.firstIndex { s.settled($0) }
+        }
+        check("picture settle: a room fading in from black settles once lit and no brighter (Queen's fade, 29 Dec 2026)",
+              pictureSettles([0, 0, 0.05, 0.14, 0.26, 0.31, 0.31]) == 6
+              && pictureSettles([0, 0, 0, 0]) == nil)
+        check("picture settle: a lit picture settles at its second reading, a moving one too; no picture waits on nothing",
+              pictureSettles([0.4, 0.4]) == 1 && pictureSettles([0.4, 0.39]) == 1 && pictureSettles([0.4, 0.405]) == 1
+              && pictureSettles([nil]) == 0)
         let runEnds = Diagnostics.Ends(file: base.appendingPathComponent("applog/ends.json"))
         for i in 0..<(Diagnostics.Ends.keep + 3) { runEnds.add(["end \(i)"], at: t0.addingTimeInterval(Double(i))) }
         runEnds.add(["end 10"], at: t0.addingTimeInterval(20))
@@ -337,6 +348,13 @@ enum SaveSyncTest {
         // grammar, each way, and the guide's one mapping.
         DirectTouchTest.run(check)
         TrackpadTouchTest.run(check)
+        // Every game pixel reaches the game as itself, at every size a backend draws a game at
+        // (pt::backendPixel): read back by rounding down, as SCI's 640 x 440 does (y * 5 / 11), the
+        // first and last rows and columns included (a room's edges are its exits).
+        for (native, backend) in [(200, 440), (320, 640), (200, 400), (200, 300), (320, 480), (200, 240), (480, 480)] {
+            let back = (0..<native).map { Int(PTScummVM.backendPixel(Int32($0), native: Int32(native), backend: Int32(backend))) * native / backend }
+            check("pointer: every game pixel of \(native) reaches the game as itself on a \(backend) screen", back == Array(0..<native))
+        }
         HoldActionTest.run(check)
         let words = ControlsGuide.DirectWords(icons: ["g-two": ["g-hold"], "g-hold": ["g-tap", "g-hold"]],
                                               words: [["Tap to act on what's under the pointer.", "Tap a thing to act on it."],

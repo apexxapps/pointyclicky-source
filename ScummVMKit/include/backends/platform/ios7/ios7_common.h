@@ -128,6 +128,11 @@ typedef void (*iOS7HostRunHandler)();
 extern iOS7HostErrorHandler iOS7_hostErrorHandler;
 extern iOS7HostScreenshotHandler iOS7_hostScreenshotHandler;
 extern iOS7HostRunHandler iOS7_hostRunHandler;
+// Host: whether the game's picture is drawn (true, stock). False while the host shows no
+// picture (PointyClicky casting to a TV: the phone is only the trackpad): the engine runs and
+// its game surface takes every frame (lockScreen reads it), but nothing is drawn or presented.
+// Set on the engine thread; the first frame after it is true again redraws the whole screen.
+extern bool iOS7_hostDraws;
 // Makes g_system->getSavefileManager() usable before the first game session
 // (initBackend() has not run yet), so the host can list saves from its library.
 void iOS7_hostEnsureSavefileManager();

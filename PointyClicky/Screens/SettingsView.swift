@@ -103,6 +103,7 @@ private struct CompactSetup: View {
     var body: some View {
         PixelVStack(alignment: .leading, spacing: Space.screen) {
             ScreenTitle(SettingsView.title)
+            if TVCast.onThisDevice { TVCard() }       // Apple TV (docs/tv/POC.md)
             GOGCard()
                 .id(SettingsView.Focus.gog)
             LanguageCard()
@@ -194,6 +195,7 @@ private struct SetupGroup<Cards: View>: View {
 
 private struct AppCards: View {
     var body: some View {
+        if TVCast.onThisDevice { TVCard() }
         WhileYouPlayCard()
         SoundsCard()
         AboutCard()
@@ -344,6 +346,11 @@ private struct StartOverCard: View {
         }
         .pixelCard()
     }
+}
+
+/// Apple TV: pairing one (docs/tv/POC.md).
+private struct TVCard: View {
+    var body: some View { TVPairingPanel().pixelCard() }
 }
 
 #if DEBUG

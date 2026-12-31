@@ -26,7 +26,7 @@ bool available();
 /// (the pointer shown). False when `available()` isn't.
 bool capture(PTScummProbe::State &out);
 
-/// Just the verb line ("Look at Dye"), for the pointer's hover tick.
+/// Just the verb line ("Look at Dye"), for the -vmsentence check (and Android's hover tick until its Twin).
 bool sentence(std::string &out);
 
 /// What a Book's done_when names: Var[] by number (v<n>); the bit flags as

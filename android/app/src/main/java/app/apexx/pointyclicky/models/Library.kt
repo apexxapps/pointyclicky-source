@@ -160,9 +160,32 @@ class Library {
 
     fun saves(game: Game): List<SaveSlot> = saves.filter { it.gameID == game.id }.sortedByDescending { it.date }
     fun latestSave(game: Game): SaveSlot? = saves(game).firstOrNull()
-    /** The save Continue loads: whichever is newest, quick, kept or auto. Null where Continue
-     *  can't open a save (canContinue) or there is none yet: PLAY instead. */
-    fun continueSave(game: Game): SaveSlot? = if (canContinue(game)) latestSave(game) else null
+    /** The saves its engine can be given, newest first: none cut short (SaveFiles.cutShort), as judged
+     *  where the saves were last synced (`cutShort`); a game not judged yet this launch is judged here. */
+    fun openable(game: Game): List<SaveSlot> {
+        val all = saves(game)
+        val cut = cutShort[game.id] ?: return SaveFiles.openable(all, SaveFiles.files(game))
+        return all.filter { it.slot !in cut }
+    }
+    /** A save of this game is cut short, by the same judgement as `openable`. */
+    fun isCutShort(slot: Int, game: Game): Boolean = cutShort[game.id]?.contains(slot) ?: SaveFiles.cutShort(slot, game)
+
+    /** Each game's slots whose files are cut short (SaveFiles.cutShort), judged where its saves are
+     *  synced from the files (`refreshSaves`, `syncSaves`), so the views never read a save file in
+     *  composition. A game whose files changed otherwise (a save moved or removed) is dropped, to be
+     *  judged afresh. */
+    private var cutShort by mutableStateOf(mapOf<String, Set<Int>>())
+    private fun judge(game: Game, files: Map<Int, java.io.File>) {
+        val cut = SaveFiles.cutShortSlots(files)
+        if (cutShort[game.id] != cut) cutShort = cutShort + (game.id to cut)
+    }
+    private fun forgetCutShort(game: Game) { if (game.id in cutShort) cutShort = cutShort - game.id }
+    /** The save Continue loads: the newest that can be opened, quick, kept or auto. Newest by
+     *  when it was written, not by its journal's run time: after a rewind the newest save is
+     *  the honest place to go on from, even with less played in it. A newer save cut short is
+     *  passed over (PlayView says so as the game comes up). Null where Continue can't open a
+     *  save (canContinue) or there is none yet: PLAY instead. */
+    fun continueSave(game: Game): SaveSlot? = if (canContinue(game)) openable(game).firstOrNull() else null
     fun newestSlot(game: Game): Int? = continueSave(game)?.slot
 
     /** The picture of where a game is: the save Continue loads (`fromSave`: its verb bar is left
@@ -194,10 +217,11 @@ class Library {
         return Bitmap.createBitmap(out, w / factor, h / factor, Bitmap.Config.ARGB_8888)
     }
 
-    /** What Rewind and the game page show: quicksaves and kept moments, newest first. */
-    fun moments(game: Game) = saves(game).filter { it.kind != SaveFiles.Kind.Auto }
-    /** What Quickload loads: the newest quicksave, by time (never by slot number). */
-    fun newestQuicksave(game: Game) = saves(game).firstOrNull { it.kind == SaveFiles.Kind.Quick }
+    /** What Rewind and the game page show: quicksaves and kept moments, newest first. A save cut
+     *  short (SaveFiles.cutShort) is never offered. */
+    fun moments(game: Game) = openable(game).filter { it.kind != SaveFiles.Kind.Auto }
+    /** What Quickload loads: the newest quicksave that can be opened, by time (never by slot number). */
+    fun newestQuicksave(game: Game) = openable(game).firstOrNull { it.kind == SaveFiles.Kind.Quick }
 
     /** What the app named each save it made, by game and slot, for engines that don't report it back. */
     private val givenNames = HashMap<String, HashMap<Int, String>>()
@@ -268,6 +292,7 @@ class Library {
         val to = makeKeptRoom(game) ?: return false
         if (!SaveFiles.carry(save.slot, to, game, copy = false)) return false
         saves = saves.map { if (it.gameID == game.id && it.slot == save.slot) it.copy(slot = to, thumbnail = pictureName(to, game)) else it }
+        forgetCutShort(game)
         persist()
         AppLog.note("saves", "${game.id} slot ${save.slot} moved to kept slot $to")
         return true
@@ -278,6 +303,7 @@ class Library {
         SaveFiles.remove(save.slot, game)
         givenNames[game.id]?.remove(save.slot)    // a name given to what was here isn't the next save's
         saves = saves.filterNot { it.gameID == game.id && it.slot == save.slot }
+        forgetCutShort(game)
         persist()
     }
 
@@ -596,7 +622,7 @@ class Library {
             File(bin, "record.json").writeText(record.toString())
         }
         sizeCache.remove(game.id); featureCache.remove(game.id)
-        saves = saves.filterNot { it.gameID == game.id }
+        saves = saves.filterNot { it.gameID == game.id }; forgetCutShort(game)
         finished = finished - game.id                 // the player's completion (Completion) stays
         owned[game.id]?.let { owned = owned + (game.id to it.copy(lastPlayed = null, totalPlayTime = 0.0, hintProgress = 0.0)) }
         persist()
@@ -694,6 +720,7 @@ class Library {
         var own = owned
         for (game in only?.let { g -> games.filter { it.id == g.id } } ?: games) {
             val files = SaveFiles.files(game)
+            judge(game, files)
             // A save whose file has gone must not linger as the "newest" one.
             val before = list.size
             list = list.filterNot { it.gameID == game.id && files[it.slot] == null }
@@ -762,6 +789,8 @@ class Library {
         val known = HashMap<Int, String>().also { m -> saves.filter { it.gameID == game.id }.forEach { m.putIfAbsent(it.slot, it.description) } }
         givenNames[game.id]?.let { known.putAll(it) }
         val list = saves.filterNot { it.gameID == game.id }.toMutableList()
+        val files = SaveFiles.files(game)
+        judge(game, files)
         for (s0 in engineSaves) {
             var s = s0
             val usable = s.name.isNotEmpty() && !Regex("^[\\w-]+\\.[0-9]{2,3}$").matches(s.name)
@@ -774,7 +803,7 @@ class Library {
                 file = SaveFiles.pictureName(s.slot, game.id)
                 Paths.writeAtomically(SaveFiles.picture(s.slot, game), ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())
             }
-            val written = SaveFiles.files(game)[s.slot]?.let { Instant.ofEpochMilli(it.lastModified()) }
+            val written = files[s.slot]?.let { Instant.ofEpochMilli(it.lastModified()) }
             val kind = SaveFiles.kind(s.slot, s.name)
             // Play time: the engine's own; else the save journal's run clock; else none.
             val story = SaveStory.of(game.id, s.slot, kind == SaveFiles.Kind.Auto)
@@ -790,7 +819,7 @@ class Library {
      *  Kept: the PointyClicky+ subscription (the store holds it), the server's game list,
      *  walkthroughs and maps (a reinstall fetches the same). */
     fun resetToFreshInstall() {
-        owned = emptyMap(); saves = emptyList()
+        owned = emptyMap(); saves = emptyList(); cutShort = emptyMap()
         completions = emptyMap(); finished = emptyMap()     // completions.json goes with the rest of appSupport
         sizeCache.clear(); featureCache.clear()
         Paths.documents.listFiles()?.forEach { it.deleteRecursively() }

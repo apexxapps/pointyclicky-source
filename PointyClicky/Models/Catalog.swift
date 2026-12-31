@@ -25,9 +25,15 @@ enum Catalog {
         struct Coming: Decodable { var games: [Game]; var wall: [String]?; var controls: ControlsGuide.Book? }
         if let data = try? Data(contentsOf: Paths.documents.appendingPathComponent("coming.json")),
            let coming = try? JSONDecoder().decode(Coming.self, from: data) {
-            // A game already in the feed takes the local copy's details (testing a change to it).
+            // A game already in the feed takes the local copy's details (testing a change to it),
+            // but keeps the feed's manual when the copy names none: an old copy without manuals read
+            // as every manual withdrawn, and Manuals deleted them (Simon's Monkey 2, 30 Dec 2026).
             let local = Dictionary(coming.games.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            f.games = f.games.map { local[$0.id] ?? $0 }
+            f.games = f.games.map { live in
+                guard var g = local[live.id] else { return live }
+                if g.manual == nil { g.manual = live.manual }
+                return g
+            }
             let have = Set(f.games.map(\.id))
             f.games += coming.games.filter { !have.contains($0.id) }
             if let wall = coming.wall { f.wall = wall }

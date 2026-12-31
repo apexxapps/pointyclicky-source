@@ -1,33 +1,6 @@
 // Android: design/CRTOverlay.kt (android/app/src/main/java/app/apexx/pointyclicky/)
 import SwiftUI
 
-/// The scanline law (docs/STYLE.md, "Scanlines"): every surface gets lines at its own pixel,
-/// never two sets in one place. The game's picture in play has its rows' (CRTOverlay); everything
-/// else, the app's UI, has the UI pixel's (UIScanlines, drawn once over each window by PixelGrid).
-/// The player's Scanlines (ScanlinesSetting: Off | Game | Everywhere) says which are drawn, at once, mid-game.
-enum Scanlines {
-    /// One line's shade: 18% black.
-    static let shade = Color.black.opacity(0.18)
-    /// One line's height, in points.
-    static let line: CGFloat = 1
-
-    /// A line every `pitch` points down `size`, the first at `phase`, each on whole screen pixels
-    /// (so every caller passes the screen's `displayScale`: without it lines snap to whole points
-    /// and bunch wherever the pitch isn't a whole number of them).
-    static func rows(_ size: CGSize, pitch: CGFloat, phase: CGFloat = 0, displayScale: CGFloat) -> Path {
-        var p = Path()
-        guard pitch > 0 else { return p }
-        var y = phase.truncatingRemainder(dividingBy: pitch)
-        if y > 0 { y -= pitch }
-        while y < size.height {
-            let top = (y * displayScale).rounded() / displayScale
-            p.addRect(CGRect(x: 0, y: top, width: size.width, height: line))
-            y += pitch
-        }
-        return p
-    }
-}
-
 /// Subtle phosphor over the game's picture: a faint line on every game row plus a gentle vignette.
 /// Drawn, not shaded, so it needs no Metal toolchain and costs nothing.
 struct CRTOverlay: View {
@@ -44,7 +17,7 @@ struct CRTOverlay: View {
             Canvas(opaque: false, rendersAsynchronously: true) { ctx, size in
                 ctx.fill(Scanlines.rows(size, pitch: lineHeight, displayScale: displayScale), with: .color(Scanlines.shade))
             }
-            RadialGradient(colors: [.clear, .black.opacity(0.28)], center: .center, startRadius: 0, endRadius: 420)
+            RadialGradient(colors: [.clear, Scanlines.vignette], center: .center, startRadius: 0, endRadius: Scanlines.vignetteRadius)
         }
         .allowsHitTesting(false)
     }

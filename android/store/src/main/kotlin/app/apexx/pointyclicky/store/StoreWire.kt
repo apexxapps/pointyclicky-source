@@ -20,7 +20,8 @@ object StoreWire {
      *  (absent if that question failed). Every purchase it reads is acknowledged. */
     const val READ = 1
     /** One product: ID, SUBS (a subscription, else a one-time product). Answer: FOUND, PRICE
-     *  (as Google Play words it for this country; absent if it has none). */
+     *  (as Google Play words it for this country; absent if it has none), CONNECTED (Play answered:
+     *  not found then is Play giving none, not a failure to ask). */
     const val PRODUCT = 2
     /** A Play Integrity token: CLOUD (the Cloud project's number), HASH (the request hash, hex).
      *  Answer: TOKEN (absent if none could be had). */

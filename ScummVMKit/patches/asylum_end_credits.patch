@@ -1,0 +1,18 @@
+diff --git a/engines/asylum/views/menu.cpp b/engines/asylum/views/menu.cpp
+index bb1fab1..0790fb2 100644
+--- a/engines/asylum/views/menu.cpp
++++ b/engines/asylum/views/menu.cpp
+@@ -380,7 +380,12 @@ bool Menu::init() {
+ 				getVideo()->play(0, this);
+ 
+ 			// If no savegame is present, start the game directly
+-			if (!getSaveLoad()->hasSavegames()) {
++			// PointyClicky: not when a game was loaded at start-up (save_slot):
++			// this first init then comes in play, the first time the menu shows
++			// (the closing script's ShowMenu at THE END), and a restart from
++			// here deletes the scene whose script is running, which crashes in
++			// ScriptManager::process before the credits.
++			if (!_loadingDuringStartup && !getSaveLoad()->hasSavegames()) {
+ 				_vm->restart();
+ 				return true;
+ 			}

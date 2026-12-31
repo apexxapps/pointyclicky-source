@@ -31,8 +31,12 @@ object PlatformWords {
     /** iOS: "Rate it on the App Store instead" (ReviewSheet.swift). The listing is ReviewAsk.LISTING. */
     const val RATE_ON_STORE = "Rate it on Google Play instead"
 
-    /** iOS: "PointyClicky+ couldn't be loaded from the App Store just now." (PlusOffer.swift) */
-    const val PLUS_NOT_LOADED = "PointyClicky+ couldn't be loaded from Google Play just now."
+    /** Google Play gave nothing when asked (PointyClicky+, and a pass with it): the offer's card in its
+     *  place, and Setup's, with the button that asks again. iOS: "Nothing came back from the App Store."
+     *  (`PassWords.storeDark`, 1.9.4; it retired "PointyClicky+ couldn't be loaded from …"). */
+    const val STORE_DARK = "Nothing came back from Google Play."
+    /** The offer card's label when neither PointyClicky+ nor the pass loaded. iOS: "APP STORE" (`PassWords.storeName`). */
+    const val STORE_NAME = "GOOGLE PLAY"
 
     /** PointyClicky+'s renewal terms, said once: under the hint sheet's two offers and under
      *  Setup's Subscribe button (iOS: `PassWords.renewal`, "PointyClicky+ renews automatically

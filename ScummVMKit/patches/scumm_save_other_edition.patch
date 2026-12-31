@@ -1,0 +1,88 @@
+diff --git a/engines/scumm/metaengine.cpp b/engines/scumm/metaengine.cpp
+index d6bf12f6..652a0c93 100644
+--- a/engines/scumm/metaengine.cpp
++++ b/engines/scumm/metaengine.cpp
+@@ -214,6 +214,34 @@ Common::Path ScummEngine_v70he::generateFilename(const int room) const {
+ // Various methods to help in core detection.
+ #include "scumm/detection_internal.h"
+ 
++namespace Scumm {
++
++// PointyClicky: a save made by another edition of the game (the gamedata MD5 the save
++// carries names a game of another SCUMM version, or one of the two is FM-Towns, whose
++// saves carry its own graphics data) can't be read by this one: the resources it names
++// are another game's, and loading it went on to crash (a Loom VGA talkie save Continued
++// in Loom FM-Towns, Dec 2026). Another language of the same version stays allowed, as
++// ScummVM allows it (a warning). A save whose MD5 isn't in the table is allowed too.
++bool saveFromOtherEdition(const byte *saveMD5, const GameSettings &game) {
++	char md5str[32 + 1];
++	for (int i = 0; i < 16; i++)
++		Common::sprintf_s(md5str + i * 2, 3, "%02x", (int)saveMD5[i]);
++	const MD5Table *entry = findInMD5Table(md5str);
++	if (!entry)
++		return false;
++	if ((entry->platform == Common::kPlatformFMTowns) != (game.platform == Common::kPlatformFMTowns))
++		return true;
++	for (const GameSettings *g = gameVariantsTable; g->gameid; ++g) {
++		if (g->gameid[0] == 0 || scumm_stricmp(entry->gameid, g->gameid))
++			continue;
++		if (g->variant == 0 || !scumm_stricmp(entry->variant, g->variant))
++			return g->version != game.version;
++	}
++	return false;
++}
++
++} // End of namespace Scumm
++
+ 
+ #pragma mark -
+ #pragma mark --- Plugin code ---
+diff --git a/engines/scumm/saveload.cpp b/engines/scumm/saveload.cpp
+index ea1ad126..bb2e5a45 100644
+--- a/engines/scumm/saveload.cpp
++++ b/engines/scumm/saveload.cpp
+@@ -698,6 +698,7 @@ bool ScummEngine::loadState(int slot, bool compat) {
+ bool ScummEngine::loadState(int slot, bool compat, Common::String &filename) {
+ 	SaveGameHeader hdr;
+ 	int sb, sh;
++	const uint32 playTimeBefore = getTotalPlayTime();	// PointyClicky: put back if refused below
+ 
+ 	Common::SeekableReadStream *in = openSaveFileForReading(slot, compat, filename);
+ 	if (!in)
+@@ -767,6 +768,22 @@ bool ScummEngine::loadState(int slot, bool compat, Common::String &filename) {
+ 	if (hdr.ver == VER(7))
+ 		hdr.ver = VER(8);
+ 
++	// PointyClicky: a save made by another edition (saveFromOtherEdition) is refused here,
++	// before anything is reset, so the game goes on as it was. The serialized state opens
++	// with the gamedata MD5 (saveLoadWithSerializer), read ahead and put back.
++	if (hdr.ver >= VER(39)) {
++		byte saveMD5[16];
++		const int64 at = in->pos();
++		const bool read = in->read(saveMD5, 16) == 16;
++		in->seek(at);
++		if (read && memcmp(saveMD5, _gameMD5, 16) != 0 && saveFromOtherEdition(saveMD5, _game)) {
++			warning("Savegame '%s' was made by another edition of the game; not loaded", filename.c_str());
++			setTotalPlayTime(playTimeBefore);
++			delete in;
++			return false;
++		}
++	}
++
+ 	hdr.name[sizeof(hdr.name) - 1] = 0;
+ 	_saveLoadDescription = hdr.name;
+ 
+diff --git a/engines/scumm/scumm.h b/engines/scumm/scumm.h
+index 9c95442c..9dc8e364 100644
+--- a/engines/scumm/scumm.h
++++ b/engines/scumm/scumm.h
+@@ -535,6 +535,9 @@ extern const char *const insaneKeymapId;
+ /**
+  * Base class for all SCUMM engines.
+  */
++// PointyClicky: true when a save's gamedata MD5 names another edition this game can't read (metaengine.cpp).
++bool saveFromOtherEdition(const byte *saveMD5, const GameSettings &game);
++
+ class ScummEngine : public Engine, public Common::Serializable {
+ 	friend class ScummDebugger;
+ 	friend class CharsetRenderer;

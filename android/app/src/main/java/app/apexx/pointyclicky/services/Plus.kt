@@ -11,6 +11,9 @@ import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.store.StoreWire
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -41,6 +44,13 @@ object Plus {
     /** PointyClicky+ as Google Play gave it: whether it has it, and its price. */
     private var product by mutableStateOf(false)
     private var plusPrice by mutableStateOf<String?>(null)
+    /** What Google Play last answered when asked for PointyClicky+ (null: not yet asked). `Empty`: it
+     *  answered with no product (iOS's lapse of the Paid Apps Agreement, 22-28 Dec 2026; Play's twin is
+     *  a product made inactive, or a payments profile with a problem), `Error`: it couldn't be asked or
+     *  failed (no Google account, Play services down). The open ping says it (Usage), so the server sees
+     *  a dark store. android/DECISIONS.md, 29 Dec 2026. */
+    var store by mutableStateOf<StoreAnswer?>(null); private set
+    enum class StoreAnswer(val raw: String) { Ok("ok"), Empty("empty"), Error("error") }
     var active by mutableStateOf(false); private set
     var renews by mutableStateOf<Instant?>(null); private set
     /** The purchase token, sent as X-PC-Play-Token. */
@@ -116,6 +126,7 @@ object Plus {
     suspend fun loadPass(game: String) {
         if (game in passProducts) return
         try {
+            if (BuildConfig.DEBUG && DevArgs.has("-store-empty")) return   // dev: as if Google Play gave nothing (loadPlus)
             val (found, price) = Store.product(passID(game), subs = false)
             if (found) passProducts = passProducts + (game to price) else AppLog.note("plus", "the store has no pass for $game")
         } finally { passAsked = passAsked + game }
@@ -217,8 +228,8 @@ object Plus {
      *  days, or Google refunds it; the server does too). */
     private suspend fun read() {
         val held = Store.read()
-        if (!held.connected) { passes = passes + devPasses(); return }   // (dev: a pass held by flag needs no store)
-        if (!product) Store.product(productID, subs = true).let { (found, price) -> product = found; plusPrice = price }
+        if (!held.connected) { if (!product) loadPlus(connected = false); passes = passes + devPasses(); return }   // (dev: a pass held by flag needs no store)
+        if (!product) loadPlus()
         val subs = held.subs ?: return
         val mine = subs.filter { productID in it.products && it.purchased }.maxByOrNull { it.time }
         active = mine != null
@@ -234,6 +245,43 @@ object Plus {
             p.products.mapNotNull(::passGame).forEach { got[it] = p.token }
         }
         passes = got + devPasses()
+    }
+
+    /** Ask Google Play for PointyClicky+, and keep what it answered (`store`). Not `connected`: the store
+     *  couldn't be reached just now (Store.read), so nothing is asked and the answer is an error. One ask
+     *  at a time: a second caller (launch's refresh and the open ping both ask) waits for the one in flight. */
+    private suspend fun loadPlus(connected: Boolean = true) {
+        plusAsk?.let { return it.await() }
+        // Dev: `-store-empty`, as if Google Play gave no products at all (PointyClicky+ and every pass):
+        // the offers' "Nothing came back" card.
+        if (BuildConfig.DEBUG && DevArgs.has("-store-empty")) { store = StoreAnswer.Empty; return }
+        if (!connected) { store = StoreAnswer.Error; return }
+        val ask = scope.async { askPlus() }     // in Plus's own scope: a caller that stops waiting leaves it running
+        plusAsk = ask
+        try { ask.await() } finally { if (plusAsk === ask) plusAsk = null }
+    }
+    private var plusAsk: Deferred<Unit>? = null
+
+    private suspend fun askPlus() {
+        val got = Store.product(productID, subs = true)
+        product = got.found; plusPrice = got.price
+        store = if (got.found) StoreAnswer.Ok else if (got.answered) StoreAnswer.Empty else StoreAnswer.Error
+        if (!got.found) AppLog.note("plus", if (got.answered) "the store gave no PointyClicky+" else "PointyClicky+ didn't load")
+    }
+
+    /** For the open ping: what Google Play answers for PointyClicky+ now (asked again if it gave
+     *  nothing before, so a store that comes back says so; the ask already in flight at launch is
+     *  shared, never a second). Null if it hasn't answered within `limitMs`: the ping goes without it. */
+    suspend fun storeAnswer(limitMs: Long = 3_000): StoreAnswer? {
+        if (BuildConfig.DEBUG) store?.let { return it }     // dev: no second ask
+        if (product) return store
+        return if (withTimeoutOrNull(limitMs) { loadPlus() } != null) store else null
+    }
+
+    /** An offer's Try again: PointyClicky+ asked for again, and this game's pass with it. */
+    suspend fun retry(pass: String? = null) {
+        refresh()
+        pass?.let { loadPass(it) }
     }
 
     /** Dev: `-pass-jws <game>=<file>` holds that game's pass with the purchase token in the file

@@ -40,6 +40,7 @@ class PointyClickyApp : Application() {
         app.apexx.pointyclicky.services.Diagnostics.start(this)   // how the last run ended (its marker, Android's exit reasons), and memory, heat and power watched from here
         PixelFonts.load(assets)
         Paths.prepare()                 // first, before anything reads the player's data
+        app.apexx.pointyclicky.models.HoldAction.noteLaunch()    // had this phone run 1.9.1 or later: judged before Controls is written, the line below
         app.apexx.pointyclicky.models.ControlsSetting.settle()   // 1.9.0's first launch: Direct Touch for a new player, the Trackpad for one who knew it (before anything else leaves its mark)
         Saf.start(this)
         GOGAccount.start(this)

@@ -46,6 +46,7 @@ DEPS_ROOT=${DEPS_ROOT:-$BUILD_ROOT/mi1wma/deps}
 # *_live_subtitles.patch (11 Dec 2026, docs/SUBTITLES.md) each stand alone. toon_idle_loops.patch (13 Dec 2026)
 # is written on top of toon_flux_dance.patch (the same Character members), so it follows it.
 # gob_saves_refused_screens.patch (23 Dec 2026) is written on top of gob_saves.patch (its pt_saves.cpp), so it follows it.
+# ios7_host_draws.patch (30 Dec 2026) is written on top of the ios7_* patches and ios7_audio_route.patch, so it follows that.
 # grim_actor_collision.patch (24 Dec 2026) stands alone on the pristine tree (it goes upstream as it is); listed after the
 # grim patches, whose actor.cpp changes it sits beside. tony_verbs_stay_open.patch (25 Dec 2026) stands alone: a still
 # right click leaves Tony's verbs open for the next click (a hold at Right-click, a tap then hold at Left hold: one grammar).
@@ -53,6 +54,12 @@ DEPS_ROOT=${DEPS_ROOT:-$BUILD_ROOT/mi1wma/deps}
 # with the standard AdLib instruments instead of stopping.
 # saves_atomic.patch (28 Dec 2026) stands alone: every save is written as <name>.tmp and renamed only once
 # whole and on the disk (DefaultSaveFileManager, StdioStream), so a save cut short never replaces the good one.
+# asylum_end_credits.patch (29 Dec 2026) stands alone: Sanitarium's menu, first shown by THE END's script in a game
+# loaded at start-up, no longer restarts the game under that script (the crash before the credits).
+# scumm_save_other_edition.patch (29 Dec 2026) is written on the full tree (scumm.h.patch, saveload.cpp.patch and the
+# scumm_* before it), so it follows them: a SCUMM save whose gamedata MD5 names another edition this one can't read
+# (another SCUMM version, or FM-Towns against any other) is refused before anything is reset (a Loom VGA save
+# Continued in Loom FM-Towns crashed the app).
 # A patch in patches/ that is not listed, or listed and missing, stops the build: add a new one where it belongs.
 PATCHES=(
   grim_mouse.patch
@@ -70,6 +77,7 @@ PATCHES=(
   android_host_savefile.patch
   android_jni-android.cpp.patch
   android_screen_back.patch
+  asylum_end_credits.patch
   asylum_tap_walk.patch
   base_main_engine_in_run.patch
   base_main_no_launcher.patch
@@ -94,6 +102,7 @@ PATCHES=(
   ios7_video.mm.patch
   log_ceiling.patch
   ios7_audio_route.patch
+  ios7_host_draws.patch
   lure_adlib_volume.patch
   lure_font_unknown_char.patch
   lure_npc_blocked_exit.patch
@@ -122,6 +131,7 @@ PATCHES=(
   scumm_cursor_empty.patch
   scumm_se_repeated_speech.patch
   scumm_mise_subtitles.patch
+  scumm_save_other_edition.patch
   sky_live_subtitles.patch
   soundse_wma.patch
   stark_fixes.patch

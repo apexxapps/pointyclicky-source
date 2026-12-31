@@ -65,11 +65,14 @@ class ScummVMEngine(
     /** Started a session another start has since replaced: it saves, loads, lists and pictures nothing more. */
     private val retired: Boolean get() = started && !ownsSession
 
-    /** The save this engine booted into, when the game's `continue` is at-boot; null otherwise. */
     /** The save this start restores (at boot or once the game is up), null for a new game. */
     private val continuing: Int? = continuing
 
-    override val bootSlot: Int? = if (game.continueMode == app.apexx.pointyclicky.models.ContinueMode.AtBoot) continuing else null
+    /** The save this engine booted into, when the game's `continue` is at-boot and the save isn't cut
+     *  short; null otherwise. Never booted into a save cut short (SaveFiles.cutShort): the game starts as
+     *  it comes, and the Continue that follows is refused (PlaySession.load), which offers the save before. */
+    override val bootSlot: Int? = if (game.continueMode == app.apexx.pointyclicky.models.ContinueMode.AtBoot &&
+        continuing?.let { SaveFiles.cutShort(it, game) } != true) continuing else null
 
     private val vm = PTScummVM
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

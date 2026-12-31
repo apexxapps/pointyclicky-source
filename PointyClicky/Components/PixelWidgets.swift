@@ -168,15 +168,6 @@ struct BlinkCursor: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
     var color: Color? = nil
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var on = true
-    /// Steady with Reduce Motion, and in a store shot (Shot), so every take shows it lit.
-    private var still: Bool {
-        #if DEBUG
-        if Shot.name != nil { return true }
-        #endif
-        return reduceMotion
-    }
 
     /// The caret: four wide, a line of text tall.
     private static let size = CGSize(width: 4, height: 7)
@@ -185,10 +176,29 @@ struct BlinkCursor: View {
         Rectangle()
             .fill(color ?? theme.amber)
             .frame(width: px * Self.size.width, height: px * Self.size.height)
-            .opacity(on ? 1 : 0)
+            .blinking()
             .accessibilityHidden(true)
+    }
+}
+
+/// On and off, hard, like a prompt's caret (BlinkCursor) or a lamp waiting (TVButton): one blink for
+/// everything that blinks. Steady with Reduce Motion, and in a store shot (Shot), so every take shows it lit.
+struct Blinking: ViewModifier {
+    var active = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var on = true
+    private var still: Bool {
+        #if DEBUG
+        if Shot.name != nil { return true }
+        #endif
+        return reduceMotion || !active
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(on ? 1 : 0)
             // Restarted whenever stillness changes, and lit first: Reduce Motion coming on mid-blink
-            // never leaves the caret dark (EndStamp's shape).
+            // never leaves it dark (EndStamp's shape).
             .task(id: still) {
                 on = true
                 guard !still else { return }
@@ -198,6 +208,10 @@ struct BlinkCursor: View {
                 }
             }
     }
+}
+
+extension View {
+    func blinking(_ active: Bool = true) -> some View { modifier(Blinking(active: active)) }
 }
 
 /// "READY TO PLAY!": the moment an install lands on a game's page (/// 12 Nov 2026). No screen, no dialog, no confetti: one line in the display

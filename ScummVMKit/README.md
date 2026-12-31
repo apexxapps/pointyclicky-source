@@ -49,7 +49,8 @@ The table below is the original ten.
 | `queen` | `queen` |
 | `lure` | `lure` |
 | `toon` | `toon` (Toonstruck; since 13 Dec 2026) |
-| `asylum` | `asylum` (Sanitarium; since 27 Dec 2026: a tap on bare floor walks there, `asylum_tap_walk.patch`) |
+| `asylum` | `asylum` (Sanitarium; since 27 Dec 2026: a tap on bare floor walks there, `asylum_tap_walk.patch`; since 29 Dec its credits play after THE END, `asylum_end_credits.patch`) |
+| `lastexpress` | `lastexpress` (The Last Express; since 28 Dec 2026, no patch: it saves only through its own egg, `saves: "own-menu"`) |
 | `drascula` | `drascula` |
 | `dreamweb` | `dreamweb` |
 | `parallaction` | `nippon` |
@@ -448,6 +449,28 @@ script 5, as Max breaks the last globe, is the only place that sets it, and a ne
 the game allows (400 objects, 50 actors), made with the scene in front (the room adapter reads only then) and standing
 behind the menu or a film. Android compiles the same file.
 
+**The Last Express's hint reader** (`bridge/PTLastExpressProbe.cpp`, 28 Dec 2026), from `include/lastexpress/` (the
+twenty-one headers it compiles against, copies of the tree the library is built from, the room adapter's `header.diff` in
+`game/logic.h`), with their members opened as DreamWeb's are: the game keeps its state in LogicManager's private arrays,
+with no accessors. It reads once a game is under way (a game file open, the train laid out, the part 1-5 and the clock
+started), with the egg or a film in front too. The room is where Cath is, as `pt_room_lastexpress`
+gives it (`car * 100 + location * 10 + compartment`, rooms/README.md), and `roomName` the view's own scene file (the
+node's `sceneFilename`), finer than the room; the room is -1 while the egg is open, at boot or mid-game (the egg's map
+is a scene of its own, off the train: car 0, `CLOCK01`), seen 28 Dec 2026. What Cath carries is every item he has (`Item::haveIt`), by the game's item
+numbers 1-31, named where the engine names them (`InventoryItem`: "match box", "telegram", "scarf", "firebird"...; the
+rest numbered only). The player's turn is the game's own test for the train in front (its mouse handler is the
+navigation's, as `engineEventHandler` asks) with no film, fight or egg over it. Named vars: `chapter` (the part), `time`
+(the game clock in ticks, 900 a minute) with `clock` (hhmm) and `day`, `jacket`, `node`, `car`, `position`, `location`,
+`closeUp`, `item` (the item in his hand), `egg` (which of the six save files plays), `savePoint` and `lastSavePoint`,
+`grace` (a rewind still undoable), `menu`, `fight`, `film` and `ended`. Raw: the 128 globals are `v<n>` (`GameGlobals`:
+`v11` the part, `v1` the jacket), every film seen `b<n>` (`_doneNIS`, 512), each item's place `o<n>` (`Item::floating`)
+and whether Cath has it `w<n>`; the book's stored values (`probe`) are a door's status (`"d<n>": "door"`) or a
+character's place (`"c<n>": "char"`, numbered as Cath's room). **THE END is `b191`**: `kEventFinalSequence`, set by
+`playNIS` only as the final sequence (the win, `LogicManager::winGame`, from Anna's last scene; the F4 debugger's skip
+also reaches it) has played, before the credits and the egg; no death or other ending plays it, and a rewind restores the films seen with
+the rest of the save point. A book's `end` is `b191: 1`, which the matcher reads on every reading, cutscenes included.
+Its layout check: the room adapter's number is Cath's place as read here. Android compiles the same file.
+
 If you re-run the header dependency check after touching the bridge:
 `clang++ -MM PTScummVM.mm` with the flags from `project.yml` (plus `-I<build-dir>
 -I<scummvm-src>`) lists what to copy into `include/`; `--check-headers` keeps the copies current.
@@ -771,6 +794,15 @@ If you re-run the header dependency check after touching the bridge:
   is an upstream candidate (docs/upstream/README.md). The ios7 target now links
   AVFoundation (configure). Written on top of the ios7 patches and
   `log_ceiling.patch`.
+- `ios7_host_draws.patch` (30 Dec 2026): `iOS7_hostDraws` (true, stock), the
+  host's say over whether the game's picture is drawn. False (the bridge's
+  `PTScummVM.drawsPicture`, set while a game is cast to a TV: docs/tv/POC.md,
+  round 12), `iOSGraphicsManager::updateScreen` returns at once: no texture
+  upload, no draw, no present, while the game runs on and its screen
+  (`lockScreen`, which the cast and screenshots read) takes every frame. True
+  again, the next frame redraws the whole screen (`_forceRedraw`; what changed
+  meanwhile is still dirty in the textures). iOS backend only; hosted only.
+  Written on top of the ios7 patches.
 - `android_host_savefile.patch` (29 Nov 2026): `android_hostEnsureSavefileManager()`,
   the twin of iOS's: the save manager before the first game session, so a save
   listing then needs no refusal in the JNI shell (which calls it first; its
@@ -988,7 +1020,11 @@ The one engine change is gated on the game and `copy_protection=false`.
 * Pointer coordinates arrive in game pixels; the bridge maps them to window pixels
   with the backend's own game-to-window step (`WindowedGraphicsManager::convertVirtualToWindow`,
   through `pt::windowPoint`, pt_cursor.cpp, which Android's JNI shell calls too), so the backend's way back gives the very pixel we pointed at
-  (at even scales a pixel's centre came back as the next one: SCI's edge exits, 1.8.3).
+  (at even scales a pixel's centre came back as the next one: SCI's edge exits, 1.8.3). Where the
+  backend's picture isn't the game's size (King's Quest VI's 640 x 440 for 320 x 200), a game pixel
+  becomes the first backend pixel that is its own (`pt::backendPixel`), never `v * backend / native`,
+  which lands in the pixel before at a scale that isn't whole (the bottom row read as 198: KQ6's
+  catacombs never left south, 29 Dec 2026); `-sync-test` holds every pixel of every size.
   The view must be framed at the game's aspect ratio (PlayView does this).
 * Keys: `sendKey:ascii:` injects a key down and, 50 ms later, the key up.
   `PTScummVMKey` lists the `Common::KeyCode` values that matter (Escape 27,

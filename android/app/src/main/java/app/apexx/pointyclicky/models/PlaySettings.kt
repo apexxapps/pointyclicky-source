@@ -6,10 +6,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import app.apexx.pointyclicky.BuildConfig
 import app.apexx.pointyclicky.app.DevArgs
+import app.apexx.pointyclicky.play.ControlsGuide
 import app.apexx.pointyclicky.services.Feed
 import app.apexx.pointyclicky.services.Installer
 import app.apexx.pointyclicky.services.Prefs
 import app.apexx.pointyclicky.services.Usage
+import java.time.Instant
 
 /** The player's Subtitles (Setup and the in-game Settings; 6 Dec 2026): on unless turned off.
  *  Only a game with speech drops its words; ScummVM keeps the text of a game without (pt_host's
@@ -179,6 +181,133 @@ object ControlsSetting {
         if (listOf(Feed.ETAG_KEY, Installer.WELCOME_KEY, Usage.KEY).any { Prefs.has(it) }) return true
         if (listOf(Feed.catalogFile, LibraryStore.file).any { it.exists() }) return true
         return Paths.games.list()?.any { !it.startsWith(".") } == true
+    }
+}
+
+/** Where a setting lives says whose it is (28 Dec 2026): one that Setup shows is GLOBAL, one
+ *  setting for every game, even where the in-game Settings show it too (Sound, Subtitles, Scanlines,
+ *  Behind the game, Controls: keys `play.*`); one shown ONLY in a game's own Settings is PER GAME,
+ *  kept here, its key `play.game.<setting>.<game id>`. A per-game setting the player hasn't set reads
+ *  its game's default, so a default can change later in one place. In `prefs.xml` (moves to a new
+ *  phone, as iOS's backup carries the keys: android/DECISIONS.md); watched through a snapshot counter
+ *  (the switch, its line and the guide read it). Booleans only: the one per-game setting so far is one. */
+class PerGameSetting(
+    /** The setting's name in its keys. */
+    val name: String,
+    /** This game's value until the player sets one. */
+    val standard: (game: String) -> Boolean,
+) {
+    fun key(game: String): String = "play.game.$name.$game"
+    fun value(game: String): Boolean = stored(game) ?: standard(game)
+    fun set(value: Boolean, game: String) { Prefs.set(key(game), value); seen++ }
+    /** The player's own value, or one stored for them; null while the game's default stands. */
+    fun stored(game: String): Boolean? = seen.let { Prefs.boolOrNull(key(game)) }
+    private var seen by mutableIntStateOf(0)
+}
+
+/** Hold action (Simon, 28-29 Dec 2026), the one per-game choice in the one grammar (TrackpadTouch,
+ *  DirectTouch): Right-click (a hold right-clicks, a tap then hold keeps the left button down) or Left
+ *  hold (flipped: a hold keeps the left button down, a tap then hold right-clicks). Every game shows
+ *  it (in-game Settings, Controls tab: never Setup) and keeps the player's choice; until they choose,
+ *  a game plays its feed's default: Left hold where the held button is the game's main verb (the
+ *  coin in The Curse of Monkey Island and Full Throttle, Myst's levers: the feed's controls `flipped`,
+ *  by family, ControlsGuide), Right-click elsewhere. The touch layers read it as each touch lands.
+ *
+ *  Nobody's hold changes from what they last had (Simon's consent rule, 29 Dec 2026): a game whose
+ *  default is Left hold starts at Right-click only where its player has had the one grammar's hold in
+ *  it: this phone ran 1.9.1 or later before (`hadOneGrammar`) and last played the game since 1.9.1's
+ *  release (`ONE_GRAMMAR`). Anyone else (a phone coming from 1.8.x, a game not played since) starts at
+ *  Left hold, what they last had. Settled once, as the game starts (`settle`, before that start counts
+ *  as played), and stored as the player's value, so a later play can't move it. A start before any
+ *  feed has said which games start at Left hold (every updating phone's first, on a feed from before
+ *  `flipped`) keeps its verdict (`WAITING_KEY`) until a feed does (`settleWaiting`). */
+object HoldAction {
+    /** True for Left hold. */
+    val setting = PerGameSetting("hold") { ControlsGuide.flippedByDefault(it) }
+    /** This game's hold keeps the left button down now. */
+    fun leftButton(game: String): Boolean = setting.value(game)
+
+    /** 1.9.1's release, 25 Dec 2026 00:00 UTC: from then a hold right-clicked in every game. */
+    val ONE_GRAMMAR: Instant = Instant.ofEpochSecond(1_798_156_800)
+
+    /** This phone had run 1.9.1 or later before it first ran this version: Controls (written by
+     *  every version since the one grammar's, ControlsSetting.settle) was there already. Judged once,
+     *  at launch before Controls is written (`noteLaunch`), and kept, so a later launch can't change it. */
+    const val HAD_ONE_GRAMMAR_KEY = "play.hold.hadOneGrammar"
+    val hadOneGrammar: Boolean get() = Prefs.bool(HAD_ONE_GRAMMAR_KEY)
+
+    /** At launch, before ControlsSetting.settle writes Controls: `hadOneGrammar` judged, the first time. */
+    fun noteLaunch() {
+        if (Prefs.has(HAD_ONE_GRAMMAR_KEY)) return
+        Prefs.set(HAD_ONE_GRAMMAR_KEY, Prefs.has(ControlsSetting.KEY))
+    }
+
+    /** Its player has had the one grammar's hold in this game: what the first value turns on. */
+    fun playedOneGrammar(lastPlayed: Instant?, hadOneGrammar: Boolean): Boolean =
+        hadOneGrammar && (lastPlayed?.let { !it.isBefore(ONE_GRAMMAR) } ?: false)
+
+    /** What a game starts at for a player who hasn't chosen: its default, except Right-click where
+     *  the default is Left hold but its player has had the one grammar's hold in it. */
+    fun first(standard: Boolean, playedOneGrammar: Boolean): Boolean = standard && !playedOneGrammar
+
+    /** Games started before a feed said their default: game → `playedOneGrammar` as judged at the
+     *  first such start, before it counted as played (a JSON object in prefs.xml). */
+    const val WAITING_KEY = "play.hold.waiting"
+    private var waiting: Map<String, Boolean>
+        get() = Prefs.string(WAITING_KEY)?.let { runCatching {
+            val o = org.json.JSONObject(it); o.keys().asSequence().associateWith { k -> o.getBoolean(k) }
+        }.getOrNull() } ?: emptyMap()
+        set(v) = Prefs.set(WAITING_KEY, if (v.isEmpty()) null else org.json.JSONObject(v).toString())
+
+    /** As a game starts, before it is marked played (`lastPlayed`: when it last was): its Hold action
+     *  settled and stored, once (`standard`: the feed's default, null while no feed has said; then the
+     *  verdict waits for one). `hadOneGrammar` is for HoldActionTest. */
+    fun settle(game: String, lastPlayed: Instant?, standard: Boolean?, hadOneGrammar: Boolean = this.hadOneGrammar) {
+        if (setting.stored(game) != null) return
+        val w = waiting
+        val verdict = w[game] ?: playedOneGrammar(lastPlayed, hadOneGrammar)
+        if (standard != null) {
+            setting.set(first(standard, verdict), game)
+            if (game in w) waiting = w - game
+        } else if (game !in w) {
+            waiting = w + (game to verdict)
+        }
+    }
+
+    /** A feed has arrived: every game waiting for it settled from the verdict kept at its first start
+     *  (`standard`: the feed's default, ControlsGuide.flippedByDefaultKnown; null leaves it waiting). */
+    fun settleWaiting(standard: (String) -> Boolean? = { ControlsGuide.flippedByDefaultKnown(it) }) {
+        val left = waiting.toMutableMap()
+        if (left.isEmpty()) return
+        for ((game, verdict) in waiting) {
+            val s = standard(game) ?: continue
+            if (setting.stored(game) == null) setting.set(first(s, verdict), game)
+            left.remove(game)
+        }
+        waiting = left
+    }
+}
+
+/** The Left hold card (29 Dec 2026, 1.10.0): a game whose default is Left hold (the feed's
+ *  `flipped`) that opens at Right-click (kept by the consent rule: played on 1.9.1-1.9.3, or chosen)
+ *  asks once whether to switch, since at Right-click its coin can't open on a thing carried (The Curse
+ *  of Monkey Island's bottle). Answered either way, never again in that game (HoldAskCard). The games
+ *  asked are kept in prefs.xml, a JSON list: they move to a new phone with the player's choices. */
+object HoldAsk {
+    const val KEY = "play.hold.asked"
+    private val asked: List<String>
+        get() = Prefs.string(KEY)?.let { runCatching { Json.strings(org.json.JSONArray(it)) }.getOrNull() } ?: emptyList()
+
+    /** As the game opens: ask now? (`-hold-ask`, debug: always, for the card's look.) */
+    fun due(game: String): Boolean {
+        if (DevArgs.has("-hold-ask")) return true
+        return ControlsGuide.flippedByDefaultKnown(game) == true && !HoldAction.leftButton(game) && game !in asked
+    }
+
+    /** The player's answer: Left hold (`left`) or Right-click kept; either way it's asked no more. */
+    fun answer(game: String, left: Boolean) {
+        if (left) HoldAction.setting.set(true, game)
+        if (game !in asked) Prefs.set(KEY, org.json.JSONArray(asked + game).toString())
     }
 }
 

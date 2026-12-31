@@ -133,14 +133,115 @@ object Paper {
     }
 }
 
+// MARK: - Sheets into pages
+//
+// The reader takes a PDF as it comes (ours, GOG's or a player's own Manual.pdf) and never relies on
+// a file being cut or tidied first. A PDF page is a sheet; a booklet page is a sheet whole, or one
+// half of a spread (a scan of the open booklet, two pages to a sheet). Every sheet is measured as
+// a viewer shows it: PdfRenderer's page size is PDFium's, its crop box (what a viewer shows, and what's
+// drawn, so measuring and drawing agree) turned by its rotation, as iOS's `shown` measures it.
+
+/** How a manual's sheets become the booklet's pages: pure, the sheets' shapes in (width for height,
+ *  as shown), the pages, the paper and the open booklet's sides out. Null (`of`) for a PDF with no
+ *  sheet of any size (the reader says it can't open it). JUnit: ManualsTest, iOS's ManualPlanTest case for case. */
+class ManualPlan private constructor(
+    val shapes: List<Float>,
+    /** The single page's width for its height: the booklet's paper. A page of another shape is
+     *  drawn whole on it, its shape kept, centred. */
+    val paper: Float,
+    val pages: List<Page>,
+    /** The open booklet, two sides to a spread, the left one even: the cover alone on the right
+     *  first, and each spread's halves always together, facing. */
+    val sides: List<Side>,
+) {
+    /** A booklet page: a sheet (from 0) whole, or one half of it. */
+    data class Page(val sheet: Int, val half: Half)
+    enum class Half(
+        /** Its share of the sheet's width, from the sheet's left edge. */
+        val from: Float, val to: Float,
+    ) { Whole(0f, 1f), Left(0f, 0.5f), Right(0.5f, 1f) }
+    /** One side of the open booklet: nothing (left of the cover, after the back), blank paper (a
+     *  spread kept together when it would have fallen across a turn), or a page. */
+    sealed class Side {
+        data object None : Side()
+        data object Blank : Side()
+        data class Of(val page: Int) : Side()
+    }
+
+    /** The page's width for its height: its sheet's, or half of it. */
+    fun shape(i: Int): Float = shapes[pages[i].sheet] * (if (pages[i].half == Half.Whole) 1f else 0.5f)
+
+    /** A booklet page kept inside the booklet: the one clamp for every place it opens at (a remembered
+     *  page, `-manual-page`, the book's start). */
+    fun clamped(page: Int): Int = page.coerceIn(0, pages.size - 1)
+
+    /** The first page of a sheet (a place remembered before pages were sheets' halves), clamped. */
+    fun page(ofSheet: Int): Int {
+        val s = ofSheet.coerceIn(0, shapes.size - 1)
+        return pages.indexOfFirst { it.sheet == s }.coerceAtLeast(0)
+    }
+
+    /** The open booklet's side (even: the left) showing page `i`. */
+    fun side(i: Int): Int = sides.indexOf(Side.Of(i)).coerceAtLeast(0)
+
+    companion object {
+        /** A sheet this many single pages wide is two pages, left then right (Indy 3's diary is 2.3; a
+         *  fold-out map or a back inlay isn't near twice, and stays whole). Named as tools/manuals.py
+         *  names it (`SPREAD`, its `single` and `spreads`): one rule for the reader and the tidy-up. */
+        val SPREAD = 1.7f..2.4f
+        /** A manual whose narrowest sheet is wider than this for its height was scanned open throughout
+         *  (Gabriel Knight's 1.26, Kyrandia's 2.03): its single page is half that sheet. Booklets are
+         *  upright or square; a landscape booklet would be read as spreads. tools/manuals.py: `OPEN`. */
+        const val OPEN = 1.1f
+
+        /** The single page: the narrowest sheet, or half of it when even that is landscape (`OPEN`).
+         *  Null when no sheet has a size. */
+        fun single(shapes: List<Float>): Float? {
+            val narrowest = shapes.filter { it.isFinite() && it > 0f }.minOrNull() ?: return null
+            return if (narrowest > OPEN) narrowest / 2 else narrowest
+        }
+
+        /** Null for a PDF with no sheet of any size (the reader says it can't open it). */
+        fun of(shapes: List<Float>): ManualPlan? {
+            val single = single(shapes) ?: return null
+            val pages = shapes.withIndex().flatMap { (i, shape) ->
+                if (shape.isFinite() && shape / single in SPREAD) listOf(Page(i, Half.Left), Page(i, Half.Right)) else listOf(Page(i, Half.Whole))
+            }
+            val sides = mutableListOf<Side>(Side.None)
+            for ((i, page) in pages.withIndex()) {
+                // A spread's left half goes on a left side (even): the gap before it is paper inside
+                // the booklet, nothing before its first page.
+                if (page.half == Half.Left && sides.size % 2 == 1) sides += if (i == 0) Side.None else Side.Blank
+                sides += Side.Of(i)
+            }
+            if (sides.size % 2 == 1) sides += Side.None
+            // A booklet scanned open throughout opens on its first spread, not on an empty one.
+            if (sides.size > 2 && sides[0] == Side.None && sides[1] == Side.None) { sides.removeAt(0); sides.removeAt(0) }
+            return ManualPlan(shapes, single, pages, sides)
+        }
+
+        /** A PDF's sheets' shapes, as shown (PdfRenderer: PDFium's crop box, turned); 0 for a sheet
+         *  with no size. Nothing drawn. */
+        fun shapes(pdf: PdfRenderer): List<Float> = (0 until pdf.pageCount).map { i ->
+            runCatching { pdf.openPage(i).use { if (it.height > 0) it.width.toFloat() / it.height else 0f } }.getOrDefault(0f)
+        }
+
+        /** A PDF file's plan, from its sheets' boxes alone; null if it can't be read. */
+        fun of(file: File): ManualPlan? = runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd -> PdfRenderer(fd).use { of(shapes(it)) } }
+        }.getOrNull()
+    }
+}
+
 /** A manual's pages, rendered from the PDF (PdfRenderer) at the size they're shown, on paper, cached
  *  by their bytes (the Pages sheet's thumbnails in a small cache of their own, so they never push the
- *  booklet's pages out), and rendered ahead of the turn. One document, one thread: PdfRenderer opens a
- *  page at a time. `close` when the reader goes. */
-class ManualPages private constructor(private val fd: ParcelFileDescriptor, private val pdf: PdfRenderer) {
-    val count: Int = pdf.pageCount
-    /** The first page's width for its height: every page is laid out at it. */
-    val aspect: Float = pdf.openPage(0).use { it.width.toFloat() / it.height.toFloat() }
+ *  booklet's pages out), and rendered ahead of the turn. Pages are booklet pages (ManualPlan): a
+ *  spread's halves are two. One document, one thread: PdfRenderer opens a page at a time. `close` when
+ *  the reader goes. */
+class ManualPages private constructor(private val fd: ParcelFileDescriptor, private val pdf: PdfRenderer, val plan: ManualPlan) {
+    val count: Int get() = plan.pages.size
+    /** The paper's width for its height: every page is laid out at it. */
+    val aspect: Float get() = plan.paper
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "manual-pages") }
     private val dispatcher = thread.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -156,24 +257,24 @@ class ManualPages private constructor(private val fd: ParcelFileDescriptor, priv
         /** A page this small (pixels wide) is a thumbnail. */
         const val THUMB_WIDTH = 400
 
-        /** Null for a PDF the reader can't lay out (no pages, or a first page with no size): the reader
-         *  says it can't open it (ManualWords.WONT_OPEN). */
+        /** Null for a PDF the reader can't lay out (no pages, or none with a size): the reader says it
+         *  can't open it (ManualWords.WONT_OPEN). */
         fun open(file: File): ManualPages? = runCatching {
             val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             val pdf = try { PdfRenderer(fd) } catch (e: Throwable) { fd.close(); throw e }
-            if (pdf.pageCount <= 0) { pdf.close(); fd.close(); return null }
-            val p = ManualPages(fd, pdf)
-            if (!p.aspect.isFinite() || p.aspect <= 0f) { p.close(); null } else p
+            val plan = ManualPlan.of(ManualPlan.shapes(pdf))
+            if (plan == null) { pdf.close(); fd.close(); return null }
+            ManualPages(fd, pdf, plan)
         }.getOrNull()
     }
 
-    private fun key(i: Int, w: Int) = "$i@$w"
+    private fun key(i: Int?, w: Int) = "${i ?: -1}@$w"
     private fun store(w: Int) = if (w <= THUMB_WIDTH) thumbs else cache
 
-    fun cached(i: Int, w: Int): Bitmap? = store(w)[key(i, w)]
+    fun cached(i: Int?, w: Int): Bitmap? = store(w)[key(i, w)]
 
-    /** Page `i` (from 0) at `w`×`h` pixels, off the main thread: from the cache, or rendered now. */
-    suspend fun image(i: Int, w: Int, h: Int): Bitmap? = cached(i, w) ?: withContext(dispatcher) { render(i, w, h) }
+    /** Page `i` (from 0; null: blank paper) at `w`×`h` pixels, off the main thread: from the cache, or rendered now. */
+    suspend fun image(i: Int?, w: Int, h: Int): Bitmap? = cached(i, w) ?: withContext(dispatcher) { render(i, w, h) }
 
     /** The pages about to be needed, rendered in the background. */
     fun prefetch(indices: IntRange, w: Int, h: Int) {
@@ -182,12 +283,12 @@ class ManualPages private constructor(private val fd: ParcelFileDescriptor, priv
 
     /** The scan on white, then laid on the paper (multiplied: the white takes the paper's tone and
      *  grain, the ink stays), so a transparent scan and a white one look the same. On the one thread. */
-    private fun render(i: Int, w: Int, h: Int): Bitmap? {
+    private fun render(i: Int?, w: Int, h: Int): Bitmap? {
         cached(i, w)?.let { return it }
         if (closed || w <= 0 || h <= 0) return null
         val scan = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         scan.eraseColor(android.graphics.Color.WHITE)
-        runCatching { pdf.openPage(i).use { it.render(scan, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) } }
+        if (i != null) runCatching { draw(i, scan) }
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         Canvas(out).apply {
             drawColor(android.graphics.Color.argb(255, (Paper.tone.red * 255).roundToInt(), (Paper.tone.green * 255).roundToInt(), (Paper.tone.blue * 255).roundToInt()))
@@ -198,6 +299,23 @@ class ManualPages private constructor(private val fd: ParcelFileDescriptor, priv
         scan.recycle()
         store(w).put(key(i, w), out)
         return out
+    }
+
+    /** Page `i` drawn once, whole, its shape kept, centred in the bitmap. PdfRenderer places the sheet
+     *  as shown (its crop box, turned by its rotation) in its own points, so nothing here repeats that: it
+     *  only scales the sheet and slides its half into place, clipped to the half. On the one thread. */
+    private fun draw(i: Int, onto: Bitmap) {
+        val page = plan.pages[i]
+        pdf.openPage(page.sheet).use { sheet ->
+            val sw = sheet.width.toFloat(); val sh = sheet.height.toFloat()
+            val partW = sw * (page.half.to - page.half.from)
+            if (partW <= 0f || sh <= 0f) return
+            val k = min(onto.width / partW, onto.height / sh)
+            val w = (partW * k).roundToInt(); val h = (sh * k).roundToInt()
+            val x = ((onto.width - w) / 2f).roundToInt(); val y = ((onto.height - h) / 2f).roundToInt()
+            val m = android.graphics.Matrix().apply { setScale(w / partW, h / sh); postTranslate(x - sw * page.half.from * (w / partW), y.toFloat()) }
+            sheet.render(onto, android.graphics.Rect(x, y, x + w, y + h), m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        }
     }
 
     fun close() {
@@ -218,13 +336,15 @@ class ManualLink {
     var showZoom: () -> Unit = {}
 }
 
-/** The booklet's slots (as iOS's BookletController): a spread's slots are a booklet's sides: 0 the
- *  nothing left of the cover, 1 the cover (page 0), then page s-1 on slot s, made even with a nothing
- *  after the back cover where it needs one. Upright, a slot is a page. A pure rule, with its cases. */
-data class BookletSlots(val count: Int, val spread: Boolean) {
-    val slots: Int get() = if (spread) (count + 2) / 2 * 2 else count
-    fun index(s: Int): Int? { val i = if (spread) s - 1 else s; return if (i in 0 until count) i else null }
-    fun slot(index: Int): Int = if (spread) (index + 1) / 2 * 2 else index
+/** The booklet's slots (as iOS's BookletController): open, a slot is a side of the booklet
+ *  (ManualPlan.sides: the cover alone on the right first, a spread's halves facing). Upright, a slot
+ *  is a page. A pure rule, with its cases. */
+data class BookletSlots(val plan: ManualPlan, val spread: Boolean) {
+    val count: Int get() = plan.pages.size
+    val slots: Int get() = if (spread) plan.sides.size else count
+    fun side(s: Int): ManualPlan.Side = if (s !in 0 until slots) ManualPlan.Side.None else if (spread) plan.sides[s] else ManualPlan.Side.Of(s)
+    fun index(s: Int): Int? = (side(s) as? ManualPlan.Side.Of)?.page
+    fun slot(index: Int): Int { val i = plan.clamped(index); return if (spread) plan.side(i) / 2 * 2 else i }
     /** The pager's pages: one spread (two slots) or one page each. */
     val turns: Int get() = if (spread) slots / 2 else count
     fun firstSlot(turn: Int) = if (spread) turn * 2 else turn
@@ -261,7 +381,7 @@ fun ManualBook(pages: ManualPages, link: ManualLink, onPage: (IntRange) -> Unit,
         val bw = constraints.maxWidth.toFloat(); val bh = constraints.maxHeight.toFloat()
         if (bw <= 0 || bh <= 0) return@BoxWithConstraints
         val spread = bw > bh
-        val slots = remember(pages, spread) { BookletSlots(pages.count, spread) }
+        val slots = remember(pages, spread) { BookletSlots(pages.plan, spread) }
         val m = Paper.margin(bw, bh, density)
         val roomW = bw - 2 * (m + Paper.EDGES * Paper.EDGE_STEP * density); val roomH = bh - 2 * m
         val across = if (spread) 2 else 1
@@ -272,7 +392,7 @@ fun ManualBook(pages: ManualPages, link: ManualLink, onPage: (IntRange) -> Unit,
         val pw = w.roundToInt(); val ph = h.roundToInt()
 
         // The page last read survives a turn of the phone (a spread to one page and back).
-        val reading = remember { intArrayOf(start.coerceIn(0, pages.count - 1)) }
+        val reading = remember { intArrayOf(slots.plan.clamped(start)) }
         val pager = androidx.compose.runtime.key(slots) { rememberPagerState(initialPage = slots.turnOf(slots.slot(reading[0]))) { slots.turns } }
         var zoom by remember { mutableStateOf<Zoom?>(null) }
 
@@ -365,14 +485,14 @@ fun ManualBook(pages: ManualPages, link: ManualLink, onPage: (IntRange) -> Unit,
 
         // The shadow under what's open, and the page edges beneath.
         val first = slots.firstSlot(pager.settledPage)
-        val leftHere = spread && slots.index(first) != null
-        val rightHere = slots.index(if (spread) first + 1 else first) != null
+        val leftHere = spread && slots.side(first) != ManualPlan.Side.None
+        val rightHere = slots.side(if (spread) first + 1 else first) != ManualPlan.Side.None
         val open = listOfNotNull(if (leftHere) halfRect(true) else null, if (rightHere) halfRect(!spread) else null)
             .reduceOrNull { a, b -> Rect(min(a.left, b.left), a.top, max(a.right, b.right), a.bottom) }
-        val leaves = if (spread) slots.slots / 2 else pages.count
+        val leaves = if (spread) slots.slots / 2 else slots.slots
         fun count(under: Int, total: Int) = if (under <= 0) 0 else max(1, ceil(under.toDouble() / max(1, total) * Paper.EDGES).toInt())
         val underLeft = if (spread) first / 2 - 1 else 0
-        val underRight = if (spread) (slots.slots - first) / 2 - 1 else pages.count - 1 - first
+        val underRight = if (spread) (slots.slots - first) / 2 - 1 else slots.slots - 1 - first
         val stacks = buildList {
             if (leftHere) add(Triple(halfRect(true), count(underLeft, leaves - 1), true))
             if (rightHere) add(Triple(halfRect(!spread), count(underRight, leaves - 1), false))
@@ -390,7 +510,8 @@ fun ManualBook(pages: ManualPages, link: ManualLink, onPage: (IntRange) -> Unit,
             val off = (pager.currentPage - turn) + pager.currentPageOffsetFraction
             Box(Modifier.fillMaxSize()) {
                 for ((k, s) in (if (spread) listOf(s0, s0 + 1) else listOf(s0)).withIndex()) {
-                    val i = slots.index(s) ?: continue
+                    if (slots.side(s) == ManualPlan.Side.None) continue
+                    val i = slots.index(s)      // null: blank paper
                     val r = if (spread) halfRect(k == 0) else halfRect(true)
                     BookPage(pages, i, pw, ph, side = if (!spread) 0 else if (k == 0) -1 else 1, rect = r, shade = min(1f, abs(off)) * Paper.TURN_SHADE)
                 }
@@ -447,10 +568,11 @@ private fun DrawScope.drawEdges(r: Rect, n: Int, leftward: Boolean, density: Flo
     }
 }
 
-/** One page of the booklet: the page on its paper, shaded where it bends into the spine (`side` -1 the
- *  left page, 1 the right, 0 a single page), and darker by `shade` as it turns away. */
+/** One side of the booklet (ManualPlan.Side): a page on its paper (`index`), or blank paper (null),
+ *  shaded where it bends into the spine (`side` -1 the left page, 1 the right, 0 a single page), and
+ *  darker by `shade` as it turns away. */
 @Composable
-private fun BookPage(pages: ManualPages, index: Int, w: Int, h: Int, side: Int, rect: Rect, shade: Float) {
+private fun BookPage(pages: ManualPages, index: Int?, w: Int, h: Int, side: Int, rect: Rect, shade: Float) {
     val image by produceState(pages.cached(index, w), index, w, h) { value = pages.image(index, w, h) }
     val d = LocalDensity.current
     Box(Modifier.offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }

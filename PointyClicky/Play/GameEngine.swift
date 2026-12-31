@@ -108,7 +108,7 @@ protocol GameEngine: AnyObject, Observable {
     /// Where the player is and what they carry, for hints. nil when the engine can't say.
     var supportsState: Bool { get }
     func captureState() async -> GameState?
-    /// Just the verb line ("Use monkey with pump"), cheaply, for the hover tick.
+    /// Just the verb line ("Use monkey with pump"), cheaply (the -vmsentence dev check).
     func currentSentence() async -> String?
     /// The room the game is in, for every engine (-1: can't say yet). Feeds the journal where captureState can't.
     func currentRoom() async -> Int

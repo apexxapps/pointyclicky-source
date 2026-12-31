@@ -33,8 +33,10 @@ import kotlinx.coroutines.delay
 
 /** PointyClicky+ for someone who hasn't subscribed: what it is, the price and renewal terms beside
  *  the button, Terms and Privacy (Restore purchases is Setup's next card, beside what's been
- *  bought). Setup shows this; the hint sheet's offer is `HintOffer`, below. If the store doesn't
- *  answer, it says so with a retry: the subscription never vanishes. Android has no saves between
+ *  bought). Setup shows this; the hint sheet's offer is `HintOffer`, below. If Google Play doesn't
+ *  answer (or answers with nothing, as the App Store did while iOS's Paid Apps Agreement had lapsed,
+ *  22-28 Dec 2026), it says so with a retry: the subscription never vanishes, and no button is left
+ *  that can't work. Android has no saves between
  *  devices (DECISIONS.md, Q2), so the pitch never names them, as iOS's doesn't where iCloud is off. */
 @Composable
 fun PlusOffer(previewPrice: String? = null) {
@@ -50,8 +52,8 @@ fun PlusOffer(previewPrice: String? = null) {
             }
             PixelText(PlatformWords.RENEWAL + " Your games and saves are yours either way.", face = PixelFace.Small, color = theme.muted)
         } else {
-            PixelText(PlatformWords.PLUS_NOT_LOADED, color = theme.muted)
-            PixelButton("Try again", icon = "clock", style = PixelButtonStyle.Secondary, fullWidth = true) { AppWork.launch("PointyClicky+ refresh") { p.refresh() } }
+            PixelText(PlatformWords.STORE_DARK, color = theme.cream)
+            PixelButton(PassWords.TRY_AGAIN, icon = "clock", style = PixelButtonStyle.Secondary, fullWidth = true) { AppWork.launch("PointyClicky+ retry") { p.retry() } }
         }
         PixelHStack(spacing = Space.screen) {
             PixelButton("Terms", style = PixelButtonStyle.Link) { AppLinks.open(context, AppLinks.page("terms")) }
@@ -94,7 +96,10 @@ fun HintOffer(game: Game, previewPrice: String? = null, yours: Plus.Buying? = nu
                 yours = moment(Plus.Buying.Pass(game.id))) { get(Plus.Buying.Pass(game.id)) }
             if (plusPrice != null) OfferCard(PassWords.plusLabel(plusPrice), PassWords.PLUS_WHAT, PassWords.PLUS_HOW, PassWords.GET_PLUS,
                 yours = moment(Plus.Buying.Plus)) { get(Plus.Buying.Plus) }
-            else OfferCard(PassWords.PLUS_NAME, PlatformWords.PLUS_NOT_LOADED, null, "Try again", icon = "clock") { AppWork.launch("PointyClicky+ refresh") { p.refresh() } }
+            // Google Play gave nothing for PointyClicky+: said, with a retry that asks again for both.
+            // Named for PointyClicky+ beside a pass that loaded; for the store when neither did.
+            else OfferCard(if (passPrice == null) PlatformWords.STORE_NAME else PassWords.PLUS_NAME, PlatformWords.STORE_DARK, null,
+                PassWords.TRY_AGAIN, icon = "clock") { AppWork.launch("PointyClicky+ retry") { p.retry(pass = game.id) } }
         }
         if (plusPrice != null) PixelText(PlatformWords.RENEWAL, face = PixelFace.Small, color = theme.muted)
     }
@@ -182,6 +187,8 @@ object PassWords {
     const val PLUS_WHAT = "Unlimited hints in every game."
     const val PLUS_HOW = "Monthly subscription. Cancel anytime."
     const val GET_PLUS = "Get PointyClicky+"
+    /** The button under "Nothing came back" (PlatformWords.STORE_DARK): asks the store again. */
+    const val TRY_AGAIN = "Try again"
     /** In the headline's place: a purchase that failed, or one that is waiting (a slow card, cash, a parent's approval). */
     const val FAILED = "That purchase didn't go through. Try again."
     const val PENDING = "Waiting for approval. Your $NAME unlocks then."

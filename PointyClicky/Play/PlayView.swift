@@ -38,10 +38,13 @@ struct PlayView: View {
     @State private var continuing = false               // a Continue is still to come or opening the save: the card stays up
     /// The recap over a game just continued (RecapCard): up, its words once they've come.
     @State private var recap: RecapUp?
+    /// The Left hold card is to be asked (HoldAsk.due, as play opens), over the paused game once it's up.
+    @State private var holdAsk = false
     @State private var cardDone = false
     @State private var engineUp = false
     @State private var outcome = Outcome()               // success / failure haptic for saves and loads
     @State private var notice: Notice?                   // "Quicksaved" and friends, shown over the game
+    @State private var tvWaiting = false                 // the TV button pressed with its TV not in reach: casting the moment it is (DEBUG)
     private struct Notice: Equatable { let text: String; let icon: String; let good: Bool; let id = UUID() }
     @State private var showActions = false
     /// Fight mode (Fight): the keypad's nine keys over the game, or on the deck.
@@ -83,9 +86,9 @@ struct PlayView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var ambient: UIImage?
     var hints: HintMatcher? { session.hints }
-    /// A big screen's play, framed on its side or over the deck upright (PlayStage.bigScreen):
+    /// Play framed on its side or on a deck (an iPad upright, a phone casting; PlayStage.companion):
     /// there NudgeAI opens beside the running game, a companion, instead of over a paused one
-    /// (8 Dec 2026).
+    /// (8 Dec 2026), and the Settings likewise.
     @State private var companion = false
     /// The fingers on the Adventure Deck, for it to draw (an iPad upright).
     @State private var deckFeel = DeckFeel()
@@ -131,7 +134,8 @@ struct PlayView: View {
 
     var body: some View {
         // Where the game goes: filling the height (a phone), or framed (a big screen on its side, PlayStage).
-        PlayStageReader(native: engine.nativeSize, panelOpen: panel != nil, immersive: immersive, bigScreen: { companion = $0 }) { stage in
+        PlayStageReader(native: engine.nativeSize, panelOpen: panel != nil, immersive: immersive, companion: { companion = $0 },
+                        casting: castTV != nil) { stage in
             let scale = stage.scale
             // Framed to Immersive (PlayPinch): the picture drawn at the layout at rest, scaled live
             // with the pinch round the screen's centre, and exactly 1 again once it lands. A picture
@@ -157,13 +161,16 @@ struct PlayView: View {
                 .ownScanlines(booted && !quitting)
                 .scaleEffect(shown / drawn)
                 .position(x: stage.picture.midX, y: stage.picture.midY)
+                .hiddenWhileCasting(stage)
                 .allowsHitTesting(false)
                 // The trackpad is the whole screen, glow and all, not only the picture
                 // (14 Nov 2026): it moves the pointer by how far a finger slides,
                 // never by where it lands. Every game, Grim too. The HUD sits above it.
                 // Upright over the Adventure Deck it is the deck's surface alone (                // 11 Dec 2026): the game's half takes no touch, so a line is skipped by the pad's tap.
+                // Casting to a TV, it is the deck's surface again: the phone is the deck alone, on its side
+                // (PlayStage.cast), a swipe across the surface crossing the game as on the iPad's.
                 let pad = stage.deck ? stage.deckArea : CGRect(origin: .zero, size: stage.window)
-                TouchLayer(engine: engine, mouse: session.mouse, scale: TouchLayer.speed(picture: scale, native: engine.nativeSize, bigScreen: stage.bigScreen, pad: stage.deck ? pad.height : nil),
+                TouchLayer(engine: engine, mouse: session.mouse, scale: TouchLayer.speed(picture: scale, native: engine.nativeSize, bigScreen: stage.companion, pad: stage.deck ? pad.height : nil),
                            onTouch: touched, contact: stage.deck ? { deckFeel.take($0) } : { _ in }, playing: { fingerDown = $0 },
                            pinch: stage.zooms.map { z in { pinched($0, z) } },
                            direct: stage.deck ? nil : (session.direct, stage.picture), flipped: { HoldAction.leftButton(game.id) })
@@ -175,9 +182,11 @@ struct PlayView: View {
                     // Nor in fight mode: every touch is the keypad's then (FightPad), never the pointer.
                     .allowsHitTesting(typist == nil && !fighting && !(stage.deck && dialogUp))
                 // A mouse or trackpad (an iPad's): over the picture, taking the pointer only, never a finger.
+                // Casting, over the deck's surface (the game is on the TV; nothing is drawn where its picture was).
+                let pointed = stage.cast ? stage.deckArea : stage.picture
                 PointerSurface(mouse: session.mouse, native: engine.nativeSize)
-                    .frame(width: stage.picture.width, height: stage.picture.height)
-                    .position(x: stage.picture.midX, y: stage.picture.midY)
+                    .frame(width: pointed.width, height: pointed.height)
+                    .position(x: pointed.midX, y: pointed.midY)
                     .allowsHitTesting(mousePlays)
                     .onChange(of: mousePlays) { _, plays in if !plays { session.mouse.leave() } }   // nothing stays held under a menu
                 // Fight mode over the game: the keypad's nine keys on the picture alone (FightPad).
@@ -219,6 +228,9 @@ struct PlayView: View {
                               ask: recap?.offer.map { asking in { writeRecap(asking) } },
                               hint: hints == nil ? nil : { endRecap(); show(.hint) }) { endRecap() }
                 }
+                case .holdAsk: upstairs(stage) {
+                    HoldAskCard(game: game, width: stage.framed ? PlayRules.pauseCard : Space.wideDialog) { holdAsk = false; session.resume() }
+                }
                 case .paused: upstairs(stage) { pauseMenu(stage) }
                 case .settings: settingsDialog
                 case .failedLoad: if booted { upstairs(stage) { failedLoadDialog } }
@@ -239,7 +251,7 @@ struct PlayView: View {
                                 startAgain: library.latestSave(for: game) == nil ? nil : { startingAgain = true }) { rewinding = false; session.resume() } }
                 case nil: EmptyView()
                 }
-                if panel == .hint, let hints, !stage.bigScreen {
+                if panel == .hint, let hints, !stage.companion {
                     HintSheet(matcher: hints, nudgeAI: session.nudgeAI, game: game) { show(nil) }
                 }
                 // Leaving: the start card again, its bar emptying while the game saves and shuts down.
@@ -279,6 +291,8 @@ struct PlayView: View {
         // The own-menu rule changes on a game's first run, once its engine has said whether it
         // saves during play (library.remember): the game's own buttons follow it from then.
         .onChange(of: library.savesInOwnMenu(game)) { _, _ in answerGameAsked() }
+        // The Left hold card holds the game while it asks (its answer plays on).
+        .onChange(of: dialog == .holdAsk) { _, up in if up { session.pause() } }
         // The pinch's hint goes at once when a dialog or the type box opens over the game.
         .onChange(of: dialogUp || typist != nil) { _, up in if up { pinchHint = false } }
         // Leaving the app. The play screen is presented in its own controller
@@ -306,6 +320,7 @@ struct PlayView: View {
             // the game itself (29 Nov 2026). Not where the game saves only from
             // its own menu: there its button is the only save there is.
             answerGameAsked()
+            holdAsk = HoldAsk.due(game.id)
             #if DEBUG
             // Dev shortcuts for screenshots: `-rewind`, `-tray`.
             if DevArgs.has("-rewind") { rewinding = true }
@@ -323,7 +338,8 @@ struct PlayView: View {
             // `settings:controls` opens Settings on its Controls tab, `settings:close` shuts them, `hints:close` shuts NudgeAI,
             // `mouse:<in|out>:<x>/<y>[:left|:right]` is one event of a real mouse, in game pixels (PlayMouse.step),
             // `sound:<music|speech|effects>:<step>` sets a mixer step as its steps do,
-            // `deck:dimple`, `deck:ripple` or `deck:rest` holds the Adventure Deck's look (DeckFeel.hold),
+            // `deck:dimple`, `deck:ripple`, `deck:double`, `deck:right`, `deck:held` or `deck:rest` holds the Adventure Deck's look (DeckFeel.hold),
+            // `tv` presses the pause menu's TV button, `key:actions` the Actions key as the screen wears it,
             // `glow:N` sets Behind the game's step as the Settings' steps do,
             // `scanlines:off`, `scanlines:game` or `scanlines:everywhere` sets Scanlines as its Off | Game | Everywhere does,
             // `controls:direct` or `controls:trackpad` sets Controls as its Direct Touch | Trackpad does,
@@ -331,6 +347,7 @@ struct PlayView: View {
             if DevArgs.has("-steps-live") {
                 Task {
                     await LiveSteps.follow("live-type.txt") { line in
+                        if castStep(line) { return }
                         switch line {
                         case "quicksave": await quicksave()
                         case "quickload": await quickload()
@@ -356,7 +373,7 @@ struct PlayView: View {
                         case "settings:close": if panel == .settings { show(nil) }
                         case _ where line.hasPrefix("sound:"):
                             // sound:<music|speech|effects>:<step>, as the mixer's steps do
-                            let parts = line.split(separator: ":").map(String.init)
+                            let parts = line.split(separator: ":").map { String($0) }
                             if parts.count == 3, let c = SoundSetting.Channel(rawValue: parts[1]), let n = Int(parts[2]) {
                                 UserDefaults.standard.set(n, forKey: c.key); engine.applySound()
                             }
@@ -474,7 +491,8 @@ struct PlayView: View {
             let up = ContinuousClock.now
             while !engine.featuresKnown, session.ran(since: up) < .seconds(5), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
             // Continue: load the save now, while the card still covers the
-            // game's own opening, and hold the card until the scene has changed.
+            // game's own opening, and hold the card until the scene has changed
+            // (and, for THE STORY SO FAR, until its picture has come in).
             if let slot = session.slot, engine.supportsSaves {
                 resumeOK = false
                 // Away a while (Recap.away), the story so far, from that save's own journal: up by itself
@@ -482,12 +500,13 @@ struct PlayView: View {
                 var away = library.saves(for: game).first { $0.slot == slot }.map { Date.now.timeIntervalSince($0.date) >= Recap.away } ?? false
                 #if DEBUG
                 if DevArgs.has("-recap-away") { away = true }
+                if DevArgs.has("-tv-cast") { away = false }     // the TV proof of concept measures play, not the recap
                 #endif
                 let found = away ? Journal.load(game: game.id, slot: slot).flatMap { Recap.find(game, journal: $0, nudgeAI: session.nudgeAI) } : nil
                 if await continueFrom(slot) {
                     loadedSave()
                     sayIfPassedOver(slot)
-                    if let found { greetWithRecap(found) }
+                    if let found { await greetWithRecap(found) }
                 } else {
                     failedSlot = slot
                 }
@@ -576,6 +595,35 @@ struct PlayView: View {
     /// A real mouse plays while nothing is over the game and no fight has every touch (PointerSurface).
     private var mousePlays: Bool { booted && !fighting && nothingOver }
 
+    /// The TV proof of concept (docs/tv/POC.md): the TV the game is playing on, nil without one (always,
+    /// in a store build). While there is one the controls are the Trackpad, whatever Controls says (never
+    /// written to it), the Hold action as the game has it.
+    private var castTV: String? {
+        TVCast.shared.tv
+    }
+
+    /// The TV proof of concept (docs/tv/POC.md): the TV button beside RESUME, the whole of the cast
+    /// control (30 Dec 2026), there only while a TV is connected (Setup › Apple TV; 30 Dec    /// 2026: no TV, no button, RESUME has the row). Its lamp and colour say the state; a tap casts, brings
+    /// the game back, or, its TV not in reach, waits for it (`tvWaiting`). On every iPhone and iPad (TVCast.onThisDevice).
+    private var castButton: AnyView? {
+        let cast = TVCast.shared
+        guard TVCast.onThisDevice, !cast.paired.isEmpty else { return nil }
+        let lamp: TVButton.Lamp = cast.tv != nil ? .lit : cast.reachable != nil ? .ready : tvWaiting ? .waiting : .away
+        return AnyView(TVButton(lamp: lamp) { pressTV() })
+    }
+
+    /// The TV button pressed: back to the phone, to the TV, or, its TV not in reach, a wait for it
+    /// (the pause menu says to open PointyClicky on it); pressed again while waiting, the wait ends.
+    /// A phone can't wake an Apple TV or open our app on it, so it never tries.
+    private func pressTV() {
+        let cast = TVCast.shared
+        if cast.tv != nil { cast.bringBack(); session.resume() }
+        else if cast.reachable != nil { tvWaiting = false; cast.throwToTV(); session.resume() }
+        else { tvWaiting.toggle() }
+    }
+
+    /// The deck's trackpad where the picture was, its feel told where it lies (the deck's own
+    /// DeckChrome tells it on a big screen upright).
     private func surface(scale: CGFloat) -> some View {
         EngineSurface(engine: engine)
             .frame(width: engine.nativeSize.width * scale, height: engine.nativeSize.height * scale)
@@ -608,10 +656,10 @@ struct PlayView: View {
 
     /// After a load: clear to the game's theme background (its own darkest
     /// colour, never plain black: the studio's rule; plain black only as the player's
-    /// Black, BackdropSetting), then a fresh sample once the scene has settled.
+    /// Black, BackdropSetting), then a fresh sample once the picture has come in (PlaySession.pictureSettles).
     private func resetAmbient() async {
         withAnimation(.none) { ambient = nil }
-        try? await Task.sleep(for: .seconds(1))
+        await session.pictureSettles()
         await sampleAmbient()
     }
 
@@ -730,17 +778,39 @@ struct PlayView: View {
     /// in its place (Settings, Type, Actions, Hint). One job at a time; its button lit, and tapped again the
     /// surface is the trackpad again, the game untouched (it keeps running with NudgeAI open).
     /// Menu opens its dialogs upstairs (`upstairs`), the mode left as it is.
+    #if DEBUG
+    /// Dev (`-steps-live`): `tv` presses the pause menu's TV button; `key:actions` the Actions key as
+    /// the screen wears it (casting, the deck's corner: the fist while fighting). True if it was one.
+    private func castStep(_ line: String) -> Bool {
+        switch line {
+        case "tv": pressTV()
+        case "key:actions":
+            let b: PlayButtons = castTV != nil ? playButtons(job: deckJob, tucked: !bigScreen) : playButtons()
+            b.actions.action()
+        default: return false
+        }
+        return true
+    }
+    #endif
+
+    /// The deck's mode now: one at a time, whichever opened last wins by this order.
+    private var deckJob: DeckJob {
+        typist != nil ? .type : panel == .settings ? .settings : panel == .hint ? .hint : fighting ? .fight : showActions ? .actions : .pad
+    }
+
     private func deckChrome(_ stage: PlayStage) -> some View {
-        let job: DeckJob = typist != nil ? .type : panel == .settings ? .settings : panel == .hint ? .hint : fighting ? .fight : showActions ? .actions : .pad
-        let b = playButtons(job: job), tray = b.tray
-        // Menu opens a dialog; Settings, Type, Actions (only when there are any) and Hint are modes.
-        let modes = [b.settings, b.type] + [b.fight].compactMap { $0 } + (tray.isEmpty ? [] : [b.actions]) + [b.hint].compactMap { $0 }
-        return DeckChrome(stage: stage, game: game.id, push: [b.menu], modes: modes, job: job, held: dialogUp, toolbarHeld: toolbarHeld, feel: deckFeel) {
+        let job = deckJob
+        // A phone casting, the deck's keys are the iPhone's four in the body's corners (30 Dec 2026),
+        // Type and Fight tucked in Actions as on the iPhone (`tucked`); everything else is the one deck's.
+        let tucked = stage.keys == .corners
+        let b = playButtons(job: job, tucked: tucked)
+        return DeckChrome(stage: stage, game: game.id, push: [b.menu], modes: b.deckModes(tucked: tucked), job: job, held: dialogUp,
+                          toolbarHeld: toolbarHeld, feel: deckFeel) {
             switch job {
             case .settings: PixelDialog(title: InGameSettings.title, width: .infinity, chromeless: true) { settingsPanel(.deck) }
             case .hint: if let hints { HintSheet(matcher: hints, nudgeAI: session.nudgeAI, game: game, beside: true, chromeless: true) { show(nil) } }
             case .type: if let typist { DeckKeyboard(field: typist.field, busy: typist.sending, press: typist.press) }
-            case .actions: DeckActions(actions: tray)
+            case .actions: DeckActions(actions: b.inActions(tucked: tucked))
             case .fight: FightPad(solid: true, press: fightKey)
             case .pad: EmptyView()
             }
@@ -752,8 +822,9 @@ struct PlayView: View {
     /// (PlayKey, ActionsRow down), a big screen on its side in the corners beside the game (FramedPlayChrome), upright on the
     /// deck's toolbar (DeckChrome). `job` is the deck's mode: there Settings, Type, Actions and Hint
     /// toggle it, lit while on, and Menu opens its dialog upstairs, leaving it as it is; elsewhere
-    /// each opens its own (Settings, Hint and Type one at a time).
-    private func playButtons(job: DeckJob? = nil, framed: Bool = false) -> PlayButtons {
+    /// each opens its own (Settings, Hint and Type one at a time). `tucked`: the deck's Type and Fight
+    /// are inside Actions (the casting deck's four corners), as they are on a phone and framed.
+    private func playButtons(job: DeckJob? = nil, framed: Bool = false, tucked: Bool = false) -> PlayButtons {
         let open = job.map { $0 == .actions } ?? showActions
         var tray: [PlayButton] = []
         // Not where the game saves only from its own menu (a Sierra game the list
@@ -778,11 +849,11 @@ struct PlayView: View {
                 if job == .type { shutTypeBox() } else { show(nil); openTypeBox() }
             },
             // Actions keeps its bolt, lit while its row (its column on a phone) is out or, framed, its Type card open (PlayRules G8).
-            // While fighting, where Fight is tucked inside Actions (not the deck's toolbar), the Actions
-            // corner becomes the Fight key: the fist, named Fight, lit, and a tap turns fight mode off.
-            actions: fighting && job == nil
-                ? PlayButton(icon: "fist", label: Fight.word, active: true, spoken: Fight.word) { toggleFight() }
-                : PlayButton(icon: "bolt", label: "Actions", active: open || (framed && typist != nil),
+            // Where Fight and Type are tucked inside Actions (a phone, framed, the casting deck: never the
+            // deck's own toolbar, where they're keys of their own), a mode of theirs that's on wears the
+            // Actions key: its key, lit, and a tap turns it off (`wornByActions`), so no mode is ever a dead end.
+            actions: wornByActions(job: job, tucked: tucked || job == nil)
+                ?? PlayButton(icon: "bolt", label: "Actions", active: open || (framed && typist != nil),
                              spoken: open ? "Close quick actions" : "Quick actions") {
                     if let job, job != .actions { shutTypeBox(); show(nil) }
                     setActions(!showActions)
@@ -791,8 +862,22 @@ struct PlayView: View {
             hint: hints == nil ? nil : PlayButton(icon: "bulb", label: "Hint", active: job == .hint || (framed && panel == .hint)) {
                 toggle(.hint)
             },
-            fight: Fight.games.contains(game.id) ? PlayButton(icon: "fist", label: Fight.word, active: fighting) { toggleFight() } : nil,
+            fight: fightKey,
             tray: tray)
+    }
+
+    /// The Fight key, in the games that fight on the keypad (Fight.games): lit while fighting, a tap toggles.
+    private var fightKey: PlayButton? {
+        Fight.games.contains(game.id) ? PlayButton(icon: "fist", label: Fight.word, active: fighting, spoken: Fight.word) { toggleFight() } : nil
+    }
+
+    /// The key the Actions key wears while a mode tucked inside it is on: Fight while fighting, and on
+    /// the deck Type while typing (a phone's and framed Type is a card with its own close).
+    private func wornByActions(job: DeckJob?, tucked: Bool) -> PlayButton? {
+        guard tucked else { return nil }
+        if fighting { return fightKey }
+        if job == .type { return PlayButton(icon: "keys", label: "Type", active: true) { shutTypeBox() } }
+        return nil
     }
 
     /// Whether the game's own Save and Restore buttons are ours to answer, as the rule stands
@@ -850,7 +935,7 @@ struct PlayView: View {
     /// end first (stopped, stuck), then a save that won't open, Rewind's Start again confirm, Rewind, the pause menu (on a phone
     /// not while the hint sheet paused the game: that sheet is its own), the phone's Settings
     /// (a big screen's sit beside the game or on the deck: not a dialog there).
-    private enum PlayDialog: Equatable { case stopped(early: Bool), stuck, failedLoad, startAgain, rewind, recap, paused, settings }
+    private enum PlayDialog: Equatable { case stopped(early: Bool), stuck, failedLoad, startAgain, rewind, recap, holdAsk, paused, settings }
     private var dialog: PlayDialog? {
         if let early = stoppedEarly { return .stopped(early: early) }
         if stuckAtBoot, !engineUp { return .stuck }
@@ -860,6 +945,8 @@ struct PlayView: View {
         // A Continue's is up once the game's card has gone; until then nothing is, though play is
         // paused for it already (the pause menu came up over the card, 19 Dec 2026).
         if recap != nil { return booted ? .recap : nil }
+        // The Left hold card (HoldAsk), once the game is up and the story so far has gone.
+        if holdAsk, booted { return .holdAsk }
         if session.paused, panel != .hint || companion { return .paused }
         if panel == .settings, !companion { return .settings }
         return nil
@@ -899,10 +986,23 @@ struct PlayView: View {
             PixelVStack(spacing: Space.tight) {
                 PixelText(game.title.uppercased(), face: .display, color: theme.cream)
                     .multilineTextAlignment(.center)
-                PixelText(currentLocation, face: .small, color: theme.muted)
+                pauseCaption
                 if library.percent(for: game) > 0 { ProgressLine(game: game, style: .bar) }
             }
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// Under the game's name, where you are; while the TV button waits for its TV, what to do instead
+    /// (in the caption's place, so the card never grows): the TV coming into reach casts by itself,
+    /// and the pause menu going ends the wait.
+    @ViewBuilder private var pauseCaption: some View {
+        if tvWaiting {
+            PixelText(TVWords.openOnTV, face: .small, color: TVButton.waiting)
+                .onChange(of: TVCast.shared.reachable != nil, initial: true) { _, near in if near { pressTV() } }
+                .onDisappear { tvWaiting = false }
+        } else {
+            PixelText(currentLocation, face: .small, color: theme.muted)
         }
     }
 
@@ -914,7 +1014,11 @@ struct PlayView: View {
         // Resume the big button, on every screen (the review, 9 Dec 2026; the iPhone's take-back);
         // on a big screen the rest further apart.
         PixelVStack(spacing: bigScreen && !upstairs ? Space.panel : Space.row) {
-            PixelButton("Resume", icon: "play", style: .primary, fullWidth: true, big: true) { session.resume() }
+            PixelHStack(spacing: Space.row) {
+                PixelButton("Resume", icon: "play", style: .primary, fullWidth: true, big: true) { session.resume() }
+                if let castButton { castButton }
+            }
+            .fixedSize(horizontal: false, vertical: true)
             if library.savesInOwnMenu(game) {
                 PixelText("This game saves from its own menu. When it asks for a name or a code, tap Type.", face: .small, color: theme.muted)
                     .multilineTextAlignment(.center)
@@ -1153,14 +1257,17 @@ struct PlayView: View {
         }
     }
 
-    /// The story so far after a Continue: its words when they're here, else the offer of them.
-    private func greetWithRecap(_ found: Recap.Found) {
+    /// The story so far after a Continue: its words when they're here, else the offer of them. The game
+    /// is held under it only once its picture has come in (PlaySession.pictureSettles), never mid fade-in;
+    /// the boot card covers the wait.
+    private func greetWithRecap(_ found: Recap.Found) async {
         switch found {
         case .words(let text, let source): recap = RecapUp(text: text, source: source)
         case .unwritten(let asking):
             guard Downloader.shared.online else { return }
             recap = RecapUp(source: asking.source, offer: asking)
         }
+        await session.pictureSettles()
         session.pause()
     }
 
@@ -1283,11 +1390,13 @@ struct PlayView: View {
     private func leave() {
         guard !left else { return }
         left = true
+        TVCast.shared.gameEnded()                   // a cast ends with the game, however it's left (docs/tv/POC.md)
         Orientation.dismissPlay()
     }
 
     func quit() {
         quitting = true
+        TVCast.shared.gameEnded()                   // Leave game: the TV back to its loop at once
         shutTypeBox()
         engine.onGameAsked = nil
         // The bar runs down as the game shuts; the last notch waits for the save to be done.

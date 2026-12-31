@@ -433,6 +433,11 @@ fun PixelIcon(name: String, modifier: Modifier = Modifier, color: Color? = null)
 @Composable
 fun appToDevice(n: Float): Float = n * LocalPx.current
 
+/** `n` of iOS's points as device pixels, a dp each (Android's own touch unit), for a touch's rules
+ *  that iOS counts in points: the tap's slop, the two-finger spread, Direct Touch's edge band (TouchFeel). */
+@Composable
+fun pointsToDevice(n: Float): Float = n * LocalDensity.current.density
+
 @Composable
 @ReadOnlyComposable
 fun ui(n: Float): Dp = with(LocalDensity.current) { (n * LocalPx.current).toDp() }

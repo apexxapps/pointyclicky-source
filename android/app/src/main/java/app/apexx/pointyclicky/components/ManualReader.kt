@@ -69,14 +69,28 @@ import kotlin.math.roundToInt
 
 /** A game's manual: the PDF it came with, and the name it's shown under. */
 data class Manual(val file: File, val title: String, /** The game it belongs to, whose place in it is remembered (null: a dev PDF, never remembered). */ val gameID: String? = null) {
-    /** The page last read (from 0): per game, with the app's other small per-game settings (prefs.xml,
-     *  moving to a new phone as iOS's UserDefaults key does), never in saves. */
-    var lastPage: Int
-        get() = gameID?.let { Prefs.int(PAGE_KEY + it) } ?: 0
-        set(v) { gameID?.let { Prefs.set(PAGE_KEY + it, v) } }
+    /** Where to open in `plan`: the booklet page last read (from 0; a spread's halves are two,
+     *  ManualPlan), kept inside the booklet (`-manual-page <n>`, debug: booklet page n, from 1). Per
+     *  game, with the app's other small per-game settings (prefs.xml, moving to a new phone as iOS's
+     *  UserDefaults key does), never in saves. */
+    fun start(plan: ManualPlan): Int {
+        if (BuildConfig.DEBUG) DevArgs.value("-manual-page")?.toIntOrNull()?.let { return plan.clamped(it - 1) }
+        val g = gameID ?: return 0
+        // Until the reader read spreads (28 Dec 2026) the place was a PDF page: read once, as that
+        // sheet's first page, then forgotten.
+        Prefs.int(LEGACY_PAGE_KEY + g)?.let { legacy ->
+            Prefs.remove(LEGACY_PAGE_KEY + g)
+            if (!Prefs.has(PAGE_KEY + g)) Prefs.set(PAGE_KEY + g, plan.page(ofSheet = legacy))
+        }
+        return plan.clamped(Prefs.int(PAGE_KEY + g) ?: 0)
+    }
 
-    /** Its pages, counted once (the game page's row says how many); null if the PDF can't be read. */
-    val pageCount: Int? get() = counts.getOrPut(file.path) { Optional(countPages(file)) }.value
+    /** The booklet page now showing first, remembered. */
+    fun read(page: Int) { gameID?.let { Prefs.set(PAGE_KEY + it, page) } }
+
+    /** Its booklet pages, counted once (the game page's row says how many, as the reader counts them:
+     *  a spread is two); null if the PDF can't be read. */
+    val pageCount: Int? get() = counts.getOrPut(file.path) { Optional(ManualPlan.of(file)?.pages?.size) }.value
 
     /** Our own collection's manual of a game, as the game list names it (`Game.manual`, from
      *  content/manuals.json): `v` its content hash (a new one replaces the phone's copy), its size in
@@ -90,13 +104,14 @@ data class Manual(val file: File, val title: String, /** The game it belongs to,
     private data class Optional(val value: Int?)
 
     companion object {
-        const val PAGE_KEY = "manual.page."
+        const val PAGE_KEY = "manual.at."
+        const val LEGACY_PAGE_KEY = "manual.page."
         private val counts = ConcurrentHashMap<String, Optional>()
 
         /** A file at this place was replaced or removed (Manuals): its pages are counted again. */
         fun reread(file: File) { counts.remove(file.path) }
 
-        /** How many pages a PDF has, as the reader counts them (PdfRenderer); null if it can't be read. */
+        /** How many sheets (PDF pages) a PDF has (PdfRenderer), as the collection's listing counts them; null if it can't be read. */
         fun countPages(file: File): Int? = runCatching {
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd -> PdfRenderer(fd).use { it.pageCount } }
         }.getOrNull()?.takeIf { it > 0 }
@@ -210,8 +225,8 @@ fun ManualReaderScreen(manual: Manual, close: () -> Unit) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 val p = pages
                 if (p != null) {
-                    ManualBook(p, link, onPage = { showing = it; manual.lastPage = it.first }, onZoom = { zoomed = it },
-                        start = manual.lastPage, modifier = Modifier.ownScanlines())
+                    ManualBook(p, link, onPage = { showing = it; manual.read(it.first) }, onZoom = { zoomed = it },
+                        start = manual.start(p.plan), modifier = Modifier.ownScanlines())
                 } else if (tried) {
                     PixelText(ManualWords.WONT_OPEN, Modifier.align(Alignment.Center), color = theme.muted)
                 }
@@ -249,7 +264,7 @@ private fun Bar(manual: Manual, pages: ManualPages?, showing: IntRange, zoomed: 
 
 /** `-manual-tour` (with `-manual`): the booklet shown off for a recording, no hands (agents never
  *  drive the screen): four turns on, a page opened in the zoom and put back, one turn back.
- *  `-manual-contents`: the pages sheet open. (iOS's `-manual-sideways` has no twin: Android is phones
+ *  `-manual-contents`: the pages sheet open. `-manual-page <n>`: opened at booklet page n (Manual.start). (iOS's `-manual-sideways` has no twin: Android is phones
  *  only, and the reader is always on its side.) */
 private suspend fun tour(link: ManualLink, openContents: () -> Unit) {
     if (DevArgs.has("-manual-contents")) { delay(1000); openContents() }

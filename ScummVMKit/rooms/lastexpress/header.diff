@@ -1,0 +1,10 @@
+--- a/engines/lastexpress/game/logic.h
++++ b/engines/lastexpress/game/logic.h
+@@ -49,6 +49,7 @@
+ #define CALL_PARAMS    void (LogicManager::*functionPointer)(CONS_PARAMS), CONS_PARAMS
+ 
+ class LogicManager {
++	friend struct PtRoomProbe; // PointyClicky: read-only room probe (pt_room.cpp)
+ 	friend class ArchiveManager;
+ 	friend class GoldArchiveManager;
+ 	friend class CBeetle;

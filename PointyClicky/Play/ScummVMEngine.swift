@@ -109,6 +109,9 @@ final class ScummVMEngine: GameEngine {
         if let steps = DevArgs.value("-mouse-steps") { Task { await runMouseSteps(steps) } }
         if DevArgs.has("-steps-live") { Task { await LiveSteps.follow("live-mouse.txt") { await self.runMouseSteps($0) } } }
         #endif
+        // Look for the connected Apple TV while a game is up (the pause menu's TV button); with none
+        // connected it touches no network (TVCast.start; docs/tv/POC.md).
+        TVCast.shared.start()
     }
 
     #if DEBUG
@@ -306,7 +309,7 @@ final class ScummVMEngine: GameEngine {
         }
     }
 
-    /// The verb line alone, for the hover tick.
+    /// The verb line alone (the -vmsentence dev check).
     func currentSentence() async -> String? {
         await withCheckedContinuation { c in vm.captureSentence { c.resume(returning: $0) } }
     }
@@ -364,7 +367,10 @@ final class ScummVMEngine: GameEngine {
     deinit {
         // The play screen is gone: end the session so the next one can start.
         // Only the instance that started it may do so (see `startNumber`).
-        if ownsSession { PTScummVM.shared.quit(); Sfx.gameAudio(false) }
+        if ownsSession {
+            PTScummVM.shared.quit(); Sfx.gameAudio(false)
+            Task { @MainActor in TVCast.shared.gameEnded() }       // a cast ends with the game (docs/tv/POC.md)
+        }
     }
 }
 

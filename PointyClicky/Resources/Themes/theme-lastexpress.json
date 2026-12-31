@@ -1,0 +1,20 @@
+{
+  "game": "lastexpress",
+  "mood": "The Last Express: the box's night over the Orient Express, its gilt Art Nouveau title, and the locomotive's lamp burning red-orange in the dark.",
+  "background": "#0B0D14",
+  "panel": "#191D2A",
+  "raised": "#29303F",
+  "edgeLight": "#6A7488",
+  "edgeDark": "#030407",
+  "text": "#F2EDDF",
+  "textOnAccent": "#16100A",
+  "muted": "#D4CDBC",
+  "dim": "#8A8678",
+  "accent": "#E2B24C",
+  "accentDark": "#8C6A26",
+  "info": "#E8825A",
+  "infoDark": "#8E4A30",
+  "good": "#8EE070",
+  "bad": "#FF5C5C",
+  "extra": "#9CC4E0"
+}

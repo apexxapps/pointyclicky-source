@@ -18,7 +18,7 @@ import app.apexx.pointyclicky.play.ControlsGuideRow
 /** Direct Touch's one-time card (TouchIntro; 25 Dec 2026), on the shelf as the app opens,
  *  never over a game (DESIGN.md: no tips over the game). A fixed card (OverlayKind.Card) with no
  *  ✕: it waits for its answer.
- *    new       "How to play": Direct Touch's gestures, the second finger (Precision) among them, each
+ *    new       "How to play": Direct Touch's gestures, two fingers (the right button) and the second finger (Precision) among them, each
  *              with its gesture icon (the guide's rows, ControlsGuideRow), and where the Trackpad is.
  *    existing  an invitation to the Trackpad's players: the same gestures, Try it | Keep the trackpad,
  *              and a line saying the Trackpad's own hold changed with 1.9.1 (TrackpadTouch: hold right-clicks).
@@ -56,8 +56,8 @@ fun TouchIntroCard(which: String, done: () -> Unit) {
     }
 }
 
-/** The three everyday gestures, then the advanced three under their own heading, so nobody thinks
- *  six must be learnt before playing. The heading as the controls guide titles its groups. */
+/** The three everyday gestures, then the advanced four under their own heading, so nobody thinks
+ *  seven must be learnt before playing. The heading as the controls guide titles its groups. */
 @Composable
 private fun GestureList() {
     val theme = LocalTheme.current
@@ -73,7 +73,8 @@ private fun GestureList() {
 }
 
 /** The words (through the copy editor, 25 Dec 2026). The gestures are Direct Touch's one set
- *  (DirectTouch); the second finger has no icon of its own yet, so it borrows two fingers'. */
+ *  (DirectTouch); the second finger has no icon of its own yet, so it borrows two fingers', which the
+ *  two-finger row has too. */
 object TouchIntroWords {
     val everyday = listOf(
         ControlsGuide.Line(listOf("g-tap"), action = "Tap", detail = "Click where you touch."),
@@ -84,6 +85,7 @@ object TouchIntroWords {
     val advanced = listOf(
         ControlsGuide.Line(listOf("g-double"), action = "Double-tap", detail = "Double-click where you touch."),
         ControlsGuide.Line(listOf("g-tap", "g-hold"), action = "Tap, then hold", detail = "Hold the left button, or drag."),
+        ControlsGuide.Line(listOf("g-two"), action = "Two fingers", detail = "Both at once are the right button, at the pointer: tap, double-tap or hold."),
         ControlsGuide.Line(listOf("g-two"), action = "Precision", detail = "Tap with a second finger to click at the pointer."),
     )
     const val NEW_TITLE = "How to play"

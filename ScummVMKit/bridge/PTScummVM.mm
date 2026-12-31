@@ -50,6 +50,7 @@
 template<> Common::ConfigManager *Common::Singleton<Common::ConfigManager>::_singleton;
 
 #import "PTScummVM.h"
+#import "PTCast.h"
 
 #include <string>
 #include <numeric>
@@ -401,6 +402,7 @@ static PTScummVM *s_shared;
 - (instancetype)init {
     if ((self = [super init])) {
         _nativeSize = CGSizeMake(320, 200);
+        _drawsPicture = YES;
         _engineQueue = dispatch_queue_create("app.apexx.pointyclicky.scummvm", DISPATCH_QUEUE_SERIAL);
         _screenshotCompletions = [[NSMutableArray alloc] init];
         _jobs = [[NSMutableArray alloc] init];
@@ -557,6 +559,10 @@ static NSString *chrootPath(NSString *absolute) {
     return pt::flagsInVariables(gameId.UTF8String, version, platform.UTF8String);
 }
 
++ (int)backendPixel:(int)v native:(int)native backend:(int)backend {
+    return pt::backendPixel(v, native, backend);
+}
+
 - (void)startGame:(NSString *)gameId dataPath:(NSString *)dataPath savePath:(NSString *)savePath
          loadSlot:(NSInteger)loadSlot completion:(void (^)(int))completion {
     NSString *data = chrootPath(dataPath), *saves = chrootPath(savePath);
@@ -679,6 +685,7 @@ static NSString *chrootPath(NSString *absolute) {
         @synchronized(me->_jobs) { pending = me->_jobs.count > 0; }
         if (pending) [view.engineView addEvent:InternalEvent(kInputHostRun, 0, 0)];
         PTBuildSystem();                                         // must happen on the main thread
+        iOS7_hostDraws = me->_drawsPicture;                      // no engine thread runs yet
         dispatch_async(me->_engineQueue, ^{
             pt_launcherRefused = false;
             iOS7_main(iOS7_argc, iOS7_argv);                     // returns when the game quits
@@ -747,6 +754,17 @@ static void PTScummVMHostError(const char *message) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ pt::engine::silence(); });
         [s_shared sessionEndedWithCode:-2];
     });
+}
+
+// MARK: - Drawing
+
+- (void)setDrawsPicture:(BOOL)draws {
+    if (_drawsPicture == draws) return;
+    _drawsPicture = draws;
+    PTLog(@"PTScummVM: the picture %@", draws ? @"drawn again" : @"not drawn (nobody sees it)");
+    // The backend reads it on the engine thread, so it changes there, between two frames; with no
+    // session the job runs here at once (no engine thread to race), and a start takes the latest.
+    [self runOnEngine:^(BOOL alive) { iOS7_hostDraws = draws; }];
 }
 
 // MARK: - Engine-thread jobs
@@ -883,6 +901,7 @@ static void PTScummVMHostRun() {
     Common::Point p;
     if (![self windowPoint:x y:y into:p]) return;
     [self.engineView addEvent:InternalEvent(kInputTouchMoved, p.x, p.y)];
+    PTCastNoteInput(x, y);     // the cast (PTCast.h): no-op unless casting
 }
 
 - (void)button:(PTScummVMButton)button down:(BOOL)down x:(int)x y:(int)y {
@@ -1182,20 +1201,24 @@ static BOOL requestSave(int slot, const std::string &desc) {
     return ok;
 }
 
-/// Engine thread. Picks up the engine's dialog text, if any, for lastEngineMessage.
-- (void)noteEngineMessage {
+/// Engine thread. Picks up the engine's dialog text, if any, for lastEngineMessage. YES if there was one.
+- (BOOL)noteEngineMessage {
     std::string msg = PTScummProbe::takeLastMessage();
-    if (msg.empty()) return;
+    if (msg.empty()) return NO;
     NSString *text = [stringFromGame(msg) retain];
     PTLog(@"PTScummVM: engine message: %@", text);
     dispatch_async(dispatch_get_main_queue(), ^{
         [self->_lastEngineMessage release];
         self->_lastEngineMessage = text;
     });
+    return YES;
 }
 
 /// Completes `completion` once the engine has performed the pending save/load;
-/// for a save, `ok` also requires the file to exist afterwards.
+/// for a save, `ok` also requires the file to exist afterwards. For a load (`slot` -1), the
+/// game saying something as it settles is the load refused: SCUMM loads on its next frame and
+/// says "Failed to load saved game" there, never through loadGameState's answer (a save from
+/// another edition, Loom, Dec 2026). Android: pt_host.cpp's Host::completeWhenSettled.
 - (void)completeWhenSettled:(void (^)(BOOL))completion savedSlot:(int)slot {
     [self runOnEngineWhenSettled:^(BOOL alive) {
         BOOL ok = alive;
@@ -1204,7 +1227,10 @@ static BOOL requestSave(int slot, const std::string &desc) {
             ok = pt::engine::saveWritten(slot, name);
             PTLog(@"PTScummVM: save to slot %d %s (%s)", slot, ok ? "written" : "NOT written", name.c_str());
         }
-        [self noteEngineMessage];
+        if ([self noteEngineMessage] && slot < 0 && ok) {
+            PTLog(@"PTScummVM: the load didn't take (the game said so as it settled)");
+            ok = NO;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{ completion(ok); });
     }];
 }
@@ -1262,6 +1288,8 @@ static BOOL requestSave(int slot, const std::string &desc) {
             PTLog(@"PTScummVM: load of slot %d refused: a Broken Sword II save made inside a conversation", slot);
             allowed = NO;
         }
+        // Only this load's words count as its refusal (completeWhenSettled): any said before it go.
+        if (allowed) PTScummProbe::takeLastMessage();
         if (allowed) {
             // Should the game take over inside the load (see s_nestedAllowed), its
             // first poll reports the load as done; the room check after Continue

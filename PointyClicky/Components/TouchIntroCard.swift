@@ -4,7 +4,7 @@ import SwiftUI
 /// Direct Touch's one-time card (TouchIntro; 25 Dec 2026), on the shelf as the app opens,
 /// never over a game (DESIGN.md: no tips over the game). A fixed card (OverlayKind.card) with no
 /// ✕: it waits for its answer.
-///   new       "How to play": Direct Touch's gestures, the second finger (Precision) among them, each
+///   new       "How to play": Direct Touch's gestures, two fingers (the right button) and the second finger (Precision) among them, each
 ///             with its gesture icon (the guide's rows, ControlsGuideRow), and where the Trackpad is.
 ///   existing  an invitation to the Trackpad's players: the same gestures, Try it | Keep the trackpad,
 ///             and a line saying the Trackpad's own hold changed with 1.9.1 (TrackpadTouch: hold right-clicks).
@@ -46,8 +46,8 @@ struct TouchIntroCard: View {
         }
     }
 
-    /// The three everyday gestures, then the advanced three under their own heading, so nobody
-    /// thinks six must be learnt before playing (Simon's reviewer, 25 Dec 2026). The heading as the
+    /// The three everyday gestures, then the advanced four under their own heading, so nobody
+    /// thinks seven must be learnt before playing (Simon's reviewer, 25 Dec 2026). The heading as the
     /// controls guide titles its groups (ControlsGuideColumns).
     private var gestureList: some View {
         PixelVStack(alignment: .leading, spacing: Space.header) {
@@ -68,7 +68,8 @@ struct TouchIntroCard: View {
     }
 
     // The words (through the copy editor, 25 Dec 2026). The gestures are Direct Touch's one set
-    // (DirectTouch); the second finger has no icon of its own yet, so it borrows two fingers' (held.md).
+    // (DirectTouch); the second finger has no icon of its own yet, so it borrows two fingers' (held.md),
+    // which the two-finger row has too.
     static let everyday: [ControlsGuide.Row] = [
         .init(icons: ["g-tap"], action: "Tap", detail: "Click where you touch."),
         .init(icons: ["g-hold"], action: "Hold", detail: "Right-click where you touch."),
@@ -78,6 +79,7 @@ struct TouchIntroCard: View {
     static let advanced: [ControlsGuide.Row] = [
         .init(icons: ["g-double"], action: "Double-tap", detail: "Double-click where you touch."),
         .init(icons: ["g-tap", "g-hold"], action: "Tap, then hold", detail: "Hold the left button, or drag."),
+        .init(icons: ["g-two"], action: "Two fingers", detail: "Both at once are the right button, at the pointer: tap, double-tap or hold."),
         .init(icons: ["g-two"], action: "Precision", detail: "Tap with a second finger to click at the pointer."),
     ]
     static let newTitle = "How to play"

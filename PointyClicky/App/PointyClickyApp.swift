@@ -65,6 +65,11 @@ enum Orientation {
     /// The play screen is up (from `present` until `dismissPlay`).
     private static var playing = false
 
+    /// Presenting the play screen turned the screen: the way up it found isn't one play allows
+    /// (a phone's portrait shelf into landscape play). A big screen allows every way, so it never
+    /// turns. The boot logo swings only then (BootScreen): nothing turns when the device hasn't.
+    private(set) static var playTurned = false
+
     /// The screen may have changed under the app (a Duo folded or unfolded, WindowWatch): if what
     /// it allows now differs, the controllers are told and the turn asked for, at once, in play
     /// or on the shelves. iOS asks again by itself only when the app comes back to the front.
@@ -87,6 +92,9 @@ enum Orientation {
         host.modalPresentationStyle = .fullScreen
         host.view.backgroundColor = UIColor(Theme.app.ink)
         playing = true
+        let before = (top.view.window?.windowScene ?? UIApplication.shared.connectedScenes.first as? UIWindowScene)?
+            .effectiveGeometry.interfaceOrientation ?? .unknown
+        playTurned = before != .unknown && !play.contains(UIInterfaceOrientationMask(rawValue: 1 << UInt(before.rawValue)))
         AppDelegate.orientationLock = play                // the delegate's mask must include the controller's
         // No animation in or out (15 Nov 2026: "that would never have happened in the 90s"):
         // the game is there, and when you leave it, it's gone.
@@ -116,6 +124,11 @@ enum Orientation {
         var vc = scene.keyWindow?.rootViewController
         vc?.setNeedsUpdateOfSupportedInterfaceOrientations()
         while let next = vc?.presentedViewController { vc = next; vc?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+        // A turn is asked for only when the screen is the wrong way for the mask (a phone leaving
+        // play). A big screen allows every way, so it never asks: iPadOS 26 and later refuse any
+        // programmatic turn in a resizable window, and the request was only ever noise there (XB5732).
+        let now = scene.effectiveGeometry.interfaceOrientation
+        guard now == .unknown || !mask.contains(UIInterfaceOrientationMask(rawValue: 1 << UInt(now.rawValue))) else { return }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error in
             AppLog.note("orientation: turn refused: %@", error.localizedDescription)
         }
@@ -128,6 +141,7 @@ struct PointyClickyApp: App {
     @State private var library: Library
 
     init() {
+        CastProtocol.holdStandardStreams()   // before any socket: the cast's stream (TVCast)
         AppLog.start()             // the bridge's lines kept from the first moment (a problem report reads them)
         Diagnostics.start()        // how the last run ended (its marker, MetricKit), and memory, heat and power watched from here
         Paths.prepare()            // before anything reads Documents (the log and Diagnostics above touch only Caches and Application Support): older versions' Documents moved in

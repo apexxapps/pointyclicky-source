@@ -1,17 +1,20 @@
 diff --git a/engines/asylum/views/scene.cpp b/engines/asylum/views/scene.cpp
-index 89b8776..8557853 100644
+index 89b8776..cb94872 100644
 --- a/engines/asylum/views/scene.cpp
 +++ b/engines/asylum/views/scene.cpp
-@@ -71,6 +71,8 @@ Scene::Scene(AsylumEngine *engine): _vm(engine),
+@@ -71,6 +71,11 @@ Scene::Scene(AsylumEngine *engine): _vm(engine),
  
  	_keyState = 0;
  	_rightButtonDown = false;
 +	_ptSteer = false;
 +	_ptSteerStill = 0;
++	_ptSteerNearest = 0x7FFF;
++	_ptTapTo = false;
++	_ptTapResume = false;
  
  	_savedScreen.create(640, 480, Graphics::PixelFormat::createFormatCLUT8());
  
-@@ -362,6 +364,52 @@ bool Scene::handleEvent(const AsylumEvent &evt) {
+@@ -362,6 +367,137 @@ bool Scene::handleEvent(const AsylumEvent &evt) {
  	return false;
  }
  
@@ -23,6 +26,10 @@ index 89b8776..8557853 100644
 +// (Actor::canReach, as its scripts walk people about) it is used; elsewhere the
 +// walk is steered at the spot as a held right button would steer it, sliding
 +// along walls the same way, until the player is there or can go no further.
++// Either way the walk is the player's own, and the game sees it as one: a walk
++// region stepped into on the way finds him walking (ptTapWalkStepsIn), never
++// "walking to" as a script's walk leaves him, and it ends as a held walk ends,
++// with the player enabled where he stands.
 +void Scene::tapWalk() {
 +	Actor *player = getActor();
 +
@@ -36,35 +43,116 @@ index 89b8776..8557853 100644
 +			return;
 +		break;
 +
++	case kActorStatusWalkingTo:
++	case kActorStatusWalkingTo2:
++		// (only a walk a tap began: a script's walk is the script's)
++		if (!ptTapWalking())
++			return;
++		player->stopWalking();
++		break;
++
 +	case kActorStatusEnabled:
 +	case kActorStatusEnabled2:
 +	case kActorStatusFidget:
-+	case kActorStatusWalkingTo:
-+	case kActorStatusWalkingTo2:
 +		break;
 +	}
 +
 +	const Common::Point mouse = getCursor()->position();
-+	const Common::Point target((int16)(_ws->xLeft + mouse.x), (int16)(_ws->yTop + mouse.y));
-+	_ptSteer = false;
++	ptTapWalkStart(Common::Point((int16)(_ws->xLeft + mouse.x), (int16)(_ws->yTop + mouse.y)));
++}
 +
-+	if (player->canReach(target)) {
-+		player->forceTo(target.x, target.y, false);
++// PointyClicky: the walk to a tapped spot: planned where the pathing finds a way,
++// else steered at it.
++void Scene::ptTapWalkStart(const Common::Point &target) {
++	Actor *player = getActor();
++
++	_ptSteer = false;
++	_ptTapTo = false;
++	_ptTapResume = false;
++
++	if (ptTapWalkTo(target))
 +		return;
-+	}
 +
 +	_ptSteer = true;
 +	_ptSteerTarget = target;
 +	_ptSteerLast = Common::Point(-1, -1);
 +	_ptSteerStill = 0;
++	_ptSteerNearest = 0x7FFF;
 +	if (player->getStatus() != kActorStatusWalking && player->getStatus() != kActorStatusWalking2)
 +		player->changeStatus(player->getStatus() <= kActorStatus11 ? kActorStatusWalking : kActorStatusWalking2);
++}
++
++// PointyClicky: the tapped spot walked to by the game's own pathing, if it plans one.
++bool Scene::ptTapWalkTo(const Common::Point &target) {
++	Actor *player = getActor();
++
++	if (!player->canReach(target))
++		return false;
++
++	player->forceTo(target.x, target.y, false);
++	if (player->getStatus() != kActorStatusWalkingTo && player->getStatus() != kActorStatusWalkingTo2)
++		return false;
++
++	const ActorData *data = player->getData();
++	_ptTapTo = true;
++	_ptTapTarget = target;
++	_ptTapEnd = data->count ? data->points[data->count - 1] : target;
++	return true;
++}
++
++// PointyClicky: whether the player is still on the planned walk a tap began (and
++// not on a walk a script has given him since).
++bool Scene::ptTapWalking() {
++	Actor *player = getActor();
++
++	if (_ptTapTo
++	 && (player->getStatus() == kActorStatusWalkingTo || player->getStatus() == kActorStatusWalkingTo2)
++	 && player->getData()->count
++	 && player->getData()->points[player->getData()->count - 1] == _ptTapEnd)
++		return true;
++
++	_ptTapTo = false;
++	return false;
++}
++
++// PointyClicky: the player stepped into another walk region on a tap's planned
++// walk, and the region's scripts are queued to run this frame. They find him
++// walking, as a player walking in with the right button held is found: a script
++// that walks him on (JumpAndSetDirection, WalkToActor) does nothing while he is
++// "walking to", then fails its check of where he got to (chapter 2's tunnel,
++// Morgan's globes). Next frame, if no script has taken him over, the tap's walk
++// goes on to its spot (ptTapWalkResume).
++void Scene::ptTapWalkStepsIn(int32 areaBefore) {
++	Actor *player = getActor();
++
++	if (!ptTapWalking() || player->getActionIndex3() == areaBefore)
++		return;
++
++	_ptTapTo = false;
++	player->stopWalking();
++	player->changeStatus(player->getStatus() <= kActorStatus11 ? kActorStatusWalking : kActorStatusWalking2);
++	_ptTapResume = true;
++}
++
++// PointyClicky: the frame after ptTapWalkStepsIn. Still walking as the tap left
++// him (no script walked him or stopped him), the walk goes on to the tapped spot.
++void Scene::ptTapWalkResume() {
++	Actor *player = getActor();
++
++	_ptTapResume = false;
++	if (player->getStatus() != kActorStatusWalking && player->getStatus() != kActorStatusWalking2)
++		return;
++	if (_rightButtonDown || _keyState)
++		return;
++
++	player->stopWalking();
++	ptTapWalkStart(_ptTapTarget);
 +}
 +
  void Scene::activate() {
  	Actor *player = getActor();
  
-@@ -672,6 +720,8 @@ bool Scene::clickDown(const AsylumEvent &evt) {
+@@ -672,6 +808,8 @@ bool Scene::clickDown(const AsylumEvent &evt) {
  				int32 res = hitTest(type);
  				if (res != -1)
  					handleHit(res, type);
@@ -73,10 +161,24 @@ index 89b8776..8557853 100644
  			}
  			return true;
  		}
-@@ -783,6 +833,26 @@ void Scene::updateMouse() {
+@@ -765,7 +903,9 @@ bool Scene::updateScene() {
+ 	// Update each part of the scene
+ 	if (getSharedData()->getMatteBarHeight() != 170 || getSharedData()->getMattePlaySound()) {
+ 		MEASURE_TICKS(updateMouse);
++		const int32 ptArea = getActor()->getActionIndex3(); // PointyClicky
+ 		MEASURE_TICKS(updateActors);
++		ptTapWalkStepsIn(ptArea); // PointyClicky
+ 		MEASURE_TICKS(updateObjects);
+ 		MEASURE_TICKS(updateAmbientSounds);
+ 		MEASURE_TICKS(updateMusic);
+@@ -783,6 +923,43 @@ void Scene::updateMouse() {
  	if (_rightButtonDown != rightButtonDown)
  		_rightButtonDown = rightButtonDown;
  
++	// PointyClicky: a tap's planned walk that stepped into a walk region goes on (ptTapWalkStepsIn)
++	if (_ptTapResume)
++		ptTapWalkResume();
++
 +	// PointyClicky: a steered walk to a tapped spot heads for it as for the pointer (tapWalk)
 +	if (_ptSteer) {
 +		if (_rightButtonDown || _keyState
@@ -87,13 +189,26 @@ index 89b8776..8557853 100644
 +			_ptSteerStill = (feet == _ptSteerLast) ? _ptSteerStill + 1 : 0;
 +			_ptSteerLast = feet;
 +
-+			if ((ABS(feet.x - _ptSteerTarget.x) <= 12 && ABS(feet.y - _ptSteerTarget.y) <= 12) || _ptSteerStill >= 10) {
++			// (there: within a few pixels, or a stride past it, nearer than he will get;
++			// or held where he is by a wall)
++			const int32 dist = MAX(ABS(feet.x - _ptSteerTarget.x), ABS(feet.y - _ptSteerTarget.y));
++			const bool passed = dist <= 16 && dist > _ptSteerNearest;
++			_ptSteerNearest = MIN(_ptSteerNearest, dist);
++
++			if (dist <= 4 || passed || _ptSteerStill >= 10) {
 +				_ptSteer = false;
 +				activate();
 +				return;
 +			}
 +
-+			mouse = Common::Point((int16)(_ptSteerTarget.x - _ws->xLeft), (int16)(_ptSteerTarget.y - _ws->yTop));
++			// (the pointer held well out from the middle of him towards the spot, as a
++			// player holds it: the game turns him by where the pointer is around his
++			// body's box, so one at the spot itself, a step from his feet, turns him
++			// the wrong way, straight down for a square down and right)
++			const Common::Point to = _ptSteerTarget - feet;
++			const int32 len = MAX(ABS(to.x), ABS(to.y));
++			const Common::Point middle((int16)(feet.x - _ws->xLeft), (int16)(feet.y - _ws->yTop - player->getPoint2()->y / 2));
++			mouse = Common::Point((int16)(middle.x + to.x * 200 / len), (int16)(middle.y + to.y * 200 / len));
 +		}
 +	}
 +
@@ -101,10 +216,10 @@ index 89b8776..8557853 100644
  	player->adjustCoordinates(&pt);
  
 diff --git a/engines/asylum/views/scene.h b/engines/asylum/views/scene.h
-index e6112bf..5a7aea9 100644
+index e6112bf..b15a65d 100644
 --- a/engines/asylum/views/scene.h
 +++ b/engines/asylum/views/scene.h
-@@ -234,6 +234,13 @@ private:
+@@ -234,6 +234,21 @@ private:
  	byte _keyState;
  	bool _rightButtonDown;
  
@@ -114,15 +229,28 @@ index e6112bf..5a7aea9 100644
 +	Common::Point _ptSteerTarget;
 +	Common::Point _ptSteerLast;
 +	uint32 _ptSteerStill;
++	int32 _ptSteerNearest;
++	// PointyClicky: a tap's walk planned by the game's pathing (forceTo), and where
++	// it ends, so a region stepped into on the way finds the player walking
++	// (ptTapWalkStepsIn) and the walk then goes on (ptTapWalkResume)
++	bool _ptTapTo;
++	bool _ptTapResume;
++	Common::Point _ptTapTarget;
++	Common::Point _ptTapEnd;
 +
  	//////////////////////////////////////////////////////////////////////////
  	// Message handling
  	void activate();
-@@ -243,6 +250,7 @@ private:
+@@ -243,6 +258,12 @@ private:
  	bool actionUp(AsylumAction a);
  	bool key(const AsylumEvent &evt);
  	bool clickDown(const AsylumEvent &evt);
 +	void tapWalk(); // PointyClicky: a left click on bare floor walks there
++	void ptTapWalkStart(const Common::Point &target);
++	bool ptTapWalkTo(const Common::Point &target);
++	bool ptTapWalking();
++	void ptTapWalkStepsIn(int32 areaBefore);
++	void ptTapWalkResume();
  
  	//////////////////////////////////////////////////////////////////////////
  	// Scene update

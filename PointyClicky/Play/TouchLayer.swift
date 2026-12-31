@@ -4,12 +4,13 @@ import SwiftUI
 /// The screen is a trackpad and the game's own cursor is the pointer: a
 /// two-button mouse, the way these games were made to be played (decided
 /// 4 Nov 2026). Its buttons are the one grammar both ways to play share (TrackpadTouch; Simon,
-/// 25 Dec 2026, 1.9.1: the two-finger tap is no right click any more):
+/// 25 Dec 2026, 1.9.1; two fingers the right button again from 1.10.0, TwoTap):
 ///
 ///   slide                     move the cursor
 ///   tap / tap tap             left click / double-click, at the cursor
 ///   hold (still, 0.4 s)       right click, at the cursor
 ///   tap, then touch and hold  left button held; slide on to drag, lift to let go
+///   two fingers together      the right button: tap, double tap, hold (TwoTap, never flipped)
 ///
 /// One choice per game, the Hold action (HoldAction): at Left hold the hold and the tap then hold
 /// swap; the feed's default where the held button is the game's main verb (the coin, a lever).
@@ -21,8 +22,8 @@ import SwiftUI
 /// player can't act, a one-finger tap skips the line, with the game's own
 /// skip-line input (GameEngine.touchState, docs/SKIPLINE.md). And where play has two layouts
 /// (`pinch`; PixelScale.canImmerse): two fingers pinching move between Framed and Immersive (PlayPinch). A pinch is
-/// one only once the fingers' span has changed by `Wide.pinchThreshold`: less is two fingers resting,
-/// which click nothing; and from then that touch moves nothing and clicks nothing. While two fingers
+/// one only once the fingers' span has changed by `Wide.pinchThreshold`: less is two fingers that are
+/// the right button (TwoTap); and from then that touch moves nothing and clicks nothing. While two fingers
 /// are down and it isn't yet clear which, the pointer waits (a pinch never moves it).
 ///
 /// Fingers only: a real mouse or trackpad plays over the picture alone (PointerSurface), and a
@@ -49,7 +50,7 @@ struct TouchLayer: View {
     /// A finger is playing here (from its landing to the last lift): the HUD's buttons take no
     /// other finger meanwhile, so a second finger is the mouse's, never a button's (25 Dec 2026).
     var playing: (Bool) -> Void = { _ in }
-    /// Where play has two layouts (PixelScale.canImmerse): pinches, told as they go (nil: there are none, two fingers do nothing).
+    /// Where play has two layouts (PixelScale.canImmerse): pinches, told as they go (nil: there are none; two fingers are still the right button, TwoTap).
     var pinch: ((TouchLayer.Pinch) -> Void)? = nil
     /// Direct Touch's hands (PlaySession.direct) and the picture in this layer's space; nil on the
     /// Adventure Deck, whose pad is only ever a trackpad.
@@ -73,15 +74,15 @@ struct TouchLayer: View {
     @State private var moved = false                      // past the tap threshold: this touch is pointing
     /// The buttons: what a tap, a hold and a tap then hold do (the one grammar's rules).
     @State private var buttons = TrackpadTouch()
+    /// The trackpad's fingers, watched for the two-finger tap (Direct Touch watches its own).
+    @State private var two = TwoTap<AnyHashable>()
+    @State private var twoHoldTask: Task<Void, Never>?
     @State private var holdTask: Task<Void, Never>?
 
-    // Haptics: each button its own feel (TouchHaptic), and while pointing a tick each
-    // time the cursor crosses onto something the game names.
+    // Haptics: each button its own feel (TouchHaptic), and nothing while the pointer only moves
+    // (30 Dec 2026: no hover tick; a drag is felt as it grabs and lets go).
     @State private var feltTick = 0
     @State private var lastFelt = TouchHaptic.click
-    @State private var hoverTick = 0
-    @State private var hoverTask: Task<Void, Never>?
-    @State private var lastSentence = ""
     // Grim's coat (the PointyClicky Edition's inventory, Simon 14 Nov 2026): while it's
     // open a tap goes by where the finger lands (left, middle, right of the screen),
     // a hold looks, and a swipe up puts it back; there's no pointer to steer.
@@ -120,7 +121,6 @@ struct TouchLayer: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
             .sensoryFeedback(trigger: feltTick) { _, _ in lastFelt.feedback }
-            .sensoryFeedback(.selection, trigger: hoverTick)
             #if DEBUG
             .onReceive(NotificationCenter.default.publisher(for: TouchLayer.stepNote)) { note in
                 if let line = note.object as? String { step(line) }
@@ -128,24 +128,23 @@ struct TouchLayer: View {
             #endif
     }
 
-    /// How far the pointer goes for a finger's travel, in points per game pixel. On a phone the
-    /// picture's own scale (the game fills the screen's height, so a swipe as tall as the screen
-    /// crosses it). On a big screen (an iPad framed on its side, or upright over the Adventure Deck)
-    /// the picture is taller, so the speed is the phone's instead (23 Nov 2026): a swipe of
-    /// `phoneReach` crosses the game top to bottom, the same share of the game for the same swipe
-    /// as on a phone, however big the picture. Over the Adventure Deck (`pad`, the trackpad's height)
-    /// it is faster still where the pad is shorter than that: a swipe of `padReach` of the pad crosses
-    /// the game (22 Dec 2026, the opened Duo: "close to a 1:1 movement speed").
+    /// How far the pointer goes for a finger's travel, in points per game pixel. One rule (    /// 30 Dec 2026): the same finger travel, `reach`, crosses the game top to bottom on every screen.
+    /// On a phone the picture is about that tall, so it is the picture's own scale, 1:1; a screen twice
+    /// as tall moves the pointer twice as fast. Over the Adventure Deck (`pad`, the trackpad's height) a
+    /// pad shorter than `reach` is crossed by a swipe of the whole pad.
     static func speed(picture scale: CGFloat, native: CGSize, bigScreen: Bool, pad: CGFloat? = nil) -> CGFloat {
         guard bigScreen else { return scale }
-        let phone = min(scale, phoneReach / native.height)
-        guard let pad, pad > 0 else { return phone }
-        return min(phone, pad * padReach / native.height)
+        let travel = min(reach, pad ?? reach)
+        return min(scale, travel / native.height)
     }
-    /// An iPhone 17's screen height in landscape, in points: the phone the trackpad's feel was set on.
-    static let phoneReach: CGFloat = 402
-    /// The share of the Adventure Deck's trackpad a swipe crosses the game's height in.
-    static let padReach: CGFloat = 0.75
+    /// The finger travel that crosses the game's height, in points: about a phone's screen in landscape,
+    /// the gold standard. The one number that tunes every big screen's speed. Dev: `-reach <points>`.
+    static var reach: CGFloat {
+        #if DEBUG
+        if let v = DevArgs.value("-reach"), let n = Double(v), n > 0 { return CGFloat(n) }
+        #endif
+        return 400
+    }
 
     // MARK: The trackpad
 
@@ -169,6 +168,7 @@ struct TouchLayer: View {
                     primary = first.id
                 }
                 if active.count >= 2, fingers < 2, !directTouch { apply(buttons.second()) }
+                if !directTouch { twoWatch(active.map { (AnyHashable($0.id), $0.location) }) }
                 fingers = max(fingers, active.count)
                 contact(.fingers(active.map(\.location)))
                 if directTouch {
@@ -178,7 +178,7 @@ struct TouchLayer: View {
                     if pinchWatch(active, may: direct?.pad.mayPinch ?? false), !was { direct?.pad.cancel() }
                     return
                 }
-                if pinchWatch(active) { return }
+                if pinchWatch(active, may: !two.held) { return }      // a right button held is never a pinch
                 // The first finger steers; if it lifts, whichever is left takes over.
                 guard let finger = active.first(where: { $0.id == primary }) ?? active.first else { return }
                 if finger.id != primary { primary = finger.id; last = finger.location; return }
@@ -201,6 +201,7 @@ struct TouchLayer: View {
         fingers = 0; travelled = 0; moved = false
         span0 = nil; pinching = false; settled = false; held = .zero; heldTravel = 0; spans = []
         directTouch = direct != nil && controls == ControlsSetting.direct
+        two = TwoTap(); twoHoldTask?.cancel(); twoHoldTask = nil
         if directTouch { startDirect(); directIDs = []; holdTask = nil; return }
         // No touch is the second of a pair while Grim's coat is open: each tap there is a coat tap.
         buttons.pairs = !coatOpen
@@ -219,14 +220,16 @@ struct TouchLayer: View {
         if let l = last {
             let d = CGPoint(x: p.x - l.x, y: p.y - l.y)
             travelled += hypot(d.x, d.y)
-            if !moved, travelled > TouchFeel.slop(scale) {  // pointing, not a tap
+            if !moved { held.x += d.x; held.y += d.y }    // inside the slop: kept, so the pointer catches up past it
+            if !moved, travelled > TouchFeel.slop {  // pointing, not a tap
                 moved = true
+                held.x -= d.x; held.y -= d.y                // this step is added below
                 apply(buttons.slid())                       // a tap then a slide: the drag begins where the pointer is
-                watchHover()
             }
             if pinch != nil, fingers >= 2, span0 != nil, heldTravel < Wide.pinchThreshold {
                 // Two fingers, not yet a pinch nor clearly a slide: the pointer waits.
-                held.x += d.x; held.y += d.y; heldTravel += hypot(d.x, d.y)
+                if moved { held.x += d.x; held.y += d.y }   // inside the slop it was kept above
+                heldTravel += hypot(d.x, d.y)
             } else if moved, !coatOpen {
                 cursor = clamp(CGPoint(x: cursor.x + (d.x + held.x) / scale, y: cursor.y + (d.y + held.y) / scale))
                 held = .zero
@@ -237,14 +240,38 @@ struct TouchLayer: View {
     }
 
     /// What the buttons answered, sent to the game at the pointer (a tap waits for the lift's look: `finish`).
-    private func apply(_ acts: [TrackpadTouch.Act]) {
+    /// `places`: where the fingers were, for a surface that draws a right click (the two-finger tap's two).
+    private func apply(_ acts: [TrackpadTouch.Act], places: [CGPoint]? = nil) {
         for a in acts {
             switch a {
-            case .press: engine.press(.left, down: true, at: cursor)
-            case .release: engine.press(.left, down: false, at: cursor)
-            case .rightClick: engine.click(.right, at: cursor); contact(.click(.right, last.map { [$0] } ?? []))
+            case .press: engine.press(.left, down: true, at: cursor); contact(.down(.left))
+            case .release: engine.press(.left, down: false, at: cursor); contact(.up)
+            case .rightPress: engine.press(.right, down: true, at: cursor); contact(.down(.right))
+            case .rightRelease: engine.press(.right, down: false, at: cursor); contact(.up)
+            case .rightClick: engine.click(.right, at: cursor); contact(.click(.right, places ?? last.map { [$0] } ?? []))
             case .tap: break
             case .feel(let h): felt(h)
+            }
+        }
+    }
+
+    /// The trackpad's fingers as they are now, for the two-finger tap (TwoTap): each new one landed,
+    /// each known one moved, each gone lifted; the first lift of a two-finger tap is its right click.
+    private func twoWatch(_ active: [(AnyHashable, CGPoint)]) {
+        for (id, p) in active { if two.down.contains(id) { two.move(id, to: p) } else { two.land(id, at: p) } }
+        for id in two.down.subtracting(active.map(\.0)) {
+            switch two.lift(id) {
+            case .tap: apply(buttons.twoTap(), places: two.places)
+            case .letGo: apply(buttons.twoLetGo())
+            case .none: break
+            }
+        }
+        // Two together: their hold's moment, once.
+        if let due = two.holdAt, twoHoldTask == nil {
+            twoHoldTask = Task {
+                try? await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow)))
+                guard !Task.isCancelled, tracking, two.holdDue() else { return }
+                apply(buttons.twoHold(), places: two.places)
             }
         }
     }
@@ -256,7 +283,7 @@ struct TouchLayer: View {
     /// nothing is clicked, anything held is let go, Direct Touch's hands start clean).
     private func finish(cancelled: Bool) {
         guard tracking else { return }           // a real mouse's click, or already over
-        holdTask?.cancel(); hoverTask?.cancel()
+        holdTask?.cancel(); twoHoldTask?.cancel(); twoHoldTask = nil
         contact(.lifted)
         defer { tracking = false; primary = nil; last = nil; moved = false; fingers = 0; start = nil; span0 = nil; pinching = false; directTouch = false; seen = [] }
         if pinching { pinch?(.ended(spans.last?.ratio ?? 1, velocity: cancelled ? 0 : spanVelocity())); return }   // a pinch clicks nothing
@@ -264,6 +291,7 @@ struct TouchLayer: View {
             if cancelled { direct?.pad.cancel() } else { for id in directIDs { direct?.pad.up(id) } }
             directIDs = []; return
         }
+        if !cancelled { twoWatch([]) }                                         // both lifted at once: the two-finger tap's lift
         let acts = cancelled ? buttons.cancel() : buttons.up()
         apply(acts)                                                            // the end of a hold or a drag, let go
         let tapped = acts.contains(.tap)
@@ -301,12 +329,10 @@ struct TouchLayer: View {
         guard let (pad, picture) = direct else { return }
         pad.picture = picture; pad.scale = scale; pad.still = coatOpen; pad.flipped = flipped()
         pad.felt = { felt($0) }
-        pad.pointing = { watchHover() }
         pad.coatTap = { at in coatTap(Lift(moved: false, fingers: 1, start: at, end: at)) }
         // A slide with the coat open is the coat's swipe (up puts the thing back), and the flick that
         // puts Manny's thing away: the same in both ways to play.
         pad.lifted = { t in
-            hoverTask?.cancel()
             guard t.dragged, engine.hasCoat else { return }
             let g = Lift(moved: true, fingers: 1, start: t.start, end: t.end)
             Task {
@@ -354,7 +380,8 @@ struct TouchLayer: View {
         if !pinching {
             guard may, abs(span - first) > Wide.pinchThreshold else { return false }
             pinching = true
-            holdTask?.cancel(); hoverTask?.cancel()
+            two.spoil()                                                      // a pinch is no two-finger tap
+            holdTask?.cancel()
             if !directTouch { apply(buttons.cancel()) }                      // a drag the pinch took is let go
             held = .zero
             // The live scale starts from the span as the pinch is recognised, never from where the
@@ -384,12 +411,16 @@ struct TouchLayer: View {
     }
 
     /// What the fingers did, told to a surface that draws them (TouchLayer.contact).
+    /// What the deck's pad draws (DeckFeel): the fingers, and the buttons the GAME got, not the gestures.
     enum TouchContact {
         /// Every finger down, where it is now.
         case fingers([CGPoint])
         case lifted
-        /// A click as the fingers lift: which button, and where its fingers were.
+        /// A click: which button, and where its fingers were.
         case click(PointerButton, [CGPoint])
+        /// A button held down (a hold at Left hold, tap then hold, two fingers held), and let go.
+        case down(PointerButton)
+        case up
     }
 
     /// A finger's touch as it lifts: did it move, with how many fingers, from where to where.
@@ -416,25 +447,6 @@ struct TouchLayer: View {
         engine.click(.left, at: CGPoint(x: third, y: mid))
     }
 
-    /// While the cursor moves, read the game's sentence line a few times a
-    /// second; a tick whenever it lands on a new thing.
-    private func watchHover() {
-        hoverTask?.cancel()
-        guard engine.supportsState else { return }
-        lastSentence = ""
-        hoverTask = Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(120))
-                guard !Task.isCancelled, let sentence = await engine.currentSentence() else { continue }
-                let s = sentence.trimmingCharacters(in: .whitespaces)
-                if s != lastSentence {
-                    if s.split(separator: " ").count > 2 { hoverTick += 1 }    // "Walk to" alone is nothing
-                    lastSentence = s
-                }
-            }
-        }
-    }
-
     private func clamp(_ p: CGPoint) -> CGPoint {
         CGPoint(x: min(max(p.x, 0), engine.nativeSize.width - 1),
                 y: min(max(p.y, 0), engine.nativeSize.height - 1))
@@ -447,15 +459,23 @@ extension TouchLayer {
     /// landing, slide and lift as a real one (all but the gesture's reading of the fingers).
     static let stepNote = Notification.Name("TouchLayer.step")
 
-    /// `pad:down`, `pad:move:<dx>/<dy>` (points, in steps of a few), `pad:up`, `pad:cancel`: one
-    /// finger on the trackpad (Controls at Trackpad, or the Adventure Deck's pad), for watching
+    /// `pad:down`, `pad:move:<dx>/<dy>` (points, in steps of a few), `pad:second` (a second finger
+    /// lands beside it), `pad:up` (every finger lifts), `pad:cancel`: fingers on the trackpad
+    /// (Controls at Trackpad, or the Adventure Deck's pad), for watching
     /// what reaches the game with `-pointer-log`. `pad:wait:<ms>` (PlayView) pauses between them.
     fileprivate func step(_ line: String) {
         let p = line.split(separator: ":").map(String.init)
         guard p.count >= 2 else { return }
         switch p[1] {
         case "down" where !tracking:
-            land(at: CGPoint(x: size.width / 2, y: size.height / 2)); fingers = 1
+            let mid = CGPoint(x: size.width / 2, y: size.height / 2)
+            land(at: mid); fingers = 1
+            if !directTouch { twoWatch([("pad1", mid)]) }
+        case "second" where tracking && !directTouch:
+            // A second finger lands beside the first (60 points off): with `pad:up` soon after, the two-finger tap.
+            guard let l = last else { return }
+            apply(buttons.second()); fingers = 2
+            twoWatch([("pad1", l), ("pad2", CGPoint(x: l.x + 60, y: l.y))])
         case "move" where tracking && !directTouch:
             let v = (p.count > 2 ? p[2] : "").split(separator: "/").compactMap { Double($0) }
             guard v.count == 2, let from = last else { return }
@@ -482,11 +502,12 @@ extension TouchLayer {
 /// left button held (slide on to drag, lift to let go), a tap then hold the right click, and a tap
 /// then a slide only points. The rest is the same, and Grim's coat, while open, is never flipped (its hold looks).
 ///
-/// Two fingers are no button: the two-finger tap that was the right click to 1.9.0 does nothing (and
-/// where play has two layouts, two fingers moving are the pinch). The slide is TouchLayer's own.
+/// Two fingers tapping together are the right click at the pointer, at either Hold action (TwoTap; to
+/// 1.9.0 and again from 1.10.0); otherwise a second finger is no button (and where play has two
+/// layouts, two fingers spreading are the pinch). The slide is TouchLayer's own.
 /// Pure, in the touch's own points: `-sync-test` runs TrackpadTouchTest.
 struct TrackpadTouch {
-    enum Act: Equatable { case tap, rightClick, press, release, feel(TouchHaptic) }
+    enum Act: Equatable { case tap, rightClick, press, release, rightPress, rightRelease, feel(TouchHaptic) }
 
     /// A touch soon after a tap may be the second of a pair (off while Grim's coat is open: each tap
     /// there is a coat tap of its own); set between touches.
@@ -501,6 +522,8 @@ struct TrackpadTouch {
     /// This touch landed soon after a tap and near it: a tap then hold, or the double-click's second tap.
     private var pair = false
     private var moved = false, two = false, holding = false, spent = false
+    /// Two fingers held (TwoTap): the right button is down.
+    private var rightHolding = false
 
     mutating func down(at p: CGPoint, now: Date = .now) -> [Act] {
         start = p; moved = false; two = false; holding = false; spent = false
@@ -542,15 +565,40 @@ struct TrackpadTouch {
     mutating func up(now: Date = .now) -> [Act] {
         holdAt = nil
         if holding { holding = false; return [.release, .feel(.letGo)] }
+        if rightHolding { return twoLetGo() }
         guard !moved, !two, !spent else { return [] }
         if !pair { lastTap = (start, now) }           // a double-click's second tap starts no pair of its own
         return [.tap, .feel(.click)]
     }
 
+    /// Two fingers tapped together (TwoTap): a right click at the pointer, felt as a hold's is, and
+    /// nothing more from this touch; none while a button is held or the touch has done its thing.
+    mutating func twoTap() -> [Act] {
+        holdAt = nil
+        guard !holding, !spent else { return [] }
+        spent = true
+        return [.rightClick, .feel(.rightClick)]
+    }
+
+    /// Two fingers held still (TwoTap): the right button held, a thunk as it grabs, till they lift.
+    mutating func twoHold() -> [Act] {
+        holdAt = nil
+        guard !holding, !spent else { return [] }
+        spent = true; rightHolding = true
+        return [.rightPress, .feel(.grab)]
+    }
+
+    /// The held pair has lifted: the right button let go, with a tick.
+    mutating func twoLetGo() -> [Act] {
+        guard rightHolding else { return [] }
+        rightHolding = false
+        return [.rightRelease, .feel(.letGo)]
+    }
+
     /// The system took the touch, or a pinch did: nothing is clicked, a held button is let go.
     mutating func cancel() -> [Act] {
-        defer { holding = false; holdAt = nil; lastTap = nil; pair = false; spent = true }
-        return holding ? [.release] : []
+        defer { holding = false; rightHolding = false; holdAt = nil; lastTap = nil; pair = false; spent = true }
+        return (holding ? [.release] : []) + (rightHolding ? [.rightRelease] : [])
     }
 
     private mutating func grab() -> [Act] {
@@ -633,7 +681,62 @@ enum TrackpadTouchTest {
         r = T()
         _ = r.down(at: a, now: at(0))
         acts = r.second() + r.holdDue(now: at(0.5)) + r.up(now: at(0.6))
-        check("trackpad: no two-finger right click: two fingers tap or hold nothing", acts.isEmpty)
+        check("trackpad: a second finger is no tap and no hold of its own (its tap is TwoTap's)", acts.isEmpty)
+
+        // The two-finger tap (TwoTap, 1.10.0): a right click at the pointer, at either Hold action, and nothing more.
+        r = T()
+        _ = r.down(at: a, now: at(0))
+        acts = r.second() + r.twoTap() + r.up(now: at(0.2))
+        check("trackpad: a two-finger tap right-clicks, felt as a hold's, no tap after", acts == [.rightClick, .feel(.rightClick)])
+        r = T(); r.flipped = true
+        _ = r.down(at: a, now: at(0))
+        acts = r.second() + r.twoTap() + r.up(now: at(0.2))
+        check("trackpad flipped: a two-finger tap is still the right click", buttons(acts) == [.rightClick])
+        r = T()
+        _ = r.down(at: a, now: at(0)); _ = r.up(now: at(0.1)); _ = r.down(at: a, now: at(0.2)); _ = r.holdDue(now: at(0.6))
+        check("trackpad: no two-finger right click while the left is held", r.second().isEmpty && r.twoTap().isEmpty)
+        r = T()
+        _ = r.down(at: a, now: at(0)); _ = r.holdDue(now: at(0.4))
+        check("trackpad: after a hold's right click, no second from two fingers", r.twoTap().isEmpty)
+
+        r = T()
+        _ = r.down(at: a, now: at(0))
+        acts = r.second() + r.twoHold()
+        let rightLift = r.up(now: at(0.9))
+        check("trackpad: two fingers held are the right button held, let go on the lift", acts == [.rightPress, .feel(.grab)] && rightLift == [.rightRelease, .feel(.letGo)])
+        r = T(); r.flipped = true
+        _ = r.down(at: a, now: at(0))
+        acts = r.second() + r.twoHold()
+        check("trackpad flipped: two fingers held are still the right button", buttons(acts) == [.rightPress] && r.cancel() == [.rightRelease])
+
+        // What a two-finger tap is (TwoTap): together, soon, still, not spread, two and no more.
+        typealias Two = TwoTap<Int>
+        let b = CGPoint(x: 160, y: 110)
+        func two(_ second: Double = 0.05, lift: Double = 0.2, moves: [(Int, CGPoint)] = [], third: Bool = false) -> Bool {
+            var w = Two()
+            w.land(1, at: a, now: at(0)); w.land(2, at: b, now: at(second))
+            if third { w.land(3, at: CGPoint(x: 200, y: 100), now: at(second)) }
+            for (id, p) in moves { w.move(id, to: p) }
+            let first = w.lift(1, now: at(lift)), then = w.lift(2, now: at(lift + 0.02))
+            return first == .tap && then == .none
+        }
+        check("two-finger tap: two together, lifted soon, is one", two())
+        check("two-finger tap: a little wander is still one", two(moves: [(1, CGPoint(x: 110, y: 104)), (2, CGPoint(x: 152, y: 112))]))
+        check("two-finger tap: a second finger later than together is none", !two(TouchFeel.together + 0.01))
+        check("two-finger tap: lifted after the hold's time is none", !two(lift: 0.05 + TouchFeel.hold + 0.01))
+        check("two-finger tap: a spread past the pinch's threshold is none", !two(moves: [(1, CGPoint(x: 80, y: 100)), (2, CGPoint(x: 190, y: 110))]))
+        check("two-finger tap: both sliding together is none", !two(moves: [(1, CGPoint(x: 100, y: 150)), (2, CGPoint(x: 160, y: 160))]))
+        check("two-finger tap: three fingers are none", !two(third: true))
+        var w = Two()
+        w.land(1, at: a, now: at(0)); _ = w.lift(1, now: at(0.03)); w.land(2, at: b, now: at(0.05))
+        check("two-finger tap: a finger landing after the first lifted is none", w.lift(2, now: at(0.1)) == .none)
+        w = Two()
+        w.land(1, at: a, now: at(0)); w.land(2, at: b, now: at(0.05))
+        let due2 = w.holdAt, early = w.holdDue(now: at(0.3)), heldNow = w.holdDue(now: at(0.05 + TouchFeel.hold))
+        w.move(1, to: CGPoint(x: 200, y: 200))
+        let l1 = w.lift(1, now: at(0.8)), l2 = w.lift(2, now: at(0.9))
+        check("two-finger hold: due a hold after the second landed; a slide then is a drag; let go at the last lift",
+              abs((due2 ?? .distantPast).timeIntervalSince(at(0.05 + TouchFeel.hold))) < 0.001 && !early && heldNow && l1 == .none && l2 == .letGo)
 
         r = T()
         _ = r.down(at: a, now: at(0)); _ = r.up(now: at(0.1)); _ = r.down(at: a, now: at(0.2)); _ = r.holdDue(now: at(0.6))
@@ -676,17 +779,100 @@ enum TrackpadTouchTest {
 }
 #endif
 
+/// Two fingers, the right button (29 Dec 2026, 1.10.0: back, and whole, mirroring one finger, in
+/// both ways to play and at both Hold actions, never flipped): two fingers landing together
+/// (`TouchFeel.together`), neither wandering, nor their span spreading or closing, past
+/// `Wide.pinchThreshold` (a spread is the pinch's), are
+///
+///   a tap          lifted within `TouchFeel.hold` of the second landing: a right click at the pointer,
+///                  said as the first of them lifts, so no one finger's tap ever waits for it
+///   a double tap   two such taps: two right clicks, the game's double-click
+///   a hold         still at `TouchFeel.hold`: the right button held at the pointer, let go as the last
+///                  of the two lifts (sliding on drags with it, the pointer moving as it does for a slide)
+///
+/// A third finger before the hold, a wander or a spread and it's none. Pure, in the touch's own points:
+/// TouchLayer feeds it the trackpad's fingers, DirectTouch its own (all but Precision's sliding finger,
+/// which is never one of them).
+struct TwoTap<ID: Hashable> {
+    enum Said: Equatable { case none, tap, letGo }
+    private var starts: [ID: CGPoint] = [:]
+    private var lasts: [ID: CGPoint] = [:]
+    private var firstAt = Date.distantPast
+    private var secondAt = Date.distantPast
+    private var span0: CGFloat = 0
+    /// Two fingers landed together and nothing has spoilt it yet: a tap or a hold to come.
+    private(set) var live = false
+    /// The hold came: the right button is held.
+    private(set) var held = false
+    /// The fingers it has seen land and not yet lift.
+    var down: Set<ID> { Set(lasts.keys) }
+    /// Where its two fingers landed (the Adventure Deck draws its right click there).
+    var places: [CGPoint] { Array(starts.values) }
+    /// This finger is one it watches (Precision's sliding finger isn't).
+    func has(_ id: ID) -> Bool { starts[id] != nil }
+    /// When the hold falls due (nil: none can now): the caller calls `holdDue` then.
+    var holdAt: Date? { live && starts.count == 2 ? secondAt.addingTimeInterval(TouchFeel.hold) : nil }
+
+    mutating func land(_ id: ID, at p: CGPoint, now: Date = .now) {
+        switch starts.count {
+        case 0: firstAt = now
+        case 1:
+            secondAt = now
+            live = lasts.count == 1 && now.timeIntervalSince(firstAt) < TouchFeel.together
+            if let a = starts.values.first { span0 = hypot(a.x - p.x, a.y - p.y) }
+        default: live = false      // a third finger
+        }
+        starts[id] = p; lasts[id] = p
+    }
+
+    mutating func move(_ id: ID, to p: CGPoint) {
+        guard let s = starts[id], lasts[id] != nil else { return }
+        lasts[id] = p
+        guard live else { return }
+        let ps = Array(lasts.values)
+        let span = ps.count == 2 ? hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) : span0
+        if hypot(p.x - s.x, p.y - s.y) > Wide.pinchThreshold || abs(span - span0) > Wide.pinchThreshold { live = false }
+    }
+
+    /// The hold's moment (`holdAt`): true if the two are now the right button held.
+    mutating func holdDue(now: Date = .now) -> Bool {
+        guard let due = holdAt, now >= due.addingTimeInterval(-0.01) else { return false }
+        live = false; held = true
+        return true
+    }
+
+    /// A finger has lifted: `.tap` the first lift of a two-finger tap, `.letGo` the last of a held pair.
+    mutating func lift(_ id: ID, now: Date = .now) -> Said {
+        guard lasts.removeValue(forKey: id) != nil else { return .none }
+        if held { guard lasts.isEmpty else { return .none }; held = false; return .letGo }
+        defer { live = false }
+        return live && now.timeIntervalSince(secondAt) < TouchFeel.hold ? .tap : .none
+    }
+
+    /// The touch is something else now (a pinch, a hold's right click): no two-finger tap or hold.
+    /// A right button already held stays held (its let go is the lift's, or the cancel's).
+    mutating func spoil() { live = false }
+}
+
 /// How a touch is read, the trackpad's and Direct Touch's alike (TouchLayer, DirectTouch): the
 /// one home of their timings and distances.
 enum TouchFeel {
     /// A still finger becomes a hold after this long, seconds.
     static let hold: TimeInterval = 0.4
-    /// How far a finger may wander and still be a tap, in points: two game pixels' travel.
-    static func slop(_ scale: CGFloat) -> CGFloat { 2 * scale }
+    /// How far a finger may wander and still be a tap, in screen points, the same in every game and on
+    /// every device (30 Dec 2026: it was two game pixels' travel, under 2 points in a 640 x 480 game, so a
+    /// finger's wobble could turn a tap into a slide). Past it the pointer catches up the whole way.
+    static let slop: CGFloat = 10
     /// A touch this quick, seconds, can be a flick (Grim's put away).
     static let flick: TimeInterval = 0.3
     /// Both ways to play (from 1.9.1): a touch landing this soon after a tap, seconds, and this near it,
     /// points, is the second of a pair (a double-click, or a tap then hold).
     static let again: TimeInterval = 0.3
     static let againReach: CGFloat = 30
+    /// A second finger landing this soon after the first, seconds, landed with it (two fingers put down
+    /// at once: the right button, TwoTap, both ways; in Direct Touch a pinch may follow, DirectTouch.mayPinch);
+    /// later, after a slide, it's Precision's.
+    static let together: TimeInterval = 0.15
+    /// Direct Touch: a tap this near the picture's edge, points, is on its outermost pixel (DirectPad.pixel).
+    static let edge: CGFloat = 10
 }

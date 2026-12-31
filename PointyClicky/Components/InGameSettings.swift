@@ -436,20 +436,25 @@ struct HoldActionSteps: View {
         }
     }
 
-    /// What a hold does, in a few words: the Adventure Deck's first-use line (DeckSurface).
-    static func holdShort(left: Bool) -> String { left ? leftHoldShort : rightHold }
+    /// What a hold does, in a few words: the Adventure Deck's first-use line (DeckSurface). At Left
+    /// hold two fingers stay unsaid there (no room on one line); the Settings line says them.
+    static func holdShort(left: Bool) -> String { left ? leftHoldShort : rightHoldShort }
 
     // The words: every word on what a hold does lives here (Simon's own, 29 Dec 2026; the deck's
-    // Left hold and Setup's note through the copy editor, 29 Dec 2026).
+    // Left hold and Setup's note through the copy editor, 29 Dec 2026; two fingers', 1.10.0,
+    // too, added to Simon's lines).
     static let title = "Hold action"
     static let rightWord = "Right-click"
     static let leftWord = "Left hold"
     static let rightHold = "Hold to right-click"
-    static let rightLine = "\(rightHold). Tap, then hold to keep the left button down."
-    static let leftLine = "Hold to keep the left button down. Tap, then hold to right-click."
+    /// Two fingers (TwoTap): the right button at either Hold action.
+    static let twoFinger = "Two fingers at once are always the right button, at the pointer."
+    static let rightLine = "\(rightHold). Tap, then hold to keep the left button down. \(twoFinger)"
+    static let leftLine = "Hold to keep the left button down. Tap, then hold to right-click. \(twoFinger)"
+    static let rightHoldShort = "Hold or two-finger tap to right-click"
     static let leftHoldShort = "Hold to keep the button down"
     /// Setup's (While you play), under both ways to play: true for every game, whichever it starts at.
-    static let setupNote = "In most games, a hold right-clicks and tap, then hold keeps the left button down. Each game's Hold action, in that game's own Settings, can swap the two."
+    static let setupNote = "In most games, a hold right-clicks and tap, then hold keeps the left button down. Each game's Hold action, in that game's own Settings, can swap the two. \(twoFinger) The Hold action never changes them."
 }
 
 /// Controls' control (ControlsSetting): Direct Touch | Trackpad, Subtitles' kind of pair. TouchLayer

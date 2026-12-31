@@ -15,6 +15,9 @@ enum PixelButtonStyle {
 struct PixelButton: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
+    /// Off (`.disabled`): any style greys to a flat dim key, so a call to action never looks ready
+    /// before it is (PLAY ON TV's Let's play with the code half typed, the studio's phone, 30 Dec 2026).
+    @Environment(\.isEnabled) private var enabled
     let title: String
     var icon: String? = nil
     var trailing: String? = nil         // an icon after the word, like a chevron
@@ -48,6 +51,7 @@ struct PixelButton: View {
     func pairedHeight() -> PixelButton { var b = self; b.fillsHeight = true; return b }
 
     private var fill: Color {
+        if !enabled, style != .ghost, style != .link { return theme.panel }
         switch style {
         case .primary: return theme.amber
         case .download: return theme.green
@@ -58,6 +62,7 @@ struct PixelButton: View {
         }
     }
     private var ink: Color {
+        if !enabled { return theme.dim }
         switch style {
         case .primary, .download: return theme.ink
         case .secondary: return theme.cream
@@ -67,6 +72,7 @@ struct PixelButton: View {
         }
     }
     private var light: Color {
+        if !enabled { return theme.edgeLight }
         switch style {
         case .primary: return theme.amber.lifted(0.5)   // follows a game's own accent
         case .download: return Palette.greenLight
@@ -77,6 +83,7 @@ struct PixelButton: View {
     }
     /// A coloured key's own side; nil, the key's side from its fill (PixelKeyFace: `Color.side`).
     private var dark: Color? {
+        if !enabled { return nil }
         switch style {
         case .primary: return theme.amberDark
         case .download: return Palette.greenDark
@@ -87,7 +94,7 @@ struct PixelButton: View {
 
     /// Room round a button's label, in pixels: a word, a big call to action,
     /// and an icon alone (square, so it reads as a key).
-    private static let pad = (h: CGFloat(6), v: CGFloat(4))
+    static let pad = (h: CGFloat(6), v: CGFloat(4))
     private static let padBig = (h: CGFloat(8), v: CGFloat(7))
     private static let padIcon: CGFloat = 4
 

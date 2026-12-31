@@ -46,14 +46,15 @@ done
 # where a rule can be read off the code:
 # - a door to something that can't be undone (its trash icon) wears the muted red, `.destructive`;
 # - the bright red `.danger` is only the deed inside a ConfirmDialog;
-# - a layout asks the window's width (Layout), never which device it is: the one exception is
-#   the shelf's orientation lock, which iOS asks per device (PointyClickyApp.swift).
+# - a layout asks the window's width (Layout), never which device it is: the exceptions are
+#   the shelf's orientation lock, which iOS asks per device (PointyClickyApp.swift), and the TV
+#   proof of concept's gate, a feature for iPhones only, not a layout (Play/TVCast.swift, DEBUG).
 for f in $(find PointyClicky -name '*.swift'); do
   grep -nE 'PixelButton\(.*icon: "trash"' "$f" | grep -v '\.destructive' | while IFS=: read -r n _; do report "$f:$n" "a destructive door is PixelButtonStyle .destructive, the muted red (STYLE.md: Buttons)"; done
   case "$f" in PointyClicky/Components/PixelWidgets.swift|PointyClicky/Components/PixelButton.swift) ;; *)
     grep -nE 'style: \.danger' "$f" | while IFS=: read -r n _; do report "$f:$n" ".danger is only a ConfirmDialog's deed; a door is .destructive"; done ;;
   esac
-  [ "$f" = PointyClicky/App/PointyClickyApp.swift ] || grep -nE 'userInterfaceIdiom' "$f" | while IFS=: read -r n _; do report "$f:$n" "ask the window's width (Layout), never the device: one design, arranged per window"; done
+  [ "$f" = PointyClicky/App/PointyClickyApp.swift ] || [ "$f" = PointyClicky/Play/TVCast.swift ] || grep -nE 'userInterfaceIdiom' "$f" | while IFS=: read -r n _; do report "$f:$n" "ask the window's width (Layout), never the device: one design, arranged per window"; done
   # Tabs are always PixelTabs; PixelFilter is only for filters (STYLE.md: Tabs).
   grep -nE 'PixelFilter\(.*(\bTab\.|\bPane\.|\$tab\b|\$pane\b)' "$f" | while IFS=: read -r n _; do report "$f:$n" "tabs are always PixelTabs; PixelFilter is only for filters (STYLE.md: Tabs)"; done
   # A row with a Spacer made touchable is a row you tap: .tapRow(), the whole row and 44 points

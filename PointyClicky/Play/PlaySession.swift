@@ -313,6 +313,63 @@ final class PlaySession {
         }
     }
 
+    /// A picture coming in after a load. Many engines fade a room in from black by its palette once the
+    /// room is set (Queen's palFadeIn, about a third of a second), so `load` sees the scene change while
+    /// the screen is still black, and a hold at that moment froze the fade there: THE STORY SO FAR over a
+    /// black Flight of the Amazon Queen (29 Dec 2026). Settled once the picture is lit and has stopped
+    /// brightening; judged from the frame itself (palette applied), so it holds for every engine.
+    struct PictureSettle {
+        /// Mean brightness (0...1) under which the picture is still black.
+        static let lit = 0.02
+        /// Brighter than the reading before by more than this: still coming in (a share of it, and a
+        /// little over for a nearly black room), not a sprite moving.
+        static let rising = 0.02
+        /// The longest it's waited on, in the game's running time: a scene truly black (a cutscene's) is held anyway.
+        static let limit: Duration = .seconds(3)
+        private var last: Double?
+        /// One reading (nil: the engine gave no picture, so nothing to wait for); true once settled.
+        mutating func settled(_ brightness: Double?) -> Bool {
+            guard let b = brightness else { return true }
+            defer { last = b }
+            guard b >= Self.lit, let last else { return false }
+            return b <= last * (1 + Self.rising) + 0.002
+        }
+    }
+
+    /// Waits, with the game running, until its picture has settled (PictureSettle): before a hold that
+    /// would freeze it, as THE STORY SO FAR's after a Continue. A reading every tenth of a second.
+    func pictureSettles() async {
+        let from = ContinuousClock.now
+        var settle = PictureSettle()
+        var seen: [String] = []
+        while !Task.isCancelled, ran(since: from) < PictureSettle.limit {
+            guard await letGoes() else { break }        // held (a sheet, the app away): no readings till it runs
+            let b = await engine.screenshot().flatMap(Self.brightness)
+            seen.append(b.map { String(format: "%.2f", $0) } ?? "none")
+            if settle.settled(b) { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        AppLog.note("play: the picture settled after %d readings (%@)", seen.count, seen.joined(separator: " "))
+    }
+
+    /// A frame's mean brightness (0...1), read from a small copy of it.
+    private static func brightness(_ image: UIImage) -> Double? {
+        guard let cg = image.cgImage else { return nil }
+        let w = 32, h = 20
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn: Bool = px.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.interpolationQuality = .low
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return nil }
+        var sum = 0
+        for i in stride(from: 0, to: px.count, by: 4) { sum += 299 * Int(px[i]) + 587 * Int(px[i + 1]) + 114 * Int(px[i + 2]) }
+        return Double(sum) / Double(w * h * 255 * 1000)
+    }
+
     private func loadNow(slot: Int, force: Bool, verify: Bool, library: Library) async -> Bool {
         // An engine that booted straight into this save (Steel Sky) has loaded it already.
         if engine.bootSlot == slot, force {

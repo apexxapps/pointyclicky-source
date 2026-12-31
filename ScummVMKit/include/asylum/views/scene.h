@@ -240,6 +240,14 @@ private:
 	Common::Point _ptSteerTarget;
 	Common::Point _ptSteerLast;
 	uint32 _ptSteerStill;
+	int32 _ptSteerNearest;
+	// PointyClicky: a tap's walk planned by the game's pathing (forceTo), and where
+	// it ends, so a region stepped into on the way finds the player walking
+	// (ptTapWalkStepsIn) and the walk then goes on (ptTapWalkResume)
+	bool _ptTapTo;
+	bool _ptTapResume;
+	Common::Point _ptTapTarget;
+	Common::Point _ptTapEnd;
 
 	//////////////////////////////////////////////////////////////////////////
 	// Message handling
@@ -251,6 +259,11 @@ private:
 	bool key(const AsylumEvent &evt);
 	bool clickDown(const AsylumEvent &evt);
 	void tapWalk(); // PointyClicky: a left click on bare floor walks there
+	void ptTapWalkStart(const Common::Point &target);
+	bool ptTapWalkTo(const Common::Point &target);
+	bool ptTapWalking();
+	void ptTapWalkStepsIn(int32 areaBefore);
+	void ptTapWalkResume();
 
 	//////////////////////////////////////////////////////////////////////////
 	// Scene update

@@ -107,10 +107,13 @@ object Store {
         return Held(b.getBoolean(StoreWire.CONNECTED), list(StoreWire.SUBS), list(StoreWire.INAPP))
     }
 
-    /** A product: whether Google Play has it, and its price as Play words it (null: none). */
-    suspend fun product(id: String, subs: Boolean): Pair<Boolean, String?> {
-        val b = ask(StoreWire.PRODUCT, Bundle().apply { putString(StoreWire.ID, id); putBoolean(StoreWire.SUBS, subs) }) ?: return false to null
-        return b.getBoolean(StoreWire.FOUND) to b.getString(StoreWire.PRICE)
+    /** A product as Google Play answered: whether it has it, its price as Play words it (null: none),
+     *  and whether Play answered at all (`answered` false: the store couldn't be asked, or failed). */
+    data class Product(val found: Boolean, val price: String?, val answered: Boolean)
+
+    suspend fun product(id: String, subs: Boolean): Product {
+        val b = ask(StoreWire.PRODUCT, Bundle().apply { putString(StoreWire.ID, id); putBoolean(StoreWire.SUBS, subs) }) ?: return Product(false, null, false)
+        return Product(b.getBoolean(StoreWire.FOUND), b.getString(StoreWire.PRICE), b.getBoolean(StoreWire.CONNECTED))
     }
 
     /** A Play Integrity token for this request hash (hex), or null. */
@@ -124,7 +127,7 @@ object Store {
      *  the purchase without holding the screen. The store is bound by then, so its going answers
      *  the wait. */
     suspend fun buy(activity: Activity, id: String, subs: Boolean): Int = withContext(Dispatchers.Main.immediate) {
-        if (!product(id, subs).first) return@withContext StoreWire.FAILED
+        if (!product(id, subs).found) return@withContext StoreWire.FAILED
         val request = next++
         val answer = CompletableDeferred<Bundle?>()
         waiting[request] = answer

@@ -38,6 +38,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.apexx.pointyclicky.app.DevArgs
 import app.apexx.pointyclicky.app.Shot
+import app.apexx.pointyclicky.models.HoldAsk
+import app.apexx.pointyclicky.components.HoldAskCard
 import app.apexx.pointyclicky.components.InGameSettings
 import app.apexx.pointyclicky.components.InGameSettingsWords
 import app.apexx.pointyclicky.components.SettingsTab
@@ -66,6 +68,7 @@ import app.apexx.pointyclicky.design.CRTOverlay
 import app.apexx.pointyclicky.design.ownScanlines
 import app.apexx.pointyclicky.models.ScanlinesSetting
 import app.apexx.pointyclicky.models.ControlsSetting
+import app.apexx.pointyclicky.models.HoldAction
 import app.apexx.pointyclicky.design.appToDevice
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.WindowInsets
@@ -142,6 +145,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
     var continuing by remember { mutableStateOf(false) }        // a Continue is still to come or opening the save: the card stays up
     /** The recap over a game just continued, or asked for from the pause menu (RecapCard): up, its words once they've come. */
     var recap by remember { mutableStateOf<RecapUp?>(null) }
+    /** The Left hold card is to be asked (HoldAsk.due, as play opens), over the paused game once it's up. */
+    var holdAsk by remember { mutableStateOf(false) }
     var cardDone by remember { mutableStateOf(false) }
     var engineUp by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<Notice?>(null) }
@@ -199,8 +204,22 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
     /** A save came in: autosaves may run again, and the room it lands in is where you are. */
     fun loadedSave() { resumeOK = true; roomSeen = null; roomCheckpointDue = false; session.noteCanSave(false) }
 
-    /** The story so far after a Continue: its words when they're here, else the offer of them. */
-    fun greetWithRecap(found: Recap.Found) {
+    /** Continue opened `slot` though a newer save is there: one cut short (Library.continueSave passes
+     *  it over). Said, so the player knows why play is a little further back: once the game is in
+     *  sight (the boot card gone, and THE STORY SO FAR if it came up), never under either. */
+    fun sayIfPassedOver(slot: Int) {
+        val newest = library.latestSave(game) ?: return
+        if (newest.slot == slot || !library.isCutShort(newest.slot, game)) return
+        scope.launch {      // view-only: waits for this screen's card and recap, then says it here
+            while (!cardDone || recap != null) delay(250)
+            say(PlayWords.PASSED_OVER, good = true)
+        }
+    }
+
+    /** The story so far after a Continue: its words when they're here, else the offer of them. The game
+     *  is held under it only once its picture has come in (PlaySession.pictureSettles), never mid fade-in;
+     *  the boot card covers the wait. */
+    suspend fun greetWithRecap(found: Recap.Found) {
         when (found) {
             is Recap.Found.Words -> recap = RecapUp(text = found.text, source = found.source)
             is Recap.Found.Unwritten -> {
@@ -208,6 +227,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                 recap = RecapUp(source = found.asking.source, offer = found.asking)
             }
         }
+        session.pictureSettles()
         session.pause()
     }
 
@@ -274,8 +294,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
     }
     /** After a load: clear to the game's theme background (its own darkest colour, never plain
      *  black: the studio's rule; plain black only as the player's Black, BackdropSetting), then a fresh
-     *  sample once the scene has settled. */
-    suspend fun resetAmbient() { ambient = null; delay(1000); sampleAmbient() }
+     *  sample once the picture has come in (PlaySession.pictureSettles). */
+    suspend fun resetAmbient() { ambient = null; session.pictureSettles(); sampleAmbient() }
 
     suspend fun quicksave() {
         when (session.save(SaveFiles.Kind.Quick, 10.0, library, settling = { say("Saving when the scene settles…", true) })) {
@@ -465,6 +485,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             panel == SidePanel.Settings && !session.paused -> show(null)
             failedSlot != null || stoppedEarly != null -> {}
             recap != null -> endRecap()          // Back is the recap's Resume (android/DECISIONS.md, 20 Dec 2026)
+            holdAsk -> {}                        // the Left hold card waits for its answer
             session.paused -> session.resume()
             else -> session.pause()
         }
@@ -493,6 +514,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             AppWork.launch("the game's own save button") { if (save) quicksave() else quickload() }
         }
     }
+    // The Left hold card, asked once as a game that plays best at Left hold opens at Right-click (HoldAsk).
+    LaunchedEffect(Unit) { holdAsk = HoldAsk.due(game.id) }
     // Dev shortcuts (PlayView.swift's onAppear): DEBUG launch extras only (DevArgs is empty in release).
     LaunchedEffect(Unit) {
         if (DevArgs.has("-rewind")) rewinding = true
@@ -524,6 +547,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                     "shortcut" -> GameShortcut.of(game.id).firstOrNull()?.let { engine.press(it) }   // the game's own key, as its Actions key presses it
                     "pause" -> session.pause()
                     "recap" -> showRecap()                 // as the pause menu's The story so far
+                    "recap:close" -> endRecap()            // as its Resume
                     "manual" -> Manual.of(game)?.let { ManualReader.open(it, overPlay = true) }   // as the pause menu's The manual
                     "manual:close" -> ManualReader.closeOverPlay()                                          // as its ✕
                     "resume" -> session.resume()
@@ -540,6 +564,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                     "scanlines:everywhere" -> ScanlinesSetting.where = ScanlinesSetting.EVERYWHERE
                     "controls:trackpad" -> ControlsSetting.set(ControlsSetting.TRACKPAD)
                     "controls:direct" -> ControlsSetting.set(ControlsSetting.DIRECT)
+                    "hold:left" -> HoldAction.setting.set(true, game.id)       // as Hold action's switch
+                    "hold:right" -> HoldAction.setting.set(false, game.id)
                     else -> if (line.startsWith("sound:")) {
                                 val parts = line.split(":")
                                 val c = SoundSetting.Channel.entries.firstOrNull { it.raw == parts.getOrNull(1) }
@@ -548,7 +574,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                             }
                             else if (line.startsWith("glow:")) BackdropSetting.glow = line.drop(5).toIntOrNull() ?: BackdropSetting.glow
                             else if (line.startsWith("mouse:")) mouse.step(line)
-                            else if (line.startsWith("touch:")) direct.step(line)
+                            else if (line.startsWith("touch:")) { direct.flipped = HoldAction.leftButton(game.id); direct.step(line) }
                             else if (line.startsWith("pad:wait:")) delay(line.drop(9).toLongOrNull() ?: 100)
                             else if (line.startsWith("pad:")) PadSteps.take?.invoke(line)
                             else runTypeSteps(line, { typist }, ::openTypeBox)
@@ -659,7 +685,8 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             val found = if (away) Journal.load(game.id, slot)?.let { Recap.find(game, it, session.nudgeAI) } else null
             if (continueFrom(slot)) {
                 loadedSave()
-                found?.let(::greetWithRecap)
+                sayIfPassedOver(slot)
+                found?.let { greetWithRecap(it) }
             } else failedSlot = slot
         }
         continuing = false
@@ -732,10 +759,11 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
             // pointer, no click while the type box is open: its Overlay's dim takes every touch. Nor
             // in fight mode: every touch is the keypad's then, FightPad, never the pointer.)
             if (!fighting) TouchLayer(engine, scale, mouse, onTouch = { if (showActions) showActions = false }, playing = { fingerDown = it },
-                direct = direct, picture = android.graphics.RectF(gutter, (h - ph) / 2, gutter + pw, (h + ph) / 2)) {
+                direct = direct, picture = android.graphics.RectF(gutter, (h - ph) / 2, gutter + pw, (h + ph) / 2),
+                flipped = { HoldAction.leftButton(game.id) }) {
                 // A mouse or trackpad of the player's own: over the picture, while nothing is over the game
                 // (iOS's `nothingOver`: no type box, dialog, pause or panel).
-                val dialog = dialogUp(stoppedEarly != null, stuckAtBoot && !engineUp, failedSlot != null, rewinding, recap != null, booted, session.paused, panel)
+                val dialog = dialogUp(stoppedEarly != null, stuckAtBoot && !engineUp, failedSlot != null, rewinding, recap != null, booted, session.paused, panel, holdAsk)
                 if (booted && typist == null && !dialog && !session.paused && panel == null && !quitting)
                     PointerSurface(mouse, Modifier.align(Alignment.Center).devicePixels(pw, ph))
             }
@@ -770,7 +798,7 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                 if (engine.canSkip) add(PlayButton("skip", "Skip") { engine.skip() })
                 for (shortcut in GameShortcut.of(game.id)) add(PlayButton(shortcut.icon, shortcut.label) { engine.press(shortcut) })
             }
-            val menuUp = pauseMenuUp(session.paused, panel, rewinding, failedSlot != null, stoppedEarly != null, stuckAtBoot && !engineUp, recap != null)
+            val menuUp = pauseMenuUp(session.paused, panel, rewinding, failedSlot != null, stoppedEarly != null, stuckAtBoot && !engineUp, recap != null, holdAsk && booted)
             val b = PlayButtons(
                 // Menu toggles (13 Dec 2026): lit while its menu is up, tapped again it resumes;
                 // on a phone the menu's dim covers it, and Back resumes.
@@ -878,6 +906,10 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                 RecapCard(game, up.text, up.source, ask = up.offer?.let { asking -> { writeRecap(asking) } },
                     hint = if (hints == null) null else ({ endRecap(); show(SidePanel.Hint) })) { endRecap() }
             }
+            // The Left hold card (HoldAsk), once the game is up and the story so far has gone; play paused under it.
+            val holdAskUp = holdAsk && booted && up == null && !quitting && !rewinding && failedSlot == null && stoppedEarly == null && !(stuckAtBoot && !engineUp)
+            LaunchedEffect(holdAskUp) { if (holdAskUp) session.pause() }
+            if (holdAskUp) HoldAskCard(game) { holdAsk = false; session.resume() }
             // A phone's Settings: over the game like the pause menu (the Overlay law), the game running
             // under the dim, which holds its input; its ✕ (or a tap on the dim) goes back to it.
             if (panel == SidePanel.Settings && !menuUp && !session.paused && !rewinding && failedSlot == null && stoppedEarly == null && !quitting) {
@@ -886,11 +918,11 @@ fun PlayView(session: PlaySession, mouse: PlayMouse, portraitHeld: Boolean, dism
                     applySound = { engine.applySound() }, applySubtitles = { engine.setSubtitles(SubtitlesSetting.shown) }) { show(null) }
             }
             if (booted && failedSlot != null) {
-                // Saves older than the one that failed, newest first.
+                // Saves older than the one that failed, newest first; none cut short (SaveFiles.cutShort).
                 val failed = failedSlot
                 val all = library.saves(game)
                 val at = all.indexOfFirst { it.slot == failed }
-                val older = if (at < 0) all.map { it.slot } else all.drop(at + 1).map { it.slot }
+                val older = (if (at < 0) all else all.drop(at + 1)).filter { !library.isCutShort(it.slot, game) }.map { it.slot }
                 Overlay {
                     PixelDialog("Couldn't open that save", footer = {
                         PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.row) {
@@ -961,17 +993,18 @@ enum class SidePanel {
 /** The pause menu is the dialog up over the game (iOS's PlayView `dialog` == .paused): the game
  *  paused, not by the hint sheet (that sheet is its own), and nothing that goes before it (the
  *  game's end, a stuck start, a save that won't open, Rewind, THE STORY SO FAR: before a Continue's
- *  card is up, nothing is). */
+ *  card is up, nothing is; the Left hold card once the game is up). */
 internal fun pauseMenuUp(paused: Boolean, panel: SidePanel?, rewinding: Boolean, failedLoad: Boolean, stopped: Boolean, stuck: Boolean,
-                         recap: Boolean = false): Boolean =
-    paused && panel != SidePanel.Hint && !rewinding && !failedLoad && !stopped && !stuck && !recap
+                         recap: Boolean = false, holdAsk: Boolean = false): Boolean =
+    paused && panel != SidePanel.Hint && !rewinding && !failedLoad && !stopped && !stuck && !recap && !holdAsk
 
 /** A dialog is up over the game (iOS's PlayView `dialog` != nil, in its order): the game's end (stopped,
  *  stuck), a save that won't open, Rewind, THE STORY SO FAR (up once the card has gone; until then nothing
- *  is), the pause menu (not while the hint sheet paused the game), the phone's Settings. */
+ *  is), the Left hold card (once the game is up), the pause menu (not while the hint sheet paused the
+ *  game), the phone's Settings. */
 internal fun dialogUp(stopped: Boolean, stuck: Boolean, failedLoad: Boolean, rewinding: Boolean, recap: Boolean, booted: Boolean,
-                      paused: Boolean, panel: SidePanel?): Boolean =
-    stopped || stuck || failedLoad || rewinding || if (recap) booted else (paused && panel != SidePanel.Hint) || panel == SidePanel.Settings
+                      paused: Boolean, panel: SidePanel?, holdAsk: Boolean = false): Boolean =
+    stopped || stuck || failedLoad || rewinding || if (recap) booted else (holdAsk && booted) || (paused && panel != SidePanel.Hint) || panel == SidePanel.Settings
 
 /** Centred in the gutter beside the picture (`gutter` in device pixels), as iOS's FightKeysLevel's
  *  `position(x: p.maxX + p.minX / 2)`: the content's own width taken from the gutter, half each side. */
@@ -994,3 +1027,9 @@ private const val SHOT_SETTLE = 8000L
 
 /** The recap up over the game (PlayView's `recap`): its words, null while NudgeAI is writing them or they're only offered (`offer`). */
 private data class RecapUp(val fromMenu: Boolean = false, val text: String? = null, val source: AnswerSource? = null, val offer: Recap.Asking? = null)
+
+/** The play screen's own words (iOS's PlayView statics). */
+object PlayWords {
+    /** Continue passed over a newer save cut short (through the copy editor, 28 Dec 2026). */
+    const val PASSED_OVER = "Your newest save was cut short. You're back at the one before."
+}

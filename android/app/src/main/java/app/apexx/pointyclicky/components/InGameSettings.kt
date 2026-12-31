@@ -11,7 +11,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import app.apexx.pointyclicky.design.Edges
 import app.apexx.pointyclicky.design.LocalTheme
+import app.apexx.pointyclicky.design.pad
 import app.apexx.pointyclicky.design.PixelFace
 import app.apexx.pointyclicky.design.PixelHStack
 import app.apexx.pointyclicky.design.PixelSpacer
@@ -25,12 +27,13 @@ import app.apexx.pointyclicky.models.SoundSetting
 import app.apexx.pointyclicky.models.SubtitlesSetting
 import app.apexx.pointyclicky.models.ScanlinesSetting
 import app.apexx.pointyclicky.models.ControlsSetting
+import app.apexx.pointyclicky.models.HoldAction
 import app.apexx.pointyclicky.play.ControlsGuideColumns
 
 /** The in-game Settings (13 Dec 2026; wireframe 31): what the play screen's cog opens, over
  *  the running game (the game plays on under it, its input held, so a change is heard and seen at
  *  once). Two tabs (PixelTabs): Options (the mixer, Behind the game, Scanlines, Subtitles) and
- *  Controls (Direct Touch | Trackpad over the controls guide, worded for the one chosen). It always opens on Options (Simon's look, 13 Dec): PlayView holds
+ *  Controls (Control style, Direct Touch | Trackpad, and the game's Hold action over the controls guide, worded for the one chosen). It always opens on Options (Simon's look, 13 Dec): PlayView holds
  *  the tab. Android plays on a phone only, so this is iOS's `.dialog` style, stacked (PlayView's
  *  settingsDialog): over the game like the pause menu (the Overlay law), as wide as every dialog in
  *  play (`Space.wideDialog`), a scrolling sheet; the tabs are its title (the gear, then Options |
@@ -56,14 +59,17 @@ fun InGameSettings(tab: SettingsTab, onTab: (SettingsTab) -> Unit, game: Game, v
     }
 }
 
-/** Direct Touch | Trackpad and what the chosen one does, over the guide, which follows it. (iOS's
- *  Adventure Deck shows the trackpad's guide alone: no deck on Android, a phone only.) */
+/** Control style (Direct Touch | Trackpad) and the game's Hold action, each a setting as every other
+ *  (SettingRow: its name, its steps, its line), laid out as the Options tab's (a phone's sheet: every
+ *  name over its control, iOS's `namesOver` for the dialog style), over the guide, which follows both
+ *  live. Hold action is this game's alone: only ever here, never in Setup. (iOS's Adventure Deck shows
+ *  Hold action alone over the trackpad's guide: no deck on Android, a phone only.) */
 @Composable
 private fun ControlsPage(game: Game) {
     PixelVStack(Modifier.fillMaxWidth(), alignment = Alignment.Start, spacing = Space.panel) {
-        PixelVStack(alignment = Alignment.Start, spacing = Space.tight) {
-            ControlsSteps()
-            ControlsLine()
+        SettingColumn(stacked = true, stackedGap = Space.screen) { s ->
+            SettingRow(ControlsWords.TITLE, stacked = s, line = { ControlsLine() }) { ControlsSteps() }
+            SettingRow(HoldActionWords.TITLE, stacked = s, line = { HoldActionLine(game.id) }) { HoldActionSteps(game.id) }
         }
         ControlsGuideColumns(game)
     }
@@ -142,21 +148,25 @@ fun SettingColumn(stacked: Boolean? = null, stackedGap: Float? = null, probe: (@
         first = { arranged(false) }, then = { arranged(true) })
 }
 
-/** One setting's line (iOS's SettingLine and SettingName): its name in the first column
- *  (`Space.settingLabel`, a long name on two lines; `large`: Setup's reading type), dimmed with its
- *  control, and the control beside it; or, `stacked`, the name over its control at its own width (a
- *  column too narrow for both side by side: the phone's in-game Settings). */
+/** One setting, the one component that draws a setting (iOS's SettingLine and SettingName;
+ *  docs/STYLE.md, "Settings"): its name, its control, then what it does (`line`, where it has one), in
+ *  that order. Beside: the name in the first column (`Space.settingLabel`, a long name on two lines;
+ *  `large`: Setup's reading type), dimmed with its control, the control beside it and the line under
+ *  the control. `stacked` (SettingColumn decides, for the whole column): the name over its control at
+ *  its own width and the line under it (the phone's in-game Settings). */
 @Composable
-fun SettingRow(name: String, enabled: Boolean = true, large: Boolean = false, stacked: Boolean = false, control: @Composable () -> Unit) {
+fun SettingRow(name: String, enabled: Boolean = true, large: Boolean = false, stacked: Boolean = false,
+               line: (@Composable () -> Unit)? = null, control: @Composable () -> Unit) {
     @Composable fun word(m: Modifier) = Box(m.alpha(if (enabled) 1f else DIMMED).clearAndSetSemantics {}) {
         PixelText(name, face = if (large) PixelFace.Ui else PixelFace.Small, color = LocalTheme.current.cream)
     }
     if (stacked) {
-        Column(verticalArrangement = Arrangement.spacedBy(ui(Space.tight))) { word(Modifier); control() }
+        Column(verticalArrangement = Arrangement.spacedBy(ui(Space.tight))) { word(Modifier); control(); line?.invoke() }
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(ui(if (large) Space.panel else Space.gap)), verticalAlignment = Alignment.CenterVertically) {
             word(Modifier.pixels(width = if (large) Space.settingLabelLarge else Space.settingLabel))
-            control()
+            if (line == null) control()
+            else Column(verticalArrangement = Arrangement.spacedBy(ui(Space.tight))) { control(); line() }
         }
     }
 }
@@ -240,18 +250,53 @@ fun ControlsSteps() {
         label = ControlsWords.TITLE) { ControlsSetting.set(ControlsSetting.modeAt(if (it) 1 else 0)) }
 }
 
-/** What the chosen way does, in a line (the in-game Settings' Controls tab, under the switch). */
+/** What the chosen way does, in a line (the in-game Settings' Controls tab, under the switch),
+ *  without its hold: the game's Hold action, the next setting, says what hold does there. */
 @Composable
 fun ControlsLine() {
     val theme = LocalTheme.current
-    PixelText(if (ControlsSetting.isDirect) ControlsWords.DIRECT_LINE else ControlsWords.TRACKPAD_LINE, face = PixelFace.Small, color = theme.muted)
+    PixelText(ControlsWords.ways(ControlsSetting.mode), face = PixelFace.Small, color = theme.muted)
 }
 
-/** Controls' words (through the copy editor, 25 Dec 2026; the trackpad's hold, 1.9.1). */
+/** Control style's words (through the copy editor, 25 Dec 2026; the name, Simon's, 29 Dec 2026:
+ *  "Controls" is the tab's). */
 object ControlsWords {
-    const val TITLE = "Controls"
+    const val TITLE = "Control style"
     const val TRACKPAD = "Trackpad"
     const val DIRECT = "Direct Touch"
-    const val TRACKPAD_LINE = "Slide anywhere to move the pointer. Tap to click where it is. Hold for a right-click."
-    const val DIRECT_LINE = "Tap to interact. Slide to explore. Hold for a right-click."
+    const val TRACKPAD_WAYS = "Slide anywhere to move the pointer. Tap to click where it is."
+    const val DIRECT_WAYS = "Tap to interact. Slide to explore."
+    /** A way's line, without its hold (HoldActionWords says what a hold does). */
+    fun ways(mode: Int): String = if (mode == ControlsSetting.DIRECT) DIRECT_WAYS else TRACKPAD_WAYS
+}
+
+/** Hold action's control (HoldAction): Right-click | Left hold for this game alone, Subtitles' kind of
+ *  pair. TouchLayer reads the same setting as the next touch lands, and the guide under it follows. */
+@Composable
+fun HoldActionSteps(game: String) {
+    PixelStepsPair(HoldActionWords.RIGHT, HoldActionWords.LEFT, HoldAction.leftButton(game),
+        label = HoldActionWords.TITLE) { HoldAction.setting.set(it, game) }
+}
+
+/** What hold and tap then hold do now, in a line (under the switch). */
+@Composable
+fun HoldActionLine(game: String) {
+    PixelText(if (HoldAction.leftButton(game)) HoldActionWords.LEFT_LINE else HoldActionWords.RIGHT_LINE,
+        face = PixelFace.Small, color = LocalTheme.current.muted)
+}
+
+/** Hold action's words: every word on what a hold does lives here (Simon's own, 29 Dec 2026; Setup's
+ *  note through the copy editor, 29 Dec 2026; two fingers', 1.10.0, too, added to Simon's lines). iOS's
+ *  deck words (`holdShort`, `rightHoldShort`, `leftHoldShort`) have no twin: no deck. */
+object HoldActionWords {
+    const val TITLE = "Hold action"
+    const val RIGHT = "Right-click"
+    const val LEFT = "Left hold"
+    const val RIGHT_HOLD = "Hold to right-click"
+    /** Two fingers (TwoTap): the right button at either Hold action. */
+    const val TWO_FINGER = "Two fingers at once are always the right button, at the pointer."
+    const val RIGHT_LINE = "$RIGHT_HOLD. Tap, then hold to keep the left button down. $TWO_FINGER"
+    const val LEFT_LINE = "Hold to keep the left button down. Tap, then hold to right-click. $TWO_FINGER"
+    /** Setup's (While you play), under both ways to play: true for every game, whichever it starts at. */
+    const val SETUP_NOTE = "In most games, a hold right-clicks and tap, then hold keeps the left button down. Each game's Hold action, in that game's own Settings, can swap the two. $TWO_FINGER The Hold action never changes them."
 }

@@ -8,6 +8,7 @@
 #import <UIKit/UIKit.h>
 // Not ScummVM: the installers' decoders (LZMA, zlib), here because Swift takes one bridging header.
 #import "../../PointyClicky/Vendor/Decode/PCDecode.h"
+#import "PTCast.h"   // DEBUG only: the TV proof of concept (docs/tv/POC.md)
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -95,9 +96,20 @@ static const int PTScummVMNoGame = -3;
 /// variables. The reader follows it; here for `-sync-test` to hold it.
 + (BOOL)flagsInVariablesForGame:(NSString *)gameId version:(int)version platform:(NSString *)platform;
 
+/// The backend's pixel for game pixel `v` of `native`, its screen `backend` across (pt::backendPixel):
+/// here for `-sync-test` to hold it.
++ (int)backendPixel:(int)v native:(int)native backend:(int)backend;
+
 /// The view the game is drawn into. Put it on screen at a 16:10-ish frame; the
 /// engine (re)fits itself whenever the view is laid out.
 @property (readonly, nonatomic) UIView *gameView;
+
+/// Whether the game's picture is drawn into `gameView` (YES, as ever). NO while nobody sees it
+/// (the game cast to a TV, the phone only its trackpad: docs/tv/POC.md, round 12): the game runs
+/// on as before, its screen still read (the cast, screenshots), but nothing is drawn or presented
+/// (the backend's iOS7_hostDraws, ios7_host_draws.patch). YES again draws the whole screen at the
+/// game's next frame. Main thread; kept across sessions.
+@property (nonatomic) BOOL drawsPicture;
 
 /// Virtual resolution of the running game; pointer coordinates are in this space.
 @property (nonatomic) CGSize nativeSize;
@@ -315,7 +327,7 @@ static const int PTScummVMNoGame = -3;
 /// and owner, and string resource `stringNumber` (-1: none). Same game check
 /// as captureState.
 - (void)captureFullState:(int)stringNumber completion:(void (^)(PTGameState *_Nullable state))completion;
-/// Just the verb line ("Use monkey with pump"), for the pointer's hover tick:
+/// Just the verb line ("Use monkey with pump"), for the -vmsentence check (and Android's hover tick until its Twin):
 /// one trip, and only the verb line is read (PTScummProbe::sentence). nil when no game runs or it has no support.
 - (void)captureSentence:(void (^)(NSString *_Nullable sentence))completion;
 /// The room (scene, location) the running game is in, for every engine: one

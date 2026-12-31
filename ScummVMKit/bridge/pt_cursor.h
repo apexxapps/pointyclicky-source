@@ -31,4 +31,14 @@ namespace pt {
 /// picture to place pixels in.
 bool windowPoint(int x, int y, int nativeW, int nativeH, int &wx, int &wy);
 
+/// Any thread. Game pixel `v` of `native` -> the backend's pixel for it, its screen `backend` pixels
+/// across (King's Quest VI on Windows: a 320 x 200 game on a 640 x 440 screen): the first of the
+/// backend's pixels whose own game pixel is `v`, as the game turns it back (rounding down: SCI's
+/// y * 5 / 11). Never v * backend / native, which rounds down too and so, wherever the scale isn't
+/// whole, lands in the pixel before's: the bottom row 199 sent as 437 was read as 198, never a room's
+/// south edge (189 in the room's own rows), and King's Quest VI's catacombs could never be left south
+/// (a player's report, 29 Dec 2026). The same at a whole scale (2x: 2v). `-sync-test` holds it for
+/// every pixel of the sizes we play.
+int backendPixel(int v, int native, int backend);
+
 } // namespace pt

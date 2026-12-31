@@ -77,6 +77,7 @@ object Feed {
             Paths.writeAtomically(catalogFile, r.body)
             r.etag?.let { Prefs.set(ETAG_KEY, it) }
             Catalog.reload()
+            app.apexx.pointyclicky.models.HoldAction.settleWaiting()   // games started before a feed said which hold they start at
             Theme.clearCache()
             revision += 1
             AppLog.note("feed", "applied version ${runCatching { JSONObject(text).optString("version") }.getOrNull()}")

@@ -128,7 +128,7 @@ enum Wide {
     // Pinch to immersive (where PixelScale.canImmerse): Framed and Immersive, and only a pinch on
     // the play surface between them (11 Dec 2026; PlayPinch, TouchLayer.pinch). The tunables:
     /// How far the two fingers' span must change, in points, before a pinch is a pinch: anything
-    /// less stays two fingers resting or sliding (no button: there is no two-finger click from 1.9.1).
+    /// less stays two fingers resting or sliding (from 1.10.0 the right button, TwoTap; a wander past it is none).
     static let pinchThreshold: CGFloat = 36
     /// On release, the share of the way to the other layout past which it goes there.
     static let pinchCommit: CGFloat = 0.5
@@ -177,8 +177,8 @@ enum Wide {
     /// The least surface worth having; a window that leaves less plays as the phone does.
     static let deckLeast: CGFloat = 100
     /// The deck's size rule (no whole-arm moves): the trackpad is never taller than
-    /// this many phone swipes (`TouchLayer.phoneReach`, which at the iPhone's speed crosses the
-    /// game top to bottom). A half taller than that centres the housing in it, the spare height
+    /// this many phone swipes (`TouchLayer.reach`, the finger travel that crosses the game top
+    /// to bottom on every screen). A half taller than that centres the housing in it, the spare height
     /// shared above and below.
     static let deckReach: CGFloat = 1.25
     /// How far the dots swell round a finger, in pixels; a tap's ring of bigger dots spreads from
@@ -188,6 +188,9 @@ enum Wide {
     static let deckRippleStep: Double = 0.07
     /// The ring's thickness, in pixels.
     static let deckRingBand: CGFloat = 4
+    /// A button held: the glow under the finger, this strong (the dimple is 1) and this many dimples wide.
+    static let deckGlow: Double = 0.7
+    static let deckGlowWide: CGFloat = 1.6
     /// The housing's round corners, in pixels (a laptop's: 9 Dec 2026), and the surface's
     /// inside it, a rhythm's step in, so the two curves run together.
     static let deckHousingCorner: CGFloat = 14

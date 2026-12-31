@@ -127,6 +127,9 @@ enum ControlsGuide {
         book.patched?[game] ?? book.games[game] ?? "default"
     }
 
+    /// The family a game plays as, from the feed (nil while there's none).
+    static func family(_ game: String) -> String? { Catalog.controls.map { family(of: game, in: $0) } }
+
     /// The game's family plays flipped by default (the feed's `flipped`; HoldAction).
     static func flippedByDefault(_ game: String) -> Bool { flippedByDefaultKnown(game) ?? false }
     /// The same, or nil while no feed has said (one from before `flipped`, or none yet).

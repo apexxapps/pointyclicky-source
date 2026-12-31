@@ -215,7 +215,7 @@ public:
 private:
     void probeEngineFeatures(unsigned session);
     void completeWhenSettled(std::function<void(bool)> done, int savedSlot);
-    void noteEngineMessage();
+    bool noteEngineMessage();   // true if the engine had said something
     void failPendingJobs();
 
     Platform &_p;

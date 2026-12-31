@@ -32,6 +32,13 @@ struct PlayStage {
     var housing: CGRect = .zero
     var strip: CGRect = .zero
     var deckArea: CGRect = .zero
+    /// The game is on a TV (docs/tv/POC.md): the screen is the Adventure Deck alone, the housing
+    /// filling it inside its margins (PlayStageReader.castDeck).
+    var cast = false
+    /// Where the deck's buttons sit (PlayStageReader.deckInside): across the top of the housing (a big
+    /// screen, the Adventure Deck as it is), or in its four corners (a phone casting, the iPhone's four keys).
+    enum DeckKeys { case row, corners }
+    var keys: DeckKeys = .row
     /// Framed: where the side panel (NudgeAI or Settings, the one panel; PlayRules G5) sits when
     /// it's open (open or not: shut, it waits off the right edge), and whether its stepped controls
     /// go under their names (PlayRules.namesBeside, G7).
@@ -47,9 +54,19 @@ struct PlayStage {
     var chromePicture: CGRect { zooms == nil ? picture : framedPicture }
     /// The space either side of the picture (the phone's corner buttons sit centred in it).
     var gutter: CGFloat { (window.width - chromePicture.width) / 2 }
-    /// A big screen's play, framed or over the deck: NudgeAI is a companion beside the running
-    /// game (it never pauses it), and the trackpad has the phone's speed (TouchLayer.speed).
-    var bigScreen: Bool { framed || deck }
+    /// A big screen's play, framed or on the deck (its buttons in a row; never the casting phone's
+    /// corners): its layouts are a big screen's (Rewind's board).
+    var bigScreen: Bool { framed || (deck && keys == .row) }
+    /// Framed or on a deck (the casting phone's too): NudgeAI and the Settings are a companion beside
+    /// the running game, never over it (on the deck its modes), and the game never pauses for them.
+    var companion: Bool { framed || deck }
+}
+
+extension View {
+    /// The game's picture while the game is on a TV (30 Dec 2026: the phone shows no game; the
+    /// engine draws nothing then, PTScummVM.drawsPicture; docs/tv/POC.md, round 12): kept where it comes
+    /// back to, never taken away (making its surface again would start the game again), but not shown.
+    func hiddenWhileCasting(_ stage: PlayStage) -> some View { opacity(stage.cast ? 0 : 1) }
 }
 
 /// PlayView's reader: the window, laid out as a PlayStage. Framed when the window is a big
@@ -65,20 +82,29 @@ struct PlayStageReader<Content: View>: View {
     let panelOpen: Bool
     /// Where the pinch exists (PixelScale.canImmerse), Immersive at rest (PlayPinch).
     var immersive = false
-    /// Told whether play is a big screen's (PlayStage.bigScreen), as it starts and whenever that
-    /// changes (turning the iPad).
-    var bigScreen: (Bool) -> Void = { _ in }
+    /// Told whether NudgeAI and the Settings are a companion (PlayStage.companion), as it starts and
+    /// whenever that changes (turning the iPad, a cast starting or ending).
+    var companion: (Bool) -> Void = { _ in }
+    /// The game is on a TV: the phone is the deck alone (castDeck).
+    var casting = false
     @ViewBuilder let content: (PlayStage) -> Content
 
     var body: some View {
         GeometryReader { geo in
             let stage = stage(in: geo.size)
             content(stage)
-                .onChange(of: stage.bigScreen, initial: true) { _, now in bigScreen(now) }
+                .onChange(of: stage.companion, initial: true) { _, now in companion(now) }
         }
     }
 
     private func stage(in window: CGSize) -> PlayStage {
+        let own = playing(in: window)
+        guard casting, let deck = castDeck(in: window, keeping: own) else { return own }
+        return deck
+    }
+
+    /// Play on this screen: the deck upright, framed on its side, or the phone's.
+    private func playing(in window: CGSize) -> PlayStage {
         if layout != .wide, PixelScale.isBig(window), window.height > window.width, let deck = deck(in: window) { return deck }
         guard layout == .wide, PixelScale.isBig(window) else {
             // The phone's: filling the height, a crisp step down where that leaves no room beside it
@@ -138,15 +164,59 @@ struct PlayStageReader<Content: View>: View {
         // step from its rim and from each other; centred in the half when the reach rule caps the surface.
         let room = half - step * 2
         let stripHeight = px * Wide.playButton
-        let surfaceHeight = min(room - stripHeight - step * 3, (TouchLayer.phoneReach * Wide.deckReach).rounded())
+        let surfaceHeight = min(room - stripHeight - step * 3, (TouchLayer.reach * Wide.deckReach).rounded())
         guard surfaceHeight >= px * Wide.deckLeast else { return nil }
         let housingHeight = snap(stripHeight + surfaceHeight + step * 3)
         let housing = CGRect(x: x, y: snap(window.height - half + step + (room - housingHeight) / 2), width: size.width, height: housingHeight)
-        let inside = housing.insetBy(dx: step, dy: step)
-        let strip = CGRect(x: inside.minX, y: inside.minY, width: inside.width, height: stripHeight)
-        let surface = CGRect(x: inside.minX, y: strip.maxY + step, width: inside.width, height: inside.maxY - strip.maxY - step)
+        let (strip, surface) = deckInside(housing, keys: .row)
         return PlayStage(window: window, scale: s, picture: picture, framed: false, panelOpen: false, deck: true,
                          upper: CGRect(x: 0, y: 0, width: window.width, height: half), housing: housing, strip: strip, deckArea: surface)
+    }
+
+    /// The one deck (30 Dec 2026: one rule, the settled Adventure Deck's), inside whatever housing
+    /// a place gives it (`deck`: the lower half, as wide as the game; `castDeck`: the whole screen). One
+    /// step, `Wide.deckRhythm`, everywhere: the buttons a step in from the housing's rim, the surface a
+    /// step from them, filling the rest; its corners `Wide.deckCorner`, a step inside the housing's, so
+    /// the curves run together. The buttons in a row across the top (`row`, `Wide.playButton` tall), or
+    /// in the corners (`corners`: `strip` is all the room inside the rim, the keys in its corners, the
+    /// surface between them, the whole height).
+    private func deckInside(_ housing: CGRect, keys: PlayStage.DeckKeys) -> (strip: CGRect, surface: CGRect) {
+        let step = px * Wide.deckRhythm
+        let inside = housing.insetBy(dx: step, dy: step)
+        switch keys {
+        case .row:
+            let strip = CGRect(x: inside.minX, y: inside.minY, width: inside.width, height: px * Wide.playButton)
+            return (strip, CGRect(x: inside.minX, y: strip.maxY + step, width: inside.width, height: inside.maxY - strip.maxY - step))
+        case .corners:
+            return (inside, inside.insetBy(dx: px * Wide.playKey + step, dy: 0))
+        }
+    }
+
+    /// Casting to a TV (docs/tv/POC.md): the screen is the Adventure Deck alone (`deckInside`), its
+    /// housing the whole screen a step from what bounds it, as the upright deck's is a step from the band
+    /// and the foot: top and foot, the safe area, which a touch surface may run into by that step (the
+    /// buttons inside it, a step in again, stay clear of it); each side, the screen's rounded corner, the
+    /// housing's curve running with it (a side's safe area is a cutout midway along it, the island or the
+    /// Duo's camera, which no corner key meets; round 10: "a bit more on the iPhone Pro, a fair bit
+    /// more on the Duo closed"); never nearer a screen edge than a step; both sides alike. A phone's
+    /// buttons in the corners, a big screen's in a row as its deck's always are (round 11: an opened Duo,
+    /// an iPad), whichever way up.
+    /// No game picture is drawn while casting (round 12: the engine draws nothing, PTScummVM.drawsPicture):
+    /// its place is the one it has off the TV (`own`, unseen), so bringing the game back shows it at once
+    /// with nothing laid out again. Dialogs open over the whole screen.
+    private func castDeck(in window: CGSize, keeping own: PlayStage) -> PlayStage? {
+        let i = screen.insets, step = px * Wide.deckRhythm
+        func edge(_ a: CGFloat, _ b: CGFloat) -> CGFloat { snap(max(max(a, b) - step, step)) }
+        let across = ScreenCorner.shared.radius.map { snap(max($0 - px * Wide.deckHousingCorner, step)) } ?? edge(i.leading, i.trailing)
+        let down = edge(i.top, i.bottom)
+        let housing = CGRect(x: across, y: down, width: window.width - 2 * across, height: window.height - 2 * down)
+        let keys: PlayStage.DeckKeys = PixelScale.isBig(window) ? .row : .corners
+        let (strip, surface) = deckInside(housing, keys: keys)
+        // Casting, the deck stands however short the window (a small iPad window): the phone's own
+        // layout would show a picture the engine no longer draws.
+        guard surface.height > 0, surface.width > 0 else { return nil }
+        return PlayStage(window: window, scale: own.scale, picture: own.picture, framed: false, panelOpen: false, deck: true,
+                         upper: CGRect(origin: .zero, size: window), housing: housing, strip: strip, deckArea: surface, cast: true, keys: keys)
     }
 
     private func sized(_ s: CGFloat) -> CGSize { CGSize(width: native.width * s, height: native.height * s) }
@@ -168,6 +238,17 @@ struct PlayButtons {
     let tray: [PlayButton]
     /// The Actions row as it opens: the tray, Type, and Fight where the game has it.
     var row: [PlayButton] { tray + [type] + [fight].compactMap { $0 } }
+
+    /// The Adventure Deck's modes after Menu (DeckChrome): Settings, Type, Fight where the game has it,
+    /// Actions where there are any, Hint. `tucked` (casting, the iPhone's four keys in the body's corners,
+    /// in their order after Menu: Actions, Settings, Hint): Type and Fight inside Actions (`inActions`).
+    func deckModes(tucked: Bool) -> [PlayButton] {
+        if tucked { return [actions, settings] + [hint].compactMap { $0 } }
+        return [settings, type] + [fight].compactMap { $0 } + (tray.isEmpty ? [] : [actions]) + [hint].compactMap { $0 }
+    }
+
+    /// What the deck's Actions mode lays out: the tray, or with Type and Fight tucked in it the whole row.
+    func inActions(tucked: Bool) -> [PlayButton] { tucked ? row : tray }
 }
 
 /// One of play's buttons: what it shows, what it's called, what it does.
@@ -601,3 +682,4 @@ struct PlayKey: View {
             .pixels(height: Wide.playLabel, alignment: nameLeading ? .center : .top)
     }
 }
+

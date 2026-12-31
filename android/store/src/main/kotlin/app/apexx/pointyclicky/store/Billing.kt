@@ -69,23 +69,34 @@ internal object Billing {
 
     private fun type(subs: Boolean) = if (subs) BillingClient.ProductType.SUBS else BillingClient.ProductType.INAPP
 
-    private suspend fun details(id: String, subs: Boolean): ProductDetails? {
-        products[id]?.let { return it }
-        if (!connected()) return null
+    /** The product, and whether Google Play answered at all (connected, and the question came back
+     *  OK): no product from an answer is Play giving none, the open ping's `store=empty`. */
+    private suspend fun asked(id: String, subs: Boolean): Pair<ProductDetails?, Boolean> {
+        products[id]?.let { return it to true }
+        if (!connected()) return null to false
         val params = QueryProductDetailsParams.newBuilder().setProductList(listOf(
             QueryProductDetailsParams.Product.newBuilder().setProductId(id).setProductType(type(subs)).build())).build()
-        val found = runCatching { client.queryProductDetails(params).productDetailsList?.firstOrNull() }
+        val result = runCatching { client.queryProductDetails(params) }
             .onFailure { Log.i("store", "$id didn't load: $it") }.getOrNull()
-        if (found != null) products[id] = found else Log.i("store", "Google Play has no $id")
-        return found
+        val answered = result?.billingResult?.responseCode == BillingClient.BillingResponseCode.OK
+        val found = result?.productDetailsList?.firstOrNull()
+        if (found != null) products[id] = found
+        else if (answered) Log.i("store", "Google Play has no $id")
+        else Log.i("store", "$id didn't load: ${result?.billingResult?.debugMessage}")
+        return found to answered
     }
+
+    private suspend fun details(id: String, subs: Boolean): ProductDetails? = asked(id, subs).first
 
     /** StoreWire.PRODUCT. */
     suspend fun product(id: String, subs: Boolean): Bundle {
-        val d = details(id, subs)
+        val (d, answered) = asked(id, subs)
         val price = if (subs) d?.subscriptionOfferDetails?.firstOrNull()?.pricingPhases?.pricingPhaseList?.lastOrNull()?.formattedPrice
                     else d?.oneTimePurchaseOfferDetails?.formattedPrice
-        return Bundle().apply { putBoolean(StoreWire.FOUND, d != null); price?.let { putString(StoreWire.PRICE, it) } }
+        return Bundle().apply {
+            putBoolean(StoreWire.FOUND, d != null); putBoolean(StoreWire.CONNECTED, answered)
+            price?.let { putString(StoreWire.PRICE, it) }
+        }
     }
 
     /** StoreWire.READ: both kinds of purchase, each acknowledged if it's purchased and isn't yet

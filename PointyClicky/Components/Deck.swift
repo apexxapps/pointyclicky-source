@@ -23,7 +23,10 @@ enum DeckJob: Equatable { case pad, settings, hint, type, actions, fight }
 
 /// The fingers on the deck, as the trackpad tells them (TouchLayer.contact), kept apart from
 /// PlayView so a moving finger redraws the deck alone. Places are in the pad's own space (the
-/// trackpad's TouchLayer covers the pad alone, so it reports them there).
+/// trackpad's TouchLayer covers the pad alone, so it reports them there). Besides the fingers it
+/// keeps the buttons the GAME got (docs/DESIGN.md, "Each button felt and seen"): each click's ring
+/// (either button; a double click two clicks, so two rings), and whether a button is held (a glow
+/// under the finger).
 @Observable @MainActor
 final class DeckFeel {
     /// The pad, in the window's space (DeckChrome sets it; its size bounds the fingers).
@@ -32,49 +35,69 @@ final class DeckFeel {
     private(set) var fingers: [CGPoint] = []
     /// The dimple left as the finger lifted, fading.
     private(set) var lifted: Moment?
-    /// A left click's ring.
-    private(set) var ripple: Moment?
-    /// A right click's two small dimples.
-    private(set) var pair: Moment?
+    /// The clicks' rings still spreading, one per click, either button (they look the same).
+    private(set) var ripples: [Moment] = []
+    /// A button held down: a glow under the finger, moving with it.
+    private(set) var held = false
     /// Touches that ended on the pad (the first-use line goes after a few).
     private(set) var touches = 0
-    /// Dev (`deck:ripple` in -steps-live): the ripple held at a step, for a screenshot mid-ring.
-    var heldStep: Int?
+    /// Dev (`deck:<look>` in -steps-live): the looks drawn as at this moment, held still for a screenshot.
+    private(set) var frozen: Date?
     private var onPad = false
 
-    struct Moment { let at: [CGPoint]; let when: Date }
+    /// Where the mouse's effects are drawn: one finger's place, or two fingers' midpoint (the mouse,
+    /// not the fingers: a two-finger tap is one right click, a two-finger hold one glow).
+    var point: CGPoint? {
+        guard let a = fingers.first else { return nil }
+        guard fingers.count >= 2 else { return a }
+        let b = fingers[1]
+        return CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+    }
 
-    /// Something is still on its way out (the timeline runs only then: nothing loops).
-    var moving: Bool { lifted != nil || ripple != nil || pair != nil }
+    struct Moment { let at: CGPoint; let when: Date }
+
+    /// Something is showing or on its way out (the timeline runs only then: nothing loops).
+    var moving: Bool { lifted != nil || !ripples.isEmpty || held }
 
     func take(_ contact: TouchLayer.TouchContact) {
         switch contact {
         case .fingers(let all):
             fingers = all.filter(onSurface)
-            if !fingers.isEmpty { onPad = true; lifted = nil }
+            if point != nil { onPad = true; lifted = nil }
         case .lifted:
-            if let f = fingers.first { lifted = Moment(at: [f], when: .now); clear(\.lifted, after: DeckSurface.fade) }
+            if fingers.count == 1, let f = fingers.first { lifted = Moment(at: f, when: .now); clearLifted() }
             if onPad { touches += 1 }
             fingers = []; onPad = false
-        case .click(let button, let places):
+        case .click(_, let places):
+            // One ring per click, either button; two fingers' right click one ring, at their midpoint.
             let inside = places.filter(onSurface)
             guard !inside.isEmpty else { return }
-            let m = Moment(at: inside, when: .now)
-            if button == .right { pair = m; clear(\.pair, after: DeckSurface.fade) }
-            else { ripple = m; clear(\.ripple, after: DeckSurface.rippleTime) }
+            let mid = CGPoint(x: inside.map(\.x).reduce(0, +) / CGFloat(inside.count), y: inside.map(\.y).reduce(0, +) / CGFloat(inside.count))
+            ripples.append(Moment(at: mid, when: .now))
+            clearRipples()
+        case .down:
+            held = true
+        case .up:
+            held = false
         }
     }
 
     #if DEBUG
-    /// Dev: a finger held at the pad's middle (`deck:dimple`), a click's ring held there
-    /// (`deck:ripple`), or the pad at rest again (`deck:rest`).
+    /// Dev: a look held at the pad's middle for a screenshot: `dimple` (a finger), `ripple` (a click's
+    /// ring), `double` (a double click's two rings), `right` (a hold that right-clicked: the finger and
+    /// the ring), `held` (a button held: the glow), or `rest`.
     func hold(_ what: String) {
-        let mid = CGPoint(x: area.width / 2, y: area.height / 2)
-        fingers = []; ripple = nil; heldStep = nil
+        let mid = CGPoint(x: area.width / 2, y: area.height / 2), now = Date.now
+        let ago = { (steps: Int) in Moment(at: mid, when: now.addingTimeInterval(-Double(steps) * Wide.deckRippleStep)) }
+        fingers = []; ripples = []; held = false; lifted = nil
+        frozen = now
         switch what {
         case "dimple": fingers = [mid]
-        case "ripple": heldStep = 2; ripple = Moment(at: [mid], when: .now)      // the ring alone, mid-spread
-        default: lifted = nil
+        case "ripple": ripples = [ago(2)]
+        case "double": ripples = [ago(4), ago(1)]
+        case "right": fingers = [mid]; ripples = [ago(2)]
+        case "held": fingers = [mid]; held = true
+        default: frozen = nil
         }
     }
     #endif
@@ -82,24 +105,36 @@ final class DeckFeel {
     /// A finger still on the pad (one that slid off it keeps steering, but isn't drawn).
     private func onSurface(_ p: CGPoint) -> Bool { CGRect(origin: .zero, size: area.size).contains(p) }
 
-    /// That moment goes once it has played, unless a newer one has taken its place.
-    private func clear(_ key: ReferenceWritableKeyPath<DeckFeel, Moment?>, after seconds: Double) {
-        let mine = self[keyPath: key]?.when
+    /// The lifted dimple goes once it has faded, unless a newer one has taken its place.
+    private func clearLifted() {
+        let mine = lifted?.when
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
-            guard let self, heldStep == nil, self[keyPath: key]?.when == mine else { return }
-            self[keyPath: key] = nil
+            try? await Task.sleep(for: .seconds(DeckSurface.fade))
+            guard let self, frozen == nil, lifted?.when == mine else { return }
+            lifted = nil
+        }
+    }
+
+    /// Each ring goes once it has spread out.
+    private func clearRipples() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(DeckSurface.rippleTime))
+            guard let self, frozen == nil else { return }
+            ripples.removeAll { Date.now.timeIntervalSince($0.when) >= DeckSurface.rippleTime }
         }
     }
 }
 
 /// The deck as the trackpad: a sunken surface with a field of single-pixel dots. Under the
 /// finger the dots grow (a pixel, a cross, a square, a rounded blob), never brighter, and shrink
-/// back on lift; a tap is a ring of bigger dots spreading out from where it was, then gone; a
-/// right click (a hold, from 1.9.1: the trackpad's grammar) two small swells (9 Dec 2026, from Grok's working field: "dots, not
-/// lines, and no change in brightness and glow, just a change in dot size"). Nothing loops or
-/// blinks; with Reduce Motion the ring is skipped (the haptic, TouchLayer's, stays). The first
-/// time, a line says how it works, until a few touches.
+/// back on lift (9 Dec 2026, from Grok's working field: "dots, not lines, and no change in
+/// brightness and glow, just a change in dot size"). In the same field and colour, its shapes and
+/// sizes alone saying which (30 Dec 2026: "subtle"), exactly four things (docs/DESIGN.md,
+/// "Each button felt and seen"): a finger's dimple, following it; a click's ring spreading out in
+/// `deckRippleSteps` steps (a double click two, one per click); the same ring for a right click; and
+/// while a button is held a glow under the finger, moving with it. Nothing loops or blinks; with
+/// Reduce Motion the rings are skipped (the haptic, TouchLayer's, stays). The first time, a line
+/// says how it works, until a few touches.
 struct DeckSurface: View {
     @Environment(\.px) private var px
     @Environment(\.theme) private var theme
@@ -108,29 +143,31 @@ struct DeckSurface: View {
     /// The keyboard or the actions are in the trackpad's place: the surface's rim stays, its dots
     /// and its first-use line don't.
     var busy = false
+    /// Its round corners, in pixels (the deck's own, casting too).
+    var corner = Wide.deckCorner
     /// The game's Hold action (HoldAction), watched: the first-use line says what a hold does in it.
     @AppStorage private var holdLeft: Bool
-    init(feel: DeckFeel, busy: Bool = false, game: String) {
-        self.feel = feel; self.busy = busy; _holdLeft = HoldActionSteps.stored(game)
+    init(feel: DeckFeel, busy: Bool = false, corner: CGFloat = Wide.deckCorner, game: String) {
+        self.feel = feel; self.busy = busy; self.corner = corner; _holdLeft = HoldActionSteps.stored(game)
     }
     /// The first-use line has gone for good.
     @AppStorage(DeckSurface.learntKey) private var learnt = false
     static let learntKey = "deckLearnt"
     /// After this many touches on the pad the first-use line fades.
     static let learnAfter = 3
-    /// The steps a lifted dimple and a right click's fade in.
+    /// The steps a lifted dimple fades in.
     static let fadeSteps = 3
-    /// How long they take to fade, in `fadeSteps` steps.
+    /// How long it takes to fade, in `fadeSteps` steps.
     static let fade: Double = Double(fadeSteps) * Wide.deckRippleStep
     static let rippleTime: Double = Double(Wide.deckRippleSteps) * Wide.deckRippleStep
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: Wide.deckRippleStep, paused: busy || !feel.moving || feel.heldStep != nil)) { timeline in
-            Canvas { ctx, size in if !busy { draw(&ctx, size: size, now: timeline.date) } }
+        TimelineView(.animation(minimumInterval: Wide.deckRippleStep, paused: busy || !feel.moving || feel.frozen != nil)) { timeline in
+            Canvas { ctx, size in if !busy { draw(&ctx, size: size, now: feel.frozen ?? timeline.date) } }
         }
         .padding(px * Space.line)
-        .background(RoundPanel(radius: Int(Wide.deckCorner), fill: theme.ink))
-        .clipShape(PixelRoundRect(radius: Int(Wide.deckCorner), px: px))
+        .background(RoundPanel(radius: Int(corner), fill: theme.ink))
+        .clipShape(PixelRoundRect(radius: Int(corner), px: px))
         .overlay(alignment: .bottom) {
             if !learnt, !busy {
                 PixelText("Slide to move · Tap to click · " + HoldActionSteps.holdShort(left: holdLeft), face: .small, color: theme.muted)
@@ -149,29 +186,35 @@ struct DeckSurface: View {
     // MARK: Drawing, on the deck's own pixel grid
 
     private func draw(_ ctx: inout GraphicsContext, size: CGSize, now: Date) {
-        // Each touch's swell at a distance d (in pixels): 0 (a plain dot) to 1 (the biggest).
-        var swells: [(CGPoint, (CGFloat) -> Double)] = []
+        // Each touch's swell at a distance d (in pixels): 0 (a plain dot) to 1 (the biggest), all in
+        // the field's colour.
+        var field: [(CGPoint, (CGFloat) -> Double)] = []
         let r = Wide.deckDimple
+        let band = Double(Wide.deckRingBand)
         let under = { (strength: Double, radius: CGFloat) in { (d: CGFloat) in strength * exp(-Double(d * d) / (2 * Double(radius * radius) / 3.5)) } }
-        for f in feel.fingers { swells.append((f, under(1, r))) }
-        if let l = feel.lifted, feel.fingers.isEmpty, let p = l.at.first {
-            swells.append((p, under(fading(since: l.when, now: now), r)))
+        let ring = { (strength: Double, radius: CGFloat) in { (d: CGFloat) in let off = Double(d - radius); return strength * exp(-off * off / (2 * band * band)) } }
+        // A button held: a glow under the finger (two fingers', at their midpoint), wider and softer
+        // than the dimple, moving with it on a drag.
+        if feel.held, let p = feel.point {
+            field.append((p, under(Wide.deckGlow, r * Wide.deckGlowWide)))
+        } else if feel.fingers.count == 1, let f = feel.fingers.first {
+            // One finger's dimple; two fingers (a right button, or a pinch) leave no mark of their own.
+            field.append((f, under(1, r)))
         }
-        if let pair = feel.pair {
-            let a = fading(since: pair.when, now: now)
-            for p in pair.at { swells.append((p, under(a * 0.7, r / 2))) }
+        if let l = feel.lifted, feel.fingers.isEmpty {
+            field.append((l.at, under(fading(since: l.when, now: now), r)))
         }
-        if let rip = feel.ripple, !reduceMotion, let p = rip.at.first {
-            let step = feel.heldStep ?? max(0, Int(now.timeIntervalSince(rip.when) / Wide.deckRippleStep))
-            if step < Wide.deckRippleSteps {
+        // A click, either button: a ring spreading out, one per click.
+        if !reduceMotion {
+            for rip in feel.ripples {
+                let step = max(0, Int(now.timeIntervalSince(rip.when) / Wide.deckRippleStep))
+                guard step < Wide.deckRippleSteps else { continue }
                 let last = CGFloat(max(Wide.deckRippleSteps - 1, 1))
-                let radius = r * (0.4 + CGFloat(step) / last)
-                let strength = 0.75 * (1 - Double(step) / Double(Wide.deckRippleSteps))
-                let band = Double(Wide.deckRingBand)
-                swells.append((p, { d in let off = Double(d - radius); return strength * exp(-off * off / (2 * band * band)) }))
+                field.append((rip.at, ring(0.75 * (1 - Double(step) / Double(Wide.deckRippleSteps)), r * (0.4 + CGFloat(step) / last))))
             }
         }
-        dots(&ctx, size: size, swells: swells.map { (CGPoint(x: $0.0.x / px, y: $0.0.y / px), $0.1) })
+        let scale = { (s: [(CGPoint, (CGFloat) -> Double)]) in s.map { (CGPoint(x: $0.0.x / px, y: $0.0.y / px), $0.1) } }
+        dots(&ctx, size: size, swells: scale(field))
     }
 
     /// 1, then down in `fadeSteps` steps to nothing.
@@ -189,8 +232,8 @@ struct DeckSurface: View {
         (-2...2).flatMap { i in (-2...2).compactMap { abs(i) + abs($0) <= 3 ? (i, $0) : nil } },
     ]
 
-    /// The field: a dot every few pixels, each as big as the strongest swell on it says; one
-    /// colour throughout, never brighter.
+    /// The field: a dot every few pixels, each as big as the strongest swell on it says, all in the
+    /// field's one colour, never brighter.
     private func dots(_ ctx: inout GraphicsContext, size: CGSize, swells: [(CGPoint, (CGFloat) -> Double)]) {
         var path = Path()
         let step = Int(Wide.deckDots), w = Int(size.width / px), h = Int(size.height / px)
@@ -232,11 +275,31 @@ struct DeckChrome<Mode: View>: View {
     var body: some View {
         let surface = stage.deckArea
         let inside = surface.insetBy(dx: px * Space.line, dy: px * Space.line)     // within the surface's rim
+        let corner = Wide.deckCorner
         ZStack(alignment: .topLeading) {
             RoundPanel(radius: Int(Wide.deckHousingCorner), fill: theme.panel, sunken: false)
                 .frame(width: stage.housing.width, height: stage.housing.height)
                 .offset(x: stage.housing.minX, y: stage.housing.minY)
                 .allowsHitTesting(false)
+            // A phone casting (`stage.keys`): the same keys (Menu, then the modes: PlayButtons.deckModes) in
+            // `stage.strip`'s four corners instead of across it (top left, top right, bottom left, bottom
+            // right). Where the keys sit is the only difference: every key, its states and the modes are the deck's.
+            if stage.keys == .corners {
+                let keys = push + modes
+                let key = { (i: Int) -> AnyView in
+                    if i < keys.count { return AnyView(PlayKey(button: keys[i], named: false)) }
+                    return AnyView(Color.clear.frame(width: px * Wide.playKey, height: px * Wide.playKey))
+                }
+                VStack(spacing: 0) {
+                    HStack(alignment: .top, spacing: 0) { key(0); Spacer(minLength: 0); key(1) }
+                    Spacer(minLength: 0)
+                    HStack(alignment: .bottom, spacing: 0) { key(2); Spacer(minLength: 0); key(3) }
+                }
+                .padding(.vertical, px * PlayRules.cornerIn)          // a step in, where thumbs rest (as the closed Duo's)
+                .frame(width: stage.strip.width, height: stage.strip.height)
+                .allowsHitTesting(!toolbarHeld)
+                .offset(x: stage.strip.minX, y: stage.strip.minY)
+            } else {
             // The keys across, evenly; between the push buttons and the toggles one quiet rule with
             // its own room each side (PlayRules.dividerRoom), like a Mac's Dock.
             HStack(alignment: .top, spacing: 0) {
@@ -251,7 +314,8 @@ struct DeckChrome<Mode: View>: View {
             .frame(width: stage.strip.width, height: stage.strip.height, alignment: .top)
             .allowsHitTesting(!toolbarHeld)
             .offset(x: stage.strip.minX, y: stage.strip.minY)
-            DeckSurface(feel: feel, busy: job != .pad, game: game)
+            }
+            DeckSurface(feel: feel, busy: job != .pad, corner: corner, game: game)
                 .frame(width: surface.width, height: surface.height)
                 .offset(x: surface.minX, y: surface.minY)
             if job != .pad {
@@ -261,7 +325,7 @@ struct DeckChrome<Mode: View>: View {
                 content
                     .pad(job == .hint || job == .settings ? 0 : job == .type ? Space.row : Space.panel)
                     .frame(width: inside.width, height: inside.height)
-                    .clipShape(PixelRoundRect(radius: Int(Wide.deckCorner - Space.line), px: px))
+                    .clipShape(PixelRoundRect(radius: Int(corner - Space.line), px: px))
                     .offset(x: inside.minX, y: inside.minY)
                     .allowsHitTesting(!held)
                     .transition(.opacity)

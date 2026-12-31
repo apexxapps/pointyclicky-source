@@ -50,6 +50,8 @@ import app.apexx.pointyclicky.design.pad
 import app.apexx.pointyclicky.hints.Shelves
 import app.apexx.pointyclicky.models.Catalog
 import app.apexx.pointyclicky.models.Game
+import app.apexx.pointyclicky.models.HoldAction
+import app.apexx.pointyclicky.play.ControlsGuide
 import app.apexx.pointyclicky.models.Installs
 import app.apexx.pointyclicky.models.Library
 import app.apexx.pointyclicky.models.LocalLibrary
@@ -146,6 +148,7 @@ fun RootView(launchPending: Boolean, consumed: () -> Unit) {
             Toast.say("${game.shortTitle} is still ${if (stage.isDownloading) "downloading" else "being set up"}.", good = false)
             return
         }
+        HoldAction.settle(game.id, library.lastPlayed(game), standard = ControlsGuide.flippedByDefaultKnown(game.id))   // before this start counts as played
         library.touch(game)
         Usage.played(game)
         // A copy whose sound the old ScummVM Tools squashed plays silent: said, never silent (SquashedAudio).

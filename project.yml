@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: app.apexx
   deploymentTarget:
     iOS: "18.0"
+    tvOS: "18.0"
   createIntermediateGroups: true
   generateEmptyDirectories: true
 settings:
@@ -14,7 +15,7 @@ settings:
     # Info.plist reads $(MARKETING_VERSION) / $(CURRENT_PROJECT_VERSION).
     # /release bumps MARKETING_VERSION here; Xcode Cloud's ci_scripts/ci_post_clone.sh
     # stamps CURRENT_PROJECT_VERSION. Never by hand.
-    MARKETING_VERSION: "1.9.4"
+    MARKETING_VERSION: "1.10.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: V7RQ5D655L
@@ -37,6 +38,9 @@ targets:
       # Engine data files ScummVM looks for in the bundle root (sky.cpt for Beneath a Steel Sky).
       - path: ScummVMKit/data
         buildPhase: resources
+      # The cast's wire (docs/tv/POC.md), shared with the Apple TV app.
+      - path: PointyClickyTV/Cast/CastProtocol.swift
+      - path: PointyClickyTV/Cast/CastPairing.swift
     # Run from Xcode, purchases go to this local test store (PointyClicky+ at £2.99).
     scheme:
       storeKitConfiguration: PointyClicky/Plus.storekit
@@ -81,6 +85,10 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
         UIAppFonts: [PressStart2P-Regular.ttf, Tiny5-Variable.ttf]
+        # Apple TV casting (docs/tv/POC.md): the phone browses for a paired TV only once one is
+        # connected in Setup, or Connect was just tapped.
+        NSLocalNetworkUsageDescription: PointyClicky shows your game on an Apple TV on this network.
+        NSBonjourServices: [_pointyclicky._tcp]
         CFBundleDocumentTypes:
           - CFBundleTypeName: Zip archive
             LSHandlerRank: Alternate
@@ -129,3 +137,56 @@ targets:
       - sdk: CoreMIDI.framework
       - sdk: libz.tbd
       - sdk: libobjc.tbd
+      - sdk: libcompression.tbd   # the cast's LZ4 (PTCast.mm)
+
+  # The Apple TV app, the cast's receiver (docs/tv/POC.md; from 1.10.0, Xcode Cloud's tvOS workflow). Same bundle ID as the
+  # phone's, as a universal purchase needs.
+  PointyClickyTV:
+    type: application
+    platform: tvOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: PointyClickyTV
+        excludes: ["**/*.md"]
+      - path: PointyClicky/Resources/Fonts/PressStart2P-Regular.ttf
+        buildPhase: resources
+      - path: PointyClicky/Resources/Fonts/Tiny5-Variable.ttf
+        buildPhase: resources
+      # The scanlines' look, the phone's (one place).
+      - path: PointyClicky/Design/ScanlineLook.swift
+    info:
+      path: PointyClickyTV/Info.plist
+      properties:
+        CFBundleDisplayName: PointyClicky
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIAppFonts: [PressStart2P-Regular.ttf, Tiny5-Variable.ttf]
+        UIUserInterfaceStyle: Dark
+        NSLocalNetworkUsageDescription: PointyClicky lets your iPhone find this Apple TV on the network, to show the game you're playing.
+        NSBonjourServices: [_pointyclicky._tcp]
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.apexx.pointyclicky
+        TARGETED_DEVICE_FAMILY: "3"
+        # The icon and Top Shelf (PointyClickyTV/Assets.xcassets): the iOS icon's art at its own pixel.
+        ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
+    scheme:
+      testTargets: [PointyClickyTVUITests]
+
+  # The TV proof of concept's remote check (docs/tv/POC.md): the Siri Remote's real presses on the
+  # tvOS Simulator (XCUIRemote), loop after loop. Never shipped, never on main.
+  PointyClickyTVUITests:
+    type: bundle.ui-testing
+    platform: tvOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: tools/tv/uitests
+    dependencies:
+      - target: PointyClickyTV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.apexx.pointyclicky.tvuitests
+        TEST_TARGET_NAME: PointyClickyTV
+        GENERATE_INFOPLIST_FILE: YES

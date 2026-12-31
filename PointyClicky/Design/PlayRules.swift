@@ -21,6 +21,10 @@ enum PlayRules {
     static let side = Space.screen
     /// OVER: above and below every box (the Overlay law's margin): the panel's top and foot.
     static let over = Space.dialogMargin
+    /// IN: corner keys a step in from the top and foot they'd stand level with, where thumbs rest and
+    /// clear of a camera: the closed Duo's corners beside a stepped-down picture (BesidePicture; Simon,
+    /// 22 Dec 2026) and the casting deck's four in its body (30 Dec 2026).
+    static let cornerIn = Space.screen
     /// C: a button column beside the game, as wide as the widest corner label (Settings) and room.
     static let column: CGFloat = 34
     /// B: a play button standing (key, gap, label).

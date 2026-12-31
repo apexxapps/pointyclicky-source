@@ -93,7 +93,7 @@ fun SettingsView(focus: String? = null, back: () -> Unit) {
     val tops = remember { mutableStateMapOf<String, Int>() }
     var playHeight by remember { mutableIntStateOf(0) }
     val want = focus ?: when {
-        DevArgs.has("-purchases") -> "purchases"            // dev: Setup, open at Your purchases
+        DevArgs.has("-purchases") -> "purchases"            // dev: Setup, open at PointyClicky+ and Your purchases (with -store-empty: the store giving nothing)
         DevArgs.has("-while-you-play") -> "controls"        // dev: Setup, open at While you play
         DevArgs.has("-about") -> "about"                    // dev: Setup, open at About PointyClicky
         else -> null
@@ -123,8 +123,10 @@ fun SettingsView(focus: String? = null, back: () -> Unit) {
                 // Menu sounds: the app's clicks and blips, on or off.
                 MenuSounds(Modifier.pixelCard())
                 // Always there outside a debug build: Amya's 2.3 rejection was a subscription the reviewer couldn't find.
-                if (Plus.price != null || Plus.active || !Plus.isDebug || previewPrice != null) PlusCard(previewPrice)
-                Box(Modifier.fillMaxWidth().then(at("purchases"))) { Purchases() }
+                // Dev: `-store-empty` shows it as a Play build would, with the store giving nothing.
+                val plusShown = Plus.price != null || Plus.active || !Plus.isDebug || previewPrice != null || (BuildConfig.DEBUG && DevArgs.has("-store-empty"))
+                if (plusShown) Box(Modifier.fillMaxWidth().then(at("purchases"))) { PlusCard(previewPrice) }
+                Box(Modifier.fillMaxWidth().then(if (plusShown) Modifier else at("purchases"))) { Purchases() }
                 if (BuildConfig.DEBUG) DevFree()
                 Box(Modifier.fillMaxWidth().pixelCard().then(at("mt32"))) {
                     MT32Panel { removingROM = it }

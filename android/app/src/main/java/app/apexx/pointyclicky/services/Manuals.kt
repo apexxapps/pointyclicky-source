@@ -99,7 +99,8 @@ object Manuals {
                 return false
             }
             try {
-                // Checked as the list says it: a PDF, its size, its pages as the reader counts them.
+                // Checked as the list says it: a PDF, its size, its sheets as PdfRenderer counts them (which
+                // tools/manuals.py holds to the reader's booklet pages: no spread left in a published manual).
                 val pages = Manual.countPages(got)
                 if (!Manual.isPDF(got) || got.length() != listing.size || pages != listing.pages) {
                     AppLog.note("manual", "${game.id} from the collection isn't the one listed (${got.length()} bytes, ${pages ?: 0} pages); left for today")

@@ -30,8 +30,11 @@ object Catalog {
             runCatching {
                 val o = JSONObject(File(Paths.documents, "coming.json").readText())
                 val coming = Json.objects(o.getJSONArray("games")).map(Game::decode)
+                // A game already in the feed takes the local copy's details (testing a change to it),
+                // but keeps the feed's manual when the copy names none: an old copy without manuals read
+                // as every manual withdrawn, and Manuals deleted them (Simon's Monkey 2, 30 Dec 2026).
                 val local = coming.associateBy { it.id }
-                val games = f.games.map { local[it.id] ?: it }
+                val games = f.games.map { live -> local[live.id]?.let { g -> if (g.manual == null) g.copy(manual = live.manual) else g } ?: live }
                 val have = games.map { it.id }.toSet()
                 f = FileData(
                     o.arr("wall")?.let(Json::strings) ?: f.wall, games + coming.filter { it.id !in have },
